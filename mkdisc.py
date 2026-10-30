@@ -2,7 +2,7 @@
 """Build a copy of an XBAND disc with the front door in place of XBAND/XBAND.BIN.
 
   mkdisc.py SRC.cue OUTDIR --dial '#123#' --wait '#023#' [--direct '#127*0*0*1#' ...]
-            [--name SATURN-IO] [--image build/frontdoor.bin]
+            [--name SATURN-IO] [--game-id HEX] [--image build/frontdoor.bin]
 
 Reads XBMAP.BIN and the game's GAMEINFO.BIN from the source image, appends the
 payload (record inputs, library, game IP, FLD_KNL) to the front door, writes it
@@ -17,6 +17,7 @@ import re
 import shutil
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,7 +26,7 @@ from mkcue import mode1_sector  # noqa: E402
 
 SECTOR = 2352
 USER = 2048
-PAYLOAD_FMT = ">4sIHBB32s24s24s96s12sIII"
+PAYLOAD_FMT = ">4sIIHBB32s24s24s96s12sIII"
 
 
 class Track:
@@ -101,6 +102,7 @@ def main():
     ap.add_argument("--wait", required=True, help="matchmaking wait number, e.g. #023#")
     ap.add_argument("--direct", action="append", default=[], help="extra dial numbers (C, X, Y, Z)")
     ap.add_argument("--name", default="SATURN-IO")
+    ap.add_argument("--game-id", help="hex ID that SIOF and AT*NLG= carry (default: CRC32 of the game's files)")
     ap.add_argument("--image", default=str(HERE / "build" / "frontdoor.bin"))
     a = ap.parse_args()
     if len(a.direct) > 4:
@@ -130,6 +132,11 @@ def main():
     fld = t1.extent(*find(t1, root_lba, root_size, "FLD_KNL.BIN")[2:4])
     game_rec = find(t1, root_lba, root_size, game_dir)
     dir_fid = game_rec[0]
+    first = next(r for r in records(t1, game_rec[2], game_rec[3]) if not r[4])
+    # GAMEINFO's ID is shared between titles (H7 and H9 both say 00010004), so match on the files.
+    match_id = int(a.game_id, 16) if a.game_id else zlib.crc32(gameinfo + ip + lib + t1.extent(*first[2:4]))
+    if not 0 < match_id <= 0xFFFFFFFF:
+        raise SystemExit("game ID must be 1..FFFFFFFF")
 
     xb_dir = find(t1, root_lba, root_size, "XBAND")
     xb = find(t1, xb_dir[2], xb_dir[3], "XBAND.BIN")
@@ -145,7 +152,7 @@ def main():
         return b
 
     direct = [field(d, 24) for d in a.direct] + [b""] * (4 - len(a.direct))
-    payload = struct.pack(PAYLOAD_FMT, b"FDP1", game_id, dir_fid, track_no, len(a.direct),
+    payload = struct.pack(PAYLOAD_FMT, b"FDP2", game_id, match_id, dir_fid, track_no, len(a.direct),
                           title.encode("ascii")[:31], field(a.dial, 24), field(a.wait, 24),
                           b"".join(d.ljust(24, b"\x00") for d in direct),
                           field(a.name.upper(), 13)[:12], len(lib), len(ip), len(fld))
@@ -184,6 +191,7 @@ def main():
     got = find(check, xb_dir[2], xb_dir[3], "XBAND.BIN")
     assert got[3] == len(blob) and check.extent(got[2], got[3]) == blob, "verify failed"
     print("game     %s (id %08X), dir %s fid %d, track %d" % (title, game_id, game_dir, dir_fid, track_no))
+    print("match id %08X (first game file %s)" % (match_id, first[1]))
     print("files    %s %d B, %s %d B, FLD_KNL.BIN %d B" % (lib_name, len(lib), ip_name, len(ip), len(fld)))
     print("XBAND.BIN lba %d: %d -> %d bytes" % (xb_lba, xb_size, len(blob)))
     print("wrote    %s" % (out / (stem + ".cue")))

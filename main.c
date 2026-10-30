@@ -1,5 +1,6 @@
 /* front-door: replaces XBAND OS on an XBAND disc. Connects, agrees role/seed/names
- * with the peer front door, then leaves the machine as XBAND OS does and enters the game. */
+ * with the peer front door, then leaves the machine as XBAND OS does and enters the game.
+ * On a daemon that speaks AT*NL (nlc.h) one call is kept across disc changes. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -9,6 +10,7 @@
 #include <saturn_io/net.h>
 #include <saturn_base/font_8x8.h>
 
+#include "nlc.h"
 #include "xos_launch.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
@@ -20,8 +22,9 @@
 /* ---- payload appended by mkdisc.py (big-endian, layout shared with it) ---- */
 
 typedef struct {
-    char     magic[4];          /* "FDP1" */
-    uint32_t game_id;
+    char     magic[4];          /* "FDP2" */
+    uint32_t game_id;           /* GAMEINFO's, for the record */
+    uint32_t match_id;          /* this disc's identity in SIOF and AT*NLG */
     uint16_t dir_fid;
     uint8_t  track;
     uint8_t  n_direct;
@@ -42,7 +45,7 @@ static uint32_t align4(uint32_t v) { return (v + 3u) & ~3u; }
 static bool payload_ok(void)
 {
     P = (const fd_payload_t*)__payload;
-    if (memcmp(P->magic, "FDP1", 4) != 0) return false;
+    if (memcmp(P->magic, "FDP2", 4) != 0) return false;
     g_lib = __payload + sizeof(fd_payload_t);
     g_ip  = g_lib + align4(P->lib_size);
     g_fld = g_ip + align4(P->ip_size);
@@ -135,17 +138,36 @@ static void sput(int row, uint16_t color, const char* s)
 
 /* ---- frame clock ---- */
 
-static uint32_t g_frames, g_fps = 60;
+uint32_t g_frames, g_fps = 60;
 static bool g_last_vb;
 
-static void tick(void)
+static uint16_t pad_read(void);
+static bool     g_pad_tick;               /* tick() collects presses for pad_pressed() */
+static uint16_t g_pad_prev = 0xFFFF, g_pad_edges;
+
+void tick(void)
 {
     bool vb = (TVSTAT & 0x0008) != 0;
-    if (vb && !g_last_vb) { g_frames++; present(); }
+    if (vb && !g_last_vb) {
+        g_frames++;
+        present();
+        if (g_pad_tick) {
+            uint16_t now = pad_read();
+            g_pad_edges |= (uint16_t)(now & ~g_pad_prev);
+            g_pad_prev = now;
+        }
+    }
     g_last_vb = vb;
 }
 
-static bool before(uint32_t deadline) { return (int32_t)(g_frames - deadline) < 0; }
+void tick_quiet(void)
+{
+    bool vb = (TVSTAT & 0x0008) != 0;
+    if (vb && !g_last_vb) g_frames++;
+    g_last_vb = vb;
+}
+
+bool before(uint32_t deadline) { return (int32_t)(g_frames - deadline) < 0; }
 
 static void wait_frames(uint32_t n)
 {
@@ -199,6 +221,7 @@ static uint16_t pad_read(void)
 /* ---- peer agreement: role, seed, names (both peers run this) ---- */
 
 #define MSG_LEN 30
+#define ROLE_UNDECIDED 2    /* re-attached to a held call: the larger seed becomes master */
 
 typedef struct {
     uint8_t  state;              /* 0 hello, 1 seen you, 2 seen you at >= 1 */
@@ -264,33 +287,64 @@ static bool msg_feed(uint8_t v, peer_msg_t* out)
     return true;
 }
 
-typedef enum { AGREE_OK, AGREE_TIMEOUT, AGREE_XOS_PEER, AGREE_SAME_ROLE, AGREE_OTHER_GAME } agree_t;
+typedef enum { AGREE_OK, AGREE_TIMEOUT, AGREE_XOS_PEER, AGREE_SAME_ROLE, AGREE_OTHER_GAME,
+               AGREE_NO_CALL } agree_t;
+
+static const char* agree_name(agree_t a)
+{
+    return a == AGREE_XOS_PEER ? "PEER RUNS XBAND OS" : a == AGREE_SAME_ROLE ? "SAME ROLE" :
+           a == AGREE_OTHER_GAME ? "OTHER GAME" : "TIMEOUT";
+}
 
 enum { R_TITLE, R_GAME, R_BLANK1, R_OPT0, R_OPT1, R_OPT2, R_OPT3, R_OPT4, R_OPT5,
        R_BLANK2, R_STATUS, R_RESULT, R_PEER, R_LAST };
+static int r_status = R_STATUS, r_result = R_RESULT, r_peer = R_PEER;
 
-static agree_t agree(bool master, uint32_t* seed, char peer_name[13])
+static char g_me[13];        /* our name: sent to the peer and put in the record */
+
+static uint32_t make_seed(void)
 {
-    peer_msg_t me = { .state = 0, .master = master ? 1 : 0, .game_id = P->game_id, .seed = *seed };
+    uint32_t s = (g_frames * 2654435761u) ^ ((uint32_t)VDP2_REG(0x0A) << 16) ^ VDP2_REG(0x08);
+    for (const char* p = g_me; *p; p++) s = s * 31u + (uint8_t)*p;
+    return s ? s : 1;
+}
+
+/* decide: role unknown (held call); both sides pass ROLE_UNDECIDED and compare seeds. */
+static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[13])
+{
+    peer_msg_t me = { .state = 0, .master = decide ? ROLE_UNDECIDED : (*master ? 1 : 0),
+                      .game_id = P->match_id, .seed = *seed };
     peer_msg_t in;
     uint8_t buf[32];
     uint32_t deadline = g_frames + 25u * g_fps, next_tx = g_frames, linger_end = 0;
     bool done = false;
 
-    memcpy(me.name, P->name, 12);
+    memcpy(me.name, g_me, 12);
     g_win_n = 0;
     g_saw_ppp = false;
-    sput(R_STATUS, C_YELLOW, "  AGREEING WITH PEER");
+    sput(r_status, C_YELLOW, "  AGREEING WITH PEER");
 
+    present();
     for (;;) {
-        tick();
+        tick_quiet();
         int n = saturn_io_read_raw(buf, sizeof(buf));
         for (int i = 0; i < n; i++) {
             if (!msg_feed(buf[i], &in)) continue;
-            if (in.game_id != P->game_id) return AGREE_OTHER_GAME;
-            if (in.master == me.master) return AGREE_SAME_ROLE;
+            if (in.game_id != P->match_id) return AGREE_OTHER_GAME;
+            if (decide) {
+                if (in.master != ROLE_UNDECIDED) return AGREE_SAME_ROLE;
+                if (in.seed == me.seed) {
+                    me.seed = me.seed * 1103515245u + 12345u + g_frames;
+                    me.state = 0;
+                    continue;
+                }
+                *master = me.seed > in.seed;
+                *seed = *master ? me.seed : in.seed;
+            } else {
+                if (in.master == me.master) return AGREE_SAME_ROLE;
+                if (in.master) *seed = in.seed;
+            }
             memcpy(peer_name, in.name, 13);
-            if (in.master) *seed = in.seed;
             uint8_t want = (uint8_t)(in.state >= 1 ? 2 : 1);
             if (want > me.state) {
                 me.state = want;
@@ -323,7 +377,7 @@ static void on_status(const char* msg, void* user)
     (void)user;
     line_t l = { .n = 0 };
     ls(&l, "  "); ls(&l, msg);
-    lput(R_STATUS, C_YELLOW, &l);
+    lput(r_status, C_YELLOW, &l);
     present();
 }
 
@@ -343,7 +397,7 @@ static void fail(const char* what, const char* why)
 {
     line_t l = { .n = 0 };
     ls(&l, what); ls(&l, why);
-    lput(R_RESULT, C_RED, &l);
+    lput(r_result, C_RED, &l);
     present();
 }
 
@@ -351,10 +405,10 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
 {
     line_t l = { .n = 0 };
     ls(&l, "PEER "); lsn(&l, peer_name, 12); ls(&l, "  SEED "); lx(&l, seed, 8);
-    lput(R_PEER, C_GREEN, &l);
+    lput(r_peer, C_GREEN, &l);
     l.n = 0;
     ls(&l, "  LAUNCHING "); lsn(&l, P->title, 26);
-    lput(R_STATUS, C_CYAN, &l);
+    lput(r_status, C_CYAN, &l);
     present();
     wait_frames(2);
 
@@ -366,7 +420,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
     }
 
     static char local_name[13], remote_name[13];
-    memcpy(local_name, P->name, 12);
+    memcpy(local_name, g_me, 12);
     memcpy(remote_name, peer_name, 12);
     xos_launch_t lp = {
         .lib = g_lib, .lib_size = P->lib_size,
@@ -384,16 +438,16 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
     xos_launch(&lp);
 }
 
-static void session(bool master, const char* number)
+/* Dial or wait, then agree. Anything but AGREE_NO_CALL leaves the call up. */
+static agree_t session(bool master, const char* number, uint32_t* seed, char peer_name[13])
 {
     saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
-    char peer_name[13] = "PEER";
     line_t l = { .n = 0 };
 
-    sput(R_RESULT, C_GREY, "");
-    sput(R_PEER, C_GREY, "");
+    sput(r_result, C_GREY, "");
+    sput(r_peer, C_GREY, "");
     ls(&l, master ? "  DIAL " : "  WAIT "); ls(&l, number);
-    lput(R_STATUS, C_YELLOW, &l);
+    lput(r_status, C_YELLOW, &l);
     present();
 
     cfg.profile = SATURN_IO_PROFILE_XBAND;
@@ -403,35 +457,36 @@ static void session(bool master, const char* number)
     cfg.dial_number = number;
     cfg.dial_timeout_secs = master ? 40 : 150;
     cfg.advanced.use_irq = false;
-    if (saturn_io_init(&cfg) != SATURN_IO_OK) { fail("INIT FAILED", ""); return; }
+    if (saturn_io_init(&cfg) != SATURN_IO_OK) { fail("INIT FAILED", ""); return AGREE_NO_CALL; }
 
     saturn_io_status_t st = saturn_io_connect();
     if (st != SATURN_IO_OK) {
         fail("NO CALL: ", saturn_io_status_name(st));
         saturn_io_shutdown();
-        return;
+        return AGREE_NO_CALL;
     }
-    sput(R_RESULT, C_GREEN, "CONNECTED");
+    sput(r_result, C_GREEN, "CONNECTED");
 
-    uint32_t seed = (g_frames * 2654435761u) ^ ((uint32_t)VDP2_REG(0x0A) << 16) ^ VDP2_REG(0x08);
-    if (seed == 0) seed = 1;
-    agree_t a = agree(master, &seed, peer_name);
-    if (a != AGREE_OK) {
-        fail("NO AGREEMENT: ", a == AGREE_XOS_PEER ? "PEER RUNS XBAND OS" :
-                               a == AGREE_SAME_ROLE ? "SAME ROLE" :
-                               a == AGREE_OTHER_GAME ? "OTHER GAME" : "TIMEOUT");
-        saturn_io_disconnect();
-        saturn_io_shutdown();
-        return;
-    }
-
-    launch(master, number, seed, peer_name, true);
+    *seed = make_seed();
+    return agree(&master, false, seed, peer_name);
 }
 
-/* ---- menu ---- */
+/* ---- the role menu, for a modem or daemon without AT*NL ---- */
 
 static const uint16_t k_direct_btn[4] = { PAD_C, PAD_X, PAD_Y, PAD_Z };
 static const char*    k_direct_lbl[4] = { "C", "X", "Y", "Z" };
+
+static void legacy_session(bool master, const char* number)
+{
+    char peer_name[13] = "PEER";
+    uint32_t seed;
+    agree_t a = session(master, number, &seed, peer_name);
+    if (a == AGREE_NO_CALL) return;
+    if (a == AGREE_OK) { launch(master, number, seed, peer_name, true); return; }
+    fail("NO AGREEMENT: ", agree_name(a));
+    saturn_io_disconnect();
+    saturn_io_shutdown();
+}
 
 static void show_menu(void)
 {
@@ -450,14 +505,11 @@ static void show_menu(void)
     }
 }
 
-int main(void)
+static void __attribute__((noreturn)) legacy_menu(void)
 {
-    vdp2_init();
-    g_fps = (TVSTAT & 0x0001) ? 50 : 60;
-    if (!payload_ok()) {
-        sput(R_TITLE, C_RED, "FRONT DOOR: NO PAYLOAD (RUN MKDISC.PY)");
-        for (;;) tick();
-    }
+    memcpy(g_me, P->name, 12);
+    g_me[12] = '\0';
+    for (int r = 0; r < ROWS; r++) sput(r, C_WHITE, "");
     show_menu();
     sput(R_STATUS, C_GREY, "  CHOOSE A ROLE");
     present();
@@ -468,12 +520,437 @@ int main(void)
         uint16_t now = pad_read();
         uint16_t pressed = (uint16_t)(now & ~prev);
         prev = now;
-        if (pressed & PAD_A) session(true, P->dial);
-        else if (pressed & PAD_B) session(false, P->wait);
+        if (pressed & PAD_A) legacy_session(true, P->dial);
+        else if (pressed & PAD_B) legacy_session(false, P->wait);
         else if (pressed & PAD_START) launch(true, P->dial, 1, "NO CALL", false);   /* launch test */
         else for (int i = 0; i < P->n_direct; i++)
-            if (pressed & k_direct_btn[i]) { session(true, P->direct[i]); break; }
+            if (pressed & k_direct_btn[i]) { legacy_session(true, P->direct[i]); break; }
         if (pressed) { prev = 0xFFFF; sput(R_STATUS, C_GREY, "  CHOOSE A ROLE"); }
         wait_frames(1);
     }
+}
+
+/* ---- the front door on an AT*NL daemon: name, game, one call across disc changes ---- */
+
+enum { H_TITLE = 0, H_PLAYER = 2, H_GAME = 3, H_LINK = 5, H_OPT = 6, H_STATUS = 12, H_RESULT = 13 };
+
+static const struct { uint32_t id; const char* title; } k_titles[] = {
+    { 0xA007FED9u, "DIE HARD ARCADE H7" },
+    { 0x299ABC16u, "LAST BRONX H9" },
+};
+
+static void ltitle(line_t* l, uint32_t id)
+{
+    for (unsigned i = 0; i < sizeof(k_titles) / sizeof(k_titles[0]); i++)
+        if (k_titles[i].id == id) { ls(l, k_titles[i].title); return; }
+    if (id == P->match_id) { lsn(l, P->title, 31); return; }
+    ls(l, "GAME "); lx(l, id, 8);
+}
+
+/* "#10*0*0*22#" reads as 10.0.0.22; anything else as dialled. */
+static void lnumber(line_t* l, const char* n)
+{
+    int len = (int)strnlen(n, 23), stars = 0;
+    bool ip = len > 2 && n[0] == '#' && n[len - 1] == '#';
+    for (int i = 1; ip && i < len - 1; i++) {
+        if (n[i] == '*') stars++;
+        else if (n[i] < '0' || n[i] > '9') ip = false;
+    }
+    if (!ip || stars != 3) { lsn(l, n, 23); return; }
+    for (int i = 1; i < len - 1; i++) lc(l, n[i] == '*' ? '.' : n[i]);
+}
+
+static void clear_rows(int from, int to)
+{
+    for (int r = from; r <= to; r++) sput(r, C_WHITE, "");
+}
+
+static void show_top(void)
+{
+    line_t l = { .n = 0 };
+    sput(H_TITLE, C_CYAN, "SATURN-IO FRONT DOOR");
+    ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)");
+    while (l.n < 24) lc(&l, ' ');
+    ls(&l, "START  RENAME");
+    lput(H_PLAYER, C_WHITE, &l);
+    l.n = 0; ls(&l, "GAME    "); ltitle(&l, P->match_id);
+    lput(H_GAME, C_WHITE, &l);
+}
+
+static void show_home(void)
+{
+    line_t l = { .n = 0 };
+    clear_rows(0, ROWS - 1);
+    show_top();
+    sput(H_LINK, C_GREY, "NOT CONNECTED");
+    sput(H_OPT, C_WHITE, "A  JOIN A WAITING PLAYER");
+    sput(H_OPT + 1, C_WHITE, "B  WAIT FOR A PLAYER");
+    for (int i = 0; i < P->n_direct; i++) {
+        l.n = 0;
+        ls(&l, k_direct_lbl[i]); ls(&l, "  CALL "); lnumber(&l, P->direct[i]);
+        lput(H_OPT + 2 + i, C_WHITE, &l);
+    }
+}
+
+static void show_attached(const nlc_status_t* st, bool ready)
+{
+    line_t l = { .n = 0 };
+    const char* who = st && st->peer_name[0] ? st->peer_name : "YOUR PARTNER";
+
+    clear_rows(H_LINK, H_STATUS);
+    show_top();
+    ls(&l, "CONNECTED TO "); ls(&l, who);
+    lput(H_LINK, C_GREEN, &l);
+    l.n = 0;
+    ls(&l, "PLAYING  ");
+    if (st && st->peer_game) ltitle(&l, st->peer_game); else ls(&l, "-");
+    lput(H_LINK + 1, C_WHITE, &l);
+
+    const char *a = 0, *b = 0;
+    uint16_t color = C_YELLOW;
+    l.n = 0;
+    if (!ready) {
+        a = "BACK FROM THE GAME. SWAP DISCS, OR"; color = C_WHITE;
+        ls(&l, "A  PLAY "); ltitle(&l, P->match_id); ls(&l, " AGAIN");
+    } else if (!st || st->peer == 0) {
+        a = "WAITING TO HEAR FROM"; b = who;
+    } else if (st->match == P->match_id || (st->peer == 3 && st->peer_game == P->match_id)) {
+        a = "BOTH READY: STARTING"; color = C_CYAN;
+        ltitle(&l, P->match_id);
+    } else if (st->peer == 3) {
+        a = "YOU ARE IN DIFFERENT GAMES."; b = "SWAP DISCS, OR WAIT FOR THEM TO.";
+    } else if (st->peer == 2) {
+        a = "WAITING FOR"; b = "THEM TO PICK A GAME";
+    } else {
+        a = "WAITING FOR THEM TO COME BACK"; b = "TO THE FRONT DOOR";
+    }
+    sput(H_LINK + 3, color, a);
+    if (b) ls(&l, b);
+    lput(H_LINK + 4, color, &l);
+    sput(H_LINK + 6, C_WHITE, "Z  HANG UP");
+}
+
+static bool g_open;          /* library initialised and able to talk AT*NL */
+
+static bool link_open(void)
+{
+    if (g_open) return true;
+    saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
+    cfg.profile = SATURN_IO_PROFILE_XBAND;
+    cfg.on_frame = on_frame;
+    cfg.mode = SATURN_IO_MODE_ANSWER;
+    cfg.advanced.use_irq = false;
+    if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
+    if (saturn_io_open() != SATURN_IO_OK) { saturn_io_release(); return false; }
+    g_open = true;
+    return true;
+}
+
+static void link_close(void)
+{
+    if (g_open) saturn_io_release();
+    g_open = false;
+}
+
+/* Presses since the last call; *prev == 0xFFFF drops them and ignores buttons still held. */
+static uint16_t pad_pressed(uint16_t* prev)
+{
+    if (*prev == 0xFFFF) { g_pad_edges = 0; g_pad_prev = 0xFFFF; *prev = 0; }
+    uint16_t p = g_pad_edges;
+    g_pad_edges = 0;
+    return p;
+}
+
+/* ---- name entry: a letter grid ---- */
+
+#define K_DEL  0x7F
+#define K_DONE '\r'
+
+typedef struct { uint8_t row, x; char value; const char* label; } grid_key_t;
+static grid_key_t g_keys[13 * 3 + 5];
+static int   g_nkeys;
+
+static void keys_build(void)
+{
+    static const char* rows[3] = { "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789.!?" };
+    static const grid_key_t last[5] = { { 3, 2, '_', 0 }, { 3, 5, '-', 0 }, { 3, 8, ' ', "SPACE" },
+                                   { 3, 16, K_DEL, "DELETE" }, { 3, 25, K_DONE, "DONE" } };
+    g_nkeys = 0;
+    for (int r = 0; r < 3; r++)
+        for (int i = 0; i < 13; i++)
+            g_keys[g_nkeys++] = (grid_key_t){ (uint8_t)r, (uint8_t)(2 + 3 * i), rows[r][i], 0 };
+    for (int i = 0; i < 5; i++) g_keys[g_nkeys++] = last[i];
+}
+
+static int key_len(const grid_key_t* k) { return k->label ? (int)strlen(k->label) : 1; }
+
+static int key_move(int sel, int dx, int dy)
+{
+    const grid_key_t* k = &g_keys[sel];
+    if (dx) {
+        int j = sel + dx;
+        if (j < 0 || j >= g_nkeys || g_keys[j].row != k->row) {
+            j = sel;     /* wrap within the row */
+            while (j - dx >= 0 && j - dx < g_nkeys && g_keys[j - dx].row == k->row) j -= dx;
+        }
+        return j;
+    }
+    int row = (k->row + 4 + dy) % 4, best = sel, dist = 99;
+    for (int j = 0; j < g_nkeys; j++) {
+        int d = g_keys[j].x - k->x;
+        if (d < 0) d = -d;
+        if (g_keys[j].row == row && d < dist) { dist = d; best = j; }
+    }
+    return best;
+}
+
+static void show_name_editor(const char* buf, int sel, const char* note, uint16_t note_color)
+{
+    line_t l = { .n = 0 };
+    clear_rows(0, ROWS - 1);
+    sput(0, C_CYAN, "CHOOSE YOUR NAME");
+    ls(&l, "NAME  "); ls(&l, buf);
+    if (strlen(buf) < 12) lc(&l, '_');
+    lput(2, C_WHITE, &l);
+    for (int r = 0; r < 4; r++) {
+        char row[COLS];
+        memset(row, ' ', COLS);
+        for (int j = 0; j < g_nkeys; j++) {
+            const grid_key_t* k = &g_keys[j];
+            if (k->row != r) continue;
+            if (k->label) memcpy(row + k->x, k->label, strlen(k->label));
+            else row[k->x] = k->value;
+            if (j == sel) { row[k->x - 1] = '['; row[k->x + key_len(k)] = ']'; }
+        }
+        memcpy(g_text[5 + r], row, COLS);
+        g_color[5 + r] = C_WHITE;
+    }
+    sput(10, C_GREY, "D-PAD  MOVE      A  ADD LETTER");
+    sput(11, C_GREY, "B  DELETE        START  SAVE");
+    sput(H_RESULT, note_color, note ? note : "");
+    present();
+}
+
+static void edit_name(void)
+{
+    char buf[13];
+    int n = (int)strlen(g_me), sel = 0;
+    const char* note = 0;
+    uint16_t note_color = C_RED, prev = 0xFFFF;
+
+    memcpy(buf, g_me, sizeof(buf));
+    keys_build();
+    for (;;) {
+        buf[n] = '\0';
+        show_name_editor(buf, sel, note, note_color);
+        uint16_t p = 0;
+        while (!p) { tick(); p = pad_pressed(&prev); wait_frames(1); }
+        note = 0;
+        char v = 0;
+        if (p & PAD_LEFT) sel = key_move(sel, -1, 0);
+        if (p & PAD_RIGHT) sel = key_move(sel, 1, 0);
+        if (p & PAD_UP) sel = key_move(sel, 0, -1);
+        if (p & PAD_DOWN) sel = key_move(sel, 0, 1);
+        if (p & PAD_A) v = g_keys[sel].value;
+        if (p & PAD_B) v = K_DEL;
+        if (p & PAD_START) v = K_DONE;
+        if (v == K_DEL) { if (n > 0) n--; continue; }
+        if (v && v != K_DONE) { if (n < 12) buf[n++] = v; continue; }
+        if (v != K_DONE) continue;
+
+        char* t = buf;
+        while (*t == ' ') t++;
+        int tn = (int)strlen(t);
+        while (tn > 0 && t[tn - 1] == ' ') t[--tn] = '\0';
+        if (tn == 0) { note = "TYPE AT LEAST ONE LETTER"; n = 0; continue; }
+        if (!link_open() || !nlc_set_name(t)) { note = "THE MODEM DID NOT TAKE THE NAME"; continue; }
+        memmove(g_me, t, (size_t)tn + 1);
+        return;
+    }
+}
+
+/* ---- attached to a held call (contract flow C) ---- */
+
+static void hang_up(void)
+{
+    sput(H_STATUS, C_YELLOW, "  HANGING UP");
+    present();
+    (void)nlc_cmd("ATH0", 0, 0);
+    uint32_t end = g_frames + 3u * g_fps;
+    while (before(end) && saturn_io_modem_dcd() == 1) { tick(); nlc_drain(); }
+}
+
+static void start_game(const nlc_status_t* st)
+{
+    line_t l = { .n = 0 };
+    ls(&l, "  STARTING "); ltitle(&l, P->match_id);
+    lput(H_STATUS, C_CYAN, &l);
+    present();
+    if (nlc_cmd("ATO", 0, 0) != NLC_CONNECT) return;
+    if (saturn_io_get_state() != SATURN_IO_STATE_CONNECTED) saturn_io_online();
+
+    bool master = false;
+    uint32_t seed = make_seed();
+    char peer_name[13];
+    memcpy(peer_name, st->peer_name[0] ? st->peer_name : "PEER", 13);
+    agree_t a = agree(&master, true, &seed, peer_name);
+    if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, peer_name, true);
+    else fail("NO AGREEMENT: ", agree_name(a));
+}
+
+/* Returns why the call is over; never returns while it is up, unless the player hangs up.
+ * !ready: back from this disc's game, so wait for the player before reporting it again. */
+static const char* attached(bool ready)
+{
+    nlc_status_t st;
+    bool have = false;
+    int misses = 0;
+    uint32_t next_poll = g_frames;
+    uint16_t prev = 0xFFFF;
+
+    show_attached(0, ready);
+    sput(H_STATUS, C_GREY, "");
+    present();
+    if (ready) (void)nlc_report_game(P->match_id);
+    for (;;) {
+        tick();
+        uint16_t p = pad_pressed(&prev);
+        if (p & PAD_Z) { hang_up(); return "YOU HUNG UP"; }
+        if (!ready && (p & PAD_A)) {
+            ready = nlc_report_game(P->match_id);
+            show_attached(have ? &st : 0, ready);
+            next_poll = g_frames;
+        }
+        if (p & PAD_START) {
+            edit_name();
+            show_attached(have ? &st : 0, ready);
+            prev = 0xFFFF;
+            next_poll = g_frames;
+        }
+        if (!before(next_poll)) {
+            next_poll = g_frames + g_fps * 3u / 4u;
+            if (saturn_io_modem_dcd() == 0) return "THE CALL ENDED";
+            if (!nlc_status(&st)) {
+                if (nlc_saw_no_carrier || ++misses >= 5) return "THE CALL ENDED";
+                continue;
+            }
+            misses = 0;
+            have = true;
+            if (st.link == 0) return "THE CALL ENDED";
+            show_attached(&st, ready);
+            if (ready && st.match != 0 && st.match == P->match_id) {
+                start_game(&st);
+                nlc_escape();
+                (void)nlc_report_game(P->match_id);
+                show_attached(&st, ready);
+                next_poll = g_frames;
+            }
+        }
+        wait_frames(1);
+    }
+}
+
+/* ---- not connected (contract flow A) ---- */
+
+static void find(bool master, const char* number)
+{
+    char peer_name[13] = "PEER";
+    uint32_t seed;
+
+    if (link_open()) (void)nlc_report_game(P->match_id);
+    link_close();
+    agree_t a = session(master, number, &seed, peer_name);
+    if (a == AGREE_NO_CALL) return;
+    if (a == AGREE_OK) { launch(master, number, seed, peer_name, true); return; }
+    if (a == AGREE_OTHER_GAME) {
+        nlc_status_t st;
+        g_open = true;
+        nlc_escape();
+        if (nlc_status(&st) && st.held) {
+            const char* why = attached(true);
+            show_home();
+            sput(H_RESULT, C_GREY, why);
+            return;
+        }
+    }
+    fail("NO AGREEMENT: ", agree_name(a));
+    saturn_io_disconnect();
+    saturn_io_shutdown();
+    g_open = false;
+}
+
+static void __attribute__((noreturn)) home(const char* why)
+{
+    uint16_t prev = 0xFFFF;
+
+    show_home();
+    if (why) sput(H_RESULT, C_GREY, why);
+    if (!g_me[0]) { edit_name(); show_home(); }
+    sput(H_STATUS, C_GREY, "  CHOOSE");
+    for (;;) {
+        tick();
+        uint16_t p = pad_pressed(&prev);
+        if (p & PAD_A) find(true, P->dial);
+        else if (p & PAD_B) find(false, P->wait);
+        else if (p & PAD_START) { edit_name(); show_home(); }
+        else for (int i = 0; i < P->n_direct; i++)
+            if (p & k_direct_btn[i]) { find(true, P->direct[i]); break; }
+        if (p) {
+            prev = 0xFFFF;
+            show_top();
+            sput(H_STATUS, C_GREY, "  CHOOSE");
+        }
+        wait_frames(1);
+    }
+}
+
+/* Contract flows A1 and B: true if the daemon speaks AT*NL. *held: a held call is up. */
+static bool probe(bool* held)
+{
+    *held = false;
+    if (!link_open()) return false;
+    if (saturn_io_modem_dcd() != 1) {
+        nlc_drain();
+        if (nlc_version()) return true;
+        link_close();
+        return false;
+    }
+    sput(H_STATUS, C_YELLOW, "  REJOINING THE CALL");
+    present();
+    nlc_escape();
+    bool ok = nlc_version();
+    if (!ok) { nlc_escape(); ok = nlc_version(); }
+    if (!ok) {
+        (void)nlc_cmd("ATH0", 0, 0);
+        link_close();
+        return false;
+    }
+    nlc_status_t st;
+    if (!nlc_status(&st) || st.link == 0) return true;
+    if (!st.held) { (void)nlc_cmd("ATH0", 0, 0); return true; }
+    *held = true;
+    return true;
+}
+
+int main(void)
+{
+    bool held;
+
+    vdp2_init();
+    g_fps = (TVSTAT & 0x0001) ? 50 : 60;
+    if (!payload_ok()) {
+        sput(R_TITLE, C_RED, "FRONT DOOR: NO PAYLOAD (RUN MKDISC.PY)");
+        for (;;) tick();
+    }
+    sput(H_TITLE, C_CYAN, "SATURN-IO FRONT DOOR");
+    sput(H_STATUS, C_YELLOW, "  CHECKING THE MODEM");
+    present();
+    if (!probe(&held)) legacy_menu();
+
+    r_status = H_STATUS; r_result = H_RESULT; r_peer = H_LINK - 1;
+    g_pad_tick = true;
+    if (!nlc_get_name(g_me)) g_me[0] = '\0';
+    uint32_t last = 0;
+    if (held) (void)nlc_last_game(&last);
+    home(held ? attached(last != P->match_id) : 0);
 }
