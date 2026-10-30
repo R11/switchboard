@@ -222,10 +222,12 @@ static uint16_t pad_read(void)
 
 #define MSG_LEN 30
 #define ROLE_UNDECIDED 2    /* re-attached to a held call: the larger seed becomes master */
+#define MSG_MENU 0x01       /* sender is on an AT*NL v2 daemon and goes to the menu after connecting */
 
 typedef struct {
     uint8_t  state;              /* 0 hello, 1 seen you, 2 seen you at >= 1 */
     uint8_t  master;
+    uint8_t  flags;              /* MSG_MENU */
     uint32_t game_id, seed;
     char     name[13];
 } peer_msg_t;
@@ -252,6 +254,7 @@ static void msg_send(const peer_msg_t* m)
     memcpy(b, "SIOF", 4);
     b[4] = m->state;
     b[5] = m->master;
+    b[6] = m->flags;
     put32(b + 8, m->game_id);
     put32(b + 12, m->seed);
     memcpy(b + 16, m->name, 12);
@@ -279,6 +282,7 @@ static bool msg_feed(uint8_t v, peer_msg_t* out)
     if (s != sum16(g_win, MSG_LEN - 2)) return false;
     out->state = g_win[4];
     out->master = g_win[5];
+    out->flags = g_win[6];
     out->game_id = get32(g_win + 8);
     out->seed = get32(g_win + 12);
     memcpy(out->name, g_win + 16, 12);
@@ -309,10 +313,12 @@ static uint32_t make_seed(void)
     return s ? s : 1;
 }
 
-/* decide: role unknown (held call); both sides pass ROLE_UNDECIDED and compare seeds. */
-static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[13])
+/* decide: role unknown (held call); both sides pass ROLE_UNDECIDED and compare seeds.
+ * *peer_menu: the peer also sent MSG_MENU (both go to the menu instead of launching). */
+static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[13], bool* peer_menu)
 {
     peer_msg_t me = { .state = 0, .master = decide ? ROLE_UNDECIDED : (*master ? 1 : 0),
+                      .flags = peer_menu && *peer_menu ? MSG_MENU : 0,
                       .game_id = P->match_id, .seed = *seed };
     peer_msg_t in;
     uint8_t buf[32];
@@ -345,6 +351,7 @@ static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[1
                 if (in.master) *seed = in.seed;
             }
             memcpy(peer_name, in.name, 13);
+            if (peer_menu) *peer_menu = (me.flags & in.flags & MSG_MENU) != 0;
             uint8_t want = (uint8_t)(in.state >= 1 ? 2 : 1);
             if (want > me.state) {
                 me.state = want;
@@ -393,11 +400,15 @@ static void cat3(char* out, const char* a, const char* b, const char* c)
     strncat(out, c, SATURN_IO_AT_CMD_MAX - 1 - strlen(out));
 }
 
+static char g_result[COLS + 1];
+
 static void fail(const char* what, const char* why)
 {
     line_t l = { .n = 0 };
     ls(&l, what); ls(&l, why);
     lput(r_result, C_RED, &l);
+    memcpy(g_result, l.b, (size_t)l.n);
+    g_result[l.n] = '\0';
     present();
 }
 
@@ -439,7 +450,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
 }
 
 /* Dial or wait, then agree. Anything but AGREE_NO_CALL leaves the call up. */
-static agree_t session(bool master, const char* number, uint32_t* seed, char peer_name[13])
+static agree_t session(bool master, const char* number, uint32_t* seed, char peer_name[13], bool* menu)
 {
     saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
     line_t l = { .n = 0 };
@@ -468,7 +479,7 @@ static agree_t session(bool master, const char* number, uint32_t* seed, char pee
     sput(r_result, C_GREEN, "CONNECTED");
 
     *seed = make_seed();
-    return agree(&master, false, seed, peer_name);
+    return agree(&master, false, seed, peer_name, menu);
 }
 
 /* ---- the role menu, for a modem or daemon without AT*NL ---- */
@@ -480,7 +491,7 @@ static void legacy_session(bool master, const char* number)
 {
     char peer_name[13] = "PEER";
     uint32_t seed;
-    agree_t a = session(master, number, &seed, peer_name);
+    agree_t a = session(master, number, &seed, peer_name, 0);
     if (a == AGREE_NO_CALL) return;
     if (a == AGREE_OK) { launch(master, number, seed, peer_name, true); return; }
     fail("NO AGREEMENT: ", agree_name(a));
@@ -532,7 +543,7 @@ static void __attribute__((noreturn)) legacy_menu(void)
 
 /* ---- the front door on an AT*NL daemon: name, game, one call across disc changes ---- */
 
-enum { H_TITLE = 0, H_PLAYER = 2, H_GAME = 3, H_LINK = 5, H_OPT = 6, H_STATUS = 12, H_RESULT = 13 };
+enum { H_STATUS = 12, H_RESULT = 13 };
 
 static const struct { uint32_t id; const char* title; } k_titles[] = {
     { 0xA007FED9u, "DIE HARD ARCADE H7" },
@@ -565,70 +576,6 @@ static void clear_rows(int from, int to)
     for (int r = from; r <= to; r++) sput(r, C_WHITE, "");
 }
 
-static void show_top(void)
-{
-    line_t l = { .n = 0 };
-    sput(H_TITLE, C_CYAN, "SATURN-IO FRONT DOOR");
-    ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)");
-    while (l.n < 24) lc(&l, ' ');
-    ls(&l, "START  RENAME");
-    lput(H_PLAYER, C_WHITE, &l);
-    l.n = 0; ls(&l, "GAME    "); ltitle(&l, P->match_id);
-    lput(H_GAME, C_WHITE, &l);
-}
-
-static void show_home(void)
-{
-    line_t l = { .n = 0 };
-    clear_rows(0, ROWS - 1);
-    show_top();
-    sput(H_LINK, C_GREY, "NOT CONNECTED");
-    sput(H_OPT, C_WHITE, "A  JOIN A WAITING PLAYER");
-    sput(H_OPT + 1, C_WHITE, "B  WAIT FOR A PLAYER");
-    for (int i = 0; i < P->n_direct; i++) {
-        l.n = 0;
-        ls(&l, k_direct_lbl[i]); ls(&l, "  CALL "); lnumber(&l, P->direct[i]);
-        lput(H_OPT + 2 + i, C_WHITE, &l);
-    }
-}
-
-static void show_attached(const nlc_status_t* st, bool ready)
-{
-    line_t l = { .n = 0 };
-    const char* who = st && st->peer_name[0] ? st->peer_name : "YOUR PARTNER";
-
-    clear_rows(H_LINK, H_STATUS);
-    show_top();
-    ls(&l, "CONNECTED TO "); ls(&l, who);
-    lput(H_LINK, C_GREEN, &l);
-    l.n = 0;
-    ls(&l, "PLAYING  ");
-    if (st && st->peer_game) ltitle(&l, st->peer_game); else ls(&l, "-");
-    lput(H_LINK + 1, C_WHITE, &l);
-
-    const char *a = 0, *b = 0;
-    uint16_t color = C_YELLOW;
-    l.n = 0;
-    if (!ready) {
-        a = "BACK FROM THE GAME. SWAP DISCS, OR"; color = C_WHITE;
-        ls(&l, "A  PLAY "); ltitle(&l, P->match_id); ls(&l, " AGAIN");
-    } else if (!st || st->peer == 0) {
-        a = "WAITING TO HEAR FROM"; b = who;
-    } else if (st->match == P->match_id || (st->peer == 3 && st->peer_game == P->match_id)) {
-        a = "BOTH READY: STARTING"; color = C_CYAN;
-        ltitle(&l, P->match_id);
-    } else if (st->peer == 3) {
-        a = "YOU ARE IN DIFFERENT GAMES."; b = "SWAP DISCS, OR WAIT FOR THEM TO.";
-    } else if (st->peer == 2) {
-        a = "WAITING FOR"; b = "THEM TO PICK A GAME";
-    } else {
-        a = "WAITING FOR THEM TO COME BACK"; b = "TO THE FRONT DOOR";
-    }
-    sput(H_LINK + 3, color, a);
-    if (b) ls(&l, b);
-    lput(H_LINK + 4, color, &l);
-    sput(H_LINK + 6, C_WHITE, "Z  HANG UP");
-}
 
 static bool g_open;          /* library initialised and able to talk AT*NL */
 
@@ -769,7 +716,158 @@ static void edit_name(void)
     }
 }
 
-/* ---- attached to a held call (contract flow C) ---- */
+/* ---- the menu: every action is an item (d-pad moves, A selects, B backs out) ---- */
+
+typedef enum { IT_HERE, IT_OTHER, IT_FIND, IT_CALL, IT_RENAME, IT_HANGUP } item_kind_t;
+typedef struct { uint8_t kind, arg, row; } item_t;
+
+static item_t       g_items[NLC_MAX_PEERS * 2 + 4];
+static int          g_nitems;
+static bool         g_attached, g_ready, g_have;
+static nlc_status_t g_st;
+
+static void item_add(int kind, int arg, int row)
+{
+    g_items[g_nitems++] = (item_t){ (uint8_t)kind, (uint8_t)arg, (uint8_t)row };
+}
+
+static void lpad(line_t* l, int col) { while (l->n < col) lc(l, ' '); }
+
+static bool peer_here(const nlc_peer_t* p) { return p->state == 3 && p->game == P->match_id; }
+
+static const char* peer_label(const nlc_peer_t* p) { return p->name[0] ? p->name : "PARTNER"; }
+
+static void lpeer_where(line_t* l, const nlc_peer_t* p)
+{
+    if (p->state == 3) ltitle(l, p->game);
+    else if (p->state == 2) ls(l, "CHOOSING A GAME");
+    else if (p->state == 1 && p->game) { ls(l, "IN "); ltitle(l, p->game); }
+    else if (p->state == 1) ls(l, "BUSY");
+    else ls(l, "CONNECTING");
+}
+
+/* What the player should know or do next, for the status row. */
+static void lnext(line_t* l)
+{
+    const nlc_peer_t* here = 0;
+    for (int i = 0; g_have && i < g_st.npeers; i++)
+        if (peer_here(&g_st.peer[i])) { here = &g_st.peer[i]; break; }
+    if (!g_attached) { ls(l, "FIND A PLAYER OR CALL AN ADDRESS"); return; }
+    if (!here && g_st.npeers && g_st.peer[0].state == 3) { ls(l, "SWAP DISCS TO PLAY TOGETHER"); return; }
+    if (!here) { ls(l, "WAITING FOR A PLAYER IN THIS GAME"); return; }
+    if (g_ready && here->ready) { ls(l, "BOTH READY: STARTING"); return; }
+    if (g_ready) { ls(l, "READY. WAITING FOR "); ls(l, peer_label(here)); return; }
+    ls(l, "SELECT "); ls(l, peer_label(here)); ls(l, " TO START");
+}
+
+static void show_menu_screen(int sel)
+{
+    line_t l = { .n = 0 };
+    int r = 0;
+
+    clear_rows(0, ROWS - 1);
+    g_nitems = 0;
+    ls(&l, "SATURN-IO FRONT DOOR");
+    line_t t = { .n = 0 };
+    ltitle(&t, P->match_id);
+    lpad(&l, COLS - t.n > 21 ? COLS - t.n : 21);
+    lsn(&l, t.b, t.n);
+    lput(r++, C_CYAN, &l);
+
+    l.n = 0;
+    ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)");
+    if (g_ready) { lpad(&l, 30); ls(&l, "READY"); }
+    lput(r++, g_ready ? C_GREEN : C_WHITE, &l);
+    r++;
+
+    sput(r++, C_GREY, "PLAYERS IN THIS GAME");
+    int here = 0;
+    for (int i = 0; g_have && i < g_st.npeers; i++) {
+        const nlc_peer_t* p = &g_st.peer[i];
+        if (!peer_here(p)) continue;
+        l.n = 0;
+        ls(&l, "  "); ls(&l, peer_label(p)); lpad(&l, 18); ls(&l, p->ready ? "READY" : "NOT READY");
+        item_add(IT_HERE, i, r);
+        lput(r++, p->ready ? C_GREEN : C_WHITE, &l);
+        here++;
+    }
+    if (!here) sput(r++, C_GREY, g_attached ? "  NOBODY YET" : "  NOT CONNECTED");
+    r++;
+
+    sput(r++, C_GREY, "OTHER PLAYERS");
+    for (int i = 0; g_have && i < g_st.npeers; i++) {
+        const nlc_peer_t* p = &g_st.peer[i];
+        if (peer_here(p)) continue;
+        l.n = 0;
+        ls(&l, "  "); ls(&l, peer_label(p)); lpad(&l, 18); lpeer_where(&l, p);
+        item_add(IT_OTHER, i, r);
+        lput(r++, C_WHITE, &l);
+    }
+    uint16_t c_call = g_attached ? C_GREY : C_WHITE;
+    item_add(IT_FIND, 0, r);   sput(r++, c_call, "  FIND A PLAYER");
+    item_add(IT_CALL, 0, r);   sput(r++, c_call, "  CALL AN ADDRESS");
+    item_add(IT_RENAME, 0, r); sput(r++, C_WHITE, "  RENAME");
+    if (g_attached) { item_add(IT_HANGUP, 0, r); sput(r++, C_WHITE, "  HANG UP"); }
+
+    if (sel >= 0 && sel < g_nitems) {
+        g_text[g_items[sel].row][0] = '>';
+        g_color[g_items[sel].row] = C_YELLOW;
+    }
+    l.n = 0;
+    ls(&l, "  "); lnext(&l);
+    lput(H_STATUS, g_ready ? C_GREEN : C_YELLOW, &l);
+    if (g_result[0]) sput(H_RESULT, C_RED, g_result);
+    else sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT");
+}
+
+static void set_result(const char* a, const char* b)
+{
+    line_t l = { .n = 0 };
+    ls(&l, a); if (b) ls(&l, b);
+    memcpy(g_result, l.b, (size_t)l.n);
+    g_result[l.n] = '\0';
+}
+
+/* A list under a title; returns the chosen index, or -1 for B or the BACK item. */
+static int submenu(const char* title, const char* const* labels, int n, const char* note)
+{
+    int sel = 0;
+    uint16_t prev = 0xFFFF;
+    for (;;) {
+        clear_rows(0, ROWS - 1);
+        sput(0, C_CYAN, title);
+        for (int i = 0; i <= n; i++) {
+            line_t l = { .n = 0 };
+            ls(&l, i == sel ? "> " : "  "); ls(&l, i < n ? labels[i] : "BACK");
+            lput(2 + i, i == sel ? C_YELLOW : C_WHITE, &l);
+        }
+        if (note) sput(H_STATUS, C_GREY, note);
+        sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT    B  BACK");
+        present();
+        uint16_t p = 0;
+        while (!p) { tick(); p = pad_pressed(&prev); wait_frames(1); }
+        if (p & PAD_UP) sel = (sel + n) % (n + 1);
+        if (p & PAD_DOWN) sel = (sel + 1) % (n + 1);
+        if (p & PAD_B) return -1;
+        if (p & PAD_A) return sel < n ? sel : -1;
+    }
+}
+
+/* ---- connected: a held call (contract flow C) ---- */
+
+static void attach(void)
+{
+    g_attached = true;
+    g_ready = false;
+    g_have = false;
+    if (!nlc_report_game(P->match_id)) set_result("THE MODEM DID NOT TAKE THE GAME", 0);
+}
+
+static void call_over(const char* why)
+{
+    g_attached = g_ready = g_have = false;
+    set_result(why, 0);
+}
 
 static void hang_up(void)
 {
@@ -778,99 +876,74 @@ static void hang_up(void)
     (void)nlc_cmd("ATH0", 0, 0);
     uint32_t end = g_frames + 3u * g_fps;
     while (before(end) && saturn_io_modem_dcd() == 1) { tick(); nlc_drain(); }
+    call_over("YOU HUNG UP");
 }
 
-static void start_game(const nlc_status_t* st)
+/* Returns only if the game did not start; the caller re-attaches. */
+static void start_game(const char* partner)
 {
     line_t l = { .n = 0 };
     ls(&l, "  STARTING "); ltitle(&l, P->match_id);
     lput(H_STATUS, C_CYAN, &l);
     present();
-    if (nlc_cmd("ATO", 0, 0) != NLC_CONNECT) return;
+    if (nlc_cmd("ATO", 0, 0) != NLC_CONNECT) { set_result("COULD NOT START: NO CONNECT", 0); return; }
     if (saturn_io_get_state() != SATURN_IO_STATE_CONNECTED) saturn_io_online();
 
     bool master = false;
     uint32_t seed = make_seed();
-    char peer_name[13];
-    memcpy(peer_name, st->peer_name[0] ? st->peer_name : "PEER", 13);
-    agree_t a = agree(&master, true, &seed, peer_name);
-    if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, peer_name, true);
-    else fail("NO AGREEMENT: ", agree_name(a));
+    char name[13];
+    memcpy(name, partner, 13);
+    agree_t a = agree(&master, true, &seed, name, 0);
+    if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, name, true);
+    set_result("COULD NOT START: ", a == AGREE_OK ? "HANDOVER FAILED" : agree_name(a));
 }
 
-/* Returns why the call is over; never returns while it is up, unless the player hangs up.
- * !ready: back from this disc's game, so wait for the player before reporting it again. */
-static const char* attached(bool ready)
+/* Poll the daemon; false when the call is over. */
+static bool poll_daemon(int* misses)
 {
     nlc_status_t st;
-    bool have = false;
-    int misses = 0;
-    uint32_t next_poll = g_frames;
-    uint16_t prev = 0xFFFF;
-
-    show_attached(0, ready);
-    sput(H_STATUS, C_GREY, "");
-    present();
-    if (ready) (void)nlc_report_game(P->match_id);
-    for (;;) {
-        tick();
-        uint16_t p = pad_pressed(&prev);
-        if (p & PAD_Z) { hang_up(); return "YOU HUNG UP"; }
-        if (!ready && (p & PAD_A)) {
-            ready = nlc_report_game(P->match_id);
-            show_attached(have ? &st : 0, ready);
-            next_poll = g_frames;
-        }
-        if (p & PAD_START) {
-            edit_name();
-            show_attached(have ? &st : 0, ready);
-            prev = 0xFFFF;
-            next_poll = g_frames;
-        }
-        if (!before(next_poll)) {
-            next_poll = g_frames + g_fps * 3u / 4u;
-            if (saturn_io_modem_dcd() == 0) return "THE CALL ENDED";
-            if (!nlc_status(&st)) {
-                if (nlc_saw_no_carrier || ++misses >= 5) return "THE CALL ENDED";
-                continue;
-            }
-            misses = 0;
-            have = true;
-            if (st.link == 0) return "THE CALL ENDED";
-            show_attached(&st, ready);
-            if (ready && st.match != 0 && st.match == P->match_id) {
-                start_game(&st);
-                nlc_escape();
-                (void)nlc_report_game(P->match_id);
-                show_attached(&st, ready);
-                next_poll = g_frames;
-            }
-        }
-        wait_frames(1);
+    if (saturn_io_modem_dcd() == 0) { call_over("THE CALL ENDED"); return false; }
+    if (!nlc_status(&st)) {
+        if (nlc_saw_no_carrier || ++*misses >= 5) { call_over("THE CALL ENDED"); return false; }
+        return true;
     }
+    *misses = 0;
+    if (st.link == 0) { call_over("THE CALL ENDED"); return false; }
+    g_st = st;
+    g_have = true;
+    if (g_ready && st.match != 0 && st.match == P->match_id) {
+        char partner[13] = "PARTNER";
+        for (int i = 0; i < st.npeers; i++)
+            if (peer_here(&st.peer[i])) { memcpy(partner, peer_label(&st.peer[i]), 13); break; }
+        start_game(partner);
+        nlc_escape();
+        attach();
+    }
+    return true;
 }
 
 /* ---- not connected (contract flow A) ---- */
 
-static void find(bool master, const char* number)
+static void connect_to(bool master, const char* number)
 {
-    char peer_name[13] = "PEER";
+    char peer_name_buf[13] = "PEER";
     uint32_t seed;
+    bool menu = true;
 
+    g_result[0] = '\0';
     if (link_open()) (void)nlc_report_game(P->match_id);
     link_close();
-    agree_t a = session(master, number, &seed, peer_name);
+    agree_t a = session(master, number, &seed, peer_name_buf, &menu);
     if (a == AGREE_NO_CALL) return;
-    if (a == AGREE_OK) { launch(master, number, seed, peer_name, true); return; }
-    if (a == AGREE_OTHER_GAME) {
+    if (a == AGREE_OK && !menu) { launch(master, number, seed, peer_name_buf, true); return; }
+    if (a == AGREE_OK || a == AGREE_OTHER_GAME) {
         nlc_status_t st;
         g_open = true;
         nlc_escape();
-        if (nlc_status(&st) && st.held) {
-            const char* why = attached(true);
-            show_home();
-            sput(H_RESULT, C_GREY, why);
-            return;
+        for (int i = 0; i < 4; i++) {
+            if (nlc_status(&st) && st.held) { g_result[0] = '\0'; attach(); return; }
+            uint32_t end = g_frames + g_fps * 3u / 4u;
+            while (before(end)) { tick_quiet(); nlc_drain(); }
         }
     }
     fail("NO AGREEMENT: ", agree_name(a));
@@ -879,32 +952,107 @@ static void find(bool master, const char* number)
     g_open = false;
 }
 
-static void __attribute__((noreturn)) home(const char* why)
+static void find_menu(void)
 {
+    static const char* const labels[2] = { "JOIN A WAITING PLAYER", "WAIT FOR A PLAYER" };
+    int c = submenu("FIND A PLAYER", labels, 2, 0);
+    if (c == 0) connect_to(true, P->dial);
+    else if (c == 1) connect_to(false, P->wait);
+}
+
+static void call_menu(void)
+{
+    static char text[4][COLS];
+    const char* labels[4];
+    for (int i = 0; i < P->n_direct && i < 4; i++) {
+        line_t l = { .n = 0 };
+        ls(&l, "CALL "); lnumber(&l, P->direct[i]);
+        memcpy(text[i], l.b, (size_t)l.n);
+        text[i][l.n < COLS ? l.n : COLS - 1] = '\0';
+        labels[i] = text[i];
+    }
+    int n = P->n_direct < 4 ? P->n_direct : 4;
+    int c = submenu("CALL AN ADDRESS", labels, n, n ? 0 : "  NO ADDRESSES ON THIS DISC");
+    if (c >= 0) connect_to(true, P->direct[c]);
+}
+
+static void select_item(const item_t* it)
+{
+    g_result[0] = '\0';
+    switch (it->kind) {
+    case IT_HERE:
+        if (!g_attached) break;
+        if (!g_ready) {
+            g_ready = nlc_set_ready(true);
+            if (!g_ready) set_result("THE MODEM DID NOT TAKE READY", 0);
+        } else {
+            (void)nlc_set_ready(false);
+            g_ready = false;
+        }
+        break;
+    case IT_OTHER:
+        if (g_st.peer[it->arg].state == 3) set_result("SWAP TO THEIR GAME TO PLAY TOGETHER", 0);
+        else set_result("THEY ARE NOT IN A FRONT DOOR YET", 0);
+        break;
+    case IT_FIND:
+    case IT_CALL:
+        if (g_attached) { set_result("HANG UP FIRST", 0); break; }
+        if (it->kind == IT_FIND) find_menu(); else call_menu();
+        break;
+    case IT_RENAME:
+        edit_name();
+        break;
+    case IT_HANGUP:
+        if (g_attached) hang_up();
+        break;
+    }
+}
+
+static int here_count(void)
+{
+    int n = 0;
+    for (int i = 0; g_have && i < g_st.npeers; i++) n += peer_here(&g_st.peer[i]);
+    return n;
+}
+
+static void __attribute__((noreturn)) front_door(void)
+{
+    int sel = 0, misses = 0, had_here = 0;
+    item_t cur = { IT_FIND, 0, 0 };
+    uint32_t next_poll = g_frames;
     uint16_t prev = 0xFFFF;
 
-    show_home();
-    if (why) sput(H_RESULT, C_GREY, why);
-    if (!g_me[0]) { edit_name(); show_home(); }
-    sput(H_STATUS, C_GREY, "  CHOOSE");
+    if (!g_me[0]) edit_name();
     for (;;) {
+        show_menu_screen(-1);
+        int here = here_count();
+        sel = 0;
+        for (int i = 0; i < g_nitems; i++)
+            if ((here > had_here && g_items[i].kind == IT_HERE) ||
+                (here <= had_here && g_items[i].kind == cur.kind && g_items[i].arg == cur.arg)) { sel = i; break; }
+        had_here = here;
+        cur = g_items[sel];
+        show_menu_screen(sel);
         tick();
         uint16_t p = pad_pressed(&prev);
-        if (p & PAD_A) find(true, P->dial);
-        else if (p & PAD_B) find(false, P->wait);
-        else if (p & PAD_START) { edit_name(); show_home(); }
-        else for (int i = 0; i < P->n_direct; i++)
-            if (p & k_direct_btn[i]) { find(true, P->direct[i]); break; }
-        if (p) {
-            prev = 0xFFFF;
-            show_top();
-            sput(H_STATUS, C_GREY, "  CHOOSE");
+        if (p & PAD_UP) sel = (sel + g_nitems - 1) % g_nitems;
+        if (p & PAD_DOWN) sel = (sel + 1) % g_nitems;
+        cur = g_items[sel];
+        if (p & PAD_A) {
+            select_item(&cur);
+            if (cur.kind != IT_HERE) prev = 0xFFFF;
+            next_poll = g_frames;
+            misses = 0;
+        }
+        if (g_attached && !before(next_poll)) {
+            next_poll = g_frames + g_fps * 3u / 4u;
+            (void)poll_daemon(&misses);
         }
         wait_frames(1);
     }
 }
 
-/* Contract flows A1 and B: true if the daemon speaks AT*NL. *held: a held call is up. */
+/* Contract flows A1 and B: true if the daemon speaks AT*NL v2. *held: a held call is up. */
 static bool probe(bool* held)
 {
     *held = false;
@@ -942,15 +1090,14 @@ int main(void)
         sput(R_TITLE, C_RED, "FRONT DOOR: NO PAYLOAD (RUN MKDISC.PY)");
         for (;;) tick();
     }
-    sput(H_TITLE, C_CYAN, "SATURN-IO FRONT DOOR");
+    sput(0, C_CYAN, "SATURN-IO FRONT DOOR");
     sput(H_STATUS, C_YELLOW, "  CHECKING THE MODEM");
     present();
     if (!probe(&held)) legacy_menu();
 
-    r_status = H_STATUS; r_result = H_RESULT; r_peer = H_LINK - 1;
+    r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
     g_pad_tick = true;
     if (!nlc_get_name(g_me)) g_me[0] = '\0';
-    uint32_t last = 0;
-    if (held) (void)nlc_last_game(&last);
-    home(held ? attached(last != P->match_id) : 0);
+    if (held) attach();
+    front_door();
 }

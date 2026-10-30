@@ -44,7 +44,7 @@ void nlc_escape(void)
 
 nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max)
 {
-    char line[96];
+    char line[200];
     int n = 0;
     uint8_t buf[32];
     uint32_t deadline;
@@ -98,12 +98,16 @@ static uint32_t hex_field(const char** p)
     return v;
 }
 
-static void quoted(const char* p, char out[13])
+/* Reads "<name>" and the comma after it; returns the position after both. */
+static const char* quoted(const char* p, char out[13])
 {
     int n = 0;
     if (*p == '"') p++;
-    while (*p && *p != '"' && n < 12) out[n++] = *p++;
+    while (*p && *p != '"') { if (n < 12) out[n++] = *p; p++; }
     out[n] = '\0';
+    if (*p == '"') p++;
+    if (*p == ',') p++;
+    return p;
 }
 
 bool nlc_version(void)
@@ -111,20 +115,27 @@ bool nlc_version(void)
     char info[24];
     if (nlc_cmd("AT*NLV?", info, sizeof(info)) != NLC_OK || !info[0]) return false;
     const char* p = info;
-    return hex_field(&p) >= 1;
+    return hex_field(&p) >= 2;
 }
 
 bool nlc_status(nlc_status_t* st)
 {
-    char info[64];
+    char info[180];
     if (nlc_cmd("AT*NLS?", info, sizeof(info)) != NLC_OK || !info[0]) return false;
     const char* p = info;
+    memset(st, 0, sizeof(*st));
     st->link = (int)hex_field(&p);
     st->held = (int)hex_field(&p);
-    st->peer = (int)hex_field(&p);
-    st->peer_game = hex_field(&p);
     st->match = hex_field(&p);
-    quoted(p, st->peer_name);
+    int n = (int)hex_field(&p);
+    for (int i = 0; i < n && *p; i++) {
+        nlc_peer_t pe;
+        pe.state = (int)hex_field(&p);
+        pe.game = hex_field(&p);
+        pe.ready = hex_field(&p) != 0;
+        p = quoted(p, pe.name);
+        if (st->npeers < NLC_MAX_PEERS) st->peer[st->npeers++] = pe;
+    }
     return true;
 }
 
@@ -153,11 +164,7 @@ bool nlc_report_game(uint32_t id)
     return nlc_cmd(cmd, 0, 0) == NLC_OK;
 }
 
-bool nlc_last_game(uint32_t* id)
+bool nlc_set_ready(bool on)
 {
-    char info[16];
-    if (nlc_cmd("AT*NLG?", info, sizeof(info)) != NLC_OK || !info[0]) return false;
-    const char* p = info;
-    *id = hex_field(&p);
-    return true;
+    return nlc_cmd(on ? "AT*NLR=1" : "AT*NLR=0", 0, 0) == NLC_OK;
 }
