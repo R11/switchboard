@@ -172,6 +172,7 @@ static bool smpc_idle(void)
     return false;
 }
 
+/* Either port's digital or 3D pad; the bench's virtual pad may sit on port 2. */
 static uint16_t pad_read(void)
 {
     if (!smpc_idle()) return 0;
@@ -181,11 +182,18 @@ static uint16_t pad_read(void)
     REG8(SMPC_IREG(2)) = 0xF0;
     REG8(SMPC_COMREG) = 0x10;    /* INTBACK */
     if (!smpc_idle()) return 0;
-    uint8_t port = REG8(SMPC_OREG(0)), id = REG8(SMPC_OREG(1));
-    uint16_t raw = (uint16_t)((REG8(SMPC_OREG(3)) << 8) | REG8(SMPC_OREG(2)));
-    if (REG8(SMPC_SR) & 0x20) REG8(SMPC_IREG(0)) = 0x40;   /* break the remaining ports */
-    if (port != 0xF1 || (id & 0xF0) != 0x00) return 0;
-    return (uint16_t)~raw;
+    uint16_t held = 0;
+    int o = 0;
+    for (int port = 0; port < 2 && o < 30; port++) {
+        uint8_t st = REG8(SMPC_OREG(o++));
+        if ((st & 0xF0) != 0xF0 || (st & 0x0F) == 0) continue;
+        uint8_t id = REG8(SMPC_OREG(o));
+        uint16_t raw = (uint16_t)((REG8(SMPC_OREG(o + 2)) << 8) | REG8(SMPC_OREG(o + 1)));
+        if ((st & 0x0F) == 1 && (id == 0x02 || id == 0x16)) held |= (uint16_t)~raw;
+        o += 1 + (id & 0x0F);
+    }
+    if (REG8(SMPC_SR) & 0x20) REG8(SMPC_IREG(0)) = 0x40;   /* break the rest */
+    return held;
 }
 
 /* ---- peer agreement: role, seed, names (both peers run this) ---- */
@@ -339,6 +347,43 @@ static void fail(const char* what, const char* why)
     present();
 }
 
+static void launch(bool master, const char* number, uint32_t seed, const char* peer_name, bool online)
+{
+    line_t l = { .n = 0 };
+    ls(&l, "PEER "); lsn(&l, peer_name, 12); ls(&l, "  SEED "); lx(&l, seed, 8);
+    lput(R_PEER, C_GREEN, &l);
+    l.n = 0;
+    ls(&l, "  LAUNCHING "); lsn(&l, P->title, 26);
+    lput(R_STATUS, C_CYAN, &l);
+    present();
+    wait_frames(2);
+
+    if (master) {
+        cat3(g_init, SATURN_IO_AT_DIAL_INIT, "", "");
+        cat3(g_redial, SATURN_IO_AT_DIAL_PREFIX, number, "");
+    } else {
+        cat3(g_init, SATURN_IO_AT_WAIT_INIT, "DT", number);
+    }
+
+    static char local_name[13], remote_name[13];
+    memcpy(local_name, P->name, 12);
+    memcpy(remote_name, peer_name, 12);
+    xos_launch_t lp = {
+        .lib = g_lib, .lib_size = P->lib_size,
+        .ip = g_ip, .ip_size = P->ip_size,
+        .fld = g_fld, .fld_size = P->fld_size,
+        .game_id = P->game_id, .seed = seed,
+        .dir_fid = P->dir_fid, .track = P->track,
+        .master = master,
+        .local_name = local_name, .remote_name = remote_name,
+        .redial_cmd = master ? g_redial : 0,
+        .init_cmd = g_init,
+    };
+    if (online && saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
+    (void)smpc_idle();
+    xos_launch(&lp);
+}
+
 static void session(bool master, const char* number)
 {
     saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
@@ -380,37 +425,7 @@ static void session(bool master, const char* number)
         return;
     }
 
-    l.n = 0;
-    ls(&l, "PEER "); lsn(&l, peer_name, 12); ls(&l, "  SEED "); lx(&l, seed, 8);
-    lput(R_PEER, C_GREEN, &l);
-    l.n = 0;
-    ls(&l, "  LAUNCHING "); lsn(&l, P->title, 26);
-    lput(R_STATUS, C_CYAN, &l);
-    present();
-    wait_frames(2);
-
-    if (master) {
-        cat3(g_init, SATURN_IO_AT_DIAL_INIT, "", "");
-        cat3(g_redial, SATURN_IO_AT_DIAL_PREFIX, number, "");
-    } else {
-        cat3(g_init, SATURN_IO_AT_WAIT_INIT, "DT", number);
-    }
-
-    static char local_name[13];
-    memcpy(local_name, P->name, 12);
-    xos_launch_t lp = {
-        .lib = g_lib, .lib_size = P->lib_size,
-        .ip = g_ip, .ip_size = P->ip_size,
-        .fld = g_fld, .fld_size = P->fld_size,
-        .game_id = P->game_id, .seed = seed,
-        .dir_fid = P->dir_fid, .track = P->track,
-        .master = master,
-        .local_name = local_name, .remote_name = peer_name,
-        .redial_cmd = master ? g_redial : 0,
-        .init_cmd = g_init,
-    };
-    if (saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
-    xos_launch(&lp);
+    launch(master, number, seed, peer_name, true);
 }
 
 /* ---- menu ---- */
@@ -455,6 +470,7 @@ int main(void)
         prev = now;
         if (pressed & PAD_A) session(true, P->dial);
         else if (pressed & PAD_B) session(false, P->wait);
+        else if (pressed & PAD_START) launch(true, P->dial, 1, "NO CALL", false);   /* launch test */
         else for (int i = 0; i < P->n_direct; i++)
             if (pressed & k_direct_btn[i]) { session(true, P->direct[i]); break; }
         if (pressed) { prev = 0xFFFF; sput(R_STATUS, C_GREY, "  CHOOSE A ROLE"); }
