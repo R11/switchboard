@@ -85,6 +85,9 @@ exchange; a front door that skips it cannot launch a stock peer's game.
 
 Generic (from GAMEINFO/XBMAP on any XBAND disc): library file, GameID, IP file,
 game directory and its FID, track, record layout, launch sequence.
+Measured: the same front-door binary launched Last Bronx XBAND H9 IP1
+(same RALLY / fid 7 layout) into a synchronised fight on a Beetle pair with
+only the route numbers changed (#120# / #020#).
 Per-title: the attach stub's checks (H7: +0x28 == 2, +0x29 <= 1, pointer
 ranges), the route numbers (Die Hard: dial #123#, wait #023#), and whether the
 game uses the seed or names.
