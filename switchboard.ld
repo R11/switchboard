@@ -7,7 +7,7 @@ ENTRY(start)
 SECTIONS
 {
     . = 0x06006000;
-    .text   : { *(.text.start) *(.text .text.*) }
+    .text   : { KEEP(*(.text.start)) *(.text .text.*) }
     .rodata : { *(.rodata .rodata.*) }
     .data   : { *(.data .data.*) }
     . = ALIGN(4);

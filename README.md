@@ -13,7 +13,9 @@ Needs Docker and the `lobby-saturn-build:latest` image (sh-elf gcc, no SGL, no J
 SATURN_LIBS=/path/to/saturn-libs ./build.sh  # use a different checkout
 ```
 
-`build.sh` mounts the checkout read-only at `/libs` and compiles `saturn-io/src/net.c` and `saturn-base/font_8x8.c` from it. The default is the saturn-libs worktree on `claude/front-door-menu`.
+`build.sh` mounts the checkout read-only at `/libs` and compiles `saturn-io/src/net.c`, `saturn-base/font_8x8.c`, `saturn-app/core/saturn_app_core.c`, `saturn-app/widgets/keyboard.c` and `saturn-vdp2/core/saturn_vdp2_core.c` from it (`--gc-sections` keeps only the scene helpers and the keyboard widget of saturn-app).
+
+The screens are built as saturn-app `lobby_scene_t` scenes with saturn-app's keyboard widget for names; `ui.c` lowers them onto VDP2 NBG0 through saturn-vdp2 with its own register-level PAL (no SGL, so nothing is left installed when the game starts). With a helper the menu lists this game's players with their ready state, the other players with what they play, and FIND PLAYERS / CALL AN ADDRESS / RENAME / HANG UP; the AT*NL and role menus keep the older text layout. The default is the saturn-libs worktree on `claude/front-door-menu`.
 
 `build/switchboard.bin` is the image without its payload. It shows "NO PAYLOAD" if booted as is.
 
@@ -37,7 +39,7 @@ cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper test_links test_e2
 /usr/bin/python3 prove_fail.py                                                    # every mutation must be caught (about 40 min)
 ```
 
-`rig/fakemm.py` stands in for the matchmaker and STUN on the LAN for bench rehearsals (`[helper] args = --matchmaker ... --stun ...`).
+`rig/peer.py` runs a headless player (its own helper and a scripted Saturn) for bench runs with more than two players. `rig/fakemm.py` stands in for the matchmaker and STUN on the LAN for bench rehearsals (`[helper] args = --matchmaker ... --stun ...`).
 
 On the Mac rig, `rig/mac.sh start DISC OUT --ini netlink.ini` launches the helper from the ini's `[helper] path`, as the MiSTer daemon does.
 

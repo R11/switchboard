@@ -9,16 +9,17 @@
 
 #include <saturn_io/at.h>
 #include <saturn_io/net.h>
-#include <saturn_base/font_8x8.h>
+#include <saturn_app/scene.h>
+#include <saturn_app/widgets/keyboard.h>
 
 #include "nlc.h"
 #include "sbc.h"
+#include "ui.h"
 #include "xos_launch.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
 #define REG16(a) (*(volatile uint16_t*)(a))
 #define VDP2_REG(off) REG16(0x25F80000u + (off))
-#define VDP2_VRAM     ((volatile uint16_t*)0x25E00000u)
 #define TVSTAT        VDP2_REG(0x04)
 
 /* ---- payload appended by mkdisc.py (big-endian, layout shared with it) ---- */
@@ -54,68 +55,65 @@ static bool payload_ok(void)
     return P->lib_size >= XOS_RECORD_SIZE && P->ip_size >= 0x200 && P->fld_size > 0;
 }
 
-/* ---- display: NBG0 512x256 RGB555 bitmap, 8x16 cells ---- */
+/* ---- display: rows of text, or a screen's own scene, lowered by ui.c ---- */
 
 #define COLS 40
-#define ROWS 14
-#define C_BG     0x8000
-#define C_WHITE  0xFFFF
-#define C_GREEN  0x83E0
-#define C_RED    0x801F
-#define C_YELLOW 0x83FF
-#define C_CYAN   0xFFE0
-#define C_GREY   0xC631
+#define ROWS 14            /* text rows, drawn on every other cell row */
+#define C_WHITE  UI_WHITE
+#define C_GREEN  UI_GREEN
+#define C_RED    UI_RED
+#define C_YELLOW UI_YELLOW
+#define C_CYAN   UI_CYAN
+#define C_GREY   UI_DIM
 
-static char     g_text[ROWS][COLS];
-static uint16_t g_color[ROWS];
-static uint32_t g_drawn[ROWS][COLS];
+static char          g_text[ROWS][COLS];
+static uint16_t      g_color[ROWS];
+static lobby_scene_t g_scene;
+static bool          g_scene_own;     /* a screen fills g_scene itself; g_text is not shown */
+static bool          g_dirty = true;
 
-static void vdp2_init(void)
+static void text_init(void)
 {
-    for (uint32_t off = 0; off < 0x120; off += 2) VDP2_REG(off) = 0;
-    for (uint32_t i = 0; i < 512u * 256u; i++) VDP2_VRAM[i] = C_BG;
-    VDP2_REG(0x10) = 0x4444;
-    VDP2_REG(0x12) = 0xFFFF;
-    VDP2_REG(0x14) = 0x4444;
-    for (uint32_t off = 0x16; off <= 0x1E; off += 2) VDP2_REG(off) = 0xFFFF;
-    VDP2_REG(0x20) = 0x0001;   /* BGON: NBG0 */
-    VDP2_REG(0x28) = 0x0032;   /* NBG0 bitmap 512x256, 32768 colours */
-    VDP2_REG(0x78) = 0x0001;
-    VDP2_REG(0x7C) = 0x0001;
-    VDP2_REG(0xF8) = 0x0007;
-    VDP2_REG(0x00) = 0x8000;   /* display on, 320x224 */
+    ui_init();
     for (int r = 0; r < ROWS; r++) {
         memset(g_text[r], ' ', COLS);
         g_color[r] = C_WHITE;
-        for (int c = 0; c < COLS; c++) g_drawn[r][c] = 0xFFFFFFFFu;
     }
 }
 
-static void draw_cell(int row, int col, char ch, uint16_t color)
+static void scene_text(int col, int row, int pal, const char* s, int n)
 {
-    const uint8_t* g = (ch >= 32 && ch <= 126) ? &saturn_font_8x8[(ch - 32) * 8] : 0;
-    volatile uint16_t* p = VDP2_VRAM + (row * 16) * 512 + col * 8;
-    for (int y = 0; y < 8; y++) {
-        uint8_t bits = g ? g[y] : 0;
-        for (int x = 0; x < 8; x++) {
-            uint16_t v = (bits & (0x80 >> x)) ? color : C_BG;
-            p[x] = v;
-            p[x + 512] = v;
-        }
-        p += 1024;
+    char b[LOBBY_TEXT_MAX_LEN];
+    if (n > (int)LOBBY_TEXT_MAX_LEN - 1) n = LOBBY_TEXT_MAX_LEN - 1;
+    memcpy(b, s, (size_t)n);
+    b[n] = '\0';
+    lobby_scene_text(&g_scene, (uint8_t)col, (uint8_t)row, (uint8_t)pal, b);
+}
+
+static void text_to_scene(void)
+{
+    lobby_scene_clear(&g_scene, UI_BG);
+    for (int r = 0; r < ROWS; r++) {
+        int n = COLS;
+        while (n > 0 && g_text[r][n - 1] == ' ') n--;
+        int head = n < COLS ? n : COLS - 1;      /* a scene text holds 39 characters */
+        if (head) scene_text(0, r * 2, g_color[r], g_text[r], head);
+        if (n > head) scene_text(head, r * 2, g_color[r], g_text[r] + head, n - head);
     }
 }
 
 static void present(void)
 {
-    for (int r = 0; r < ROWS; r++)
-        for (int c = 0; c < COLS; c++) {
-            uint32_t key = ((uint32_t)g_color[r] << 8) | (uint8_t)g_text[r][c];
-            if (g_drawn[r][c] != key) {
-                draw_cell(r, c, g_text[r][c], g_color[r]);
-                g_drawn[r][c] = key;
-            }
-        }
+    static lobby_text_t shown[LOBBY_SCENE_MAX_TEXTS];
+    static uint16_t     n_shown = 0xFFFF;
+    if (!g_dirty) return;
+    g_dirty = false;
+    if (!g_scene_own) text_to_scene();
+    size_t bytes = g_scene.n_texts * sizeof(lobby_text_t);
+    if (g_scene.n_texts == n_shown && memcmp(shown, g_scene.texts, bytes) == 0) return;
+    memcpy(shown, g_scene.texts, bytes);
+    n_shown = g_scene.n_texts;
+    ui_lower(&g_scene);
 }
 
 typedef struct { char b[COLS]; int n; } line_t;
@@ -129,6 +127,7 @@ static void lx(line_t* l, uint32_t v, int digits)
 }
 static void lput(int row, uint16_t color, const line_t* l)
 {
+    g_dirty = true;
     memset(g_text[row], ' ', COLS);
     memcpy(g_text[row], l->b, (size_t)l->n);
     g_color[row] = color;
@@ -152,12 +151,12 @@ void tick(void)
     bool vb = (TVSTAT & 0x0008) != 0;
     if (vb && !g_last_vb) {
         g_frames++;
-        present();
-        if (g_pad_tick) {
+        if (g_pad_tick) {        /* INTBACK early in VBLANK; drawing comes after */
             uint16_t now = pad_read();
             g_pad_edges |= (uint16_t)(now & ~g_pad_prev);
             g_pad_prev = now;
         }
+        present();
     }
     g_last_vb = vb;
 }
@@ -561,8 +560,8 @@ static void __attribute__((noreturn)) legacy_menu(void)
 enum { H_STATUS = 12, H_RESULT = 13 };
 
 static const struct { uint32_t id; const char* title; } k_titles[] = {
-    { 0xA007FED9u, "DIE HARD ARCADE H7" },
-    { 0x299ABC16u, "LAST BRONX H9" },
+    { 0xA007FED9u, "DIE HARD ARCADE" },
+    { 0x299ABC16u, "LAST BRONX" },
 };
 
 /* Titles of peers' discs, from the helper (TITLE?). */
@@ -644,12 +643,24 @@ static char     g_note[COLS + 1]; /* shown where the result goes when there is n
 static bool     g_helper_lost;   /* we had one: redial it from the menu, backing off */
 static uint32_t g_helper_retry, g_helper_backoff;
 
+/* This disc's title as players see it: the short one when we know it. */
+static const char* my_title(void)
+{
+    static char t[25];
+    line_t l = { .n = 0 };
+    ltitle(&l, P->match_id);
+    int n = l.n < 24 ? l.n : 24;
+    memcpy(t, l.b, (size_t)n);
+    t[n] = '\0';
+    return t;
+}
+
 static bool helper_hello(void)
 {
     char name[13];
-    if (!sbc_hello(P->match_id, P->title, name)) return false;
+    if (!sbc_hello(P->match_id, my_title(), name)) return false;
     memcpy(g_me, name, sizeof(name));
-    if (!sbc_my_game(P->match_id, P->title)) set_result("THE HELPER DID NOT TAKE THE GAME", 0);
+    if (!sbc_my_game(P->match_id, my_title())) set_result("THE HELPER DID NOT TAKE THE GAME", 0);
     g_helper = true;
     g_note[0] = '\0';
     if (sbc_patch_was) {
@@ -724,120 +735,119 @@ static bool set_name(const char* t)
     return link_open() && nlc_set_name(t);
 }
 
-/* ---- name entry: a letter grid ---- */
+/* ---- rename: saturn-app's keyboard widget, drawn one text per run (a scene holds 32 texts) ---- */
 
-#define K_DEL  0x7F
-#define K_DONE '\r'
+static void sstr(int col, int row, int pal, const char* s) { scene_text(col, row, pal, s, (int)strlen(s)); }
+static void sline(int col, int row, int pal, const line_t* l) { scene_text(col, row, pal, l->b, l->n); }
 
-typedef struct { uint8_t row, x; char value; const char* label; } grid_key_t;
-static grid_key_t g_keys[13 * 3 + 5];
-static int   g_nkeys;
-
-static void keys_build(void)
+static lobby_input_t pad_to_lobby(uint16_t p)
 {
-    static const char* rows[3] = { "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789.!?" };
-    static const grid_key_t last[5] = { { 3, 2, '_', 0 }, { 3, 5, '-', 0 }, { 3, 8, ' ', "SPACE" },
-                                   { 3, 16, K_DEL, "DELETE" }, { 3, 25, K_DONE, "DONE" } };
-    g_nkeys = 0;
-    for (int r = 0; r < 3; r++)
-        for (int i = 0; i < 13; i++)
-            g_keys[g_nkeys++] = (grid_key_t){ (uint8_t)r, (uint8_t)(2 + 3 * i), rows[r][i], 0 };
-    for (int i = 0; i < 5; i++) g_keys[g_nkeys++] = last[i];
+    static const uint16_t from[8] = { PAD_RIGHT, PAD_LEFT, PAD_DOWN, PAD_UP, PAD_START, PAD_A, PAD_B, PAD_C };
+    lobby_input_t out = 0;
+    for (int i = 0; i < 8; i++)
+        if (p & from[i]) out |= (lobby_input_t)(1u << i);   /* saturn-smpc's bit order */
+    return out;
 }
 
-static int key_len(const grid_key_t* k) { return k->label ? (int)strlen(k->label) : 1; }
-
-static int key_move(int sel, int dx, int dy)
+/* What A does on cell (x, y), asked of the widget: a glyph, "DEL", "OK", or "" for a blank cell. */
+static int kbd_label(const sapp_kbd_t* k, int x, int y, char out[4])
 {
-    const grid_key_t* k = &g_keys[sel];
-    if (dx) {
-        int j = sel + dx;
-        if (j < 0 || j >= g_nkeys || g_keys[j].row != k->row) {
-            j = sel;     /* wrap within the row */
-            while (j - dx >= 0 && j - dx < g_nkeys && g_keys[j - dx].row == k->row) j -= dx;
+    sapp_kbd_t t = *k;
+    t.committed = t.cancelled = false;
+    t.buffer[0] = 'A';
+    t.buffer[1] = '\0';
+    t.length = 1;
+    t.cap_chars = 2;
+    t.cur_x = (uint8_t)x;
+    t.cur_y = (uint8_t)y;
+    sapp_kbd_input(&t, pad_to_lobby(PAD_A), 0);
+    if (t.committed) { memcpy(out, "OK", 3); return 2; }
+    if (t.length == 0) { memcpy(out, "DEL", 4); return 3; }
+    out[0] = t.length == 2 ? t.buffer[1] : '\0';
+    out[1] = '\0';
+    return out[0] ? 1 : 0;
+}
+
+static void title_row(void) { sstr(2, 1, UI_CYAN, "SWITCHBOARD"); }
+
+static void kbd_render(const sapp_kbd_t* k, const char* note, int note_pal)
+{
+    char buf[SAPP_KBD_BUF_CAP + 1];
+    lobby_scene_clear(&g_scene, UI_BG);
+    title_row();
+    sstr(2, 3, UI_YELLOW, "YOUR NAME");
+    memcpy(buf, k->buffer, k->length);
+    buf[k->length] = k->length < k->cap_chars ? '_' : '\0';
+    buf[k->length + 1] = '\0';
+    sstr(k->origin_col, 5, UI_WHITE, buf);
+    for (int y = 0; y < k->rows; y++) {
+        char row[UI_COLS];
+        int pos = 0, hs = -1, he = -1;
+        memset(row, ' ', sizeof(row));
+        for (int x = 0; x < k->cols; x++) {
+            char lab[4];
+            int n = kbd_label(k, x, y, lab), w = n + 2 > k->cell_w ? n + 2 : k->cell_w;
+            if (pos + w > (int)sizeof(row)) break;
+            memcpy(row + pos + 1, lab, (size_t)n);
+            if (x == k->cur_x && y == k->cur_y) {
+                row[pos] = '[';
+                row[pos + 1 + (n ? n : 1)] = ']';
+                hs = pos;
+                he = pos + 2 + (n ? n : 1);
+            }
+            pos += w;
         }
-        return j;
+        int r = k->origin_row + y * k->cell_h;
+        if (hs < 0) { scene_text(k->origin_col, r, UI_WHITE, row, pos); continue; }
+        if (hs) scene_text(k->origin_col, r, UI_WHITE, row, hs);
+        scene_text(k->origin_col + hs, r, UI_YELLOW, row + hs, he - hs);
+        if (pos > he) scene_text(k->origin_col + he, r, UI_WHITE, row + he, pos - he);
     }
-    int row = (k->row + 4 + dy) % 4, best = sel, dist = 99;
-    for (int j = 0; j < g_nkeys; j++) {
-        int d = g_keys[j].x - k->x;
-        if (d < 0) d = -d;
-        if (g_keys[j].row == row && d < dist) { dist = d; best = j; }
-    }
-    return best;
+    sstr(2, 23, note_pal, note);
+    sstr(2, 26, UI_DIM, "A TYPE   B DELETE   PICK OK TO SAVE");
+    g_dirty = true;
 }
 
-static void show_name_editor(const char* buf, int sel, const char* note, uint16_t note_color)
+/* True when a new name was stored. can_back: B on an empty name leaves without one. */
+static bool rename_screen(bool can_back)
 {
-    line_t l = { .n = 0 };
-    clear_rows(0, ROWS - 1);
-    sput(0, C_CYAN, "CHOOSE YOUR NAME");
-    ls(&l, "NAME  "); ls(&l, buf);
-    if (strlen(buf) < 12) lc(&l, '_');
-    lput(2, C_WHITE, &l);
-    for (int r = 0; r < 4; r++) {
-        char row[COLS];
-        memset(row, ' ', COLS);
-        for (int j = 0; j < g_nkeys; j++) {
-            const grid_key_t* k = &g_keys[j];
-            if (k->row != r) continue;
-            if (k->label) memcpy(row + k->x, k->label, strlen(k->label));
-            else row[k->x] = k->value;
-            if (j == sel) { row[k->x - 1] = '['; row[k->x + key_len(k)] = ']'; }
-        }
-        memcpy(g_text[5 + r], row, COLS);
-        g_color[5 + r] = C_WHITE;
-    }
-    sput(10, C_GREY, "D-PAD  MOVE      A  ADD LETTER");
-    sput(11, C_GREY, "B  DELETE        START  SAVE");
-    sput(H_RESULT, note_color, note ? note : "");
-    present();
-}
+    sapp_kbd_t k;
+    sapp_kbd_layout_t lay = SAPP_KBD_LAYOUT_FULL(false);
+    const char* note = can_back ? "B ON AN EMPTY NAME GOES BACK" : "CHOOSE A NAME FOR THE OTHERS";
+    int note_pal = UI_DIM;
+    uint16_t prev = 0xFFFF;
+    bool own = g_scene_own, saved = false;
 
-static void edit_name(void)
-{
-    char buf[13];
-    int n = (int)strlen(g_me), sel = 0;
-    const char* note = 0;
-    uint16_t note_color = C_RED, prev = 0xFFFF;
-
-    memcpy(buf, g_me, sizeof(buf));
-    keys_build();
+    lay.origin_row = 8;
+    sapp_kbd_init(&k, g_me, lay);
+    g_scene_own = true;
     for (;;) {
-        buf[n] = '\0';
-        show_name_editor(buf, sel, note, note_color);
+        kbd_render(&k, note, note_pal);
         uint16_t p = 0;
         while (!p) { tick(); p = pad_pressed(&prev); wait_frames(1); }
-        note = 0;
-        char v = 0;
-        if (p & PAD_LEFT) sel = key_move(sel, -1, 0);
-        if (p & PAD_RIGHT) sel = key_move(sel, 1, 0);
-        if (p & PAD_UP) sel = key_move(sel, 0, -1);
-        if (p & PAD_DOWN) sel = key_move(sel, 0, 1);
-        if (p & PAD_A) v = g_keys[sel].value;
-        if (p & PAD_B) v = K_DEL;
-        if (p & PAD_START) v = K_DONE;
-        if (v == K_DEL) { if (n > 0) n--; continue; }
-        if (v && v != K_DONE) { if (n < 12) buf[n++] = v; continue; }
-        if (v != K_DONE) continue;
-
-        char* t = buf;
-        while (*t == ' ') t++;
-        int tn = (int)strlen(t);
-        while (tn > 0 && t[tn - 1] == ' ') t[--tn] = '\0';
-        if (tn == 0) { note = "TYPE AT LEAST ONE LETTER"; n = 0; continue; }
-        if (!set_name(t)) { note = "THE MODEM DID NOT TAKE THE NAME"; continue; }
-        memmove(g_me, t, (size_t)tn + 1);
-        return;
+        bool was_empty = k.length == 0;
+        sapp_kbd_input(&k, pad_to_lobby(p), 0);
+        if ((p & PAD_B) && was_empty && can_back) break;
+        if (!k.committed) continue;
+        k.committed = false;
+        if (!set_name(k.buffer)) { note = "THE HELPER DID NOT TAKE IT"; note_pal = UI_RED; continue; }
+        memcpy(g_me, k.buffer, (size_t)k.length + 1);
+        saved = true;
+        break;
     }
+    g_scene_own = own;
+    g_dirty = true;
+    return saved;
 }
+
+static void edit_name(void) { (void)rename_screen(g_me[0] != '\0'); }
 
 /* ---- the menu: every action is an item (d-pad moves, A selects, B backs out) ---- */
 
-typedef enum { IT_HERE, IT_OTHER, IT_FIND, IT_CALL, IT_RENAME, IT_HANGUP, IT_PEER, IT_STOP_FIND } item_kind_t;
+typedef enum { IT_HERE, IT_OTHER, IT_FIND, IT_CALL, IT_RENAME, IT_HANGUP } item_kind_t;
 typedef struct { uint8_t kind, arg, row; } item_t;
 
-static item_t       g_items[NLC_MAX_PEERS * 2 + SB_MAX_PEERS + 4];
+static item_t       g_items[NLC_MAX_PEERS + 4];
 static int          g_nitems;
 static bool         g_attached, g_ready, g_have;
 static nlc_status_t g_st;
@@ -939,97 +949,7 @@ static void show_menu_screen(int sel)
     else sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT");
 }
 
-/* ---- the menu on a helper with peer links (sbc.h): a simple list until the UI redo ---- */
-
 static bool helper_peers(void) { return g_helper && (sbc_helper_caps & SB_CAP_PEERS); }
-
-static const char* peer_where(const sb_peer_t* p)
-{
-    static const char* const k[] = { "JOINING", "MENU", "PLAYING", "PLAYING", "AWAY", "LOST", "HUNG UP" };
-    if (p->where == SB_W_MENU && p->i_ready && p->they_ready) return "START";
-    if (p->where == SB_W_MENU && p->i_ready) return "READY";
-    if (p->where == SB_W_MENU && p->they_ready) return "ASKS";
-    return p->where < 7 ? k[p->where] : "?";
-}
-
-static bool peer_here_hs(const sb_peer_t* p) { return p->where == SB_W_MENU && p->game == P->match_id; }
-
-static const sb_peer_t* hs_find(bool (*want)(const sb_peer_t*))
-{
-    for (int i = 0; g_hs_have && i < g_hs.n; i++)
-        if (want(&g_hs.peer[i])) return &g_hs.peer[i];
-    return 0;
-}
-
-static bool hs_i_ready(const sb_peer_t* p) { return p->i_ready; }
-static bool hs_asks(const sb_peer_t* p) { return p->they_ready && peer_here_hs(p); }
-
-static void lhelper_next(line_t* l)
-{
-    uint8_t f = g_hs.flags;
-    const sb_peer_t* p;
-    if ((p = hs_find(hs_i_ready))) { ls(l, "READY. WAITING FOR "); ls(l, p->name[0] ? p->name : "THEM"); }
-    else if ((p = hs_find(hs_asks))) { ls(l, p->name[0] ? p->name : "A PLAYER"); ls(l, " WANTS TO PLAY: SELECT"); }
-    else if (f & SB_F_FINDING) ls(l, "LOOKING FOR PLAYERS...");
-    else if (f & SB_F_FIND_FOUND) ls(l, "CONNECTED TO A NEW PLAYER");
-    else if (f & SB_F_FIND_KNOWN) ls(l, "FOUND SOMEONE YOU ARE ALREADY WITH");
-    else if (f & SB_F_FIND_ERROR) ls(l, "COULD NOT REACH THE MATCHMAKER");
-    else if (f & SB_F_FIND_NONE) ls(l, "NOBODY FOUND");
-    else if (hs_find(peer_here_hs)) ls(l, "SELECT A PLAYER TO START A GAME");
-    else if (g_hs_have && g_hs.n) ls(l, "SAME DISC AS A PLAYER TO START");
-    else ls(l, "FIND PLAYERS TO CONNECT");
-}
-
-static void show_helper_screen(int sel)
-{
-    line_t l = { .n = 0 };
-    int r = 0;
-
-    clear_rows(0, ROWS - 1);
-    g_nitems = 0;
-    ls(&l, "SWITCHBOARD");
-    line_t t = { .n = 0 };
-    ltitle(&t, P->match_id);
-    lpad(&l, COLS - t.n > 21 ? COLS - t.n : 21);
-    lsn(&l, t.b, t.n);
-    lput(r++, C_CYAN, &l);
-
-    l.n = 0;
-    bool ready = hs_find(hs_i_ready) != 0;
-    ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)"); lpad(&l, 30); ls(&l, ready ? "READY" : "HELPER");
-    lput(r++, ready ? C_GREEN : C_WHITE, &l);
-    sput(r++, C_GREY, "CONNECTED PLAYERS");
-    int n = g_hs_have ? g_hs.n : 0, rows_left = H_STATUS - r - 3 - (P->n_direct > 0);
-    for (int i = 0; i < n && i < rows_left; i++) {
-        const sb_peer_t* p = &g_hs.peer[i];
-        l.n = 0;
-        ls(&l, "  "); ls(&l, p->name[0] ? p->name : "?"); lpad(&l, 15);
-        line_t g = { .n = 0 };
-        if (p->game) ltitle(&g, p->game);
-        lsn(&l, g.b, g.n < 17 ? g.n : 17); lpad(&l, 33); ls(&l, peer_where(p));
-        uint16_t c = p->where >= SB_W_LOST ? C_GREY : (peer_here_hs(p) && (p->they_ready || p->i_ready)) ? C_GREEN
-                                                                                                         : C_WHITE;
-        item_add(IT_PEER, i, r);
-        lput(r++, c, &l);
-    }
-    if (!n) sput(r++, C_GREY, "  NOBODY YET");
-    r++;
-    if (g_hs.flags & SB_F_FINDING) { item_add(IT_STOP_FIND, 0, r); sput(r++, C_WHITE, "  STOP LOOKING"); }
-    else { item_add(IT_FIND, 0, r); sput(r++, C_WHITE, "  FIND PLAYERS"); }
-    if (P->n_direct) { item_add(IT_CALL, 0, r); sput(r++, C_WHITE, "  CALL AN ADDRESS"); }
-    item_add(IT_RENAME, 0, r); sput(r++, C_WHITE, "  RENAME");
-
-    if (sel >= 0 && sel < g_nitems) {
-        g_text[g_items[sel].row][0] = '>';
-        g_color[g_items[sel].row] = C_YELLOW;
-    }
-    l.n = 0;
-    ls(&l, "  "); lhelper_next(&l);
-    lput(H_STATUS, ready ? C_GREEN : C_YELLOW, &l);
-    if (g_result[0]) sput(H_RESULT, C_RED, g_result);
-    else if (g_note[0]) sput(H_RESULT, C_CYAN, g_note);
-    else sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT");
-}
 
 /* Ask the helper for the title of any peer disc we cannot name yet. */
 static void learn_titles(void)
@@ -1166,8 +1086,16 @@ static void helper_redial(void)
 static void helper_start(const sb_start_t* s)
 {
     line_t l = { .n = 0 };
-    ls(&l, "  STARTING WITH "); ls(&l, s->name[0] ? s->name : "PLAYER");
-    lput(H_STATUS, C_CYAN, &l);
+    bool own = g_scene_own;
+    g_scene_own = false;
+    clear_rows(0, ROWS - 1);
+    sput(0, C_CYAN, "  SWITCHBOARD");
+    ls(&l, "  STARTING "); ltitle(&l, P->match_id);
+    lput(2, C_WHITE, &l);
+    l.n = 0;
+    ls(&l, "  WITH "); ls(&l, s->name[0] ? s->name : "PLAYER");
+    lput(3, C_WHITE, &l);
+    sput(H_STATUS, C_CYAN, "  CONNECTING");
     present();
     const char* why = 0;
     if (s->game != P->match_id) why = "OTHER GAME";
@@ -1188,6 +1116,8 @@ static void helper_start(const sb_start_t* s)
     g_helper = false;
     helper_redial();
     if (g_helper) memcpy(g_result, msg, sizeof(msg));
+    g_scene_own = own;
+    g_dirty = true;
 }
 
 static void poll_helper(void)
@@ -1267,40 +1197,7 @@ static void call_menu(void)
     int n = P->n_direct < 4 ? P->n_direct : 4;
     int c = submenu("CALL AN ADDRESS", labels, n, n ? 0 : "  NO ADDRESSES ON THIS DISC");
     if (c < 0) return;
-    if (helper_peers()) { if (!sbc_find(SB_ROLE_DIRECT, P->direct[c])) set_result("THE HELPER DID NOT TAKE IT", 0); }
-    else connect_to(true, P->direct[c]);
-}
-
-static void peer_menu(const sb_peer_t* p)
-{
-    const char* labels[2];
-    char title[COLS], note[COLS];
-    int n = 0, play = -1;
-    line_t l = { .n = 0 };
-    ls(&l, p->name[0] ? p->name : "PLAYER"); ls(&l, "  "); ls(&l, peer_where(p));
-    memcpy(title, l.b, (size_t)l.n);
-    title[l.n < COLS ? l.n : COLS - 1] = '\0';
-    l.n = 0;
-    if (peer_here_hs(p)) {
-        play = n;
-        labels[n++] = p->i_ready ? "DO NOT START" : p->they_ready ? "START THIS GAME WITH THEM" : "PLAY THIS GAME WITH THEM";
-        ls(&l, p->they_ready ? "  THEY CHOSE THIS GAME WITH YOU" : "  BOTH OF YOU CHOOSE TO START");
-    } else if (p->where == SB_W_MENU && p->game) {
-        ls(&l, "  SWAP TO "); ltitle(&l, p->game); ls(&l, " TO PLAY");
-    } else {
-        ls(&l, "  THEY ARE NOT IN THE SWITCHBOARD");
-    }
-    memcpy(note, l.b, (size_t)l.n);
-    note[l.n < COLS ? l.n : COLS - 1] = '\0';
-    labels[n++] = "HANG UP";
-    int c = submenu(title, labels, n, note);
-    if (c < 0) return;
-    if (c != play) { if (!sbc_drop(p->idx)) set_result("THE HELPER DID NOT HANG UP", 0); return; }
-    if (p->i_ready) { if (!sbc_unready()) set_result("THE HELPER DID NOT CANCEL", 0); return; }
-    if (!sbc_ready(p->idx, P->match_id))
-        set_result(sbc_error == SB_E_OTHER_GAME ? "THEY ARE IN ANOTHER GAME" :
-                   sbc_error == SB_E_BUSY ? "A GAME IS ALREADY STARTING" :
-                   sbc_error == SB_E_NO_PEER ? "THEY ARE NOT CONNECTED NOW" : "THE HELPER DID NOT TAKE READY", 0);
+    connect_to(true, P->direct[c]);
 }
 
 static void select_item(const item_t* it)
@@ -1321,18 +1218,7 @@ static void select_item(const item_t* it)
         if (g_st.peer[it->arg].state == 3) set_result("SWAP TO THEIR GAME TO PLAY TOGETHER", 0);
         else set_result("THEY ARE NOT IN THE SWITCHBOARD YET", 0);
         break;
-    case IT_PEER:
-        if (g_hs_have && it->arg < g_hs.n) peer_menu(&g_hs.peer[it->arg]);
-        break;
-    case IT_STOP_FIND:
-        if (!sbc_cancel_find()) set_result("THE HELPER DID NOT STOP", 0);
-        break;
     case IT_FIND:
-        if (helper_peers()) {
-            if (!sbc_find(SB_ROLE_AUTO, 0)) set_result("THE HELPER DID NOT TAKE FIND", 0);
-            break;
-        }
-        /* fall through */
     case IT_CALL:
         if (g_attached) { set_result("HANG UP FIRST", 0); break; }
         if (it->kind == IT_FIND) find_menu(); else call_menu();
@@ -1362,7 +1248,7 @@ static void __attribute__((noreturn)) switchboard(void)
 
     if (!g_me[0]) edit_name();
     for (;;) {
-        if (helper_peers()) show_helper_screen(-1); else show_menu_screen(-1);
+        show_menu_screen(-1);
         int here = here_count();
         sel = 0;
         for (int i = 0; i < g_nitems; i++)
@@ -1370,7 +1256,7 @@ static void __attribute__((noreturn)) switchboard(void)
                 (here <= had_here && g_items[i].kind == cur.kind && g_items[i].arg == cur.arg)) { sel = i; break; }
         had_here = here;
         cur = g_items[sel];
-        if (helper_peers()) show_helper_screen(sel); else show_menu_screen(sel);
+        show_menu_screen(sel);
         tick();
         uint16_t p = pad_pressed(&prev);
         if (p & PAD_UP) sel = (sel + g_nitems - 1) % g_nitems;
@@ -1390,6 +1276,385 @@ static void __attribute__((noreturn)) switchboard(void)
             poll_helper();
         } else if (g_helper_lost && !g_attached && !before(g_helper_retry)) {
             helper_redial();
+        }
+        wait_frames(1);
+    }
+}
+
+/* ---- the switchboard on a helper with peer links: saturn-app scene, d-pad + A/B ---- */
+
+enum { V_MAIN, V_PLAYER, V_HANGUP, V_CALL };
+enum { HI_HERE, HI_OTHER, HI_FIND, HI_CALL, HI_RENAME, HI_HANGUP, HI_DROP, HI_DIAL, HI_BACK };
+
+typedef struct { uint8_t kind, arg; } hitem_t;
+
+static hitem_t    h_items[SB_MAX_PEERS + 6];
+static int        h_n, h_view, h_at;          /* h_at: the selection's position, for when it goes away */
+static hitem_t    h_cur, h_main_cur;         /* the selection, kept by identity across redraws */
+static uint8_t    h_peer;                    /* the player V_PLAYER shows */
+static char       h_event[COLS + 1];         /* the last thing that happened, shown for a few seconds */
+static int        h_event_pal;
+static uint32_t   h_event_until;
+static const char* h_busy;                   /* a blocking step in progress */
+static sb_state_t h_prev;
+static bool       h_prev_have;
+
+static const char* pname(const sb_peer_t* p) { return p->name[0] ? p->name : "PLAYER"; }
+static bool here(const sb_peer_t* p) { return p->where == SB_W_MENU && p->game == P->match_id; }
+
+static const sb_peer_t* h_find_peer(const sb_state_t* st, uint8_t idx)
+{
+    for (int i = 0; i < st->n; i++)
+        if (st->peer[i].idx == idx) return &st->peer[i];
+    return 0;
+}
+
+static void h_say_for(const char* a, const char* b, int pal, uint32_t secs)
+{
+    line_t l = { .n = 0 };
+    ls(&l, a);
+    if (b) ls(&l, b);
+    if (l.n > 36) l.n = 36;
+    memcpy(h_event, l.b, (size_t)l.n);
+    h_event[l.n] = '\0';
+    h_event_pal = pal;
+    h_event_until = g_frames + secs * g_fps;
+}
+
+static void h_say(const char* a, const char* b, int pal) { h_say_for(a, b, pal, 6); }
+
+static bool h_is(int kind, int arg) { return h_cur.kind == kind && h_cur.arg == arg; }
+static int  h_pal(int kind, int arg, int pal) { return h_is(kind, arg) ? UI_YELLOW : pal; }
+
+static void h_mark(int kind, int arg, int row)
+{
+    if (h_n < (int)(sizeof(h_items) / sizeof(h_items[0]))) h_items[h_n++] = (hitem_t){ (uint8_t)kind, (uint8_t)arg };
+    if (h_is(kind, arg)) sstr(2, row, UI_YELLOW, ">");
+}
+
+static void h_action(int kind, int arg, int row, const char* label)
+{
+    h_mark(kind, arg, row);
+    sstr(4, row, h_pal(kind, arg, UI_WHITE), label);
+}
+
+/* Where a player is, as the OTHER PLAYERS column shows it; returns its colour. */
+static int lwhere(line_t* l, const sb_peer_t* p)
+{
+    switch (p->where) {
+    case SB_W_CONNECTING: ls(l, "JOINING"); return UI_DIM;
+    case SB_W_MENU:       if (p->game) ltitle(l, p->game); return UI_WHITE;
+    case SB_W_WITH_ME:    ls(l, "PLAYING WITH YOU"); return UI_GREEN;
+    case SB_W_WITH_OTHER: ls(l, "PLAYING "); if (p->game) ltitle(l, p->game); return UI_DIM;
+    case SB_W_AWAY:       ls(l, "AWAY"); return UI_DIM;
+    case SB_W_LOST:       ls(l, "CONNECTION LOST"); return UI_RED;
+    default:              ls(l, "HUNG UP"); return UI_DIM;
+    }
+}
+
+/* The status line: what to do or what is being waited for. */
+static int h_next(line_t* l)
+{
+    const sb_state_t* st = &g_hs;
+    const sb_peer_t *mine = 0, *asks = 0;
+    int nhere = 0;
+    if (h_busy) { ls(l, h_busy); return UI_CYAN; }
+    if (!g_helper) { ls(l, "HELPER LOST. TRYING AGAIN"); return UI_RED; }
+    for (int i = 0; g_hs_have && i < st->n; i++) {
+        const sb_peer_t* p = &st->peer[i];
+        if (p->i_ready && !mine) mine = p;
+        if (here(p) && p->they_ready && !asks) asks = p;
+        nhere += here(p);
+    }
+    if (mine && mine->they_ready) { ls(l, "STARTING WITH "); ls(l, pname(mine)); return UI_GREEN; }
+    if (mine) { ls(l, "WAITING FOR "); ls(l, pname(mine)); return UI_GREEN; }
+    if (asks) { ls(l, pname(asks)); ls(l, " IS READY. PICK THEM"); return UI_GREEN; }
+    if (st->flags & SB_F_FINDING) { ls(l, "LOOKING FOR PLAYERS..."); return UI_YELLOW; }
+    if (nhere) { ls(l, "PICK A PLAYER TO PLAY"); return UI_WHITE; }
+    if (g_hs_have && st->n) { ls(l, "SAME DISC AS A PLAYER TO PLAY"); return UI_WHITE; }
+    ls(l, "FIND PLAYERS TO START");
+    return UI_WHITE;
+}
+
+static void h_render_main(void)
+{
+    line_t l = { .n = 0 };
+    int r = 3, n = g_hs_have ? g_hs.n : 0, nhere = 0, nother = 0, linked = 0;
+
+    ls(&l, "YOU   "); ls(&l, g_me[0] ? g_me : "NO NAME");
+    sline(2, r++, UI_WHITE, &l);
+    l.n = 0;
+    ls(&l, "GAME  "); ltitle(&l, P->match_id);
+    sline(2, r++, UI_WHITE, &l);
+    r++;
+    for (int i = 0; i < n; i++) {
+        nhere += here(&g_hs.peer[i]);
+        linked += g_hs.peer[i].where != SB_W_GONE;
+    }
+    sstr(2, r++, UI_YELLOW, nhere ? "THIS GAME           THEM    YOU" : "THIS GAME");
+    for (int i = 0; i < n; i++) {
+        const sb_peer_t* p = &g_hs.peer[i];
+        if (!here(p)) continue;
+        h_mark(HI_HERE, p->idx, r);
+        sstr(4, r, h_pal(HI_HERE, p->idx, UI_WHITE), pname(p));
+        sstr(22, r, p->they_ready ? UI_GREEN : UI_DIM, p->they_ready ? "READY" : "-");
+        sstr(30, r, p->i_ready ? UI_GREEN : UI_DIM, p->i_ready ? "READY" : "-");
+        r++;
+    }
+    if (!nhere) sstr(4, r++, UI_DIM, "NOBODY YET");
+    r++;
+    sstr(2, r++, UI_YELLOW, "OTHER PLAYERS");
+    for (int i = 0; i < n; i++) {
+        const sb_peer_t* p = &g_hs.peer[i];
+        if (here(p)) continue;
+        h_mark(HI_OTHER, p->idx, r);
+        sstr(4, r, h_pal(HI_OTHER, p->idx, p->where >= SB_W_LOST ? UI_DIM : UI_WHITE), pname(p));
+        l.n = 0;
+        int pal = lwhere(&l, p);
+        if (l.n > 21) l.n = 21;
+        sline(18, r++, pal, &l);
+        nother++;
+    }
+    if (!nother) sstr(4, r++, UI_DIM, "NOBODY");
+    r++;
+    h_action(HI_FIND, 0, r++, g_hs.flags & SB_F_FINDING ? "STOP LOOKING" : "FIND PLAYERS");
+    if (P->n_direct) h_action(HI_CALL, 0, r++, "CALL AN ADDRESS");
+    h_action(HI_RENAME, 0, r++, "RENAME");
+    if (linked) h_action(HI_HANGUP, 0, r++, "HANG UP");
+}
+
+static void h_render_player(void)
+{
+    const sb_peer_t* p = g_hs_have ? h_find_peer(&g_hs, h_peer) : 0;
+    line_t l = { .n = 0 };
+    if (!p) { sstr(2, 3, UI_DIM, "NOT CONNECTED NOW"); h_action(HI_BACK, 0, 6, "BACK"); return; }
+    sstr(2, 3, UI_YELLOW, pname(p));
+    if (p->where == SB_W_MENU) ls(&l, "ON ");
+    int pal = lwhere(&l, p);
+    sline(2, 4, pal, &l);
+    if (p->where < SB_W_GONE) h_action(HI_DROP, p->idx, 6, "HANG UP");
+    h_action(HI_BACK, 0, 7, "BACK");
+    l.n = 0;
+    if (p->where == SB_W_MENU && p->game && p->game != P->match_id) { ls(&l, "SWAP TO "); ltitle(&l, p->game); ls(&l, " TO PLAY"); }
+    else if (p->where == SB_W_WITH_OTHER || p->where == SB_W_AWAY) ls(&l, "THEY ARE NOT IN THE SWITCHBOARD");
+    if (l.n > 36) l.n = 36;
+    sline(2, 9, UI_DIM, &l);
+}
+
+static void h_render_hangup(void)
+{
+    int r = 5;
+    sstr(2, 3, UI_YELLOW, "HANG UP ON");
+    for (int i = 0; g_hs_have && i < g_hs.n; i++) {
+        const sb_peer_t* p = &g_hs.peer[i];
+        if (p->where == SB_W_GONE) continue;
+        h_action(HI_DROP, p->idx, r++, pname(p));
+    }
+    h_action(HI_BACK, 0, r + 1, "BACK");
+}
+
+static void h_render_call(void)
+{
+    int r = 5;
+    sstr(2, 3, UI_YELLOW, "CALL AN ADDRESS");
+    for (int i = 0; i < P->n_direct && i < 4; i++) {
+        line_t l = { .n = 0 };
+        lnumber(&l, P->direct[i]);
+        h_mark(HI_DIAL, i, r);
+        sline(4, r++, h_pal(HI_DIAL, i, UI_WHITE), &l);
+    }
+    h_action(HI_BACK, 0, r + 1, "BACK");
+}
+
+static void h_render(void)
+{
+    line_t l = { .n = 0 };
+    for (int pass = 0; pass < 2; pass++) {
+        lobby_scene_clear(&g_scene, UI_BG);
+        h_n = 0;
+        title_row();
+        if (h_view == V_MAIN) h_render_main();
+        else if (h_view == V_PLAYER) h_render_player();
+        else if (h_view == V_HANGUP) h_render_hangup();
+        else h_render_call();
+        int at = -1;
+        for (int i = 0; i < h_n; i++)
+            if (h_items[i].kind == h_cur.kind && h_items[i].arg == h_cur.arg) at = i;
+        if (!h_n) break;
+        if (at >= 0) { h_at = at; break; }
+        h_cur = h_items[h_at < h_n ? h_at : h_n - 1];
+    }
+    int pal = h_next(&l);
+    if (l.n > 36) l.n = 36;
+    sline(2, 23, pal, &l);
+    if (h_event[0] && before(h_event_until)) sstr(2, 24, h_event_pal, h_event);
+    sstr(2, 26, UI_DIM, h_view == V_MAIN ? "UP/DOWN MOVE   A SELECT" : "UP/DOWN MOVE   A SELECT   B BACK");
+    g_dirty = true;
+}
+
+static void h_move(int d)
+{
+    int i = 0;
+    while (i < h_n && !(h_items[i].kind == h_cur.kind && h_items[i].arg == h_cur.arg)) i++;
+    if (h_n) h_cur = h_items[(i + d + h_n) % h_n];
+}
+
+static void h_go(int view, hitem_t cur)
+{
+    if (h_view == V_MAIN) h_main_cur = h_cur;
+    h_view = view;
+    h_cur = view == V_MAIN ? h_main_cur : cur;
+}
+
+/* Changes between two STATEs, said once on the event line. */
+static void h_events(const sb_state_t* was, const sb_state_t* now)
+{
+    if ((was->flags & SB_F_FINDING) && !(now->flags & SB_F_FINDING)) {
+        if (now->flags & SB_F_FIND_ERROR) h_say("COULD NOT REACH THE MATCHMAKER", 0, UI_RED);
+        else if (now->flags & SB_F_FIND_NONE) h_say("NOBODY FOUND", 0, UI_YELLOW);
+        else if (now->flags & SB_F_FIND_KNOWN) h_say("FOUND SOMEONE YOU HAVE ALREADY", 0, UI_YELLOW);
+    }
+    for (int i = 0; i < now->n; i++) {
+        const sb_peer_t* p = &now->peer[i];
+        const sb_peer_t* q = h_find_peer(was, p->idx);
+        if (!q) { if (p->where < SB_W_LOST) h_say(pname(p), " JOINED", UI_GREEN); continue; }
+        if (p->where == SB_W_LOST && q->where != SB_W_LOST) h_say("CONNECTION LOST: ", pname(p), UI_RED);
+        else if (p->where == SB_W_GONE && q->where != SB_W_GONE) h_say(pname(p), " HUNG UP", UI_RED);
+        else if (q->where >= SB_W_AWAY && p->where < SB_W_AWAY) h_say(pname(p), " IS BACK", UI_GREEN);
+        else if (!p->they_ready && q->they_ready && here(p)) h_say(pname(p), " CANCELLED", UI_YELLOW);
+        else if (p->where == SB_W_MENU && p->game != q->game && p->game) {
+            line_t l = { .n = 0 };
+            ls(&l, " NOW ON "); ltitle(&l, p->game);
+            l.b[l.n < COLS ? l.n : COLS - 1] = '\0';
+            h_say(pname(p), l.b, UI_WHITE);
+        }
+    }
+}
+
+static void h_redial(const char* busy)
+{
+    h_busy = busy;
+    h_render();
+    present();
+    helper_redial();
+    h_busy = 0;
+    h_prev_have = false;
+    if (g_note[0]) { h_say_for(g_note, 0, UI_CYAN, 30); g_note[0] = '\0'; }
+}
+
+static void h_poll(void)
+{
+    sb_start_t start;
+    int r = sbc_poll(&g_hs, &start);
+    if (r == 2) {
+        helper_start(&start);
+        h_prev_have = false;
+        h_view = V_MAIN;
+        return;
+    }
+    if (r == 1) {
+        g_hs_have = true;
+        learn_titles();
+        if (h_prev_have) h_events(&h_prev, &g_hs);
+        h_prev = g_hs;
+        h_prev_have = true;
+        return;
+    }
+    g_hs_have = false;
+    g_helper = false;
+    h_redial("CALLING THE HELPER AGAIN");
+}
+
+static void h_fail(const char* what)
+{
+    h_say(sbc_error == SB_E_OTHER_GAME ? "THEY ARE ON ANOTHER GAME" :
+          sbc_error == SB_E_BUSY ? "A GAME IS ALREADY STARTING" :
+          sbc_error == SB_E_NO_PEER ? "THEY ARE NOT CONNECTED NOW" : what, 0, UI_RED);
+}
+
+static void h_select(void)
+{
+    hitem_t it = h_cur;
+    const sb_peer_t* p = g_hs_have ? h_find_peer(&g_hs, it.arg) : 0;
+    if (!g_helper && it.kind != HI_BACK && it.kind != HI_OTHER && it.kind != HI_CALL && it.kind != HI_HANGUP) {
+        h_say("THE HELPER IS NOT ANSWERING", 0, UI_RED);
+        return;
+    }
+    switch (it.kind) {
+    case HI_HERE:
+        if (!p) break;
+        if (p->i_ready) { if (!sbc_unready()) h_fail("THE HELPER DID NOT CANCEL"); }
+        else if (!sbc_ready(p->idx, P->match_id)) h_fail("THE HELPER DID NOT TAKE READY");
+        break;
+    case HI_OTHER:
+        h_peer = it.arg;
+        h_go(V_PLAYER, (hitem_t){ HI_BACK, 0 });
+        break;
+    case HI_FIND:
+        if (g_hs.flags & SB_F_FINDING) { if (!sbc_cancel_find()) h_fail("THE HELPER DID NOT STOP"); }
+        else if (!sbc_find(SB_ROLE_AUTO, 0)) h_fail("THE HELPER DID NOT START LOOKING");
+        break;
+    case HI_CALL:
+        h_go(V_CALL, (hitem_t){ HI_DIAL, 0 });
+        break;
+    case HI_RENAME:
+        if (rename_screen(true)) h_say("YOU ARE NOW ", g_me, UI_GREEN);
+        break;
+    case HI_HANGUP:
+        h_go(V_HANGUP, (hitem_t){ HI_BACK, 0 });
+        for (int i = 0; g_hs_have && i < g_hs.n; i++)
+            if (g_hs.peer[i].where != SB_W_GONE) { h_cur = (hitem_t){ HI_DROP, g_hs.peer[i].idx }; break; }
+        break;
+    case HI_DROP: {
+        char name[13] = "PLAYER";
+        if (p) memcpy(name, pname(p), 13);
+        if (sbc_drop(it.arg)) h_say("YOU HUNG UP ON ", name, UI_YELLOW);
+        else h_fail("THE HELPER DID NOT HANG UP");
+        h_go(V_MAIN, it);
+        break;
+    }
+    case HI_DIAL: {
+        line_t l = { .n = 0 };
+        lnumber(&l, P->direct[it.arg]);
+        l.b[l.n < COLS ? l.n : COLS - 1] = '\0';
+        if (sbc_find(SB_ROLE_DIRECT, P->direct[it.arg])) h_say("CALLING ", l.b, UI_YELLOW);
+        else h_fail("THE HELPER DID NOT TAKE IT");
+        h_go(V_MAIN, it);
+        break;
+    }
+    default:
+        h_go(V_MAIN, it);
+        break;
+    }
+}
+
+static void __attribute__((noreturn)) helper_ui(void)
+{
+    uint32_t next_poll = g_frames;
+    uint16_t prev = 0xFFFF;
+
+    h_cur = h_main_cur = (hitem_t){ HI_FIND, 0 };
+    if (g_note[0]) { h_say_for(g_note, 0, UI_CYAN, 30); g_note[0] = '\0'; }
+    if (!g_me[0]) (void)rename_screen(false);
+    for (;;) {
+        g_scene_own = true;
+        if (g_result[0]) { h_say(g_result, 0, UI_RED); g_result[0] = '\0'; }
+        h_render();
+        tick();
+        uint16_t p = pad_pressed(&prev);
+        if (p & PAD_UP) h_move(-1);
+        if (p & PAD_DOWN) h_move(1);
+        if ((p & PAD_B) && h_view != V_MAIN) h_go(V_MAIN, h_cur);
+        else if (p & PAD_A) {
+            h_select();
+            prev = 0xFFFF;
+            next_poll = g_frames;
+        }
+        if (g_helper && !before(next_poll)) {
+            next_poll = g_frames + g_fps / 2u;
+            h_poll();
+        } else if (!g_helper && !before(g_helper_retry)) {
+            h_redial("CALLING THE HELPER AGAIN");
         }
         wait_frames(1);
     }
@@ -1427,7 +1692,7 @@ int main(void)
 {
     bool held;
 
-    vdp2_init();
+    text_init();
     g_fps = (TVSTAT & 0x0001) ? 50 : 60;
     if (!payload_ok()) {
         sput(R_TITLE, C_RED, "SWITCHBOARD: NO PAYLOAD (RUN MKDISC.PY)");
@@ -1439,6 +1704,7 @@ int main(void)
     if (helper_boot()) {
         r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
         g_pad_tick = true;
+        if (helper_peers()) helper_ui();
         switchboard();
     }
     if (!probe(&held)) legacy_menu();
