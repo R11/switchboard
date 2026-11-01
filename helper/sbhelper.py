@@ -3,7 +3,8 @@
 sbhelper: the switchboard's helper (notes/design.md). Listens where the dial code's transparent
 route points, speaks the Saturn's control channel, and holds UDP links to peer helpers.
 Phase 3: name, game, peer links, ready/start and the relay of one game to one peer.
-Phase 5: a game that redials (carrier loss) reaches this helper and rejoins the same relay.
+Phase 5: a game that redials (carrier loss) reaches this helper and rejoins the same relay; a newcomer is
+introduced to the players this helper has played with, and every link needs a token (notes/design.md 3).
 
 Environment (the daemon's launch contract): SBHELPER_HOST, SBHELPER_PORT, SBHELPER_PLAYER_FILE,
 SBHELPER_NETLINK (directory holding netlink.py, for the matchmaker calls), SBHELPER_UDP_PORT,
@@ -13,6 +14,9 @@ Python 3.5+, stdlib only (netlink.py brings its own imports).
 
 import argparse
 import collections
+import hashlib
+import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -28,7 +32,7 @@ import threading
 import time
 import types
 
-VERSION = 3
+VERSION = 4
 MIN_SATURN_VERSION = 1
 CAP_NAME = 0x01
 CAP_GAME = 0x02
@@ -62,12 +66,27 @@ W_PLAYING = W_WITH_ME
 
 ROLE_WAIT, ROLE_JOIN, ROLE_AUTO, ROLE_DIRECT = 0, 1, 2, 3
 
-DGRAM = b"SBL1"
+DGRAM = b"SBL2"
 D_HELLO, D_INFO, D_INTRO, D_GO, D_BYE, D_DATA, D_HANGUP = 1, 2, 3, 4, 5, 6, 7
-HELLO_REPLY = 0x01
+HELLO_REPLY, HELLO_FIRST = 0x01, 0x02
 GO_REPLY = 0x01
 BYE_HANGUP, BYE_STOPPING = 0, 1     # stopping: the helper means to come back, so keep it as a recent peer
 NO_HID = bytes(8)
+NO_NONCE = bytes(8)
+TOKEN_LEN = 32
+HELLO_MAC = 16
+TAG_LEN = 8                 # every datagram but HELLO: HMAC-SHA256 under the link's session key, truncated
+REPLAY_WINDOW = 64
+INTRO_WINDOW_S = 30.0       # the helper a find reached may introduce us to its players for this long
+VOUCH_S = 30.0
+PENDING_S = 30.0
+# RFC 3526 group 14: first contact agrees the pair's token without sending it
+DH_P = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD"
+           "3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F2411"
+           "7C4B1FE649286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB9ED52907"
+           "7096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6"
+           "955817183995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF", 16)
+DH_LEN = 256
 
 DEFAULT_UDP_PORT = 20011
 DEFAULT_ROOM = "79"         # provisional; must stay a room no stock game waits on
@@ -203,6 +222,10 @@ def _ascii(raw):
     return raw.decode("ascii", "replace")
 
 
+def _mac(key, *parts):
+    return hmac.new(key, b"".join(parts), hashlib.sha256).digest()
+
+
 def ip12(ip):
     """The matchmaker's address form: 10.0.0.22 -> 010000000022."""
     return "".join(x.zfill(3) for x in ip.split("."))
@@ -308,8 +331,16 @@ class HttpMatchmaker:
 # ---- the peer link layer ----
 
 class Peer:
-    def __init__(self, idx, hid, addr, now):
+    def __init__(self, idx, hid, addr, now, token):
         self.idx, self.hid, self.addr = idx, hid, addr
+        self.token = token              # the pair's secret: agreed at first contact or vouched for in an introduction
+        self.sess = None                # this link's key, from the token and both HELLO nonces
+        self.sess_nonces = None         # (theirs, mine) of the handshake that made it
+        self.tx_ctr = self.rx_max = self.rx_mask = 0
+        self.played = False             # a game has run between us (both chose, both relayed)
+        self.found = False              # first contact through our find: may introduce, and be introduced
+        self.intro_due = False
+        self.vouched_by = None
         self.state = "linked"           # linked, lost, gone
         self.name, self.game, self.title, self.where = "", 0, "", W_CONNECTING
         self.last_rx = self.since = now
@@ -361,6 +392,26 @@ class Candidate:
     def __init__(self, addr, now, lan_target=0):
         self.addr, self.deadline, self.next_hello = addr, now + CANDIDATE_S, now
         self.lan_target = lan_target    # peer's external port: also broadcast HELLO on the LAN
+        self.n = os.urandom(8)
+
+
+class Handshake:
+    """Our side of a HELLO exchange with one helper id. A nonce is used for one session only."""
+
+    def __init__(self, key, n=None, pub=None, vouch=None, until=None):
+        self.key, self.n, self.pub, self.vouch, self.until = key, n or os.urandom(8), pub, vouch, until
+        self.lan = False
+
+    def pending(self):
+        return self.pub is not None or self.vouch is not None
+
+
+class Vouch:
+    """An introduction: a helper we trust says the holder of token will HELLO us (and we it, at addr)."""
+
+    def __init__(self, token, addr, name, by, now):
+        self.token, self.addr, self.name, self.by = token, addr, name, by
+        self.until, self.next_hello, self.n, self.hid = now + VOUCH_S, now, os.urandom(8), None
 
 
 class Links:
@@ -377,8 +428,13 @@ class Links:
         self.udp.setblocking(False)
         self.port = self.udp.getsockname()[1]
         self.state_file = state_file
-        self.recent = {}                # helper id -> {"addr", "name", "seen" (wall clock)}
+        self.recent = {}                # helper id -> {"addr", "name", "seen" (wall clock), "token", "played"}
         self.hid = self._load_state()
+        self.dh_x = int.from_bytes(os.urandom(32), "big")
+        self.dh_pub = pow(2, self.dh_x, DH_P).to_bytes(DH_LEN, "big")
+        self.hs = {}                    # helper id -> Handshake
+        self.vouched = []
+        self.refused = {}               # (why, address) -> when last logged
         self.room = room
         self.matchmaker = matchmaker        # an object, or a callable returning one (lazy import)
         self.stun_host = stun
@@ -407,7 +463,7 @@ class Links:
         self.wake_r.setblocking(False)
         self.stun_wait = {}
         self.stats = dict(tx=0, rx=0, info_tx=0, info_rx=0, hello_tx=0, bye_tx=0, ignored=0, go_tx=0, data_tx=0,
-                          data_rx=0, relinks=0)
+                          data_rx=0, relinks=0, refused=0, bad_tag=0, replayed=0, intro_tx=0, intro_rx=0)
 
     # -- identity and recent peers, kept across restarts --
 
@@ -419,8 +475,12 @@ class Links:
             if len(hid) != 8:
                 raise ValueError("id")
             for k, v in d.get("peers", {}).items():
+                token = bytes.fromhex(v.get("token", ""))
+                if len(token) != TOKEN_LEN:
+                    continue            # a version 3 entry: no token, so it can never link again
                 self.recent[bytes.fromhex(k)] = {"addr": (str(v["addr"][0]), int(v["addr"][1])),
-                                                 "name": str(v.get("name", "")), "seen": float(v["seen"])}
+                                                 "name": str(v.get("name", "")), "seen": float(v["seen"]),
+                                                 "token": token, "played": bool(v.get("played"))}
             log.info("identity %s from %s; %d recent peers", hid.hex(), self.state_file, len(self.recent))
             return hid
         except (OSError, TypeError, ValueError, KeyError, IndexError) as e:
@@ -435,12 +495,14 @@ class Links:
         now = self.wall()
         for p in self.peers.values() if hasattr(self, "peers") else ():
             if p.state == "linked":
-                self.recent[p.hid] = {"addr": p.addr, "name": p.name, "seen": now}
+                self.recent[p.hid] = {"addr": p.addr, "name": p.name, "seen": now, "token": p.token,
+                                      "played": p.played}
         keep = sorted(self.recent.items(), key=lambda kv: -kv[1]["seen"])[:RECENT_MAX]
         self.recent = dict(keep)
         if not self.state_file:
             return
-        d = {"id": self.hid.hex(), "peers": {k.hex(): {"addr": list(v["addr"]), "name": v["name"], "seen": v["seen"]}
+        d = {"id": self.hid.hex(), "peers": {k.hex(): {"addr": list(v["addr"]), "name": v["name"], "seen": v["seen"],
+                                                       "token": v["token"].hex(), "played": v["played"]}
                                              for k, v in self.recent.items()}}
         tmp = self.state_file + ".tmp"
         try:
@@ -457,21 +519,53 @@ class Links:
         return r is not None and self.wall() - r["seen"] < RECENT_S
 
     def _forget_recent(self, hid):
+        self.hs.pop(hid, None)
         if self.recent.pop(hid, None) is not None:
             self._save_state()
 
+    def _tokens(self, hid):
+        """Tokens a HELLO from hid may prove: a live link's or a recent peer's, and a handshake's in progress."""
+        out = []
+        p = self.peers.get(hid)
+        if p is not None and p.state != "gone":
+            out.append(p.token)
+        elif self._is_recent(hid):
+            out.append(self.recent[hid]["token"])
+        h = self.hs.get(hid)
+        if h is not None and h.pending() and h.key not in out:
+            out.append(h.key)
+        return out
+
+    def _refuse(self, why, addr):
+        self.stats["refused"] += 1
+        now = self.clock()
+        if now - self.refused.get((why, addr), -1e9) > 10.0:
+            self.refused[(why, addr)] = now
+            log.info("HELLO from %s:%d ignored: %s", addr[0], addr[1], why)
+
     # -- sending --
 
-    def _send(self, dtype, body, addr):
+    def _sendto(self, data, addr):
         try:
-            self.udp.sendto(DGRAM + bytes([dtype]) + self.hid + body, addr)
+            self.udp.sendto(data, addr)
             self.stats["tx"] += 1
         except OSError as e:
             log.debug("send to %s:%d: %s", addr[0], addr[1], e)
 
-    def _hello(self, addr, reply=False, target=0):
+    def _send(self, dtype, body, p):
+        """An authenticated datagram on p's link: counter, body, tag."""
+        if p.sess is None:
+            return
+        p.tx_ctr += 1
+        data = DGRAM + bytes([dtype]) + self.hid + struct.pack(">I", p.tx_ctr) + body
+        self._sendto(data + _mac(p.sess, data)[:TAG_LEN], p.addr)
+
+    def _hello(self, addr, n, echo=NO_NONCE, key=None, first=False, reply=False, target=0):
         ext = self.ext[1] if self.ext else 0
-        self._send(D_HELLO, struct.pack(">BBHH", VERSION, HELLO_REPLY if reply else 0, target, ext), addr)
+        flags = (HELLO_REPLY if reply else 0) | (HELLO_FIRST if first else 0)
+        head = struct.pack(">BBHH", VERSION, flags, target, ext) + n + echo + (self.dh_pub if first else b"")
+        mac = _mac(key, b"hello", self.hid, head)[:HELLO_MAC] if key else bytes(HELLO_MAC)
+        self._sendto(DGRAM + bytes([D_HELLO]) + self.hid + head + mac, addr)
         self.stats["hello_tx"] += 1
 
     def _info(self, p):
@@ -480,13 +574,13 @@ class Links:
         ready = [self.ready_for] if self.ready_for else []
         body = (struct.pack(">IBII", self.info_seq, L["where"], L["game"], self.epoch) + _pack_str(L["name"], 12) +
                 _pack_str(L["title"], TITLE_MAX) + bytes([len(ready)]) + b"".join(ready) + L["partner"])
-        self._send(D_INFO, body, p.addr)
+        self._send(D_INFO, body, p)
         self.stats["info_tx"] += 1
         p.next_info = self.clock() + INFO_S
 
     def _bye(self, p, reason=BYE_HANGUP):
         for _ in range(3):
-            self._send(D_BYE, bytes([reason]), p.addr)
+            self._send(D_BYE, bytes([reason]), p)
         self.stats["bye_tx"] += 3
 
     def _info_all(self):
@@ -703,9 +797,6 @@ class Links:
         self.cands = []
         self.flags = (self.flags & ~(F_FINDING | F_RESULTS)) | (F_FIND_KNOWN if known else F_FIND_FOUND)
 
-    def _accepting(self, hid):
-        return self.find is not None or self._is_recent(hid)
-
     def _events(self):
         try:
             while self.wake_r.recv(256):
@@ -770,17 +861,24 @@ class Links:
         if len(data) < 13:
             self.stats["ignored"] += 1
             return
-        dtype, hid, body = data[4], bytes(data[5:13]), bytes(data[13:])
+        dtype, hid = data[4], bytes(data[5:13])
         if hid == self.hid:
             return
-        self.stats["rx"] += 1
-        p = self.peers.get(hid)
         if dtype == D_HELLO:
-            self._on_hello(hid, addr, body, p, now)
+            self._on_hello(hid, addr, bytes(data[13:]), now)
             return
-        if p is None or p.state == "gone":
+        p = self.peers.get(hid)
+        if p is None or p.state == "gone" or p.sess is None or len(data) < 17 + TAG_LEN:
             self.stats["ignored"] += 1
             return
+        if not hmac.compare_digest(_mac(p.sess, data[:-TAG_LEN])[:TAG_LEN], data[-TAG_LEN:]):
+            self.stats["bad_tag"] += 1
+            return
+        if not self._fresh(p, struct.unpack(">I", data[13:17])[0]):
+            self.stats["replayed"] += 1
+            return
+        body = bytes(data[17:-TAG_LEN])
+        self.stats["rx"] += 1
         p.last_rx = now
         if p.addr != addr:
             log.info("%s moved to %s:%d", p.label(), addr[0], addr[1])
@@ -797,6 +895,11 @@ class Links:
             self._on_data(p, body)
         elif dtype == D_HANGUP:
             self._on_hangup(p, body)
+        elif dtype == D_INTRO:
+            self._on_intro(p, body, now)
+        if p.intro_due and dtype == D_INFO:
+            p.intro_due = False         # its first INFO: it holds the session too, and we know its name
+            self._introduce(p)
         elif dtype == D_BYE:
             if body[:1] == bytes([BYE_STOPPING]):
                 if p.state == "linked":
@@ -810,51 +913,199 @@ class Links:
             self._peer_ended(p, "it hung up")
             self._forget_recent(p.hid)
 
-    def _on_hello(self, hid, addr, body, p, now):
-        if len(body) < 6:
+    @staticmethod
+    def _fresh(p, ctr):
+        """False for a counter this session has already seen (a replay) or one too old to tell."""
+        if ctr > p.rx_max:
+            shift = ctr - p.rx_max
+            p.rx_mask = ((p.rx_mask << shift) | 1) & ((1 << REPLAY_WINDOW) - 1) if shift < REPLAY_WINDOW else 1
+            p.rx_max = ctr
+            return True
+        d = p.rx_max - ctr
+        if d >= REPLAY_WINDOW or (p.rx_mask >> d) & 1:
+            return False
+        p.rx_mask |= 1 << d
+        return True
+
+    # -- HELLO: first contact (Diffie-Hellman, only to our find's candidate) or proof of a token we hold --
+
+    def _first_candidate(self, addr, ext_port):
+        lan = ipaddress.ip_address(addr[0]).is_private
+        for c in self.cands:
+            if c.addr == addr or (lan and c.lan_target and c.lan_target == ext_port):
+                return c        # the matchmaker's answer, or that helper on our own LAN (one NAT, no hairpin)
+        return None
+
+    def _pair_key(self, pub, hid):
+        shared = pow(pub, self.dh_x, DH_P).to_bytes(DH_LEN, "big")
+        return hashlib.sha256(b"sbl2 pair" + shared + min(hid, self.hid) + max(hid, self.hid)).digest()
+
+    def _verify_hello(self, key, hid, head, mac):
+        return key is not None and hmac.compare_digest(_mac(key, b"hello", hid, head)[:HELLO_MAC], mac)
+
+    def _vouch_for(self, hid, head, mac):
+        now = self.clock()
+        for v in self.vouched:
+            if now < v.until and v.hid in (None, hid) and self._verify_hello(v.token, hid, head, mac):
+                return v
+        return None
+
+    def _on_hello(self, hid, addr, body, now):
+        if len(body) < 22:
             return
         ver, flags, target, ext_port = struct.unpack(">BBHH", body[:6])
         if target and (self.ext is None or target != self.ext[1]):
             return                      # a LAN broadcast for another helper
+        first, reply = flags & HELLO_FIRST, flags & HELLO_REPLY
+        n, echo = body[6:14], body[14:22]
+        off = 22 + (DH_LEN if first else 0)
+        if len(body) != off + HELLO_MAC or n == NO_NONCE:
+            return
+        head, mac = body[:off], body[off:]
+        p = self.peers.get(hid)
+        live = p if p is not None and p.state != "gone" else None
+        h = self.hs.get(hid)
+        keys = self._tokens(hid)
+        key = next((k for k in keys if self._verify_hello(k, hid, head, mac)), None)
+        authed = key is not None
+        key = key or (keys[0] if keys else None)
+        if not authed and first:
+            cand = self._first_candidate(addr, ext_port)
+            if live is not None:
+                if cand is not None:
+                    self._resolve(live)     # the find reached a player already linked: no second link
+                return
+            if cand is None:
+                self._refuse("first contact, but not from the player our find is reaching", addr)
+                return
+            pub = int.from_bytes(body[22:22 + DH_LEN], "big")
+            if not 1 < pub < DH_P - 1:
+                self._refuse("bad first-contact key", addr)
+                return
+            if h is None or h.pub != pub:
+                h = self.hs[hid] = Handshake(self._pair_key(pub, hid), cand.n, pub=pub, until=now + PENDING_S)
+                h.lan = cand.addr != addr
+            key = h.key
+            authed = self._verify_hello(key, hid, head, mac)
+            if echo != NO_NONCE and not authed:
+                self._refuse("first-contact reply that does not match", addr)
+                return
+        elif not authed and key is None:
+            v = self._vouch_for(hid, head, mac)
+            if v is None:
+                self._refuse("no token we issued or were vouched", addr)
+                return
+            authed, key, v.hid = True, v.token, hid
+            if h is None or h.key != key:
+                h = self.hs[hid] = Handshake(key, v.n, vouch=v, until=v.until)
+        elif not authed:
+            self._refuse("wrong token for %s" % hid.hex()[:8], addr)
+            return
+        if h is None or h.key != key:
+            h = self.hs[hid] = Handshake(key)
+        if live is not None and authed and live.sess_nonces == (n, echo):
+            if not reply:               # its copy of our session's HELLO went missing
+                self._hello(addr, echo, n, key, reply=True)
+            if self.find and self._first_candidate(addr, ext_port):
+                self._resolve(live)
+            return
+        if authed and echo == h.n:
+            self._establish(hid, addr, h, n, ext_port, ver, reply, now)
+            return
+        self._hello(addr, h.n, n, key, first=h.pub is not None)
+
+    def _establish(self, hid, addr, h, theirs, ext_port, ver, reply, now):
+        """hid proved the token on a HELLO answering our nonce: a new session (a new link, or a rekey)."""
+        mine = h.n
+        lo, hi = (mine, theirs) if self.hid < hid else (theirs, mine)
+        sess = _mac(h.key, b"session", lo, hi)
+        p = self.peers.get(hid)
         if p is not None and p.state != "gone":
-            p.last_rx = now
-            if p.addr != addr:
-                log.info("%s moved to %s:%d", p.label(), addr[0], addr[1])
-                p.addr = addr
+            log.info("%s: new session (its helper restarted, or we did)", p.label())
             if p.state == "lost":
-                log.info("%s is back after %.1fs", p.label(), now - p.since)
                 p.state, p.since = "linked", now
                 self._back(p)
-            if self.find:
-                self._resolve(p)
         else:
-            if not self._accepting(hid):
-                self.stats["ignored"] += 1
-                log.debug("HELLO from %s:%d ignored: not finding", addr[0], addr[1])
-                return
             if self.full():
                 log.info("HELLO from %s:%d refused: %d peers already", addr[0], addr[1], MAX_PEERS)
                 return
             if p is not None:
                 del self.peers[hid]
-            idx = self._new_idx()
-            p = self.peers[hid] = Peer(idx, hid, addr, now)
-            relink = self.find is None
-            p.gen = 0 if relink or self._is_recent(hid) else self.gen
-            if hid in self.recent:
-                p.name = self.recent[hid]["name"]
-            if relink:
+            p = self.peers[hid] = Peer(self._new_idx(), hid, addr, now, h.key)
+            r = self.recent.get(hid)
+            if h.pub is not None:
+                p.found = p.intro_due = True
+                p.gen = self.gen if self.find else 0
+                if r is not None:
+                    log.info("first contact again from %s: its old token and played mark are dropped", hid.hex()[:8])
+                log.info("linked to %s (helper ver %d%s)", p.label(), ver, ", via LAN broadcast" if h.lan else "")
+                self._resolve(p)
+            elif h.vouch is not None:
+                p.vouched_by, p.name = h.vouch.by, h.vouch.name
+                if h.vouch in self.vouched:
+                    self.vouched.remove(h.vouch)
+                by = self.peers.get(h.vouch.by)
+                log.info("introduced link to %s (vouched for by %s)", p.label(), by.label() if by else h.vouch.by.hex())
+            else:
+                if r is not None:
+                    p.name, p.played = r["name"], r["played"]
                 self.stats["relinks"] += 1
-            log.info("%s %s (helper ver %d%s)", "relinked to recent peer" if relink else "linked to", p.label(), ver,
-                     ", via LAN broadcast" if target else "")
-            self._resolve(p)
+                log.info("relinked to recent peer %s (helper ver %d%s)", p.label(), ver,
+                         "; played with before" if p.played else "")
+        p.sess, p.sess_nonces = sess, (theirs, mine)
+        p.tx_ctr = p.rx_max = p.rx_mask = 0
+        p.addr, p.last_rx, p.ext_port = addr, now, ext_port
+        self.hs[hid] = Handshake(h.key)  # a fresh nonce: a replay of this exchange proves nothing
+        self._save_state()
+        if not reply:
+            self._hello(addr, mine, theirs, h.key, reply=True)
+        self._info(p)
+
+    # -- introductions (design 3): only players we have played with, only to a newcomer our find reached --
+
+    def mark_played(self, p):
+        if not p.played:
+            p.played = True
+            log.info("played with %s: it may now be introduced to newcomers", p.label())
             self._save_state()
-            p.next_info = now           # after the reply below: INFO before HELLO would be dropped
-        p.ext_port = ext_port
-        if not flags & HELLO_REPLY:
-            self._hello(addr, reply=True)
-        if now >= p.next_info:
-            self._info(p)
+
+    def _introduce(self, n):
+        friends = [q for q in self.listed() if q is not n and q.played and q.state == "linked" and q.sess]
+        for q in friends[:MAX_PEERS - 1]:
+            token = os.urandom(TOKEN_LEN)
+            self._send_intro(n, q, token)
+            self._send_intro(q, n, token)
+            log.info("introduced %s to %s (played with them), and them to it", n.label(), q.label())
+
+    def _send_intro(self, to, about, token):
+        salt = os.urandom(8)
+        pad = _mac(to.sess, b"intro", salt)
+        nm = about.name.encode("ascii", "replace")[:12]
+        body = (salt + bytes(a ^ b for a, b in zip(token, pad)) + socket.inet_aton(about.addr[0]) +
+                struct.pack(">H", about.addr[1]) + bytes([len(nm)]) + nm)
+        for _ in range(3):
+            self._send(D_INTRO, body, to)
+        self.stats["intro_tx"] += 1
+
+    def _on_intro(self, p, body, now):
+        if len(body) < 47:
+            return
+        if not (p.played or (p.found and now - p.since < INTRO_WINDOW_S)):
+            log.info("introduction from %s ignored: not a player we have played with", p.label())
+            return
+        pad = _mac(p.sess, b"intro", body[:8])
+        token = bytes(a ^ b for a, b in zip(body[8:40], pad))
+        addr = (socket.inet_ntoa(body[40:44]), struct.unpack(">H", body[44:46])[0])
+        name, _ = _lenstr(body, 46, 12)
+        if name is None or any(v.token == token for v in self.vouched):
+            return
+        if self.full():
+            log.info("introduction from %s to %s ignored: %d peers already", p.label(), _ascii(name), MAX_PEERS)
+            return
+        self.stats["intro_rx"] += 1
+        self.vouched = [v for v in self.vouched if now < v.until][-(MAX_PEERS - 1):] + [
+            Vouch(token, addr, _ascii(name), p.hid, now)]
+        log.info("%s introduced %s at %s:%d", p.label(), _ascii(name), addr[0], addr[1])
 
     def _new_idx(self):
         used = {p.idx for p in self.peers.values()}
@@ -893,6 +1144,8 @@ class Links:
         if pt and pt.hid == p.hid:
             if where == W_PLAYING and partner == self.hid:
                 pt.peer_joined = True
+                if pt.active:
+                    self.mark_played(p)
             elif pt.peer_joined and pt.held_since is not None:
                 self._end_held("it left the game")
         self._try_match()
@@ -950,7 +1203,7 @@ class Links:
         return struct.pack(">IIII", game, mine, theirs, nonce)
 
     def _send_go(self, p, body, reply=False):
-        self._send(D_GO, body + bytes([GO_REPLY if reply else 0]), p.addr)
+        self._send(D_GO, body + bytes([GO_REPLY if reply else 0]), p)
         self.stats["go_tx"] += 1
 
     def _try_match(self):
@@ -1009,6 +1262,8 @@ class Links:
             return False
         pt.active = True
         self.ready_for = None
+        if pt.peer_joined:
+            self.mark_played(self.peers[pt.hid])
         log.info("relay %08X to %s begins (our Saturn's GO)", pt.pid, self.peers[pt.hid].label())
         self.set_local(where=W_PLAYING, partner=pt.hid)
         return True
@@ -1034,7 +1289,7 @@ class Links:
             pt.tx_bytes += len(chunk)
             body = struct.pack(">I", pt.pid) + b"".join(struct.pack(">IH", q, len(c)) + c for q, c in pt.hist)
             for _ in range(2):
-                self._send(D_DATA, body, p.addr)
+                self._send(D_DATA, body, p)
             self.stats["data_tx"] += 2
 
     def _on_data(self, p, body):
@@ -1108,7 +1363,7 @@ class Links:
         p = self.peers.get(pt.hid)
         if p and p.state != "gone":
             for _ in range(3):
-                self._send(D_HANGUP, struct.pack(">IHB", pt.pid, pt.drops, int(pt.lost_drop)), p.addr)
+                self._send(D_HANGUP, struct.pack(">IHB", pt.pid, pt.drops, int(pt.lost_drop)), p)
 
     def resume_patch(self):
         """A new local call while the relay is live: the game's redial. Returns the game."""
@@ -1171,10 +1426,20 @@ class Links:
                 continue
             if now >= c.next_hello:
                 c.next_hello = now + HELLO_S
-                self._hello(c.addr)
+                self._hello(c.addr, c.n, first=True)
                 if c.lan_target:
                     for port in set(self.broadcast_ports) | {c.lan_target}:
-                        self._hello(("255.255.255.255", port), target=c.lan_target)
+                        self._hello(("255.255.255.255", port), c.n, first=True, target=c.lan_target)
+        for v in list(self.vouched):
+            if now >= v.until:
+                self.vouched.remove(v)
+                log.info("introduction to %s at %s:%d ended: no link in %.0fs", v.name, v.addr[0], v.addr[1], VOUCH_S)
+            elif now >= v.next_hello and v.hid is None:
+                v.next_hello = now + HELLO_S
+                self._hello(v.addr, v.n, key=v.token)
+        for hid, h in list(self.hs.items()):
+            if h.until is not None and now >= h.until:
+                del self.hs[hid]
         for p in list(self.peers.values()):
             if p.state == "linked" and now - p.last_rx > LOSS_S:
                 p.state, p.since = "lost", now
@@ -1223,7 +1488,10 @@ class Links:
                 continue
             fast = now - self.started < RELINK_FAST_FOR or (p is not None and now - p.since < RELINK_FAST_FOR)
             self.relink_next[hid] = now + (RELINK_FAST_S if fast else RELINK_SLOW_S)
-            self._hello(p.addr if p is not None else r["addr"])
+            h = self.hs.get(hid)
+            if h is None or h.key != r["token"]:
+                h = self.hs[hid] = Handshake(r["token"])
+            self._hello(p.addr if p is not None else r["addr"], h.n, key=h.key)
 
     def _deregister(self, room, ip):
         try:
@@ -1236,6 +1504,7 @@ class Links:
         now = self.clock()
         due = [p.next_info for p in self.peers.values() if p.state != "gone"]
         due += [c.next_hello for c in self.cands] + [c.deadline for c in self.cands]
+        due += [v.next_hello for v in self.vouched if v.hid is None] + [v.until for v in self.vouched]
         if self.peers or self.recent:
             due.append(now + 0.25)
         return max(0.0, min(due) - now) if due else None

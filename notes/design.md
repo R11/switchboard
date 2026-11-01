@@ -123,9 +123,42 @@ so it never collides with upstream's 20001/20002 or TCP 65432.
 - **Keepalive and loss.** An INFO datagram goes to every peer once a second and on every change.
   It is the keepalive and also keeps the NAT mapping open. A peer silent for 15 s is lost, matching
   today's `peer_link.LOSS_S`. On an explicit hang-up, BYE is sent three times.
-- **Mesh.** When C reaches A, A's helper sends B an INTRO with C's address as A sees it, and sends
-  C an INTRO with B's. B and C punch through to each other the same way they did with the
-  matchmaker's answer. Everyone sees everyone, and only one matchmaker call is made per newcomer.
+- **Introductions (user, 2026-11-01).** A helper marks a peer *played* once a game has run between
+  them: both chose, both Saturns said GO, and the peer's INFO says it is playing with us. The mark
+  is kept in the state file. When a newcomer links through a find (matchmaker or typed address),
+  the helper it reached introduces it to every linked peer it has played with, and each of those
+  to it. Nobody else is ever passed on: not a peer we only linked to, not a peer we were
+  introduced to, and not the newcomer itself once that moment has passed. The two introduced
+  helpers punch through to each other's address as the introducer sees it. One matchmaker call
+  per newcomer; the played-with players make none.
+- **Tokens.** Every link is keyed by a per-pair secret token. First contact agrees it by
+  Diffie-Hellman (RFC 3526 group 14) inside the HELLOs, accepted only from the address our own
+  find is reaching, while it runs. An introduction carries a fresh token from the introducer,
+  encrypted under its session with each side. A HELLO is accepted only if it proves a token we
+  hold for that helper id (agreed at first contact, kept with the recent peers) or one vouched
+  for in an introduction; anything else is ignored and not answered. Each link's session key
+  comes from the token and one fresh nonce per side (three-message handshake, a nonce is never
+  reused), and every other datagram carries a counter and a 64-bit HMAC-SHA256 tag under it.
+- **Threats.** An attacker on the internet who can send to UDP 20011 but not see our traffic
+  cannot link, cannot replay a captured HELLO or datagram, and cannot hang up, rename, move or
+  inject into a link; without having played with us it cannot introduce anyone. What it *can* do:
+  - Wait in the matchmaker room. If our find matches it, it gets a first contact like anyone,
+    shows on the list and can be hung up on. For 30 s after that it may introduce helpers of its
+    own, up to the cap of 6.
+  - Sit in the middle of a first contact if it is on the path at that moment (the DH is
+    unauthenticated and the matchmaker has no identities), and stay there for that link.
+  - When matched with us, claim the id of a player we know but are not linked to now. That
+    replaces the old token and clears the played mark, so it gains nothing, but that player's
+    automatic relink stops until we meet again.
+  - An introducer knows the token it made, so it could act as either introduced player to the
+    other. It is trusted because we played with it.
+  - Someone on the path sees who talks to whom, sizes and timing; INFO and game bytes are
+    authenticated, not encrypted.
+  - Flood the port: a bogus HELLO costs one HMAC; a first-contact HELLO from the matched address
+    costs one modular exponentiation (about 135 ms on the MiSTer), only during a find.
+
+  Out of scope: the local call on 127.0.0.1, the DreamPi/MiSTer itself, and the state file,
+  which holds the tokens in plain text.
 - **Switching game traffic.** DATA datagrams use upstream's scheme: sequence number, last 5
   payloads resent, each send twice. Games are already tested against its loss behaviour. DATA from
   the patched peer goes to the Saturn. DATA from any other peer, and DATA arriving while the Saturn
@@ -181,13 +214,15 @@ apart.
 
 ### Helper <-> helper datagrams
 
-The prefix is `SBL1` plus a type byte, so stock peers drop them.
+The prefix is `SBL2` plus a type byte and the sender's helper id, so stock peers and version 3 helpers
+drop them. Every datagram but HELLO then carries a counter u32 and ends with an 8-byte tag
+(HMAC-SHA256 under the link's session key); a bad tag or a repeated counter is dropped.
 
 | Datagram | Body |
 |---|---|
-| HELLO | ver, helper id (random u64, kept across restarts with the recent peers) |
+| HELLO | ver, flags (reply, first contact), LAN target port, my external port, my nonce, your nonce (echo), DH share if first contact, 16-byte HMAC under the token |
 | INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id |
-| INTRO | address of a third helper |
+| INTRO | salt, token (encrypted), ip, port, name of a helper to link to; only between played-with peers, or from the helper a find just reached |
 | GO | game, my epoch, your epoch, nonce u32, reply u8 (a reply is never answered) |
 | BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |
 | DATA | seq u32, payloads (upstream layout) |
@@ -252,7 +287,7 @@ re-attach and return to the menu, with ready cleared.
 
 **sbhelper (new, Python 3, `/usr/bin/python3`-safe, one package for both platforms).**
 - The local TCP server.
-- The peer link layer, mesh and match latch.
+- The peer link layer, introductions and match latch.
 - Name storage: `netlink_player.txt` on the MiSTer, a file beside the helper on the DreamPi
   (decision 3).
 - It imports matchmaker/STUN helpers from the installed netlink.py.
@@ -299,14 +334,13 @@ DreamPi (`rig/stockpair.sh`), unchanged from today.
 | 2 | peer link: FIND via matchmaker, INFO, loss, BYE | two helpers (MiSTer + Mac rig): each lists the other's name and game; kill one helper | matchmaker request log per helper; tcpdump of 1/s INFO on UDP 20011; loss shown within 15 s (+/-1) on the survivor's screen |
 | 3 | READY/START/GO, relay, re-attach | Die Hard H7 MiSTer vs Mac rig, then Quit to the switchboard on both | synchronised in-game screenshots; relay byte counts A->B on helper A equal B's received count on helper B; both back in the menu without a dial in the daemon log |
 | 4 | disc swap across games | H7 -> Quit -> swap to Last Bronx H9 -> both ready -> fight -> swap back | one matchmaker `match`/`wait` per helper for the whole session (count from the log); in-game screenshots per game |
-| 5 | mesh INTRO; game redial into helper | third player (real Saturn + DreamPi, or a scripted helper with a fake Saturn): C matches A, B sees C | B's helper log shows zero matchmaker requests and a direct link to C; B's screen lists C |
+| 5 | introductions (played-with only), tokens; game redial into helper | third player (real Saturn + DreamPi, or a scripted helper with a fake Saturn): C matches A, B sees C | B's helper log shows zero matchmaker requests and a direct link to C; B's screen lists C |
 | 6 | retire AT*NL v2 | the switchboard never sends AT*NL; old discs fall back cleanly | daemon log has no `*NL` lines across a phase-4 session; stock regression unchanged |
 
 ## 8. Open questions for the user
 
 1. Which matchmaker room ids may the switchboard use? They must be ones no stock game waits on.
-2. Should a newcomer be introduced to the whole group automatically (mesh), or only to the player
-   they matched?
+2. (Answered 2026-11-01: a newcomer meets only the players its helper has played with.)
 3. Is claiming one fixed helper dial number (for example `7926`) fine, and should it be proposed
    upstream?
 4. Is the DreamPi at `ssh pi` with the real Saturn available for phase 0 and phase 1?

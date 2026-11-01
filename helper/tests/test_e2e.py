@@ -649,6 +649,73 @@ class Play(E2E):
         self.assertNotIn("match with", hc.log())
 
 
+class Introductions(E2E):
+    def meet(self, waiter, hw, joiner, hj):
+        waiter.find(sb.ROLE_WAIT)
+        time.sleep(1.0)
+        joiner.find(sb.ROLE_JOIN)
+        name = re.search(r"name '(\w+)'", hj.log()).group(1)
+        waiter.until(lambda f, r: r.get(name, (0, 0))[1] == sb.W_SWITCHBOARD, 10, "linked to " + name)
+
+    def names(self, s):
+        return sorted(n for n, r in s.poll()[1].items() if r[1] not in (sb.W_LOST, sb.W_GONE))
+
+    def test_newcomer_meets_the_played_with_players_only(self):
+        ha, a = self.player("a", "ALICE")
+        hb, b = self.player("b", "BOB")
+        hl, l = self.player("l", "LINKED")
+        self.meet(a, ha, b, hb)
+        self.meet(a, ha, l, hl)                         # A has played with nobody yet: no introductions
+        self.assertEqual(a.ready("BOB")[0], sb.T_OK)
+        self.assertEqual(b.ready("ALICE")[0], sb.T_OK)
+        sa, sb_ = a.wait_start(), b.wait_start()
+        self.assertEqual((a.go(sa), b.go(sb_)), (sb.T_GO_ACK, sb.T_GO_ACK))
+        a.raw(b"a game")
+        self.assertEqual(b.read_raw(6), b"a game")
+        a.reattach()
+        b.reattach()
+        self.assertIn("played with BOB", ha.log())
+        self.assertNotIn("and them to it", ha.log())
+        time.sleep(sb.INTRO_WINDOW_S - 10)              # the window in which L could introduce A's friends is over
+
+        n0 = len(self.mm.log)
+        hn, n = self.player("n", "NEWCOMER")
+        self.meet(a, ha, n, hn)
+        n.until(lambda f, r: "BOB" in r, 8, "NEWCOMER introduced to BOB")
+        b.until(lambda f, r: "NEWCOMER" in r, 3, "BOB introduced to NEWCOMER")
+        time.sleep(3.0)
+        self.assertEqual(self.names(n), ["ALICE", "BOB"])
+        self.assertEqual(self.names(b), ["ALICE", "NEWCOMER"])
+        self.assertEqual(self.names(l), ["ALICE"])
+        ports = {q["port"] for q in self.mm.log[n0:] if "port" in q}
+        self.assertEqual(ports, {str(ha.udp), str(hn.udp)})  # BOB and LINKED made no matchmaker request
+        self.assertEqual(hb.log().count("introduced link to NEWCOMER"), 1)
+
+        hid_n = bytes.fromhex(re.search(r"id ([0-9a-f]{16})", hn.log()).group(1))
+        evil = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        head = struct.pack(">BBHH", sb.VERSION, 0, 0, 0) + os.urandom(8) + sb.NO_NONCE
+        evil.sendto(sb.DGRAM + bytes([sb.D_HELLO]) + hid_n + head + os.urandom(sb.HELLO_MAC), ("127.0.0.1", hb.udp))
+        evil.sendto(sb.DGRAM + bytes([sb.D_HELLO]) + os.urandom(8) + head + os.urandom(sb.HELLO_MAC),
+                    ("127.0.0.1", hl.udp))
+        evil.close()
+        time.sleep(0.5)
+        self.assertIn("ignored: wrong token for %s" % hid_n.hex()[:8], hb.log())
+        self.assertIn("ignored: no token we issued or were vouched", hl.log())
+        self.assertEqual(self.names(l), ["ALICE"])
+
+        n1 = len(self.mm.log)
+        hn.stop(signal.SIGKILL)                          # NEWCOMER's helper dies: lost, then back without a find
+        b.until(lambda f, r: r["NEWCOMER"][1] == sb.W_LOST, sb.LOSS_S + 3, "BOB sees NEWCOMER lost")
+        hn.start()
+        n2 = Saturn(hn, DIE_HARD, b"DIE HARD ARCADE")
+        self.saturns.append(n2)
+        n2.until(lambda f, r: sorted(r) == ["ALICE", "BOB"] and all(x[1] == sb.W_SWITCHBOARD for x in r.values()),
+                 8, "NEWCOMER relinked to both")
+        self.assertEqual(len(self.mm.log), n1)
+        self.assertEqual(b.drop(b.poll()[1]["NEWCOMER"][0]), sb.T_OK)
+        n2.until(lambda f, r: r["BOB"][1] == sb.W_GONE, 3, "NEWCOMER sees BOB hang up")
+
+
 class Restart(E2E):
     def test_restarted_helper_keeps_its_links(self):
         ha, a = self.player("a", "ALICE")

@@ -200,7 +200,8 @@ class Links(LinkTest):
         self.link(a, b)
         before = rows(a)[1]
         self.finding(a)                                      # e.g. reached again through the matchmaker
-        b._hello(self.addr(a))
+        a.cands.append(sb.Candidate(self.addr(b), self.clock()))
+        b._hello(self.addr(a), b"\x01" * 8, first=True)
         self.pump(rounds=3)
         flags, after = rows(a)
         self.assertEqual((after, len(a.peers)), (before, 1))
@@ -214,6 +215,7 @@ class Links(LinkTest):
         self.finding(a)
         self.finding(b)
         a._add_candidate(dead.getsockname(), lan_target=b.port)
+        b._add_candidate(dead.getsockname(), lan_target=a.ext[1])
         self.pump(rounds=10)
         dead.close()
         self.assertIn("BOB", rows(a)[1])
@@ -225,10 +227,14 @@ class Links(LinkTest):
         self.finding(a)
         self.finding(b)
         a.ext = ("203.0.113.7", 40001)
-        a._hello(self.addr(b), target=b.port + 1)
-        self.pump(rounds=3)
-        self.assertEqual(rows(b)[1], {})
-        a._hello(self.addr(b), target=b.port)
+        b._add_candidate(("203.0.113.7", 40001), lan_target=40001)
+        a.cands.append(sb.Candidate(self.addr(b), self.clock()))
+        n = a.cands[0].n
+        a._hello(self.addr(b), n, first=True, target=b.port + 1)
+        time.sleep(0.02)
+        b.on_readable(b.udp)
+        self.assertEqual((rows(b)[1], a.hid in b.hs), ({}, False))
+        a._hello(self.addr(b), n, first=True, target=b.port)
         self.pump(rounds=3)
         self.assertIn("ALICE", rows(b)[1])
 
@@ -408,12 +414,12 @@ class Play(LinkTest):
         a.go(self.idx(a, "BOB"), GAME_A)
         b.go(self.idx(b, "ALICE"), GAME_A)
         pid = a.patch.pid
-        c._send(sb.D_DATA, struct.pack(">I", pid) + struct.pack(">IH", 0, 3) + b"bad", self.addr(a))
+        c._send(sb.D_DATA, struct.pack(">I", pid) + struct.pack(">IH", 0, 3) + b"bad", c.peers[a.hid])
         self.pump()
         self.assertEqual(got[a], b"")
         b.end_patch("test")
         a.end_patch("test")
-        b._send(sb.D_DATA, struct.pack(">I", pid) + struct.pack(">IH", 5, 4) + b"late", self.addr(a))
+        b._send(sb.D_DATA, struct.pack(">I", pid) + struct.pack(">IH", 5, 4) + b"late", b.peers[a.hid])
         self.pump()
         self.assertEqual(got[a], b"")
         self.assertEqual(a.done[pid].late, 4)
@@ -541,11 +547,12 @@ class Restart(LinkTest):
         a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
         self.link(a, b)
         self.advance(1.0)
+        idx = rows(a)[1]["BOB"][0]
         b2 = self.restart(b, "BOB", "b")
         self.pump(a)
         self.assertEqual(rows(a)[1]["BOB"][1], sb.W_LOST)
         self.advance(3.0)
-        self.assertEqual(rows(a)[1]["BOB"][1], sb.W_SWITCHBOARD)
+        self.assertEqual(rows(a)[1]["BOB"], (idx, sb.W_SWITCHBOARD, GAME_A))   # the same row: a new session, not a new peer
         self.assertEqual(rows(b2)[1]["ALICE"][1], sb.W_SWITCHBOARD)
         self.assertEqual((len(a.peers), b2.find, a.find), (1, None, None))
 
@@ -591,6 +598,265 @@ class Restart(LinkTest):
 
     def idx(self, l, name):
         return rows(l)[1][name][0]
+
+
+class Intro(LinkTest):
+    """Introductions follow the played-with rule; links need a token issued at first contact or vouched for."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        super().tearDown()
+        shutil.rmtree(self.dir)
+
+    def make_s(self, name, tag, game=GAME_A):
+        l = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=(),
+                     state_file=os.path.join(self.dir, tag + ".json"))
+        l.set_local(name=name, game=game, title="T", where=sb.W_SWITCHBOARD)
+        self.all.append(l)
+        return l
+
+    def names(self, l):
+        return sorted(n for n, r in rows(l)[1].items() if r[1] not in (sb.W_LOST, sb.W_GONE))
+
+    def play(self, a, b):
+        """One game between a and b: both choose, both GO, the relay runs; then both back in the switchboard."""
+        a.ready(rows(a)[1][b.local["name"]][0], a.local["game"])
+        b.ready(rows(b)[1][a.local["name"]][0], b.local["game"])
+        self.pump()
+        self.assertTrue(a.patch and b.patch)
+        a.go(a.patch.idx, a.patch.game)
+        b.go(b.patch.idx, b.patch.game)
+        self.advance(1.5)
+        for l in (a, b):
+            l.end_patch("re-attach")
+            l.clear_ready("HELLO")
+            l.set_local(where=sb.W_SWITCHBOARD, partner=sb.NO_HID)
+        self.advance(1.5)
+
+    def group(self):
+        """A has played with B; L is linked to A only; nobody has been introduced yet."""
+        a, b, l = self.make_s("ALICE", "a"), self.make_s("BOB", "b"), self.make_s("LINKED", "l")
+        self.link(a, b)
+        self.link(a, l)                                          # a newcomer then, but A had played with nobody
+        self.play(a, b)
+        self.advance(sb.INTRO_WINDOW_S + 1)
+        self.assertEqual((self.names(b), self.names(l)), (["ALICE"], ["ALICE"]))
+        self.assertEqual((a.peers[b.hid].played, a.peers[l.hid].played, b.peers[a.hid].played), (True, False, True))
+        return a, b, l
+
+    def test_a_newcomer_meets_only_the_players_its_helper_played_with(self):
+        a, b, l = self.group()
+        n = self.make_s("NEWCOMER", "n")
+        self.link(a, n)
+        self.advance(3.0)
+        self.assertEqual(self.names(n), ["ALICE", "BOB"])
+        self.assertEqual(self.names(b), ["ALICE", "NEWCOMER"])
+        self.assertEqual(self.names(l), ["ALICE"])               # linked to A, never played: never passed on
+        self.assertEqual((a.stats["intro_tx"], n.find, b.find), (2, None, None))
+        self.assertEqual(n.peers[b.hid].token, b.peers[n.hid].token)
+        self.assertFalse(n.peers[b.hid].played)
+        n2 = self.make_s("LATER", "n2")                          # a later newcomer: B again, not N, not L
+        self.link(a, n2)
+        self.advance(3.0)
+        self.assertEqual(self.names(n2), ["ALICE", "BOB"])
+        self.assertEqual(self.names(n), ["ALICE", "BOB"])
+        self.assertEqual(self.names(l), ["ALICE"])
+
+    def test_played_with_survives_a_restart(self):
+        a, b, l = self.group()
+        a.shutdown()
+        a.close()
+        self.all.remove(a)
+        a = self.make_s("ALICE", "a")
+        self.advance(3.0)
+        self.assertEqual((a.peers[b.hid].played, a.peers[l.hid].played), (True, False))
+        n = self.make_s("NEWCOMER", "n")
+        self.link(a, n)
+        self.advance(3.0)
+        self.assertEqual(self.names(n), ["ALICE", "BOB"])
+        self.assertEqual(self.names(l), ["ALICE"])               # relinked after the restart: not a newcomer
+
+    def test_a_start_that_never_ran_is_not_played(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
+        a.ready(rows(a)[1]["BOB"][0], GAME_A)
+        b.ready(rows(b)[1]["ALICE"][0], GAME_A)
+        self.pump()
+        a.go(a.patch.idx, a.patch.game)                          # B's Saturn never says GO
+        self.advance(2.0)
+        self.assertEqual((a.peers[b.hid].played, b.peers[a.hid].played), (False, False))
+        b.go(b.patch.idx, b.patch.game)
+        self.advance(1.0)
+        self.assertEqual((a.peers[b.hid].played, b.peers[a.hid].played), (True, True))
+
+    def test_introduced_link_relinks_after_a_restart_and_hangs_up(self):
+        a, b, l = self.group()
+        n = self.make_s("NEWCOMER", "n")
+        self.link(a, n)
+        self.advance(3.0)
+        n.close()                                                # killed: B sees it lost, then it comes back
+        self.all.remove(n)
+        self.advance(sb.LOSS_S + 1, a, b, l)
+        self.assertEqual(rows(b)[1]["NEWCOMER"][1], sb.W_LOST)
+        n = self.make_s("NEWCOMER", "n")
+        self.advance(sb.RELINK_FAST_S * 2)
+        self.assertEqual(self.names(n), ["ALICE", "BOB"])
+        self.assertEqual(rows(b)[1]["NEWCOMER"][1], sb.W_SWITCHBOARD)
+        self.assertTrue(b.drop(rows(b)[1]["NEWCOMER"][0]))
+        self.pump()
+        self.assertEqual(rows(n)[1]["BOB"][1], sb.W_GONE)
+        self.advance(sb.RELINK_SLOW_S + 1)
+        self.assertNotIn("NEWCOMER", rows(b)[1])
+
+    def test_introductions_only_from_a_played_peer_or_the_one_we_just_found(self):
+        a, b, l = self.group()
+        x = self.make_s("X", "x")
+        token = os.urandom(sb.TOKEN_LEN)
+        l._send_intro(l.peers[a.hid], l.peers[a.hid], token)     # L never played with A: ignored
+        self.pump()
+        self.assertEqual((a.vouched, a.stats["intro_rx"]), ([], 0))
+        n = self.make_s("NEWCOMER", "n")
+        self.link(n, x)
+        n._send_intro(n.peers[x.hid], n.peers[x.hid], token)     # the helper x's find just reached: accepted
+        self.pump()
+        self.assertEqual(len(x.vouched), 1)
+        self.advance(sb.INTRO_WINDOW_S + 1)
+        n._send_intro(n.peers[x.hid], n.peers[x.hid], os.urandom(sb.TOKEN_LEN))
+        self.pump()
+        self.assertEqual(x.stats["intro_rx"], 1)
+
+    def test_an_impostor_with_a_played_peers_id_gets_no_played_mark(self):
+        a, b, l = self.group()
+        b.close()                                                # B gone and forgotten; A still holds its token
+        self.all.remove(b)
+        self.advance(sb.LOSS_S + sb.LOST_KEEP_S + 2)
+        imp = self.make_s("BOB", "imp")
+        imp.hid = b.hid                                          # knows B's id (it was in INFO), not B's token
+        self.link(a, imp)
+        self.assertFalse(a.peers[b.hid].played)
+        n = self.make_s("NEWCOMER", "n")
+        self.link(a, n)
+        self.advance(3.0)
+        self.assertEqual(self.names(n), ["ALICE"])
+
+
+class Security(LinkTest):
+    """Forged and replayed HELLOs and datagrams change nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+        self.evil = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.evil.bind(("127.0.0.1", 0))
+        self.evil.setblocking(False)
+
+    def tearDown(self):
+        super().tearDown()
+        self.evil.close()
+        shutil.rmtree(self.dir)
+
+    def make_s(self, name, tag, port=0):
+        l = sb.Links(port=port, host="127.0.0.1", clock=self.clock, broadcast_ports=(),
+                     state_file=os.path.join(self.dir, tag + ".json"))
+        l.set_local(name=name, game=GAME_A, title="T", where=sb.W_SWITCHBOARD)
+        self.all.append(l)
+        return l
+
+    def answers(self):
+        n = 0
+        try:
+            while self.evil.recvfrom(4096):
+                n += 1
+        except OSError:
+            pass
+        return n
+
+    def hello(self, hid, flags=0, n=b"\x07" * 8, echo=sb.NO_NONCE, extra=b"", mac=None):
+        head = struct.pack(">BBHH", sb.VERSION, flags, 0, 0) + n + echo + extra
+        return sb.DGRAM + bytes([sb.D_HELLO]) + hid + head + (mac if mac is not None else os.urandom(sb.HELLO_MAC))
+
+    def test_forged_hellos_are_ignored(self):
+        a, b = self.make("ALICE"), self.make("BOB")
+        self.link(a, b)
+        pub = pow(2, 12345, sb.DH_P).to_bytes(sb.DH_LEN, "big")
+        forged = [self.hello(os.urandom(8)),                                  # a stranger, no token
+                  self.hello(b.hid),                                          # BOB's id, not BOB's token
+                  self.hello(os.urandom(8), sb.HELLO_FIRST, extra=pub, mac=bytes(sb.HELLO_MAC))]   # not finding
+        for d in forged:
+            self.evil.sendto(d, self.addr(a))
+        self.finding(a)                                                       # finding, but not reaching us
+        a.cands.append(sb.Candidate(self.addr(b), self.clock()))
+        self.evil.sendto(forged[2], self.addr(a))
+        self.pump(a)
+        self.assertEqual((sorted(rows(a)[1]), self.answers()), (["BOB"], 0))
+        self.assertEqual(a.peers[b.hid].addr, self.addr(b))
+        self.assertEqual(a.stats["refused"], 4)
+
+    def test_replayed_handshake_is_rejected(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        heard = []
+        real = b._sendto
+        b._sendto = lambda data, addr: (heard.append(data) if addr == self.addr(a) else None, real(data, addr))
+        self.link(a, b)
+        self.advance(2.0)
+        b._sendto = real
+        port = b.port
+        b.close()                                                             # B's helper dies; A keeps its token
+        self.all.remove(b)
+        self.advance(sb.LOSS_S + 1, a)
+        self.assertEqual(rows(a)[1]["BOB"][1], sb.W_LOST)
+        for src in (self.evil, None):
+            if src is None:                                                   # the same address B used
+                src = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                src.bind(("127.0.0.1", port))
+            for d in heard:
+                src.sendto(d, self.addr(a))
+            self.pump(a)
+            if src is not self.evil:
+                src.close()
+        self.assertEqual(rows(a)[1]["BOB"][1], sb.W_LOST)
+        self.assertEqual(a.peers[b.hid].addr, ("127.0.0.1", port))
+        b2 = self.make_s("BOB", "b")                                          # B comes back: a new session
+        self.advance(sb.RELINK_FAST_S * 2)
+        self.assertEqual((rows(a)[1]["BOB"][1], a.peers[b.hid].addr), (sb.W_SWITCHBOARD, self.addr(b2)))
+        for d in heard:                                                       # the old session's HELLOs again
+            self.evil.sendto(d, self.addr(a))
+        self.pump(a)
+        self.assertEqual(a.peers[b.hid].addr, self.addr(b2))
+        b2.set_local(name="BOB2")
+        self.pump()
+        self.assertIn("BOB2", rows(a)[1])
+
+    def test_replayed_and_forged_datagrams_on_a_live_link(self):
+        a, b = self.make("ALICE"), self.make("BOB")
+        heard = []
+        self.link(a, b)
+        real = b._sendto
+        b._sendto = lambda data, addr: (heard.append(data), real(data, addr))
+        b.set_local(name="BOBBY")
+        b.drop(rows(b)[1]["ALICE"][0])                                         # INFO, then BYE x3
+        self.pump(skip=(a,))                                                  # A never hears them
+        b._sendto = real
+        self.assertEqual(rows(a)[1]["BOB"][1], sb.W_SWITCHBOARD)
+        bye = [d for d in heard if d[4] == sb.D_BYE]
+        forged = bytearray(bye[0])
+        forged[-1] ^= 1                                                       # a BYE with a bad tag
+        self.evil.sendto(bytes(forged), self.addr(a))
+        self.pump(a, rounds=2)
+        self.assertEqual((rows(a)[1]["BOB"][1], a.stats["bad_tag"]), (sb.W_SWITCHBOARD, 1))
+        info = [d for d in heard if d[4] == sb.D_INFO][0]
+        self.evil.sendto(info, self.addr(a))
+        self.pump(a, rounds=2)
+        self.assertIn("BOBBY", rows(a)[1])                                    # the genuine copy, once
+        self.assertEqual(a.peers[b.hid].addr, self.evil.getsockname())
+        self.evil.sendto(info, self.addr(a))
+        self.evil.sendto(bye[0], self.addr(a))
+        self.pump(a, rounds=2)
+        self.assertEqual(rows(a)[1]["BOBBY"][1], sb.W_GONE)
+        self.assertEqual(a.stats["replayed"], 1)
 
 
 class Wire(unittest.TestCase):
