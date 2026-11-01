@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""
+One Beetle Saturn on the Mac with the MiSTer daemon (a copy of Saturn_NetLink netlink/bridge, NLB)
+behind its UART, in this process: the front door sees the same modem as on the MiSTer, AT*NL included.
+Disc control comes from worker_probe.py (PROBE); rig/modem.py makes the kit's UART a bare wire.
+
+  RIG=<kit> NLB=<bridge copy> $RIG/.venv/bin/python dlink.py DISCS.m3u --out DIR [--control 7788]
+
+Control, one JSON object per line on 127.0.0.1:<control>:
+  {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
+  {"raw":{"eject":true}} {"raw":{"disc":1}} {"raw":{"reset":true}}   disc control, straight to the worker
+  {"status":true}                                 DCD and daemon state
+"""
+
+import argparse
+import collections
+import json
+import logging
+import logging.handlers
+import os
+import queue
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+RIG = Path(os.environ.get("RIG", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/"
+                                 "receive-calls/netlink/beetle-modem"))
+NLB = Path(os.environ["NLB"])
+PROBE = Path(os.environ.get("PROBE", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/scripts/"
+                                     "link-probe/worker_probe.py"))
+sys.path.insert(0, str(NLB))
+
+FPS = 59.94
+RELAY_DELAY = 250000                     # emulated CPU ticks before an inbound byte (kit default)
+LINE_CHAR = 28636360 * 10 // 28800       # never deliver faster than the 28.8k line rate
+
+
+class Wire:
+    """HpsBridge-shaped end for the daemon; the far side is the emulated UART."""
+    fd = None
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.from_game = bytearray()
+        self.to_game = collections.deque()
+        self.dcd = False
+        self.dcd_event = None
+
+    def open(self): pass
+    def close(self): pass
+    def probe(self): return True
+
+    def read(self):
+        with self.lock:
+            out = bytes(self.from_game)
+            self.from_game.clear()
+        return out
+
+    def write(self, data):
+        with self.lock:
+            self.to_game.extend(bytes(data))
+
+    def set_dcd(self, on):
+        with self.lock:
+            if bool(on) != self.dcd:
+                self.dcd = bool(on)
+                self.dcd_event = self.dcd
+
+    def take(self, n):
+        with self.lock:
+            out = [self.to_game.popleft() for _ in range(min(n, len(self.to_game)))]
+            ev, self.dcd_event = self.dcd_event, None
+        return out, ev
+
+
+class Worker:
+    def __init__(self, disc, out):
+        env = dict(os.environ, SIM_BIOS=str(RIG / "local/bios"), SIM_OUTPUT=str(out), SIM_ROLE="sat",
+                   SIM_CACHE="full", SIM_RX_CAPACITY="16", SIM_RIG=str(HERE), KIT_RIG=str(RIG),
+                   SIM_CORE=str(RIG / "core-source/mednafen_saturn_libretro.dylib"), PYTHONDONTWRITEBYTECODE="1")
+        self.p = subprocess.Popen([sys.executable, str(PROBE), disc], cwd=RIG, env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=open(Path(out) / "worker-stderr.log", "w"), text=True)
+        for line in self.p.stdout:
+            if line.startswith("READY"):
+                break
+        self.dir = Path(out) / "sat"
+
+    def ask(self, req):
+        self.p.stdin.write(json.dumps(req) + "\n")
+        self.p.stdin.flush()
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError("worker exited")
+            if line.startswith("OK "):
+                return json.loads(line[3:])
+            if line.startswith("ERROR"):
+                raise RuntimeError(line.strip())
+
+
+class Rig:
+    def __init__(self, a):
+        self.out = Path(a.out)
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.log = open(self.out / "rig.log", "a", buffering=1)
+        handler = logging.handlers.RotatingFileHandler(self.out / "daemon.log", maxBytes=8 << 20, backupCount=1)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+        logging.basicConfig(level=a.log_level.upper(), handlers=[handler])
+        logging.getLogger("Tunnel").addHandler(handler)
+
+        from at_modem import ATModem
+        from front_door import Session
+        from mister_netlink import MisterNetlink
+        from saturn_port import SaturnPort
+        self.wire = Wire()
+        self.session = Session(str(self.out / "netlink_player.txt"))
+        port = SaturnPort(self.wire, port_name="beetle", baudrate=115200)
+        port.session = self.session
+        self.modem = ATModem(port, session=self.session)
+        self.modem.netlink = MisterNetlink(port, front_end=self.modem, verbose=False, xbos_interop=True,
+                                           session=self.session)
+        threading.Thread(target=self.daemon, daemon=True).start()
+
+        self.w = Worker(a.disc, self.out)
+        self.ctl = queue.Queue()
+        self.clock = 0
+        self.next_due = 0
+        self.inflight = collections.deque()
+        self.rx_level = 0
+        self.rts = True
+        self.honour_rts = False
+        self.overrun = 0
+
+    def say(self, msg):
+        line = "%s %s" % (time.strftime("%H:%M:%S"), msg)
+        print(line, flush=True)
+        self.log.write(line + "\n")
+
+    def daemon(self):
+        logging.getLogger("dlink").info("daemon ready (NLB %s)", NLB)
+        while True:
+            try:
+                self.modem.tick()
+            except Exception:
+                logging.getLogger("dlink").exception("daemon tick")
+            time.sleep(0.001)
+
+    def step(self, frames=1, buttons=(), shot=None, extra=None):
+        req = dict(extra or {}, frames=frames, buttons=list(buttons))
+        if shot:
+            req["shot"] = shot
+        while self.inflight and self.inflight[0] <= self.clock:
+            self.inflight.popleft()
+        room = 16 - self.rx_level - len(self.inflight) if self.rts else 0
+        inc, ev = self.wire.take(max(0, room))
+        if ev is not None:
+            req["connect" if ev else "disconnect"] = True
+            self.say("DCD %s" % ("on" if ev else "off"))
+        if inc:
+            t = max(self.clock + RELAY_DELAY, self.next_due)
+            req["incoming"] = [[t + i * LINE_CHAR, b] for i, b in enumerate(inc)]
+            self.next_due = t + len(inc) * LINE_CHAR
+            self.inflight.extend(t + i * LINE_CHAR for i in range(len(inc)))
+            self.say("to game %d B: %s |%s|" % (len(inc), bytes(inc).hex(" "), printable(inc)))
+        r = self.w.ask(req)
+        self.clock = r.get("clock", self.clock)
+        self.rx_level = r.get("rx", 0)
+        regs = r.get("regs") or [0] * 8
+        if regs[4] & 2 and not self.honour_rts:
+            self.honour_rts = True
+            self.say("game drives RTS (MCR %02x); honouring it" % regs[4])
+        self.rts = bool(regs[4] & 2) or not self.honour_rts
+        sent = r.get("sent", [])
+        if sent:
+            data = bytes(b for _, b in sent)
+            with self.wire.lock:
+                self.wire.from_game += data
+            self.say("from game %d B: %s |%s|" % (len(data), data[:64].hex(" "), printable(data[:64])))
+        if r.get("overrun", 0) > self.overrun:
+            self.say("UART overrun total %d" % r["overrun"])
+            self.overrun = r["overrun"]
+        return r
+
+    def control_server(self, port):
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", port))
+        srv.listen(4)
+        while True:
+            c, _ = srv.accept()
+            f = c.makefile("rw")
+            for line in f:
+                done = threading.Event()
+                box = {}
+                self.ctl.put((json.loads(line), done, box))
+                done.wait()
+                f.write(json.dumps(box) + "\n")
+                f.flush()
+            c.close()
+
+    def run(self, port):
+        threading.Thread(target=self.control_server, args=(port,), daemon=True).start()
+        self.say("running; control on 127.0.0.1:%d; output %s" % (port, self.out))
+        next_t = time.time()
+        while True:
+            try:
+                req, done, box = self.ctl.get_nowait()
+            except queue.Empty:
+                req = None
+            if req is None:
+                self.step(1)
+            elif "raw" in req:
+                self.say("control %s" % json.dumps(req["raw"]))
+                self.w.ask(dict(req["raw"], frames=0))
+                done.set()
+                continue
+            elif req.get("status"):
+                box.update(dcd=self.wire.dcd, name=self.session.name, game="%08X" % self.session.game,
+                           mode=self.session.mode, status=self.session.status())
+                done.set()
+                continue
+            else:
+                n = int(req.get("frames", 1))
+                for i in range(n):
+                    shot = req.get("shot") if i == n - 1 else None
+                    self.step(1, req.get("buttons", []), shot)
+                    next_t = max(next_t + 1 / FPS, time.time() - 0.1)
+                    time.sleep(max(0, next_t - time.time()))
+                box.update(shot=str(self.w.dir / req["shot"]) if req.get("shot") else None, t=time.time())
+                done.set()
+                continue
+            next_t = max(next_t + 1 / FPS, time.time() - 0.1)
+            time.sleep(max(0, next_t - time.time()))
+
+
+def printable(data):
+    return "".join(chr(b) if 32 <= b < 127 else "." for b in data)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("disc", help=".cue or .m3u")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--control", type=int, default=7788)
+    ap.add_argument("--log-level", default="info")
+    a = ap.parse_args()
+    Rig(a).run(a.control)
+
+
+if __name__ == "__main__":
+    main()
