@@ -30,12 +30,14 @@ It reads XBMAP.BIN and the game's GAMEINFO.BIN from the source disc and appends 
 
 ## Helper
 
-`helper/sbhelper.py` (Python 3, stdlib only) runs beside the daemon or netlink.py and answers the switchboard's local call to `7926` (notes/design.md). At boot the switchboard re-attaches to a helper call left up, or dials one; with no helper it falls back to the AT*NL menu, then the role menu. Phase 1: name and game only, no peers yet.
+`helper/sbhelper.py` (Python 3, stdlib only) runs beside the daemon or netlink.py and answers the switchboard's local call to `7926` (notes/design.md). At boot the switchboard re-attaches to a helper call left up, or dials one; with no helper it falls back to the AT*NL menu, then the role menu. Phase 2: the helper holds UDP links to other players' helpers (port 20011). FIND PLAYERS meets one through saturn.dreampipe.net (room 79, provisional) using the installed netlink.py's own requests; links then stay up on a 1/s keepalive across disc swaps, are shown lost after 15 s of silence, and end with a BYE on hang-up. Ready/start is phase 3.
 
 ```sh
-cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper   # framing, fault injection, sbframe.c cross-check
-/usr/bin/python3 prove_fail.py                                   # every mutation must be caught
+cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper test_links test_e2e   # e2e: several helpers, local matchmaker
+/usr/bin/python3 prove_fail.py                                                    # every mutation must be caught
 ```
+
+`rig/fakemm.py` stands in for the matchmaker and STUN on the LAN for bench rehearsals (`[helper] args = --matchmaker ... --stun ...`).
 
 On the Mac rig, `rig/mac.sh start DISC OUT --ini netlink.ini` launches the helper from the ini's `[helper] path`, as the MiSTer daemon does.
 

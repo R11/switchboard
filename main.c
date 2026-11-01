@@ -563,11 +563,17 @@ static const struct { uint32_t id; const char* title; } k_titles[] = {
     { 0x299ABC16u, "LAST BRONX H9" },
 };
 
+/* Titles of peers' discs, from the helper (TITLE?). */
+static struct { uint32_t id; char title[25]; } g_peer_titles[8];
+static int g_npeer_titles;
+
 static void ltitle(line_t* l, uint32_t id)
 {
     for (unsigned i = 0; i < sizeof(k_titles) / sizeof(k_titles[0]); i++)
         if (k_titles[i].id == id) { ls(l, k_titles[i].title); return; }
     if (id == P->match_id) { lsn(l, P->title, 31); return; }
+    for (int i = 0; i < g_npeer_titles; i++)
+        if (g_peer_titles[i].id == id && g_peer_titles[i].title[0]) { ls(l, g_peer_titles[i].title); return; }
     ls(l, "GAME "); lx(l, id, 8);
 }
 
@@ -818,13 +824,15 @@ static void edit_name(void)
 
 /* ---- the menu: every action is an item (d-pad moves, A selects, B backs out) ---- */
 
-typedef enum { IT_HERE, IT_OTHER, IT_FIND, IT_CALL, IT_RENAME, IT_HANGUP } item_kind_t;
+typedef enum { IT_HERE, IT_OTHER, IT_FIND, IT_CALL, IT_RENAME, IT_HANGUP, IT_PEER, IT_STOP_FIND } item_kind_t;
 typedef struct { uint8_t kind, arg, row; } item_t;
 
-static item_t       g_items[NLC_MAX_PEERS * 2 + 4];
+static item_t       g_items[NLC_MAX_PEERS * 2 + SB_MAX_PEERS + 4];
 static int          g_nitems;
 static bool         g_attached, g_ready, g_have;
 static nlc_status_t g_st;
+static sb_state_t   g_hs;            /* the helper's last STATE */
+static bool         g_hs_have;
 
 static void item_add(int kind, int arg, int row)
 {
@@ -919,6 +927,92 @@ static void show_menu_screen(int sel)
     lput(H_STATUS, g_ready ? C_GREEN : C_YELLOW, &l);
     if (g_result[0]) sput(H_RESULT, C_RED, g_result);
     else sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT");
+}
+
+/* ---- the menu on a helper with peer links (sbc.h): a simple list until the UI redo ---- */
+
+static bool helper_peers(void) { return g_helper && (sbc_helper_caps & SB_CAP_PEERS); }
+
+static const char* peer_where(const sb_peer_t* p)
+{
+    static const char* const k[] = { "JOINING", "MENU", "PLAYING", "PLAYING", "AWAY", "LOST", "HUNG UP" };
+    return p->where < 7 ? k[p->where] : "?";
+}
+
+static void lhelper_next(line_t* l)
+{
+    uint8_t f = g_hs.flags;
+    if (f & SB_F_FINDING) ls(l, "LOOKING FOR PLAYERS...");
+    else if (f & SB_F_FIND_FOUND) ls(l, "CONNECTED TO A NEW PLAYER");
+    else if (f & SB_F_FIND_KNOWN) ls(l, "FOUND SOMEONE YOU ARE ALREADY WITH");
+    else if (f & SB_F_FIND_ERROR) ls(l, "COULD NOT REACH THE MATCHMAKER");
+    else if (f & SB_F_FIND_NONE) ls(l, "NOBODY FOUND");
+    else if (g_hs_have && g_hs.n) ls(l, "SELECT A PLAYER TO HANG UP");
+    else ls(l, "FIND PLAYERS TO CONNECT");
+}
+
+static void show_helper_screen(int sel)
+{
+    line_t l = { .n = 0 };
+    int r = 0;
+
+    clear_rows(0, ROWS - 1);
+    g_nitems = 0;
+    ls(&l, "SWITCHBOARD");
+    line_t t = { .n = 0 };
+    ltitle(&t, P->match_id);
+    lpad(&l, COLS - t.n > 21 ? COLS - t.n : 21);
+    lsn(&l, t.b, t.n);
+    lput(r++, C_CYAN, &l);
+
+    l.n = 0;
+    ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)"); lpad(&l, 30); ls(&l, "HELPER");
+    lput(r++, C_WHITE, &l);
+    sput(r++, C_GREY, "CONNECTED PLAYERS");
+    int n = g_hs_have ? g_hs.n : 0, rows_left = H_STATUS - r - 3 - (P->n_direct > 0);
+    for (int i = 0; i < n && i < rows_left; i++) {
+        const sb_peer_t* p = &g_hs.peer[i];
+        l.n = 0;
+        ls(&l, "  "); ls(&l, p->name[0] ? p->name : "?"); lpad(&l, 15);
+        line_t g = { .n = 0 };
+        if (p->game) ltitle(&g, p->game);
+        lsn(&l, g.b, g.n < 17 ? g.n : 17); lpad(&l, 33); ls(&l, peer_where(p));
+        uint16_t c = p->where >= SB_W_LOST ? C_GREY : (p->where == SB_W_MENU && p->game == P->match_id) ? C_GREEN
+                                                                                                       : C_WHITE;
+        item_add(IT_PEER, i, r);
+        lput(r++, c, &l);
+    }
+    if (!n) sput(r++, C_GREY, "  NOBODY YET");
+    r++;
+    if (g_hs.flags & SB_F_FINDING) { item_add(IT_STOP_FIND, 0, r); sput(r++, C_WHITE, "  STOP LOOKING"); }
+    else { item_add(IT_FIND, 0, r); sput(r++, C_WHITE, "  FIND PLAYERS"); }
+    if (P->n_direct) { item_add(IT_CALL, 0, r); sput(r++, C_WHITE, "  CALL AN ADDRESS"); }
+    item_add(IT_RENAME, 0, r); sput(r++, C_WHITE, "  RENAME");
+
+    if (sel >= 0 && sel < g_nitems) {
+        g_text[g_items[sel].row][0] = '>';
+        g_color[g_items[sel].row] = C_YELLOW;
+    }
+    l.n = 0;
+    ls(&l, "  "); lhelper_next(&l);
+    lput(H_STATUS, C_YELLOW, &l);
+    if (g_result[0]) sput(H_RESULT, C_RED, g_result);
+    else sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT");
+}
+
+/* Ask the helper for the title of any peer disc we cannot name yet. */
+static void learn_titles(void)
+{
+    for (int i = 0; i < g_hs.n; i++) {
+        uint32_t id = g_hs.peer[i].game;
+        bool known = !id || id == P->match_id;
+        for (unsigned k = 0; !known && k < sizeof(k_titles) / sizeof(k_titles[0]); k++) known = k_titles[k].id == id;
+        for (int k = 0; !known && k < g_npeer_titles; k++) known = g_peer_titles[k].id == id;
+        if (known) continue;
+        int slot = g_npeer_titles < 8 ? g_npeer_titles++ : (int)(id % 8);
+        g_peer_titles[slot].id = id;
+        (void)sbc_title(id, g_peer_titles[slot].title);
+    }
 }
 
 /* A list under a title; returns the chosen index, or -1 for B or the BACK item. */
@@ -1038,7 +1132,12 @@ static void helper_redial(void)
 
 static void poll_helper(void)
 {
-    if (sbc_poll()) return;
+    if (sbc_poll(&g_hs)) {
+        g_hs_have = true;
+        learn_titles();
+        return;
+    }
+    g_hs_have = false;
     g_helper = false;
     helper_redial();
 }
@@ -1104,7 +1203,20 @@ static void call_menu(void)
     }
     int n = P->n_direct < 4 ? P->n_direct : 4;
     int c = submenu("CALL AN ADDRESS", labels, n, n ? 0 : "  NO ADDRESSES ON THIS DISC");
-    if (c >= 0) connect_to(true, P->direct[c]);
+    if (c < 0) return;
+    if (helper_peers()) { if (!sbc_find(SB_ROLE_DIRECT, P->direct[c])) set_result("THE HELPER DID NOT TAKE IT", 0); }
+    else connect_to(true, P->direct[c]);
+}
+
+static void peer_menu(const sb_peer_t* p)
+{
+    static const char* const labels[1] = { "HANG UP" };
+    char title[COLS];
+    line_t l = { .n = 0 };
+    ls(&l, p->name[0] ? p->name : "PLAYER"); ls(&l, "  "); ls(&l, peer_where(p));
+    memcpy(title, l.b, (size_t)l.n);
+    title[l.n < COLS ? l.n : COLS - 1] = '\0';
+    if (submenu(title, labels, 1, 0) == 0 && !sbc_drop(p->idx)) set_result("THE HELPER DID NOT HANG UP", 0);
 }
 
 static void select_item(const item_t* it)
@@ -1125,7 +1237,18 @@ static void select_item(const item_t* it)
         if (g_st.peer[it->arg].state == 3) set_result("SWAP TO THEIR GAME TO PLAY TOGETHER", 0);
         else set_result("THEY ARE NOT IN THE SWITCHBOARD YET", 0);
         break;
+    case IT_PEER:
+        if (g_hs_have && it->arg < g_hs.n) peer_menu(&g_hs.peer[it->arg]);
+        break;
+    case IT_STOP_FIND:
+        if (!sbc_cancel_find()) set_result("THE HELPER DID NOT STOP", 0);
+        break;
     case IT_FIND:
+        if (helper_peers()) {
+            if (!sbc_find(SB_ROLE_AUTO, 0)) set_result("THE HELPER DID NOT TAKE FIND", 0);
+            break;
+        }
+        /* fall through */
     case IT_CALL:
         if (g_attached) { set_result("HANG UP FIRST", 0); break; }
         if (it->kind == IT_FIND) find_menu(); else call_menu();
@@ -1155,7 +1278,7 @@ static void __attribute__((noreturn)) switchboard(void)
 
     if (!g_me[0]) edit_name();
     for (;;) {
-        show_menu_screen(-1);
+        if (helper_peers()) show_helper_screen(-1); else show_menu_screen(-1);
         int here = here_count();
         sel = 0;
         for (int i = 0; i < g_nitems; i++)
@@ -1163,7 +1286,7 @@ static void __attribute__((noreturn)) switchboard(void)
                 (here <= had_here && g_items[i].kind == cur.kind && g_items[i].arg == cur.arg)) { sel = i; break; }
         had_here = here;
         cur = g_items[sel];
-        show_menu_screen(sel);
+        if (helper_peers()) show_helper_screen(sel); else show_menu_screen(sel);
         tick();
         uint16_t p = pad_pressed(&prev);
         if (p & PAD_UP) sel = (sel + g_nitems - 1) % g_nitems;

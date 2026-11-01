@@ -158,7 +158,7 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 10 | S->H | SET_NAME | name len+bytes (1-12 of `A-Z 0-9 space . ! ? _ -`) -> OK/ERROR |
 | 11 | S->H | MY_GAME | game u32, title len+bytes; clears my readies |
 | 12 | S->H | POLL | (empty); sent every 0.5 s and after each input |
-| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (19 B each, 6 peers fit) |
+| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each, 6 peers fit) |
 | 14 | S->H | TITLE? | game u32 |
 | 15 | H->S | TITLE | game u32, title len+bytes (a peer's disc you may not own) |
 | 20 | S->H | FIND | room u8 x2 (matchmaker id), role u8 (join/wait) or address len+bytes |

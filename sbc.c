@@ -9,6 +9,7 @@
 #include "sbframe.h"
 
 int sbc_error;
+uint32_t sbc_helper_caps;
 
 static uint8_t      s_seq;
 static sb_decoder_t s_dec;
@@ -96,6 +97,7 @@ bool sbc_hello(uint32_t game, const char* title, char name_out[13])
     if (got < 6 || r[5] > 12 || got < 6 + r[5]) { if (got >= 0) sbc_error = SB_E_BAD_BODY; return false; }
     memcpy(name_out, r + 6, r[5]);
     name_out[r[5]] = '\0';
+    sbc_helper_caps = (uint32_t)r[1] << 24 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 8 | r[4];
     return true;
 }
 
@@ -120,10 +122,58 @@ bool sbc_my_game(uint32_t game, const char* title)
     return ok_request(SB_T_MY_GAME, b, put_game(b, game, title));
 }
 
-bool sbc_poll(void)
+bool sbc_poll(sb_state_t* st)
 {
     uint8_t r[SB_MAX_BODY];
-    return request(SB_T_POLL, 0, 0, SB_T_STATE, r, sizeof(r), 2) >= 0;
+    int got = request(SB_T_POLL, 0, 0, SB_T_STATE, r, sizeof(r), 2);
+    if (got < 2) return false;
+    st->flags = r[0];
+    st->n = 0;
+    for (int i = 0; i < r[1] && st->n < SB_MAX_PEERS && 2 + 20 * (i + 1) <= got; i++) {
+        const uint8_t* p = r + 2 + 20 * i;
+        sb_peer_t* q = &st->peer[st->n++];
+        q->idx = p[0];
+        q->where = p[1];
+        q->game = (uint32_t)p[2] << 24 | (uint32_t)p[3] << 16 | (uint32_t)p[4] << 8 | p[5];
+        memcpy(q->name, p + 8, 12);
+        q->name[12] = '\0';
+    }
+    return true;
+}
+
+bool sbc_find(uint8_t role, const char* addr)
+{
+    uint8_t b[3 + 1 + 32] = { 0, 0, role };
+    int n = 3;
+    if (role == SB_ROLE_DIRECT) {
+        int a = (int)strnlen(addr, 32);
+        b[n++] = (uint8_t)a;
+        memcpy(b + n, addr, (size_t)a);
+        n += a;
+    }
+    return ok_request(SB_T_FIND, b, n);
+}
+
+bool sbc_cancel_find(void)
+{
+    return ok_request(SB_T_CANCEL_FIND, 0, 0);
+}
+
+bool sbc_drop(uint8_t idx)
+{
+    return ok_request(SB_T_DROP, &idx, 1);
+}
+
+bool sbc_title(uint32_t game, char out[25])
+{
+    uint8_t b[4] = { (uint8_t)(game >> 24), (uint8_t)(game >> 16), (uint8_t)(game >> 8), (uint8_t)game };
+    uint8_t r[4 + 1 + 24];
+    out[0] = '\0';
+    int got = request(SB_T_TITLE_Q, b, 4, SB_T_TITLE, r, sizeof(r), 2);
+    if (got < 5 || memcmp(r, b, 4) != 0 || r[4] > 24 || got < 5 + r[4]) return false;
+    memcpy(out, r + 5, r[4]);
+    out[r[4]] = '\0';
+    return true;
 }
 
 void sbc_bye(uint8_t reason)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break sbhelper.py / sbframe.c one way at a time and check test_sbhelper.py fails each time."""
+"""Break sbhelper.py / sbframe.c one way at a time and check the tests fail each time (about 15 minutes)."""
 
 import os
 import shutil
@@ -29,11 +29,35 @@ MUTATIONS = [
     (PY, "WELCOME without the name", "bytes([len(nb)]) + nb +", "bytes([0]) +"),
     (PY, "requests before HELLO served", "        if not call[\"hello\"]:", "        if False:"),
     (PY, "old Saturn accepted", "if ver < MIN_SATURN_VERSION:", "if False:"),
-    (PY, "unknown types answered", "if ftype not in (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE):", "if False:"),
+    (PY, "unknown types answered", "if ftype not in self.KNOWN:", "if False:"),
     (PY, "MY_GAME not recorded", "        self.game, self.title = game, _ascii(title)", "        pass"),
     (PY, "old call kept open", "            self._close(\"replaced by a new call\")", "            pass"),
     (PY, "env port ignored", "default=int(os.environ.get(\"SBHELPER_PORT\", \"20011\"))", "default=20011"),
     (PY, "env player file ignored", "default=os.environ.get(\"SBHELPER_PLAYER_FILE\") or", "default=None or"),
+    (PY, "loss threshold doubled", "if p.state == \"linked\" and now - p.last_rx > LOSS_S:",
+     "if p.state == \"linked\" and now - p.last_rx > 2 * LOSS_S:"),
+    (PY, "no keepalive", "p.next_info = self.clock() + INFO_S", "p.next_info = self.clock() + 100 * INFO_S"),
+    (PY, "BYE not sent", "            self._send(D_BYE, b\"\\x00\", p.addr)", "            pass"),
+    (PY, "BYE ignored", "            p.state, p.since = \"gone\", now\n", "            pass\n"),
+    (PY, "HELLO accepted when not finding", "        return self.find is not None", "        return True"),
+    (PY, "known peer linked again", "        if p is not None and p.state != \"gone\":", "        if False:"),
+    (PY, "broadcast target not checked", "if target and (self.ext is None or target != self.ext[1]):", "if False:"),
+    (PY, "no same-NAT fallback", "lan = opp[1] if opp[0] == ext[0] else 0", "lan = 0"),
+    (PY, "HELLO not answered", "        if not flags & HELLO_REPLY:\n            self._hello(addr, reply=True)",
+     "        if False:\n            self._hello(addr, reply=True)"),
+    (PY, "known reported as new", "known = p.gen < self.find.gen", "known = False"),
+    (PY, "lost not shown", "where = {\"lost\": W_LOST, \"gone\": W_GONE}.get(p.state, p.where)", "where = p.where"),
+    (PY, "call end not away", "            self.links.set_local(where=W_AWAY)", "            pass"),
+    (PY, "changes wait for keepalive", "            if p.state in (\"linked\", \"lost\"):\n                self._info(p)",
+     "            if False:\n                self._info(p)"),
+    (PY, "drop keeps the peer", "            del self.peers[p.hid]\n            log.info(\"hung up on", 
+     "            p.state = p.state\n            log.info(\"hung up on"),
+    (PY, "STUN port not unXORed", "^ (STUN_MAGIC >> 16)", "^ 0"),
+    (PY, "room ignored", "        room = room or self.room", "        room = \"00\""),
+    (PY, "peer cap ignored", "        return len(self.active()) >= MAX_PEERS", "        return False"),
+    (PY, "lost peer never comes back", "        if p.state == \"lost\":\n            log.info(\"%s is back after %.1fs\", p.label(), now - p.since)\n            p.state, p.since = \"linked\", now\n        if dtype",
+     "        if False:\n            pass\n        if dtype"),
+    (PY, "INFO not parsed", "        p.name, p.where, p.game, p.title = name, where, game, title", "        pass"),
     (C, "C crc poly", "^ 0x1021", "^ 0x1020"),
     (C, "C 2B not stuffed", "b == SB_SYNC || b == SB_ESC || b == SB_PLUS", "b == SB_SYNC || b == SB_ESC"),
     (C, "C CRC not checked", "if (sb_crc16(d->buf, len) != c) { d->bad++; return false; }", ""),
@@ -46,7 +70,10 @@ def main():
     caught = 0
     tmp = tempfile.mkdtemp()
     try:
+        only = os.environ.get("PROVE_ONLY")          # e.g. PROVE_ONLY="peer cap" to rerun a few
         for path, what, old, new in MUTATIONS:
+            if only and not any(o in what for o in only.split(",")):
+                continue
             src = open(path).read()
             if src.count(old) != 1:
                 print("STALE  %s: pattern found %d times" % (what, src.count(old)))
@@ -56,15 +83,17 @@ def main():
                 f.write(src.replace(old, new))
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             env["SBHELPER_UNDER_TEST" if path == PY else "SBFRAME_UNDER_TEST"] = dst
-            r = subprocess.run([sys.executable, "-m", "unittest", "test_sbhelper"], cwd=HERE, env=env,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+            mods = ["test_sbhelper"] + (["test_links", "test_e2e"] if path == PY else [])
+            r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
             ok = r.returncode != 0
             caught += ok
             print("%s  %s" % ("caught" if ok else "MISSED", what))
     finally:
         shutil.rmtree(tmp)
-    print("%d of %d mutations caught" % (caught, len(MUTATIONS)))
-    return 0 if caught == len(MUTATIONS) else 1
+    total = sum(1 for m in MUTATIONS if not only or any(o in m[1] for o in only.split(",")))
+    print("%d of %d mutations caught" % (caught, total))
+    return 0 if caught == total else 1
 
 
 if __name__ == "__main__":
