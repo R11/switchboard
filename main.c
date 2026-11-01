@@ -424,7 +424,8 @@ static void fail(const char* what, const char* why)
     present();
 }
 
-static void launch(bool master, const char* number, uint32_t seed, const char* peer_name, bool online)
+static void launch(bool master, const char* number, uint32_t seed, const char* peer_name, bool online,
+                   bool keep_call)
 {
     line_t l = { .n = 0 };
     ls(&l, "PEER "); lsn(&l, peer_name, 12); ls(&l, "  SEED "); lx(&l, seed, 8);
@@ -455,6 +456,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
         .local_name = local_name, .remote_name = remote_name,
         .redial_cmd = master ? g_redial : 0,
         .init_cmd = g_init,
+        .keep_call = keep_call,
     };
     if (online && saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
     (void)smpc_idle();
@@ -505,7 +507,7 @@ static void legacy_session(bool master, const char* number)
     uint32_t seed;
     agree_t a = session(master, number, &seed, peer_name, 0);
     if (a == AGREE_NO_CALL) return;
-    if (a == AGREE_OK) { launch(master, number, seed, peer_name, true); return; }
+    if (a == AGREE_OK) { launch(master, number, seed, peer_name, true, false); return; }
     if (a == AGREE_CALL_ENDED) fail("NO CALL: ", "NO CARRIER");
     else fail("NO AGREEMENT: ", agree_name(a));
     saturn_io_disconnect();
@@ -546,7 +548,7 @@ static void __attribute__((noreturn)) legacy_menu(void)
         prev = now;
         if (pressed & PAD_A) legacy_session(true, P->dial);
         else if (pressed & PAD_B) legacy_session(false, P->wait);
-        else if (pressed & PAD_START) launch(true, P->dial, 1, "NO CALL", false);   /* launch test */
+        else if (pressed & PAD_START) launch(true, P->dial, 1, "NO CALL", false, false);   /* launch test */
         else for (int i = 0; i < P->n_direct; i++)
             if (pressed & k_direct_btn[i]) { legacy_session(true, P->direct[i]); break; }
         if (pressed) { prev = 0xFFFF; sput(R_STATUS, C_GREY, "  CHOOSE A ROLE"); }
@@ -638,6 +640,7 @@ static void set_result(const char* a, const char* b)
 /* ---- the helper's control channel (sbc.h) ---- */
 
 static bool     g_helper;        /* a call to the helper is up and answered HELLO */
+static char     g_note[COLS + 1]; /* shown where the result goes when there is none */
 static bool     g_helper_lost;   /* we had one: redial it from the menu, backing off */
 static uint32_t g_helper_retry, g_helper_backoff;
 
@@ -648,6 +651,13 @@ static bool helper_hello(void)
     memcpy(g_me, name, sizeof(name));
     if (!sbc_my_game(P->match_id, P->title)) set_result("THE HELPER DID NOT TAKE THE GAME", 0);
     g_helper = true;
+    g_note[0] = '\0';
+    if (sbc_patch_was) {
+        line_t l = { .n = 0 };
+        ls(&l, "BACK FROM "); ltitle(&l, sbc_patch_was);
+        memcpy(g_note, l.b, (size_t)l.n);
+        g_note[l.n] = '\0';
+    }
     return true;
 }
 
@@ -936,18 +946,37 @@ static bool helper_peers(void) { return g_helper && (sbc_helper_caps & SB_CAP_PE
 static const char* peer_where(const sb_peer_t* p)
 {
     static const char* const k[] = { "JOINING", "MENU", "PLAYING", "PLAYING", "AWAY", "LOST", "HUNG UP" };
+    if (p->where == SB_W_MENU && p->i_ready && p->they_ready) return "START";
+    if (p->where == SB_W_MENU && p->i_ready) return "READY";
+    if (p->where == SB_W_MENU && p->they_ready) return "ASKS";
     return p->where < 7 ? k[p->where] : "?";
 }
+
+static bool peer_here_hs(const sb_peer_t* p) { return p->where == SB_W_MENU && p->game == P->match_id; }
+
+static const sb_peer_t* hs_find(bool (*want)(const sb_peer_t*))
+{
+    for (int i = 0; g_hs_have && i < g_hs.n; i++)
+        if (want(&g_hs.peer[i])) return &g_hs.peer[i];
+    return 0;
+}
+
+static bool hs_i_ready(const sb_peer_t* p) { return p->i_ready; }
+static bool hs_asks(const sb_peer_t* p) { return p->they_ready && peer_here_hs(p); }
 
 static void lhelper_next(line_t* l)
 {
     uint8_t f = g_hs.flags;
-    if (f & SB_F_FINDING) ls(l, "LOOKING FOR PLAYERS...");
+    const sb_peer_t* p;
+    if ((p = hs_find(hs_i_ready))) { ls(l, "READY. WAITING FOR "); ls(l, p->name[0] ? p->name : "THEM"); }
+    else if ((p = hs_find(hs_asks))) { ls(l, p->name[0] ? p->name : "A PLAYER"); ls(l, " WANTS TO PLAY: SELECT"); }
+    else if (f & SB_F_FINDING) ls(l, "LOOKING FOR PLAYERS...");
     else if (f & SB_F_FIND_FOUND) ls(l, "CONNECTED TO A NEW PLAYER");
     else if (f & SB_F_FIND_KNOWN) ls(l, "FOUND SOMEONE YOU ARE ALREADY WITH");
     else if (f & SB_F_FIND_ERROR) ls(l, "COULD NOT REACH THE MATCHMAKER");
     else if (f & SB_F_FIND_NONE) ls(l, "NOBODY FOUND");
-    else if (g_hs_have && g_hs.n) ls(l, "SELECT A PLAYER TO HANG UP");
+    else if (hs_find(peer_here_hs)) ls(l, "SELECT A PLAYER TO START A GAME");
+    else if (g_hs_have && g_hs.n) ls(l, "SAME DISC AS A PLAYER TO START");
     else ls(l, "FIND PLAYERS TO CONNECT");
 }
 
@@ -966,8 +995,9 @@ static void show_helper_screen(int sel)
     lput(r++, C_CYAN, &l);
 
     l.n = 0;
-    ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)"); lpad(&l, 30); ls(&l, "HELPER");
-    lput(r++, C_WHITE, &l);
+    bool ready = hs_find(hs_i_ready) != 0;
+    ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)"); lpad(&l, 30); ls(&l, ready ? "READY" : "HELPER");
+    lput(r++, ready ? C_GREEN : C_WHITE, &l);
     sput(r++, C_GREY, "CONNECTED PLAYERS");
     int n = g_hs_have ? g_hs.n : 0, rows_left = H_STATUS - r - 3 - (P->n_direct > 0);
     for (int i = 0; i < n && i < rows_left; i++) {
@@ -977,8 +1007,8 @@ static void show_helper_screen(int sel)
         line_t g = { .n = 0 };
         if (p->game) ltitle(&g, p->game);
         lsn(&l, g.b, g.n < 17 ? g.n : 17); lpad(&l, 33); ls(&l, peer_where(p));
-        uint16_t c = p->where >= SB_W_LOST ? C_GREY : (p->where == SB_W_MENU && p->game == P->match_id) ? C_GREEN
-                                                                                                       : C_WHITE;
+        uint16_t c = p->where >= SB_W_LOST ? C_GREY : (peer_here_hs(p) && (p->they_ready || p->i_ready)) ? C_GREEN
+                                                                                                         : C_WHITE;
         item_add(IT_PEER, i, r);
         lput(r++, c, &l);
     }
@@ -995,8 +1025,9 @@ static void show_helper_screen(int sel)
     }
     l.n = 0;
     ls(&l, "  "); lhelper_next(&l);
-    lput(H_STATUS, C_YELLOW, &l);
+    lput(H_STATUS, ready ? C_GREEN : C_YELLOW, &l);
     if (g_result[0]) sput(H_RESULT, C_RED, g_result);
+    else if (g_note[0]) sput(H_RESULT, C_CYAN, g_note);
     else sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT");
 }
 
@@ -1081,7 +1112,7 @@ static void start_game(const char* partner)
     char name[13];
     memcpy(name, partner, 13);
     agree_t a = agree(&master, true, &seed, name, 0);
-    if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, name, true);
+    if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, name, true, false);
     set_result("COULD NOT START: ", a == AGREE_OK ? "HANDOVER FAILED" : agree_name(a));
 }
 
@@ -1130,9 +1161,41 @@ static void helper_redial(void)
     helper_retry_later();
 }
 
+/* Both players chose this game: GO, then today's agreement end to end over the relay, then the game.
+ * Returns only if it did not start, with the helper call back in control mode. */
+static void helper_start(const sb_start_t* s)
+{
+    line_t l = { .n = 0 };
+    ls(&l, "  STARTING WITH "); ls(&l, s->name[0] ? s->name : "PLAYER");
+    lput(H_STATUS, C_CYAN, &l);
+    present();
+    const char* why = 0;
+    if (s->game != P->match_id) why = "OTHER GAME";
+    else if (!sbc_go(s->idx, s->game)) why = sbc_error == SB_E_NO_MATCH ? "IT WAS CANCELLED" : "NO ANSWER";
+    else {
+        if (saturn_io_get_state() != SATURN_IO_STATE_CONNECTED) saturn_io_online();
+        bool master = s->master != 0;
+        uint32_t seed = s->seed;
+        char name[13];
+        memcpy(name, s->name, sizeof(name));
+        agree_t a = agree(&master, false, &seed, name, 0);
+        if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, name, true, true);
+        why = a == AGREE_OK ? "HANDOVER FAILED" : agree_name(a);
+    }
+    char msg[COLS + 1];
+    set_result("COULD NOT START: ", why);
+    memcpy(msg, g_result, sizeof(msg));
+    g_helper = false;
+    helper_redial();
+    if (g_helper) memcpy(g_result, msg, sizeof(msg));
+}
+
 static void poll_helper(void)
 {
-    if (sbc_poll(&g_hs)) {
+    sb_start_t start;
+    int r = sbc_poll(&g_hs, &start);
+    if (r == 2) { helper_start(&start); return; }
+    if (r == 1) {
         g_hs_have = true;
         learn_titles();
         return;
@@ -1164,7 +1227,7 @@ static void connect_to(bool master, const char* number)
     link_close();
     agree_t a = session(master, number, &seed, peer_name_buf, &menu);
     if (a == AGREE_NO_CALL) return;
-    if (a == AGREE_OK && !menu) { launch(master, number, seed, peer_name_buf, true); return; }
+    if (a == AGREE_OK && !menu) { launch(master, number, seed, peer_name_buf, true, false); return; }
     if (a == AGREE_OK || a == AGREE_OTHER_GAME) {
         nlc_status_t st;
         g_open = true;
@@ -1210,13 +1273,34 @@ static void call_menu(void)
 
 static void peer_menu(const sb_peer_t* p)
 {
-    static const char* const labels[1] = { "HANG UP" };
-    char title[COLS];
+    const char* labels[2];
+    char title[COLS], note[COLS];
+    int n = 0, play = -1;
     line_t l = { .n = 0 };
     ls(&l, p->name[0] ? p->name : "PLAYER"); ls(&l, "  "); ls(&l, peer_where(p));
     memcpy(title, l.b, (size_t)l.n);
     title[l.n < COLS ? l.n : COLS - 1] = '\0';
-    if (submenu(title, labels, 1, 0) == 0 && !sbc_drop(p->idx)) set_result("THE HELPER DID NOT HANG UP", 0);
+    l.n = 0;
+    if (peer_here_hs(p)) {
+        play = n;
+        labels[n++] = p->i_ready ? "DO NOT START" : p->they_ready ? "START THIS GAME WITH THEM" : "PLAY THIS GAME WITH THEM";
+        ls(&l, p->they_ready ? "  THEY CHOSE THIS GAME WITH YOU" : "  BOTH OF YOU CHOOSE TO START");
+    } else if (p->where == SB_W_MENU && p->game) {
+        ls(&l, "  SWAP TO "); ltitle(&l, p->game); ls(&l, " TO PLAY");
+    } else {
+        ls(&l, "  THEY ARE NOT IN THE SWITCHBOARD");
+    }
+    memcpy(note, l.b, (size_t)l.n);
+    note[l.n < COLS ? l.n : COLS - 1] = '\0';
+    labels[n++] = "HANG UP";
+    int c = submenu(title, labels, n, note);
+    if (c < 0) return;
+    if (c != play) { if (!sbc_drop(p->idx)) set_result("THE HELPER DID NOT HANG UP", 0); return; }
+    if (p->i_ready) { if (!sbc_unready()) set_result("THE HELPER DID NOT CANCEL", 0); return; }
+    if (!sbc_ready(p->idx, P->match_id))
+        set_result(sbc_error == SB_E_OTHER_GAME ? "THEY ARE IN ANOTHER GAME" :
+                   sbc_error == SB_E_BUSY ? "A GAME IS ALREADY STARTING" :
+                   sbc_error == SB_E_NO_PEER ? "THEY ARE NOT CONNECTED NOW" : "THE HELPER DID NOT TAKE READY", 0);
 }
 
 static void select_item(const item_t* it)

@@ -3,6 +3,7 @@
 
 import importlib.util
 import os
+import random
 import shutil
 import socket
 import struct
@@ -131,6 +132,8 @@ class Links(LinkTest):
         a, b = self.make("ALICE"), self.make("BOB")
         self.link(a, b)
         idx = rows(a)[1]["BOB"][0]
+        a.recent.clear()                                     # no relink HELLOs: its INFO alone must bring it back
+        b.recent.clear()
         self.advance(sb.LOSS_S - 0.5, skip=(a,))           # a hears nothing from b
         self.assertEqual(rows(a)[1]["BOB"][1], sb.W_SWITCHBOARD)
         self.advance(1.0, skip=(a,))
@@ -159,12 +162,12 @@ class Links(LinkTest):
         self.assertEqual(rows(b)[1], {})
         self.assertFalse(a.drop(77))
 
-    def test_bye_from_shutdown(self):
+    def test_shutdown_bye_keeps_the_peer_to_relink(self):
         a, b = self.make("ALICE"), self.make("BOB")
         self.link(a, b)
         a.shutdown()
         self.pump(b, rounds=2)
-        self.assertEqual(rows(b)[1]["ALICE"][1], sb.W_GONE)
+        self.assertEqual(rows(b)[1]["ALICE"][1], sb.W_LOST)
 
     def test_several_peers_and_no_second_link_to_a_known_one(self):
         a = self.make("ALICE")
@@ -228,6 +231,297 @@ class Links(LinkTest):
         a._hello(self.addr(b), target=b.port)
         self.pump(rounds=3)
         self.assertIn("ALICE", rows(b)[1])
+
+
+def flags_of(links, name):
+    """(i_ready, they_ready) from STATE for the named peer."""
+    body = links.state_body()
+    for i in range(body[1]):
+        r = body[2 + 20 * i:2 + 20 * (i + 1)]
+        if r[8:20].rstrip(b"\0").decode() == name:
+            return r[6], r[7]
+    return None
+
+
+class Play(LinkTest):
+    """READY, the match latch, START/GO and the DATA relay between two or three Links."""
+
+    def idx(self, l, name):
+        return rows(l)[1][name][0]
+
+    def pair(self, game_b=GAME_A):
+        a, b = self.make("ALICE"), self.make("BOB", game_b)
+        self.link(a, b)
+        return a, b
+
+    def test_match_needs_both_sides(self):
+        a, b = self.pair()
+        self.assertEqual(a.ready(self.idx(a, "BOB"), GAME_A), 0)
+        self.advance(2.0)
+        self.assertIsNone(a.patch)
+        self.assertIsNone(b.patch)
+        self.assertEqual(flags_of(b, "ALICE"), (0, 1))
+        self.assertEqual(flags_of(a, "BOB"), (1, 0))
+        self.assertEqual(b.ready(self.idx(b, "ALICE"), GAME_A), 0)
+        self.pump()
+        self.assertTrue(a.patch and b.patch)
+        self.advance(5.0)
+        self.assertLess(a.stats["go_tx"] + b.stats["go_tx"], 8)    # agreed: no GO traffic after the match
+        self.assertNotEqual(a.patch.master, b.patch.master)
+        self.assertEqual((a.patch.seed, a.patch.pid, a.patch.game), (b.patch.seed, b.patch.pid, b.patch.game))
+        self.assertEqual(a.patch.seed, max(a.go_sent[1] if a.go_sent else 0, a.patch.seed))
+        sa, sb_ = a.start_body(), b.start_body()
+        self.assertEqual((sa[0], struct.unpack(">I", sa[1:5])[0]), (self.idx(a, "BOB"), GAME_A))
+        self.assertEqual(sa[5] + sb_[5], 1)
+        self.assertEqual(sa[6:10], sb_[6:10])
+        self.assertEqual((sa[10:22], sb_[10:22]), (b"BOB" + bytes(9), b"ALICE" + bytes(7)))
+
+    def test_ready_for_another_game_refused(self):
+        a, b = self.pair()
+        self.assertEqual(a.ready(self.idx(a, "BOB"), GAME_B), sb.E_OTHER_GAME)
+        self.assertEqual(a.ready(99, GAME_A), sb.E_NO_PEER)
+
+    def test_mismatched_games_never_start(self):
+        a, b = self.pair(GAME_B)
+        a.ready(self.idx(a, "BOB"), GAME_A)
+        b.ready(self.idx(b, "ALICE"), GAME_B)
+        self.advance(3.0)
+        self.assertIsNone(a.patch)
+        self.assertIsNone(b.patch)
+        self.assertEqual((a.stats["go_tx"], b.stats["go_tx"]), (0, 0))
+        b.clear_ready("MY_GAME")                         # B swaps to A's disc: its ready is gone
+        b.set_local(game=GAME_A)
+        self.advance(3.0)
+        self.assertIsNone(a.patch)
+        self.assertEqual(flags_of(a, "BOB"), (1, 0))
+        b.ready(self.idx(b, "ALICE"), GAME_A)
+        self.pump()
+        self.assertTrue(a.patch and b.patch)
+
+    def test_unready_cancels(self):
+        a, b = self.pair()
+        a.ready(self.idx(a, "BOB"), GAME_A)
+        self.pump()
+        self.assertEqual(flags_of(b, "ALICE"), (0, 1))
+        self.assertEqual(a.unready(), 0)
+        self.pump()
+        self.assertEqual(flags_of(b, "ALICE"), (0, 0))
+        b.ready(self.idx(b, "ALICE"), GAME_A)
+        self.advance(3.0)
+        self.assertIsNone(a.patch)
+        self.assertIsNone(b.patch)
+
+    def test_go_naming_a_stale_epoch_is_refused(self):
+        a, b = self.pair()
+        sent = []
+        real = b._send
+        b._send = lambda t, body, addr: (sent.append(body) if t == sb.D_GO else None, real(t, body, addr))
+        a.ready(self.idx(a, "BOB"), GAME_A)
+        self.pump()
+        b.ready(self.idx(b, "ALICE"), GAME_A)
+        self.pump(skip=(a,))                             # B's GO never reaches A
+        self.assertTrue(sent)
+        old = sent[-1]
+        a.unready()
+        a.ready(self.idx(a, "BOB"), GAME_A)              # a new round on A
+        a._on_go(a.peers[b.hid], old)
+        self.assertIsNone(a.patch)
+        b._send = real
+        self.advance(1.5)
+        self.assertTrue(a.patch and b.patch)
+        self.assertEqual(a.patch.pid, b.patch.pid)
+
+    def test_a_lost_commit_go_is_repeated_once_asked(self):
+        a, b = self.pair()
+        real = a._send
+        a._send = lambda t, body, addr: None if t == sb.D_GO and body[-1] == 0 else real(t, body, addr)
+        a.ready(self.idx(a, "BOB"), GAME_A)
+        b.ready(self.idx(b, "ALICE"), GAME_A)
+        self.advance(2.0)                                # only A's replies to B's repeated GO get through
+        self.assertTrue(a.patch and b.patch)
+        self.assertEqual(a.patch.pid, b.patch.pid)
+
+    def test_ready_is_for_one_player_and_the_game_goes_to_one(self):
+        a, b, c = self.make("ALICE"), self.make("BOB"), self.make("CAROL")
+        self.link(a, b)
+        self.link(a, c)
+        a.ready(self.idx(a, "BOB"), GAME_A)
+        a.ready(self.idx(a, "CAROL"), GAME_A)
+        self.pump()
+        self.assertEqual((flags_of(b, "ALICE"), flags_of(c, "ALICE")), ((0, 0), (0, 1)))
+        a.ready(self.idx(a, "BOB"), GAME_A)
+        c.ready(self.idx(c, "ALICE"), GAME_A)
+        b.ready(self.idx(b, "ALICE"), GAME_A)
+        self.advance(2.0)
+        self.assertEqual(a.patch.hid, b.hid)
+        self.assertTrue(b.patch)
+        self.assertIsNone(c.patch)
+        self.assertTrue(a.go(self.idx(a, "BOB"), GAME_A))
+        self.pump()
+        self.assertEqual(rows(c)[1]["ALICE"][1], sb.W_WITH_OTHER)
+        self.assertEqual(rows(b)[1]["ALICE"][1], sb.W_WITH_ME)
+
+    def started(self, drop_every=0):
+        a, b = self.pair()
+        got = {a: bytearray(), b: bytearray()}
+        a.deliver = lambda d: (got[a].extend(d), True)[1]
+        b.deliver = lambda d: (got[b].extend(d), True)[1]
+        a.ready(self.idx(a, "BOB"), GAME_A)
+        b.ready(self.idx(b, "ALICE"), GAME_A)
+        self.pump()
+        return a, b, got
+
+    def test_relay_delivers_each_byte_once_in_order_through_loss(self):
+        a, b, got = self.started()
+        self.assertFalse(a.go(self.idx(a, "BOB"), GAME_B))
+        self.assertTrue(a.go(self.idx(a, "BOB"), GAME_A))
+        sent = bytes(random.Random(5).randrange(256) for _ in range(6000))
+        a.relay_out(sent[:700])                          # before B's Saturn has said GO: held for it
+        self.pump()
+        self.assertEqual(got[b], b"")
+        self.assertTrue(b.go(self.idx(b, "ALICE"), GAME_A))
+        b.flush_early()
+        self.assertEqual(bytes(got[b]), sent[:700])
+        n, real = [0], a._send
+
+        def lossy(t, body, addr):                       # both copies of every third datagram lost
+            if t == sb.D_DATA:
+                n[0] += 1
+                if (n[0] - 1) // 2 % 3 == 2:
+                    return
+            real(t, body, addr)
+        a._send = lossy
+        for i in range(700, len(sent), 97):
+            a.relay_out(sent[i:i + 97])
+            self.pump(rounds=1)
+        self.pump()
+        self.assertEqual(bytes(got[b]), sent)
+        self.assertEqual((a.patch.tx_bytes, b.patch.rx_bytes), (len(sent), len(sent)))
+        b.relay_out(b"back")
+        self.pump()
+        self.assertEqual(bytes(got[a]), b"back")
+
+    def test_data_from_another_peer_or_old_relay_dropped(self):
+        a, b, got = self.started()
+        c = self.make("CAROL")
+        self.link(a, c)
+        a.go(self.idx(a, "BOB"), GAME_A)
+        b.go(self.idx(b, "ALICE"), GAME_A)
+        pid = a.patch.pid
+        c._send(sb.D_DATA, struct.pack(">I", pid) + struct.pack(">IH", 0, 3) + b"bad", self.addr(a))
+        self.pump()
+        self.assertEqual(got[a], b"")
+        b.end_patch("test")
+        a.end_patch("test")
+        b._send(sb.D_DATA, struct.pack(">I", pid) + struct.pack(">IH", 5, 4) + b"late", self.addr(a))
+        self.pump()
+        self.assertEqual(got[a], b"")
+        self.assertEqual(a.done[pid].late, 4)
+
+    def test_patch_ends_when_the_peer_is_lost(self):
+        a, b, got = self.started()
+        a.go(self.idx(a, "BOB"), GAME_A)
+        self.advance(sb.LOSS_S + 1, skip=(a,))
+        self.assertIsNone(a.patch)
+        self.assertIn(b.patch.pid, a.done)
+        a.relay_out(b"nobody")
+        self.assertEqual(a.stats["relay_dropped"], 6)
+
+    def test_pending_start_dropped_when_ready_cleared(self):
+        a, b, got = self.started()
+        self.assertTrue(a.start_body())
+        a.clear_ready("HELLO")
+        self.assertIsNone(a.start_body())
+        self.assertFalse(a.go(self.idx(a, "BOB"), GAME_A))
+
+
+class Restart(LinkTest):
+    """The helper id and recent peers survive a restart; links come back without a find."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        super().tearDown()
+        shutil.rmtree(self.dir)
+
+    def make_s(self, name, tag, port=0):
+        l = sb.Links(port=port, host="127.0.0.1", clock=self.clock, broadcast_ports=(),
+                     state_file=os.path.join(self.dir, tag + ".json"))
+        l.set_local(name=name, game=GAME_A, title="T", where=sb.W_SWITCHBOARD)
+        self.all.append(l)
+        return l
+
+    def test_id_persists(self):
+        a = self.make_s("ALICE", "a")
+        hid = a.hid
+        a.close()
+        self.all.remove(a)
+        self.assertEqual(self.make_s("ALICE", "a").hid, hid)
+        self.assertNotEqual(self.make_s("BOB", "b").hid, hid)
+
+    def restart(self, l, name, tag, how="stop"):
+        if how == "stop":
+            l.shutdown()
+        l.close()
+        self.all.remove(l)
+        return self.make_s(name, tag)
+
+    def test_restart_relinks_without_a_find(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
+        self.advance(1.0)
+        b2 = self.restart(b, "BOB", "b")
+        self.pump(a)
+        self.assertEqual(rows(a)[1]["BOB"][1], sb.W_LOST)
+        self.advance(3.0)
+        self.assertEqual(rows(a)[1]["BOB"][1], sb.W_SWITCHBOARD)
+        self.assertEqual(rows(b2)[1]["ALICE"][1], sb.W_SWITCHBOARD)
+        self.assertEqual((len(a.peers), b2.find, a.find), (1, None, None))
+
+    def test_survivor_relinks_a_peer_it_already_forgot(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
+        b.close()                                        # killed: no BYE
+        self.all.remove(b)
+        self.advance(sb.LOSS_S + sb.LOST_KEEP_S + 2, a)
+        self.assertEqual(rows(a)[1], {})
+        b2 = self.make_s("BOB", "b")
+        self.advance(sb.RELINK_SLOW_S + 1)
+        self.assertIn("BOB", rows(a)[1])
+        self.assertIn("ALICE", rows(b2)[1])
+
+    def test_a_hang_up_is_final_even_if_its_bye_is_lost(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
+        a.drop(self.idx(a, "BOB"))
+        self.pump(skip=(b,))                             # B never hears the BYE and keeps calling A
+        self.advance(sb.LOSS_S + sb.RELINK_FAST_S * 3)
+        self.assertEqual(rows(a)[1], {})
+        self.assertEqual(rows(b)[1]["ALICE"][1], sb.W_LOST)
+
+    def test_no_relink_after_a_hang_up_or_without_the_state(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
+        a.drop(self.idx(a, "BOB"))
+        self.pump()
+        b2 = self.restart(b, "BOB", "b")
+        self.advance(5.0)
+        self.assertEqual((rows(a)[1], rows(b2)[1]), ({}, {}))
+        c, d = self.make_s("CAROL", "c"), self.make_s("DAVE", "d")
+        self.link(c, d)
+        port = d.port
+        d.close()
+        self.all.remove(d)
+        os.remove(os.path.join(self.dir, "d.json"))
+        d2 = self.make_s("DAVE", "d", port)              # same address, new identity: C's HELLOs are not for it
+        self.advance(sb.LOSS_S + 1)
+        self.assertEqual(rows(c)[1]["DAVE"][1], sb.W_LOST)
+        self.assertEqual(rows(d2)[1], {})
+
+    def idx(self, l, name):
+        return rows(l)[1][name][0]
 
 
 class Wire(unittest.TestCase):

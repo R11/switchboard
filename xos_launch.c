@@ -47,7 +47,7 @@ void xos_build_record(const xos_launch_t* p, uint8_t rec[XOS_RECORD_SIZE],
     put32(rec + 0x24, XOS_LIB_ADDR + remote_off);
     rec[0x28] = 2;                       /* XBNetworkGame */
     rec[0x29] = p->master ? 1 : 0;
-    rec[0x2A] = 1;                       /* hang up in XBReadyToExit */
+    rec[0x2A] = p->keep_call ? 0 : 1;    /* hang up in XBReadyToExit */
     rec[0x2B] = 4;                       /* redial attempts */
     put32(rec + 0x2C, init_addr);
     if (remote_off + rn + 1 <= XOS_RECORD_SIZE) {

@@ -169,7 +169,7 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 32 | H->S | START | peer u8, game u32, master u8, seed u32, peer name 12; answers a POLL |
 | 33 | S->H | GO | peer u8, game u32: switch me to relay now |
 | 34 | H->S | GO_ACK | the last control frame; relay begins after it |
-| 7E | H->S | OK / 7F ERROR | code u8, arg u8 |
+| 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start) |
 
 `where` takes these values: 0 connecting, 1 in the switchboard on `game`, 2 playing `game` with
 me, 3 playing `game` with someone else, 4 away (no local call to its helper). The helper knows
@@ -182,11 +182,11 @@ The prefix is `SBL1` plus a type byte, so stock peers drop them.
 
 | Datagram | Body |
 |---|---|
-| HELLO | ver, helper id (random u64) |
-| INFO | seq, name, where, game, title, ready_for (peer ids), epoch |
+| HELLO | ver, helper id (random u64, kept across restarts with the recent peers) |
+| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id |
 | INTRO | address of a third helper |
-| GO | game, my epoch, your epoch, nonce u32 |
-| BYE | |
+| GO | game, my epoch, your epoch, nonce u32, reply u8 (a reply is never answered) |
+| BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |
 | DATA | seq u32, payloads (upstream layout) |
 
 ### The match rule (decision 4)

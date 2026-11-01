@@ -110,7 +110,7 @@ class Worker:
 
 class Rig:
     def __init__(self, a):
-        self.out = Path(a.out)
+        self.out = Path(a.out).resolve()        # the helper runs in its own directory
         self.out.mkdir(parents=True, exist_ok=True)
         self.log = open(self.out / "rig.log", "a", buffering=1)
         handler = logging.handlers.RotatingFileHandler(self.out / "daemon.log", maxBytes=8 << 20, backupCount=1)

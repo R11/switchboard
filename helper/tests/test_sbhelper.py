@@ -169,7 +169,7 @@ class Logic(unittest.TestCase):
         return ver, caps, name
 
     def test_hello_welcome_without_name(self):
-        self.assertEqual(self.welcome(), (sb.VERSION, sb.CAPS & ~sb.CAP_PEERS, ""))
+        self.assertEqual(self.welcome(), (sb.VERSION, sb.CAPS & ~(sb.CAP_PEERS | sb.CAP_PLAY), ""))
         self.assertEqual((self.h.game, self.h.title), (GAME, "DIE HARD ARCADE"))
 
     def test_seq_echoed(self):
@@ -235,7 +235,7 @@ class Logic(unittest.TestCase):
 
     def test_unknown_types_ignored(self):
         self.welcome()
-        for t in (0x00, 0x16, 0x23, 0x33, 0x7E, 0xFF):
+        for t in (0x00, 0x16, 0x23, 0x35, 0x7E, 0xFF):
             self.assertIsNone(self.h.handle(self.call, t, 1, b""))
 
 

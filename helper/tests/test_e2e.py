@@ -10,6 +10,8 @@ import http.server
 import importlib.util
 import json
 import os
+import random
+import re
 import shutil
 import signal
 import socket
@@ -122,17 +124,30 @@ class HelperProc:
         self.pf = os.path.join(d, tag + ".txt")
         with open(self.pf, "w") as f:
             f.write(name + "\n")
+        self.state = os.path.join(d, tag + ".json")
         self.log_path = os.path.join(d, tag + ".log")
+        self.mm, self.stun = mm, stun
+        self.start()
+
+    def start(self):
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(self.port), SBHELPER_PLAYER_FILE=self.pf,
-                   SBHELPER_UDP_PORT=str(self.udp), PYTHONDONTWRITEBYTECODE="1")
-        with open(self.log_path, "w") as out:
-            self.p = subprocess.Popen([sys.executable, SUT, "--matchmaker", mm.url, "--stun",
-                                       "127.0.0.1:%d" % stun.port, "--room", "79"], env=env, stdout=out,
+                   SBHELPER_UDP_PORT=str(self.udp), SBHELPER_STATE_FILE=self.state, PYTHONDONTWRITEBYTECODE="1")
+        with open(self.log_path, "a") as out:
+            self.p = subprocess.Popen([sys.executable, SUT, "--matchmaker", self.mm.url, "--stun",
+                                       "127.0.0.1:%d" % self.stun.port, "--room", "79"], env=env, stdout=out,
                                       stderr=subprocess.STDOUT)
 
     def log(self):
         with open(self.log_path) as f:
             return f.read()
+
+    def relay_totals(self):
+        """[(sent, received, late)] from the log's relay-ended lines, in order."""
+        out = []
+        for m in re.finditer(r"relay \w+ to .* ended \(.*\): sent (\d+) B, received (\d+) B, \d+ payloads lost, "
+                             r"(\d+) B after", self.log()):
+            out.append(tuple(int(x) for x in m.groups()))
+        return out
 
     def stop(self, sig=signal.SIGTERM):
         if self.p.poll() is None:
@@ -144,7 +159,7 @@ class Saturn:
     """The switchboard's side of the local call, as frames."""
 
     def __init__(self, helper, game, title):
-        self.helper, self.seq = helper, 0
+        self.helper, self.seq, self.game, self.title = helper, 0, game, title
         for _ in range(100):
             try:
                 self.s = socket.create_connection(("127.0.0.1", helper.port), timeout=3)
@@ -152,8 +167,16 @@ class Saturn:
             except OSError:
                 time.sleep(0.05)
         self.dec = sb.Decoder()
-        t, _, body = self.ask(sb.T_HELLO, bytes([1]) + struct.pack(">II", 7, game) + bytes([len(title)]) + title)
+        self.welcome = self.hello()
+
+    def hello(self):
+        t, _, body = self.ask(sb.T_HELLO, bytes([3]) + struct.pack(">II", 15, self.game) + bytes([len(self.title)]) +
+                              self.title)
         assert t == sb.T_WELCOME, t
+        return body
+
+    def patch_was(self):
+        return struct.unpack(">I", self.welcome[-4:])[0]
 
     def ask(self, t, body=b""):
         self.seq = (self.seq + 1) & 0xFF
@@ -164,12 +187,80 @@ class Saturn:
                     return f
 
     def poll(self):
-        _, _, b = self.ask(sb.T_POLL)
+        t, _, b = self.ask(sb.T_POLL)
+        if t == sb.T_START:
+            self.start = b
+            return 0, {}
         rows = {}
+        self.ready_flags = {}
         for i in range(b[1]):
             r = b[2 + 20 * i:22 + 20 * i]
-            rows[r[8:20].rstrip(b"\0").decode()] = (r[0], r[1], struct.unpack(">I", r[2:6])[0])
+            nm = r[8:20].rstrip(b"\0").decode()
+            rows[nm] = (r[0], r[1], struct.unpack(">I", r[2:6])[0])
+            self.ready_flags[nm] = (r[6], r[7])
         return b[0], rows
+
+    def poll_start(self):
+        """START fields (idx, game, master, seed, name) if a POLL answers START now, else None."""
+        t, _, b = self.ask(sb.T_POLL)
+        if t != sb.T_START:
+            return None
+        idx, game, master, seed = struct.unpack(">BIBI", b[:10])
+        return idx, game, master, seed, b[10:22].rstrip(b"\0").decode()
+
+    def wait_start(self, secs=5):
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            st = self.poll_start()
+            if st:
+                return st
+            time.sleep(0.2)
+        raise AssertionError("no START in %.0fs\n%s" % (secs, self.helper.log()))
+
+    def ready(self, name, game=None):
+        idx = self.poll()[1][name][0]
+        return self.ask(sb.T_READY, bytes([idx]) + struct.pack(">I", game or self.game))
+
+    def unready(self):
+        return self.ask(sb.T_UNREADY, b"\xff")[0]
+
+    def my_game(self, game, title):
+        self.game, self.title = game, title
+        return self.ask(sb.T_MY_GAME, struct.pack(">I", game) + bytes([len(title)]) + title)[0]
+
+    def go(self, start):
+        t, _, _ = self.ask(sb.T_GO, bytes([start[0]]) + struct.pack(">I", start[1]))
+        return t
+
+    def raw(self, data):
+        self.s.sendall(data)
+
+    def read_raw(self, n, secs=5):
+        out, end = bytearray(), time.monotonic() + secs
+        self.s.settimeout(0.2)
+        try:
+            while len(out) < n and time.monotonic() < end:
+                try:
+                    out += self.s.recv(65536)
+                except socket.timeout:
+                    pass
+        finally:
+            self.s.settimeout(3)
+        return bytes(out)
+
+    def reattach(self):
+        """What the switchboard does after a game: 1.2 s quiet, 8 x A5, HELLO."""
+        time.sleep(1.2)
+        self.s.settimeout(0.1)
+        try:
+            while self.s.recv(65536):
+                pass
+        except (socket.timeout, OSError):
+            pass
+        self.s.settimeout(3)
+        self.s.sendall(b"\xA5" * 8)
+        self.dec = sb.Decoder()
+        self.welcome = self.hello()
 
     def find(self, role):
         assert self.ask(sb.T_FIND, b"\0\0" + bytes([role]))[0] == sb.T_OK
@@ -270,8 +361,8 @@ class Group(E2E):
         self.assertLess(time.monotonic() - t0, 2.0)
         self.assertEqual(b.poll()[1], {})
 
-        hc.stop(signal.SIGTERM)                              # CAROL's helper stops cleanly: BYE
-        a.until(lambda f, r: r["CAROL"][1] == sb.W_GONE, 3, "A sees CAROL's helper stop")
+        hc.stop(signal.SIGTERM)                              # CAROL's helper stops cleanly: BYE, kept to relink
+        a.until(lambda f, r: r["CAROL"][1] == sb.W_LOST, 3, "A sees CAROL's helper stop")
 
         log = [(q["action"], q["port"] if "port" in q else "") for q in self.mm.log]
         self.assertNotIn("timeout", [x[0] for x in log[:2]])
@@ -310,6 +401,196 @@ class SameNat(E2E):
         a.until(lambda f, r: "BOB" in r, 12, "A sees BOB")
         b.until(lambda f, r: "ALICE" in r, 5, "B sees ALICE")
         self.assertIn("via LAN broadcast", ha.log() + hb.log())
+
+
+def game_bytes(seed, n):
+    """Bytes a game might send, A5/7D/2B and +++ included."""
+    r = random.Random(seed)
+    out = bytearray(r.randrange(256) for _ in range(n))
+    out[10:13] = b"+++"
+    out[50:58] = b"\xA5" * 8
+    return bytes(out)
+
+
+class Play(E2E):
+    def linked(self, game_b=DIE_HARD, title_b=b"DIE HARD ARCADE"):
+        ha, a = self.player("a", "ALICE")
+        hb, b = self.player("b", "BOB", game_b, title_b)
+        a.find(sb.ROLE_WAIT)
+        time.sleep(1.0)
+        b.find(sb.ROLE_JOIN)
+        a.until(lambda f, r: r.get("BOB", (0, 0))[1] == sb.W_SWITCHBOARD, 10, "A sees BOB")
+        b.until(lambda f, r: r.get("ALICE", (0, 0))[1] == sb.W_SWITCHBOARD, 5, "B sees ALICE")
+        self.mm_after_link = len(self.mm.log)
+        return ha, a, hb, b
+
+    def start_both(self, a, b):
+        self.assertEqual(a.ready("BOB")[0], sb.T_OK)
+        time.sleep(1.5)
+        self.assertIsNone(a.poll_start())                # nothing starts on one side's choice
+        self.assertEqual(b.ready_flags["ALICE"] if b.poll() else None, (0, 1))
+        self.assertEqual(b.ready("ALICE")[0], sb.T_OK)
+        sa, sb_ = a.wait_start(), b.wait_start()
+        self.assertEqual((sa[1], sb_[1]), (a.game, b.game))
+        self.assertEqual(sa[2] + sb_[2], 1)              # one master
+        self.assertEqual(sa[3], sb_[3])                  # one seed
+        self.assertEqual((sa[4], sb_[4]), ("BOB", "ALICE"))
+        self.assertEqual(a.go(sa), sb.T_GO_ACK)
+        self.assertEqual(b.go(sb_), sb.T_GO_ACK)
+        return sa, sb_
+
+    def relay_round(self, a, b, seed):
+        out_a, out_b = game_bytes(seed, 3000), game_bytes(seed + 1, 2000)
+        for i in range(0, len(out_a), 200):
+            a.raw(out_a[i:i + 200])
+            time.sleep(0.01)
+        b.raw(out_b)
+        self.assertEqual(b.read_raw(len(out_a)), out_a)
+        self.assertEqual(a.read_raw(len(out_b)), out_b)
+        return len(out_a), len(out_b)
+
+    def test_start_relay_return_and_again(self):
+        ha, a, hb, b = self.linked()
+        for rnd in range(2):
+            sa, sb_ = self.start_both(a, b)
+            na, nb = self.relay_round(a, b, rnd * 10)
+            a.reattach()                                 # A quits to its switchboard; B is still in the game
+            self.assertEqual(a.patch_was(), DIE_HARD)
+            b.raw(b"after A left")
+            self.assertEqual(a.read_raw(1, secs=1.0), b"")
+            b.reattach()
+            self.assertEqual(b.patch_was(), DIE_HARD)
+            fa, ra = a.until(lambda f, r: r["BOB"][1] == sb.W_SWITCHBOARD, 3, "A sees B back in the switchboard")
+            self.assertEqual(a.ready_flags["BOB"], (0, 0))   # nothing carries over into the next round
+            time.sleep(2.0)
+            self.assertIsNone(a.poll_start())
+            ta, tb = ha.relay_totals()[rnd], hb.relay_totals()[rnd]
+            self.assertEqual((ta[0], tb[1] + tb[2]), (na, na))
+            self.assertEqual((ta[1], tb[0]), (nb, nb + 12))     # B's 12 B after A left reached A's helper only
+            self.assertEqual(ha.log().count("12 B arrived from the peer after it ended"), rnd + 1)
+        self.assertEqual(len(self.mm.log), self.mm_after_link)     # no matchmaker after the first contact
+        self.assertEqual(ha.log().count("linked to "), 1)
+        print("\nrelay totals A %s B %s" % (ha.relay_totals(), hb.relay_totals()))
+
+    def test_game_bytes_after_a_silence_still_reach_the_peer(self):
+        ha, a, hb, b = self.linked()
+        self.start_both(a, b)
+        time.sleep(1.3)                                  # a loading screen: silent past the re-attach guard
+        data = game_bytes(3, 150)                        # A5 runs but no HELLO: held at most 150 ms, then relayed
+        t0 = time.monotonic()
+        a.raw(data)
+        self.assertEqual(b.read_raw(len(data)), data)
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertNotIn("re-attach (HELLO", ha.log())
+
+    def test_go_resent_after_a_lost_ack_is_not_game_data(self):
+        ha, a, hb, b = self.linked()
+        sa, sb_ = self.start_both(a, b)
+        a.seq = (a.seq - 1) & 0xFF                       # the same GO again, as sbc.c resends it
+        self.assertEqual(a.go(sa), sb.T_GO_ACK)
+        a.raw(b"real")
+        self.assertEqual(b.read_raw(4), b"real")
+
+    def test_cancel(self):
+        ha, a, hb, b = self.linked()
+        a.ready("BOB")
+        b.until(lambda f, r: b.ready_flags["ALICE"] == (0, 1), 3, "B sees A ready")
+        self.assertEqual(a.unready(), sb.T_OK)
+        b.until(lambda f, r: b.ready_flags["ALICE"] == (0, 0), 3, "B sees A cancel")
+        b.ready("ALICE")
+        time.sleep(3.0)
+        self.assertIsNone(a.poll_start())
+        self.assertIsNone(b.poll_start())
+        self.assertEqual(b.unready(), sb.T_OK)
+        a.ready("BOB")                                   # ready again, then A's Saturn resets: the choice is gone
+        b.until(lambda f, r: b.ready_flags["ALICE"] == (0, 1), 3, "B sees A ready again")
+        a.reattach()
+        b.until(lambda f, r: b.ready_flags["ALICE"] == (0, 0), 3, "B sees A's choice gone after its reset")
+        b.ready("ALICE")
+        time.sleep(3.0)
+        self.assertIsNone(a.poll_start())
+        self.assertNotIn("match with", ha.log() + hb.log())
+
+    def test_mismatched_games(self):
+        ha, a, hb, b = self.linked(LAST_BRONX, b"LAST BRONX")
+        t, _, body = a.ready("BOB", LAST_BRONX)
+        self.assertEqual((t, body[0]), (sb.T_ERROR, sb.E_OTHER_GAME))
+        self.assertEqual(a.ready("BOB")[0], sb.T_OK)        # A: Die Hard with BOB
+        self.assertEqual(b.ready("ALICE")[0], sb.T_OK)      # B: Last Bronx with ALICE
+        time.sleep(3.0)
+        self.assertIsNone(a.poll_start())
+        self.assertIsNone(b.poll_start())
+        self.assertEqual(b.my_game(DIE_HARD, b"DIE HARD ARCADE"), sb.T_OK)   # B swaps discs: its choice is gone
+        time.sleep(2.0)
+        self.assertIsNone(a.poll_start())
+        self.assertEqual(b.ready("ALICE")[0], sb.T_OK)
+        self.assertTrue(a.wait_start() and b.wait_start())
+
+    def test_peer_lost_mid_game_then_relinked(self):
+        ha, a, hb, b = self.linked()
+        self.start_both(a, b)
+        self.relay_round(a, b, 7)
+        hb.stop(signal.SIGKILL)
+        t0 = time.monotonic()
+        a.raw(b"into the void")
+        while "ended (peer lost)" not in ha.log():
+            self.assertLess(time.monotonic() - t0, 20, ha.log())
+            time.sleep(0.2)
+        self.assertGreater(time.monotonic() - t0, sb.LOSS_S - 1.5)
+        a.reattach()                                     # A's game gave up on its partner
+        self.assertEqual(a.patch_was(), DIE_HARD)
+        a.until(lambda f, r: r["BOB"][1] == sb.W_LOST, 2, "A shows BOB lost")
+        hb.start()                                       # B's helper comes back with its identity
+        b2 = Saturn(hb, DIE_HARD, b"DIE HARD ARCADE")
+        self.saturns.append(b2)
+        a.until(lambda f, r: r["BOB"][1] == sb.W_SWITCHBOARD, 8, "A relinked to BOB")
+        b2.until(lambda f, r: "ALICE" in r, 3, "B relinked to ALICE")
+        self.assertEqual(len(self.mm.log), self.mm_after_link)
+        self.assertIn("relinked to recent peer", ha.log() + hb.log())
+
+    def test_the_game_goes_to_exactly_one(self):
+        ha, a, hb, b = self.linked()
+        hc, c = self.player("c", "CAROL")
+        c.find(sb.ROLE_WAIT)
+        time.sleep(1.0)
+        a.find(sb.ROLE_JOIN)
+        a.until(lambda f, r: "CAROL" in r, 10, "A holds CAROL too")
+        c.until(lambda f, r: "ALICE" in r, 5, "C holds ALICE")
+        self.assertEqual(c.ready("ALICE")[0], sb.T_OK)
+        self.assertEqual(a.ready("BOB")[0], sb.T_OK)
+        self.assertEqual(b.ready("ALICE")[0], sb.T_OK)
+        sa = a.wait_start()
+        self.assertEqual(sa[4], "BOB")
+        self.assertEqual(a.go(sa), sb.T_GO_ACK)
+        b.go(b.wait_start())
+        time.sleep(1.5)
+        self.assertIsNone(c.poll_start())
+        c.until(lambda f, r: r["ALICE"][1] == sb.W_WITH_OTHER, 3, "C sees ALICE playing with someone else")
+        a.raw(b"for bob only")
+        self.assertEqual(b.read_raw(12), b"for bob only")
+        self.assertNotIn("match with", hc.log())
+
+
+class Restart(E2E):
+    def test_restarted_helper_keeps_its_links(self):
+        ha, a = self.player("a", "ALICE")
+        hb, b = self.player("b", "BOB")
+        a.find(sb.ROLE_WAIT)
+        time.sleep(1.0)
+        b.find(sb.ROLE_JOIN)
+        a.until(lambda f, r: r.get("BOB", (0, 0))[1] == sb.W_SWITCHBOARD, 10, "A sees BOB")
+        n = len(self.mm.log)
+        hid = re.search(r"id ([0-9a-f]{16})", hb.log()).group(1)
+        hb.stop(signal.SIGTERM)
+        a.until(lambda f, r: r["BOB"][1] == sb.W_LOST, 3, "A shows BOB's helper stopped")
+        hb.start()
+        b2 = Saturn(hb, DIE_HARD, b"DIE HARD ARCADE")
+        self.saturns.append(b2)
+        a.until(lambda f, r: r["BOB"][1] == sb.W_SWITCHBOARD, 8, "A relinked")
+        b2.until(lambda f, r: r.get("ALICE", (0, 0))[1] == sb.W_SWITCHBOARD, 3, "B relinked")
+        self.assertEqual(re.findall(r"links on UDP \d+ id ([0-9a-f]{16})", hb.log()), [hid, hid])
+        self.assertEqual(len(self.mm.log), n)
+        self.assertEqual(len(a.poll()[1]), 1)
 
 
 class NetlinkPath(unittest.TestCase):

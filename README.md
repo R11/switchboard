@@ -30,11 +30,11 @@ It reads XBMAP.BIN and the game's GAMEINFO.BIN from the source disc and appends 
 
 ## Helper
 
-`helper/sbhelper.py` (Python 3, stdlib only) runs beside the daemon or netlink.py and answers the switchboard's local call to `7926` (notes/design.md). At boot the switchboard re-attaches to a helper call left up, or dials one; with no helper it falls back to the AT*NL menu, then the role menu. Phase 2: the helper holds UDP links to other players' helpers (port 20011). FIND PLAYERS meets one through saturn.dreampipe.net (room 79, provisional) using the installed netlink.py's own requests; links then stay up on a 1/s keepalive across disc swaps, are shown lost after 15 s of silence, and end with a BYE on hang-up. Ready/start is phase 3.
+`helper/sbhelper.py` (Python 3, stdlib only) runs beside the daemon or netlink.py and answers the switchboard's local call to `7926` (notes/design.md). At boot the switchboard re-attaches to a helper call left up, or dials one; with no helper it falls back to the AT*NL menu, then the role menu. Phase 2: the helper holds UDP links to other players' helpers (port 20011). FIND PLAYERS meets one through saturn.dreampipe.net (room 79, provisional) using the installed netlink.py's own requests; links then stay up on a 1/s keepalive across disc swaps, are shown lost after 15 s of silence, and end with a BYE on hang-up. The helper keeps its identity and recent peers in `sbhelper_state.json` beside the player file, so a restarted helper relinks to them without the matchmaker. Phase 3: select a player in the same game and choose to play; when both have chosen, the helpers agree roles and seed, the call is relayed raw to that one peer, today's agreement runs end to end, and the game launches. Quit, a reset or a disc swap re-attaches to the helper on the same call, with the links still held.
 
 ```sh
 cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper test_links test_e2e   # e2e: several helpers, local matchmaker
-/usr/bin/python3 prove_fail.py                                                    # every mutation must be caught
+/usr/bin/python3 prove_fail.py                                                    # every mutation must be caught (about 40 min)
 ```
 
 `rig/fakemm.py` stands in for the matchmaker and STUN on the LAN for bench rehearsals (`[helper] args = --matchmaker ... --stun ...`).

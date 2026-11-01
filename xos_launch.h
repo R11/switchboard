@@ -23,6 +23,7 @@ typedef struct {
     const char* remote_name;
     const char* redial_cmd;                   /* master: dial command, else NULL */
     const char* init_cmd;                     /* the role's modem init line */
+    bool        keep_call;                    /* the game must not hang up on exit (a helper call) */
 } xos_launch_t;
 
 /* Builds the 0x80-byte session record into rec (exactly what lands at 0x06002F00). */

@@ -9,9 +9,9 @@
 #include "sbframe.h"
 
 int sbc_error;
-uint32_t sbc_helper_caps;
+uint32_t sbc_helper_caps, sbc_patch_was;
 
-static uint8_t      s_seq;
+static uint8_t      s_seq, s_type;
 static sb_decoder_t s_dec;
 
 static void send_frame(uint8_t type, uint8_t seq, const uint8_t* body, int n)
@@ -21,7 +21,7 @@ static void send_frame(uint8_t type, uint8_t seq, const uint8_t* body, int n)
     if (len) saturn_io_write_raw(f, len);
 }
 
-/* Waits up to `frames` for the reply to seq; returns its body length, or -1. */
+/* Waits up to `frames` for the reply to seq (type want, or any if want is 0); returns its body length, or -1. */
 static int await(uint8_t seq, uint8_t want, uint8_t* out, int max, uint32_t frames)
 {
     uint8_t buf[32];
@@ -39,7 +39,8 @@ static int await(uint8_t seq, uint8_t want, uint8_t* out, int max, uint32_t fram
                 sbc_error = sb_body_len(&s_dec) ? sb_body(&s_dec)[0] : SB_E_BAD_BODY;
                 return -1;
             }
-            if (sb_type(&s_dec) != want) continue;
+            if (want && sb_type(&s_dec) != want) continue;
+            s_type = sb_type(&s_dec);
             int n = sb_body_len(&s_dec) < max ? sb_body_len(&s_dec) : max;
             memcpy(out, sb_body(&s_dec), (size_t)n);
             return n;
@@ -64,6 +65,11 @@ static int request(uint8_t type, const uint8_t* body, int n, uint8_t want, uint8
         if (r >= 0 || sbc_error != SB_E_NO_ANSWER) return r;
     }
     return -1;
+}
+
+static uint32_t get32(const uint8_t* p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
 static int put_game(uint8_t* b, uint32_t game, const char* title)
@@ -97,6 +103,7 @@ bool sbc_hello(uint32_t game, const char* title, char name_out[13])
     if (got < 6 || r[5] > 12 || got < 6 + r[5]) { if (got >= 0) sbc_error = SB_E_BAD_BODY; return false; }
     memcpy(name_out, r + 6, r[5]);
     name_out[r[5]] = '\0';
+    sbc_patch_was = got >= 10 + r[5] ? get32(r + 6 + r[5]) : 0;
     sbc_helper_caps = (uint32_t)r[1] << 24 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 8 | r[4];
     return true;
 }
@@ -122,11 +129,20 @@ bool sbc_my_game(uint32_t game, const char* title)
     return ok_request(SB_T_MY_GAME, b, put_game(b, game, title));
 }
 
-bool sbc_poll(sb_state_t* st)
+int sbc_poll(sb_state_t* st, sb_start_t* start)
 {
     uint8_t r[SB_MAX_BODY];
-    int got = request(SB_T_POLL, 0, 0, SB_T_STATE, r, sizeof(r), 2);
-    if (got < 2) return false;
+    int got = request(SB_T_POLL, 0, 0, 0, r, sizeof(r), 2);
+    if (got >= 22 && s_type == SB_T_START) {
+        start->idx = r[0];
+        start->game = get32(r + 1);
+        start->master = r[5];
+        start->seed = get32(r + 6);
+        memcpy(start->name, r + 10, 12);
+        start->name[12] = '\0';
+        return 2;
+    }
+    if (got < 2 || s_type != SB_T_STATE) return 0;
     st->flags = r[0];
     st->n = 0;
     for (int i = 0; i < r[1] && st->n < SB_MAX_PEERS && 2 + 20 * (i + 1) <= got; i++) {
@@ -134,11 +150,38 @@ bool sbc_poll(sb_state_t* st)
         sb_peer_t* q = &st->peer[st->n++];
         q->idx = p[0];
         q->where = p[1];
-        q->game = (uint32_t)p[2] << 24 | (uint32_t)p[3] << 16 | (uint32_t)p[4] << 8 | p[5];
+        q->game = get32(p + 2);
+        q->i_ready = p[6];
+        q->they_ready = p[7];
         memcpy(q->name, p + 8, 12);
         q->name[12] = '\0';
     }
-    return true;
+    return 1;
+}
+
+static int put_peer_game(uint8_t* b, uint8_t idx, uint32_t game)
+{
+    b[0] = idx;
+    b[1] = (uint8_t)(game >> 24); b[2] = (uint8_t)(game >> 16); b[3] = (uint8_t)(game >> 8); b[4] = (uint8_t)game;
+    return 5;
+}
+
+bool sbc_ready(uint8_t idx, uint32_t game)
+{
+    uint8_t b[5];
+    return ok_request(SB_T_READY, b, put_peer_game(b, idx, game));
+}
+
+bool sbc_unready(void)
+{
+    uint8_t b = 0xFF;
+    return ok_request(SB_T_UNREADY, &b, 1);
+}
+
+bool sbc_go(uint8_t idx, uint32_t game)
+{
+    uint8_t b[5], r[4];
+    return request(SB_T_GO, b, put_peer_game(b, idx, game), SB_T_GO_ACK, r, sizeof(r), 3) >= 0;
 }
 
 bool sbc_find(uint8_t role, const char* addr)
