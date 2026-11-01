@@ -21,7 +21,8 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "examples" / "netlink-dialtest"))
+SATURN_LIBS = Path(os.environ.get("SATURN_LIBS", "/Users/r11/Projects/retro/saturn/libs/.claude/worktrees/front-door-menu"))
+sys.path.insert(0, str(SATURN_LIBS / "saturn-io" / "examples" / "netlink-dialtest"))   # same checkout build.sh uses
 from mkcue import mode1_sector  # noqa: E402
 
 SECTOR = 2352

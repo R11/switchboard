@@ -28,4 +28,15 @@ It reads XBMAP.BIN and the game's GAMEINFO.BIN from the source disc and appends 
 
 `rig/nasdisc.sh` rebuilds, runs mkdisc and uploads Track 01 + cue to the NAS (`netlink-tests/<NAME>/`). The other `rig/` scripts drive the MiSTer and Mac Beetle test bench.
 
+## Helper
+
+`helper/sbhelper.py` (Python 3, stdlib only) runs beside the daemon or netlink.py and answers the switchboard's local call to `7926` (notes/design.md). At boot the switchboard re-attaches to a helper call left up, or dials one; with no helper it falls back to the AT*NL menu, then the role menu. Phase 1: name and game only, no peers yet.
+
+```sh
+cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper   # framing, fault injection, sbframe.c cross-check
+/usr/bin/python3 prove_fail.py                                   # every mutation must be caught
+```
+
+On the Mac rig, `rig/mac.sh start DISC OUT --ini netlink.ini` launches the helper from the ini's `[helper] path`, as the MiSTer daemon does.
+
 `notes/` holds design notes. `evidence/`, `out/` and `build/` are gitignored.

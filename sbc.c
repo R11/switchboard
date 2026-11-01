@@ -1,0 +1,132 @@
+/* sbc.c - control-channel client (see sbc.h). */
+
+#include <string.h>
+
+#include <saturn_io/net.h>
+
+#include "nlc.h"
+#include "sbc.h"
+#include "sbframe.h"
+
+int sbc_error;
+
+static uint8_t      s_seq;
+static sb_decoder_t s_dec;
+
+static void send_frame(uint8_t type, uint8_t seq, const uint8_t* body, int n)
+{
+    uint8_t f[SB_FRAME_MAX];
+    int len = sb_encode(type, seq, body, n, f);
+    if (len) saturn_io_write_raw(f, len);
+}
+
+/* Waits up to `frames` for the reply to seq; returns its body length, or -1. */
+static int await(uint8_t seq, uint8_t want, uint8_t* out, int max, uint32_t frames)
+{
+    uint8_t buf[32];
+    uint32_t deadline = g_frames + frames, frame = g_frames;
+    int nc = 0;
+
+    while (before(deadline)) {
+        tick_quiet();
+        int got = saturn_io_read_raw(buf, sizeof(buf));
+        for (int i = 0; i < got; i++) {
+            nc = buf[i] == (uint8_t)"NO CARRIER"[nc] ? nc + 1 : buf[i] == 'N';
+            if (nc == 10) { sbc_error = SB_E_CALL_ENDED; return -1; }
+            if (!sb_dec_feed(&s_dec, buf[i]) || sb_seq(&s_dec) != seq) continue;
+            if (sb_type(&s_dec) == SB_T_ERROR) {
+                sbc_error = sb_body_len(&s_dec) ? sb_body(&s_dec)[0] : SB_E_BAD_BODY;
+                return -1;
+            }
+            if (sb_type(&s_dec) != want) continue;
+            int n = sb_body_len(&s_dec) < max ? sb_body_len(&s_dec) : max;
+            memcpy(out, sb_body(&s_dec), (size_t)n);
+            return n;
+        }
+        if (frame != g_frames) {
+            frame = g_frames;
+            if (saturn_io_modem_dcd() == 0) { sbc_error = SB_E_CALL_ENDED; return -1; }
+        }
+    }
+    sbc_error = SB_E_NO_ANSWER;
+    return -1;
+}
+
+/* One request, resent with the same seq until answered; the helper's answer is idempotent. */
+static int request(uint8_t type, const uint8_t* body, int n, uint8_t want, uint8_t* out, int max, int tries)
+{
+    uint8_t seq = ++s_seq;
+    sb_dec_reset(&s_dec);
+    while (tries--) {
+        send_frame(type, seq, body, n);
+        int r = await(seq, want, out, max, g_fps);
+        if (r >= 0 || sbc_error != SB_E_NO_ANSWER) return r;
+    }
+    return -1;
+}
+
+static int put_game(uint8_t* b, uint32_t game, const char* title)
+{
+    int n = 0, t = (int)strnlen(title, 24);
+    b[n++] = (uint8_t)(game >> 24); b[n++] = (uint8_t)(game >> 16);
+    b[n++] = (uint8_t)(game >> 8);  b[n++] = (uint8_t)game;
+    b[n++] = (uint8_t)t;
+    memcpy(b + n, title, (size_t)t);
+    return n + t;
+}
+
+void sbc_reattach_marker(void)
+{
+    static const uint8_t sync[8] = { 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5 };
+    uint32_t end = g_frames + g_fps * 6u / 5u;
+    while (before(end)) { tick_quiet(); nlc_drain(); }
+    saturn_io_write_raw(sync, sizeof(sync));
+}
+
+bool sbc_hello(uint32_t game, const char* title, char name_out[13])
+{
+    uint8_t b[40], r[SB_MAX_BODY];
+    int n = 0;
+    b[n++] = SB_VERSION;
+    b[n++] = (uint8_t)(SB_CAPS >> 24); b[n++] = (uint8_t)(SB_CAPS >> 16);
+    b[n++] = (uint8_t)(SB_CAPS >> 8);  b[n++] = (uint8_t)SB_CAPS;
+    n += put_game(b + n, game, title);
+    name_out[0] = '\0';
+    int got = request(SB_T_HELLO, b, n, SB_T_WELCOME, r, sizeof(r), 4);
+    if (got < 6 || r[5] > 12 || got < 6 + r[5]) { if (got >= 0) sbc_error = SB_E_BAD_BODY; return false; }
+    memcpy(name_out, r + 6, r[5]);
+    name_out[r[5]] = '\0';
+    return true;
+}
+
+static bool ok_request(uint8_t type, const uint8_t* body, int n)
+{
+    uint8_t r[4];
+    return request(type, body, n, SB_T_OK, r, sizeof(r), 3) >= 0;
+}
+
+bool sbc_set_name(const char* name)
+{
+    uint8_t b[13];
+    int n = (int)strnlen(name, 12);
+    b[0] = (uint8_t)n;
+    memcpy(b + 1, name, (size_t)n);
+    return ok_request(SB_T_SET_NAME, b, n + 1);
+}
+
+bool sbc_my_game(uint32_t game, const char* title)
+{
+    uint8_t b[32];
+    return ok_request(SB_T_MY_GAME, b, put_game(b, game, title));
+}
+
+bool sbc_poll(void)
+{
+    uint8_t r[SB_MAX_BODY];
+    return request(SB_T_POLL, 0, 0, SB_T_STATE, r, sizeof(r), 2) >= 0;
+}
+
+void sbc_bye(uint8_t reason)
+{
+    (void)ok_request(SB_T_BYE, &reason, 1);
+}

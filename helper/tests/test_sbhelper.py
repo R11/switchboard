@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""sbhelper unit and socket tests, with fault injection.  /usr/bin/python3 -m unittest -v (from helper/tests)
+SBHELPER_UNDER_TEST / SBFRAME_UNDER_TEST run them against other copies (prove_fail.py)."""
+
+import importlib.util
+import os
+import random
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+SUT = os.environ.get("SBHELPER_UNDER_TEST") or os.path.join(REPO, "helper", "sbhelper.py")
+_spec = importlib.util.spec_from_file_location("sbhelper", SUT)
+sb = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sb)
+
+GAME = 0xA007FED9
+
+
+def hello_body(ver=1, caps=3, game=GAME, title=b"DIE HARD ARCADE"):
+    return bytes([ver]) + struct.pack(">II", caps, game) + bytes([len(title)]) + title
+
+
+def lenstr(s):
+    return bytes([len(s)]) + s
+
+
+def stuffed_crc(raw):
+    """A frame with a deliberately wrong CRC, stuffed correctly."""
+    c = sb.crc16(raw) ^ 0x0101
+    out = bytearray([0xA5])
+    for b in raw + bytes([c >> 8, c & 0xFF]):
+        out += bytes([0x7D, b ^ 0x20]) if b in (0xA5, 0x7D, 0x2B) else bytes([b])
+    return bytes(out)
+
+
+class Framing(unittest.TestCase):
+    def test_crc_vector(self):
+        self.assertEqual(sb.crc16(b"123456789"), 0x29B1)
+
+    def test_roundtrip_and_stuffing(self):
+        rnd = random.Random(7)
+        for _ in range(300):
+            body = bytes(rnd.choice([0xA5, 0x7D, 0x2B, 0x00, rnd.randrange(256)]) for _ in range(rnd.randrange(0, 127)))
+            t, s = rnd.randrange(256), rnd.randrange(256)
+            f = sb.encode(t, s, body)
+            self.assertEqual(f[0], 0xA5)
+            self.assertNotIn(0xA5, f[1:])
+            self.assertNotIn(0x2B, f)
+            self.assertEqual(sb.Decoder().feed(f), [(t, s, body)])
+
+    def test_too_long(self):
+        with self.assertRaises(ValueError):
+            sb.encode(1, 1, bytes(127))
+
+    def test_byte_at_a_time(self):
+        d = sb.Decoder()
+        f = sb.encode(0x10, 9, lenstr(b"A+B"))
+        got = []
+        for b in f:
+            got += d.feed(bytes([b]))
+        self.assertEqual(got, [(0x10, 9, lenstr(b"A+B"))])
+
+    def test_bad_crc_dropped_next_frame_kept(self):
+        d = sb.Decoder()
+        raw = bytes([4, 0x12, 5, 0xAA, 0xBB])
+        out = d.feed(stuffed_crc(raw) + sb.encode(0x12, 6))
+        self.assertEqual(out, [(0x12, 6, b"")])
+        self.assertEqual(d.stats["bad_crc"], 1)
+
+    def test_every_single_bit_flip_rejected(self):
+        f = sb.encode(0x01, 3, hello_body())
+        for i in range(1, len(f)):
+            for bit in range(8):
+                g = bytearray(f)
+                g[i] ^= 1 << bit
+                self.assertEqual(sb.Decoder().feed(bytes(g)), [], "flip byte %d bit %d accepted" % (i, bit))
+
+    def test_short_frame_cut_by_next_sync(self):
+        d = sb.Decoder()
+        f = sb.encode(0x11, 1, struct.pack(">I", GAME) + lenstr(b"X"))
+        out = d.feed(f[:5] + sb.encode(0x12, 2))
+        self.assertEqual(out, [(0x12, 2, b"")])
+        self.assertEqual(d.stats["aborted"], 1)
+
+    def test_truncated_at_end_then_resync(self):
+        d = sb.Decoder()
+        self.assertEqual(d.feed(sb.encode(0x12, 1)[:-1]), [])
+        self.assertEqual(d.feed(sb.encode(0x12, 2)), [(0x12, 2, b"")])
+
+    def test_bad_length(self):
+        for ln in (0, 1, 129, 200):
+            d = sb.Decoder()
+            self.assertEqual(d.feed(bytes([0xA5, ln]) + b"\x01\x02\x03" + sb.encode(0x12, 4)), [(0x12, 4, b"")])
+            self.assertEqual(d.stats["bad_len"], 1)
+
+    def test_garbage_between_frames(self):
+        rnd = random.Random(3)
+        frames = [sb.encode(0x12, i) for i in range(20)]
+        stream = b"".join(bytes(rnd.choice([b for b in range(256) if b != 0xA5]) for _ in range(rnd.randrange(40))) + f
+                          for f in frames)
+        self.assertEqual([s for _, s, _ in sb.Decoder().feed(stream)], list(range(20)))
+
+    def test_random_garbage_never_crashes(self):
+        rnd = random.Random(11)
+        d = sb.Decoder()
+        for _ in range(200):
+            d.feed(bytes(rnd.randrange(256) for _ in range(rnd.randrange(64))))
+        self.assertEqual(d.feed(sb.encode(0x12, 77)), [(0x12, 77, b"")])
+
+    def test_plus_plus_plus_between_frames(self):
+        d = sb.Decoder()
+        out = d.feed(sb.encode(0x12, 1) + b"+++" + sb.encode(0x12, 2) + b"+++ATH0\r")
+        self.assertEqual([s for _, s, _ in out], [1, 2])
+        self.assertEqual(d.stats["escapes"], 2)
+
+    def test_raw_plus_inside_frame_cuts_it(self):
+        d = sb.Decoder()
+        f = sb.encode(0x10, 1, lenstr(b"ABC"))
+        self.assertEqual(d.feed(f[:4] + b"+++" + f[4:]), [])
+        self.assertEqual(d.stats["aborted"], 1)
+        self.assertEqual(d.stats["escapes"], 1)
+
+    def test_bad_escape_cuts_frame(self):
+        d = sb.Decoder()
+        d.feed(bytes([0xA5, 0x7D, 0x41]))
+        self.assertEqual(d.stats["aborted"], 1)
+        d = sb.Decoder()
+        self.assertEqual(d.feed(bytes([0xA5, 0x7D, 0x41, 2, 0x12, 1]) + sb.encode(0x12, 3)), [(0x12, 3, b"")])
+        self.assertEqual(d.stats["aborted"], 1)
+
+    def test_reattach_sync_run(self):
+        self.assertEqual(sb.Decoder().feed(b"\xA5" * 8 + sb.encode(0x01, 1, hello_body())),
+                         [(0x01, 1, hello_body())])
+
+
+class Logic(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "netlink_player.txt")
+        self.h = sb.Helper(self.path)
+        self.call = self.h.new_call()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def ask(self, t, seq, body=b"", call=None):
+        r = self.h.handle(call or self.call, t, seq, body)
+        if r is None:
+            return None
+        out = sb.Decoder().feed(r)
+        self.assertEqual(len(out), 1)
+        return out[0]
+
+    def welcome(self, seq=1, call=None):
+        t, s, body = self.ask(sb.T_HELLO, seq, hello_body(), call)
+        self.assertEqual((t, s), (sb.T_WELCOME, seq))
+        ver, caps, n = body[0], struct.unpack(">I", body[1:5])[0], body[5]
+        name = body[6:6 + n].decode()
+        self.assertEqual(len(body), 6 + n + 4)
+        return ver, caps, name
+
+    def test_hello_welcome_without_name(self):
+        self.assertEqual(self.welcome(), (sb.VERSION, sb.CAPS, ""))
+        self.assertEqual((self.h.game, self.h.title), (GAME, "DIE HARD ARCADE"))
+
+    def test_seq_echoed(self):
+        self.welcome(seq=200)
+        self.assertEqual(self.ask(sb.T_POLL, 33)[:2], (sb.T_STATE, 33))
+
+    def test_old_saturn_refused(self):
+        self.assertEqual(self.ask(sb.T_HELLO, 1, hello_body(ver=0)), (sb.T_ERROR, 1, bytes([sb.E_VERSION, sb.VERSION])))
+        self.assertEqual(self.ask(sb.T_POLL, 2)[2][0], sb.E_NEED_HELLO)
+
+    def test_short_hello(self):
+        self.assertEqual(self.ask(sb.T_HELLO, 1, b"\x01\x00")[2][0], sb.E_BAD_BODY)
+        self.assertEqual(self.ask(sb.T_HELLO, 1, hello_body()[:-3])[2][0], sb.E_BAD_BODY)
+
+    def test_requests_need_hello(self):
+        for t in (sb.T_SET_NAME, sb.T_MY_GAME, sb.T_POLL, sb.T_BYE):
+            self.assertEqual(self.ask(t, 5, lenstr(b"BOB"))[2][0], sb.E_NEED_HELLO)
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_set_name_persists_and_survives_a_new_helper(self):
+        self.welcome()
+        self.assertEqual(self.ask(sb.T_SET_NAME, 2, lenstr(b"RYAN")), (sb.T_OK, 2, b"\x00\x00"))
+        with open(self.path) as f:
+            self.assertEqual(f.read(), "RYAN\n")
+        self.assertEqual(self.welcome(seq=3)[2], "RYAN")
+        h2 = sb.Helper(self.path)       # helper restarted: a power-cycled host
+        self.h = h2
+        self.assertEqual(self.welcome(seq=4, call=h2.new_call())[2], "RYAN")
+
+    def test_name_rules(self):
+        self.welcome()
+        for good in (b"ATH0", b"A", b"AB CD.!?_-09", b"Z"):
+            self.assertEqual(self.ask(sb.T_SET_NAME, 1, lenstr(good))[0], sb.T_OK, good)
+        for bad in (b"", b"   ", b"lower", b"ABCDEFGHIJKLM", b"A+B", b"A\x00", b"\xff"):
+            self.assertEqual(self.ask(sb.T_SET_NAME, 1, lenstr(bad))[2][0], sb.E_BAD_NAME, bad)
+        self.assertEqual(self.ask(sb.T_SET_NAME, 1, b"\x05AB")[2][0], sb.E_BAD_NAME)    # length past the body
+        with open(self.path) as f:
+            self.assertEqual(f.read(), "Z\n")
+
+    def test_store_failure_reported(self):
+        self.h = sb.Helper(os.path.join(self.dir, "missing", "p.txt"))
+        self.welcome(call=self.call)
+        self.assertEqual(self.ask(sb.T_SET_NAME, 1, lenstr(b"BOB"))[2][0], sb.E_STORE)
+
+    def test_daemon_written_file_is_read(self):
+        with open(self.path, "w") as f:
+            f.write("  mister one \n")
+        self.assertEqual(self.welcome()[2], "MISTER ONE")
+        with open(self.path, "w") as f:
+            f.write("bad*name\n")
+        self.assertEqual(self.welcome()[2], "")
+
+    def test_my_game(self):
+        self.welcome()
+        body = struct.pack(">I", 0x299ABC16) + lenstr(b"LAST BRONX")
+        self.assertEqual(self.ask(sb.T_MY_GAME, 7, body)[0], sb.T_OK)
+        self.assertEqual((self.h.game, self.h.title), (0x299ABC16, "LAST BRONX"))
+        self.assertEqual(self.ask(sb.T_MY_GAME, 8, b"\x00\x01")[2][0], sb.E_BAD_BODY)
+
+    def test_poll_state_has_no_peers(self):
+        self.welcome()
+        self.assertEqual(self.ask(sb.T_POLL, 9), (sb.T_STATE, 9, b"\x00\x00"))
+
+    def test_unknown_types_ignored(self):
+        self.welcome()
+        for t in (0x00, 0x14, 0x20, 0x33, 0x7E, 0xFF):
+            self.assertIsNone(self.h.handle(self.call, t, 1, b""))
+
+
+class Socket(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "netlink_player.txt")
+        self.srv = sb.Server(sb.Helper(self.path), "127.0.0.1", 0)
+        self.stop = False
+        self.t = threading.Thread(target=self.loop, daemon=True)
+        self.t.start()
+
+    def loop(self):
+        while not self.stop:
+            self.srv.step(0.05)
+
+    def tearDown(self):
+        self.stop = True
+        self.t.join()
+        self.srv.close()
+        shutil.rmtree(self.dir)
+
+    def connect(self):
+        s = socket.create_connection(self.srv.addr, timeout=2)
+        return s, sb.Decoder()
+
+    def recv_frame(self, s, d):
+        while True:
+            out = d.feed(s.recv(4096))
+            if out:
+                return out[0]
+
+    def test_session_over_tcp_with_noise(self):
+        s, d = self.connect()
+        s.sendall(b"\r\nCONNECT 28800\r\n" + b"\xA5" * 8 + bytes([0x7D, 0x41]) + sb.encode(0x01, 1, hello_body()))
+        self.assertEqual(self.recv_frame(s, d)[:2], (sb.T_WELCOME, 1))
+        s.sendall(stuffed_crc(bytes([5, 0x10, 2, 3]) + b"BAD") + sb.encode(0x10, 3, lenstr(b"ATH0")))
+        self.assertEqual(self.recv_frame(s, d), (sb.T_OK, 3, b"\x00\x00"))
+        s.sendall(b"+++")
+        time.sleep(0.1)
+        s.sendall(b"ATH0\r")
+        s.close()
+        s, d = self.connect()            # the Saturn redials: same helper, name kept
+        s.sendall(sb.encode(0x01, 1, hello_body()))
+        t, _, body = self.recv_frame(s, d)
+        self.assertEqual(body[6:6 + body[5]], b"ATH0")
+        s.close()
+
+    def test_new_call_replaces_old(self):
+        a, _ = self.connect()
+        b, d = self.connect()
+        b.sendall(sb.encode(0x01, 1, hello_body()))
+        self.assertEqual(self.recv_frame(b, d)[0], sb.T_WELCOME)
+        a.settimeout(2)
+        self.assertEqual(a.recv(10), b"")          # old call closed by the helper
+        a.close()
+        b.close()
+
+
+class Process(unittest.TestCase):
+    def test_launch_contract_env(self):
+        d = tempfile.mkdtemp()
+        try:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            pf = os.path.join(d, "netlink_player.txt")
+            env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(port), SBHELPER_PLAYER_FILE=pf,
+                       SBHELPER_NETLINK=d)
+            p = subprocess.Popen([sys.executable, SUT], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                for _ in range(50):
+                    try:
+                        s = socket.create_connection(("127.0.0.1", port), timeout=2)
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+                dec = sb.Decoder()
+                s.sendall(sb.encode(0x01, 1, hello_body()) + sb.encode(0x10, 2, lenstr(b"PROC")))
+                got = []
+                while len(got) < 2:
+                    got += dec.feed(s.recv(4096))
+                self.assertEqual([g[0] for g in got], [sb.T_WELCOME, sb.T_OK])
+                s.close()
+                with open(pf) as f:
+                    self.assertEqual(f.read(), "PROC\n")
+            finally:
+                p.terminate()
+                out = p.communicate(timeout=5)[0].decode()
+            self.assertIn("listening on 127.0.0.1:%d" % port, out)
+            self.assertIn("HELLO ver 1 caps 00000003 game A007FED9", out)
+            self.assertIn("SET_NAME 'PROC' stored", out)
+        finally:
+            shutil.rmtree(d)
+
+
+class CrossCheckC(unittest.TestCase):
+    """sbframe.c (the Saturn's framing) against this file's, built for the host."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp()
+        cls.exe = os.path.join(cls.dir, "cframe")
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        subprocess.check_call([cc, "-std=c99", "-Wall", "-Werror", "-I", REPO, "-o", cls.exe,
+                               os.path.join(HERE, "cframe_main.c"),
+                               os.environ.get("SBFRAME_UNDER_TEST") or os.path.join(REPO, "sbframe.c")])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir)
+
+    def test_encode_matches(self):
+        rnd = random.Random(5)
+        for _ in range(60):
+            body = bytes(rnd.choice([0xA5, 0x7D, 0x2B, rnd.randrange(256)]) for _ in range(rnd.randrange(0, 127)))
+            t, s = rnd.randrange(256), rnd.randrange(256)
+            out = subprocess.check_output([self.exe, "enc", str(t), str(s), body.hex()]).decode().strip()
+            self.assertEqual(out, sb.encode(t, s, body).hex())
+
+    def c_decode(self, stream):
+        out = subprocess.run([self.exe, "dec"], input=bytes(stream).hex().encode(), stdout=subprocess.PIPE,
+                             check=True).stdout.decode().split("\n")
+        frames = [tuple(l.split(" ")) for l in out if l and not l.startswith("bad")]
+        return frames, int([l for l in out if l.startswith("bad")][0].split()[1])
+
+    def test_drop_counts_match(self):
+        f = sb.encode(0x12, 1, b"\x7d\xa5")
+        cases = [(bytes([0xA5, 0x7D, 0x41]), 1), (bytes([0xA5, 0x01]), 1), (bytes([0xA5, 0x81]), 1),
+                 (f[:4] + b"+", 1), (f[:3] + f, 1), (stuffed_crc(bytes([2, 0x12, 1])), 1), (f, 0), (b"+++" + f, 0)]
+        for stream, want in cases:
+            d = sb.Decoder()
+            d.feed(stream)
+            py = d.stats["aborted"] + d.stats["bad_crc"] + d.stats["bad_len"]
+            self.assertEqual((py, self.c_decode(stream)[1]), (want, want), stream.hex())
+
+    def test_decode_matches_under_faults(self):
+        rnd = random.Random(9)
+        stream = bytearray()
+        for i in range(80):
+            f = bytearray(sb.encode(rnd.randrange(256), i, bytes(rnd.randrange(256) for _ in range(rnd.randrange(40)))))
+            fault = rnd.randrange(6)
+            if fault == 1:
+                f[rnd.randrange(1, len(f))] ^= 1 << rnd.randrange(8)
+            elif fault == 2:
+                f = f[:rnd.randrange(1, len(f))]
+            elif fault == 3:
+                f = bytearray(b"+++") + f
+            elif fault == 4:
+                f = bytearray(rnd.randrange(256) for _ in range(rnd.randrange(20))) + f
+            stream += f
+        py = sb.Decoder().feed(bytes(stream))
+        out = subprocess.run([self.exe, "dec"], input=stream.hex().encode(), stdout=subprocess.PIPE,
+                             check=True).stdout.decode().split("\n")
+        c = [tuple(l.split(" ")) for l in out if l and not l.startswith("bad")]
+        self.assertGreater(len(py), 40)
+        self.assertEqual(c, [(str(t), str(s), b.hex()) for t, s, b in py])
+
+
+if __name__ == "__main__":
+    unittest.main()

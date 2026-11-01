@@ -4,7 +4,10 @@ One Beetle Saturn on the Mac with the MiSTer daemon (a copy of Saturn_NetLink ne
 behind its UART, in this process: the switchboard sees the same modem as on the MiSTer, AT*NL included.
 Disc control comes from worker_probe.py (PROBE); rig/modem.py makes the kit's UART a bare wire.
 
-  RIG=<kit> NLB=<bridge copy> $RIG/.venv/bin/python dlink.py DISCS.m3u --out DIR [--control 7788]
+  RIG=<kit> NLB=<bridge copy> $RIG/.venv/bin/python dlink.py DISCS.m3u --out DIR [--control 7788] [--ini netlink.ini]
+
+--ini: the daemon's netlink.ini; its [helper] section routes the code and launches the helper as
+netlink_bridge.py does. Without it the 7926 -> 127.0.0.1:20011 route is there but nothing is launched.
 
 Control, one JSON object per line on 127.0.0.1:<control>:
   {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
@@ -13,12 +16,14 @@ Control, one JSON object per line on 127.0.0.1:<control>:
 """
 
 import argparse
+import atexit
 import collections
 import json
 import logging
 import logging.handlers
 import os
 import queue
+import signal
 import socket
 import subprocess
 import sys
@@ -117,13 +122,28 @@ class Rig:
         from front_door import Session
         from mister_netlink import MisterNetlink
         from saturn_port import SaturnPort
+        import configparser
+        import helper
+        player = str(self.out / "netlink_player.txt")
+        helper_cfg = helper.DEFAULT
+        if a.ini:
+            cfg = configparser.ConfigParser()
+            cfg.read(a.ini)
+            helper_cfg = helper.from_ini(cfg, os.path.dirname(os.path.abspath(a.ini)))
+            if helper_cfg:
+                helper_cfg.env["SBHELPER_PLAYER_FILE"] = player
+                helper_cfg.log_path = str(self.out / "sbhelper.log")
+        self.helper = helper.HelperProcess(helper_cfg if a.ini else None)
         self.wire = Wire()
-        self.session = Session(str(self.out / "netlink_player.txt"))
+        self.session = Session(player)
         port = SaturnPort(self.wire, port_name="beetle", baudrate=115200)
         port.session = self.session
         self.modem = ATModem(port, session=self.session)
         self.modem.netlink = MisterNetlink(port, front_end=self.modem, verbose=False, xbos_interop=True,
-                                           session=self.session)
+                                           session=self.session, helper=helper_cfg)
+        self.helper.start()
+        atexit.register(self.helper.stop)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         threading.Thread(target=self.daemon, daemon=True).start()
 
         self.w = Worker(a.disc, self.out)
@@ -146,6 +166,7 @@ class Rig:
         while True:
             try:
                 self.modem.tick()
+                self.helper.tick()
             except Exception:
                 logging.getLogger("dlink").exception("daemon tick")
             time.sleep(0.001)
@@ -248,6 +269,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--control", type=int, default=7788)
     ap.add_argument("--log-level", default="info")
+    ap.add_argument("--ini", help="netlink.ini with a [helper] section")
     a = ap.parse_args()
     Rig(a).run(a.control)
 

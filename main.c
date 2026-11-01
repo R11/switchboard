@@ -1,6 +1,7 @@
 /* switchboard: replaces XBAND OS on an XBAND disc. Connects, agrees role/seed/names
  * with the peer switchboard, then leaves the machine as XBAND OS does and enters the game.
- * On a daemon that speaks AT*NL (nlc.h) one call is kept across disc changes. */
+ * With a helper (sbc.h) the name and game live on its control channel; otherwise, on a daemon
+ * that speaks AT*NL (nlc.h), one call is kept across disc changes. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,6 +12,7 @@
 #include <saturn_base/font_8x8.h>
 
 #include "nlc.h"
+#include "sbc.h"
 #include "xos_launch.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
@@ -619,6 +621,93 @@ static uint16_t pad_pressed(uint16_t* prev)
     return p;
 }
 
+static void set_result(const char* a, const char* b)
+{
+    line_t l = { .n = 0 };
+    ls(&l, a); if (b) ls(&l, b);
+    memcpy(g_result, l.b, (size_t)l.n);
+    g_result[l.n] = '\0';
+}
+
+/* ---- the helper's control channel (sbc.h) ---- */
+
+static bool     g_helper;        /* a call to the helper is up and answered HELLO */
+static bool     g_helper_lost;   /* we had one: redial it from the menu, backing off */
+static uint32_t g_helper_retry, g_helper_backoff;
+
+static bool helper_hello(void)
+{
+    char name[13];
+    if (!sbc_hello(P->match_id, P->title, name)) return false;
+    memcpy(g_me, name, sizeof(name));
+    if (!sbc_my_game(P->match_id, P->title)) set_result("THE HELPER DID NOT TAKE THE GAME", 0);
+    g_helper = true;
+    return true;
+}
+
+static void helper_hang_up(void)
+{
+    nlc_escape();
+    (void)nlc_cmd("ATH0", 0, 0);
+    uint32_t end = g_frames + 3u * g_fps;
+    while (before(end) && saturn_io_modem_dcd() == 1) { tick_quiet(); nlc_drain(); }
+}
+
+/* Dial the helper's code; false leaves no call up and the library released. */
+static bool helper_dial(void)
+{
+    saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
+    link_close();
+    sput(H_STATUS, C_YELLOW, "  CALLING THE HELPER");
+    present();
+    cfg.profile = SATURN_IO_PROFILE_XBAND;
+    cfg.on_frame = on_frame;
+    cfg.mode = SATURN_IO_MODE_DIAL;
+    cfg.dial_number = SB_HELPER_CODE;
+    cfg.dial_timeout_secs = 30;
+    cfg.advanced.use_irq = false;
+    if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
+    g_open = true;
+    if (saturn_io_connect() != SATURN_IO_OK) { link_close(); return false; }
+    if (helper_hello()) return true;
+    if (saturn_io_modem_dcd() == 1) helper_hang_up();
+    link_close();
+    return false;
+}
+
+/* Boot: re-attach to a helper call left up, or dial one. False: no helper, nothing changed
+ * except a failed local call (a call left up that is not the helper's stays up). */
+static bool helper_boot(void)
+{
+    if (!link_open()) return false;
+    if (saturn_io_modem_dcd() == 1) {
+        sput(H_STATUS, C_YELLOW, "  REJOINING THE HELPER");
+        present();
+        for (int i = 0; i < 2; i++) {
+            sbc_reattach_marker();
+            if (helper_hello()) return true;
+            if (sbc_error == SB_E_CALL_ENDED) break;
+        }
+        if (saturn_io_modem_dcd() == 1) return false;
+    }
+    return helper_dial();
+}
+
+static void helper_leave(void)
+{
+    if (!g_helper) return;
+    g_helper = false;
+    sbc_bye(0);
+    helper_hang_up();
+    link_close();
+}
+
+static bool set_name(const char* t)
+{
+    if (g_helper) return sbc_set_name(t);
+    return link_open() && nlc_set_name(t);
+}
+
 /* ---- name entry: a letter grid ---- */
 
 #define K_DEL  0x7F
@@ -721,7 +810,7 @@ static void edit_name(void)
         int tn = (int)strlen(t);
         while (tn > 0 && t[tn - 1] == ' ') t[--tn] = '\0';
         if (tn == 0) { note = "TYPE AT LEAST ONE LETTER"; n = 0; continue; }
-        if (!link_open() || !nlc_set_name(t)) { note = "THE MODEM DID NOT TAKE THE NAME"; continue; }
+        if (!set_name(t)) { note = "THE MODEM DID NOT TAKE THE NAME"; continue; }
         memmove(g_me, t, (size_t)tn + 1);
         return;
     }
@@ -788,6 +877,7 @@ static void show_menu_screen(int sel)
     l.n = 0;
     ls(&l, "PLAYER  "); ls(&l, g_me[0] ? g_me : "(NO NAME)");
     if (g_ready) { lpad(&l, 30); ls(&l, "READY"); }
+    else if (g_helper) { lpad(&l, 30); ls(&l, "HELPER"); }
     lput(r++, g_ready ? C_GREEN : C_WHITE, &l);
     r++;
 
@@ -829,14 +919,6 @@ static void show_menu_screen(int sel)
     lput(H_STATUS, g_ready ? C_GREEN : C_YELLOW, &l);
     if (g_result[0]) sput(H_RESULT, C_RED, g_result);
     else sput(H_RESULT, C_GREY, "UP/DOWN  MOVE    A  SELECT");
-}
-
-static void set_result(const char* a, const char* b)
-{
-    line_t l = { .n = 0 };
-    ls(&l, a); if (b) ls(&l, b);
-    memcpy(g_result, l.b, (size_t)l.n);
-    g_result[l.n] = '\0';
 }
 
 /* A list under a title; returns the chosen index, or -1 for B or the BACK item. */
@@ -934,6 +1016,33 @@ static bool poll_daemon(int* misses)
     return true;
 }
 
+static void helper_retry_later(void)
+{
+    g_helper_lost = true;
+    g_helper_backoff = g_helper_backoff ? (g_helper_backoff * 2 > 60 ? 60 : g_helper_backoff * 2) : 5;
+    g_helper_retry = g_frames + g_helper_backoff * g_fps;
+}
+
+static void helper_redial(void)
+{
+    link_close();
+    if (helper_boot()) {
+        g_helper_lost = false;
+        g_helper_backoff = 0;
+        g_result[0] = '\0';
+        return;
+    }
+    set_result("THE HELPER CALL ENDED", 0);
+    helper_retry_later();
+}
+
+static void poll_helper(void)
+{
+    if (sbc_poll()) return;
+    g_helper = false;
+    helper_redial();
+}
+
 /* ---- not connected (contract flow A) ---- */
 
 static void connect_to(bool master, const char* number)
@@ -943,6 +1052,15 @@ static void connect_to(bool master, const char* number)
     bool menu = true;
 
     g_result[0] = '\0';
+    if (g_helper) {             /* no peers through the helper yet: leave its call, then today's session */
+        helper_leave();
+        legacy_session(master, number);
+        char why[sizeof(g_result)];
+        memcpy(why, g_result, sizeof(why));
+        helper_redial();
+        if (g_helper) memcpy(g_result, why, sizeof(why));
+        return;
+    }
     if (link_open()) (void)nlc_report_game(P->match_id);
     link_close();
     agree_t a = session(master, number, &seed, peer_name_buf, &menu);
@@ -1060,6 +1178,11 @@ static void __attribute__((noreturn)) switchboard(void)
         if (g_attached && !before(next_poll)) {
             next_poll = g_frames + g_fps * 3u / 4u;
             (void)poll_daemon(&misses);
+        } else if (g_helper && !before(next_poll)) {
+            next_poll = g_frames + g_fps / 2u;
+            poll_helper();
+        } else if (g_helper_lost && !g_attached && !before(g_helper_retry)) {
+            helper_redial();
         }
         wait_frames(1);
     }
@@ -1106,6 +1229,11 @@ int main(void)
     sput(0, C_CYAN, "SWITCHBOARD");
     sput(H_STATUS, C_YELLOW, "  CHECKING THE MODEM");
     present();
+    if (helper_boot()) {
+        r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
+        g_pad_tick = true;
+        switchboard();
+    }
     if (!probe(&held)) legacy_menu();
 
     r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
