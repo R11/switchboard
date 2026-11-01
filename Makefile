@@ -1,5 +1,5 @@
 # Runs inside the lobby-saturn-build image (see build.sh). No SGL, no Jo Engine.
-# Output build/frontdoor.bin is the image without its payload; mkdisc.py adds it.
+# Output build/switchboard.bin is the image without its payload; mkdisc.py adds it.
 
 SATURN_SDK_ROOT ?= /opt/saturn-sdk
 CC      = $(SATURN_SDK_ROOT)/bin/sh-elf-gcc
@@ -7,17 +7,19 @@ OBJCOPY = $(SATURN_SDK_ROOT)/bin/sh-elf-objcopy
 OBJDUMP = $(SATURN_SDK_ROOT)/bin/sh-elf-objdump
 NM      = $(SATURN_SDK_ROOT)/bin/sh-elf-nm
 
-LIB_ROOT  = ..
-BASE_ROOT = ../../saturn-base
+# saturn-libs checkout, read-only; build.sh mounts it at /libs.
+SATURN_LIBS ?= /libs
+LIB_ROOT  = $(SATURN_LIBS)/saturn-io
+BASE_ROOT = $(SATURN_LIBS)/saturn-base
 BUILDDIR  = build
-NAME      = frontdoor
+NAME      = switchboard
 
 CFLAGS = -m2 -O2 -fomit-frame-pointer -ffreestanding \
 	-Wall -Wextra -Wno-unused-parameter -fno-common \
 	-I$(LIB_ROOT)/include -I$(BASE_ROOT)/include \
 	-D__SATURN__ -DSATURN
 
-LDFLAGS = -m2 -nostartfiles -T frontdoor.ld -Wl,-Map,$(BUILDDIR)/$(NAME).map
+LDFLAGS = -m2 -nostartfiles -T switchboard.ld -Wl,-Map,$(BUILDDIR)/$(NAME).map
 
 OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/xos_launch.o \
        $(BUILDDIR)/font_8x8.o $(BUILDDIR)/net.o
@@ -37,7 +39,7 @@ $(BUILDDIR)/net.o: $(LIB_ROOT)/src/net.c | $(BUILDDIR)
 $(BUILDDIR)/font_8x8.o: $(BASE_ROOT)/font_8x8.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILDDIR)/$(NAME).elf: $(OBJS) frontdoor.ld
+$(BUILDDIR)/$(NAME).elf: $(OBJS) switchboard.ld
 	$(CC) $(LDFLAGS) $(OBJS) -lc -lgcc -o $@
 
 $(BUILDDIR)/$(NAME).lst: $(BUILDDIR)/$(NAME).elf

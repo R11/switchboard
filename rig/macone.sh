@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One Beetle front door on the Mac: ROLE (wait|dial), BTN (libretro id) pressed at the menu.
+# One Beetle switchboard on the Mac: ROLE (wait|dial), BTN (libretro id) pressed at the menu.
 # Usage: macone.sh CUE ROLE BTN TAG
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG="${LOG:-$HERE/../out/run}"; mkdir -p "$LOG"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pad presses that type NAME on the front door's letter grid (cursor on A) and save it.
+"""Pad presses that type NAME on the switchboard's letter grid (cursor on A) and save it.
   typename.py NAME --mac     -> rig/mac.sh ctl requests, one per line
   typename.py NAME --mister  -> pad.py script lines"""
 import json

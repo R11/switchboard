@@ -1,5 +1,5 @@
-/* front-door: replaces XBAND OS on an XBAND disc. Connects, agrees role/seed/names
- * with the peer front door, then leaves the machine as XBAND OS does and enters the game.
+/* switchboard: replaces XBAND OS on an XBAND disc. Connects, agrees role/seed/names
+ * with the peer switchboard, then leaves the machine as XBAND OS does and enters the game.
  * On a daemon that speaks AT*NL (nlc.h) one call is kept across disc changes. */
 
 #include <stdbool.h>
@@ -513,7 +513,7 @@ static void legacy_session(bool master, const char* number)
 static void show_menu(void)
 {
     line_t l = { .n = 0 };
-    sput(R_TITLE, C_CYAN, "SATURN-IO FRONT DOOR");
+    sput(R_TITLE, C_CYAN, "SWITCHBOARD");
     ls(&l, "GAME "); lsn(&l, P->title, 32);
     lput(R_GAME, C_WHITE, &l);
     l.n = 0; ls(&l, "A  DIAL "); lsn(&l, P->dial, 24); lput(R_OPT0, C_WHITE, &l);
@@ -552,7 +552,7 @@ static void __attribute__((noreturn)) legacy_menu(void)
     }
 }
 
-/* ---- the front door on an AT*NL daemon: name, game, one call across disc changes ---- */
+/* ---- the switchboard on an AT*NL daemon: name, game, one call across disc changes ---- */
 
 enum { H_STATUS = 12, H_RESULT = 13 };
 
@@ -778,7 +778,7 @@ static void show_menu_screen(int sel)
 
     clear_rows(0, ROWS - 1);
     g_nitems = 0;
-    ls(&l, "SATURN-IO FRONT DOOR");
+    ls(&l, "SWITCHBOARD");
     line_t t = { .n = 0 };
     ltitle(&t, P->match_id);
     lpad(&l, COLS - t.n > 21 ? COLS - t.n : 21);
@@ -1005,7 +1005,7 @@ static void select_item(const item_t* it)
         break;
     case IT_OTHER:
         if (g_st.peer[it->arg].state == 3) set_result("SWAP TO THEIR GAME TO PLAY TOGETHER", 0);
-        else set_result("THEY ARE NOT IN A FRONT DOOR YET", 0);
+        else set_result("THEY ARE NOT IN THE SWITCHBOARD YET", 0);
         break;
     case IT_FIND:
     case IT_CALL:
@@ -1028,7 +1028,7 @@ static int here_count(void)
     return n;
 }
 
-static void __attribute__((noreturn)) front_door(void)
+static void __attribute__((noreturn)) switchboard(void)
 {
     int sel = 0, misses = 0, had_here = 0;
     item_t cur = { IT_FIND, 0, 0 };
@@ -1100,10 +1100,10 @@ int main(void)
     vdp2_init();
     g_fps = (TVSTAT & 0x0001) ? 50 : 60;
     if (!payload_ok()) {
-        sput(R_TITLE, C_RED, "FRONT DOOR: NO PAYLOAD (RUN MKDISC.PY)");
+        sput(R_TITLE, C_RED, "SWITCHBOARD: NO PAYLOAD (RUN MKDISC.PY)");
         for (;;) tick();
     }
-    sput(0, C_CYAN, "SATURN-IO FRONT DOOR");
+    sput(0, C_CYAN, "SWITCHBOARD");
     sput(H_STATUS, C_YELLOW, "  CHECKING THE MODEM");
     present();
     if (!probe(&held)) legacy_menu();
@@ -1112,5 +1112,5 @@ int main(void)
     g_pad_tick = true;
     if (!nlc_get_name(g_me)) g_me[0] = '\0';
     if (held) attach();
-    front_door();
+    switchboard();
 }

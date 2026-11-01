@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build a copy of an XBAND disc with the front door in place of XBAND/XBAND.BIN.
+"""Build a copy of an XBAND disc with the switchboard in place of XBAND/XBAND.BIN.
 
   mkdisc.py SRC.cue OUTDIR --dial '#123#' --wait '#023#' [--direct '#127*0*0*1#' ...]
-            [--name SATURN-IO] [--game-id HEX] [--image build/frontdoor.bin]
+            [--name SATURN-IO] [--game-id HEX] [--image build/switchboard.bin]
 
 Reads XBMAP.BIN and the game's GAMEINFO.BIN from the source image, appends the
-payload (record inputs, library, game IP, FLD_KNL) to the front door, writes it
+payload (record inputs, library, game IP, FLD_KNL) to the switchboard, writes it
 over XBAND.BIN's extent in a new Track 01 with fresh EDC/ECC, and points a new
 cue at the untouched tracks (hard links where possible). Never writes to SRC.
 """
@@ -103,7 +103,7 @@ def main():
     ap.add_argument("--direct", action="append", default=[], help="extra dial numbers (C, X, Y, Z)")
     ap.add_argument("--name", default="SATURN-IO")
     ap.add_argument("--game-id", help="hex ID that SIOF and AT*NLG= carry (default: CRC32 of the game's files)")
-    ap.add_argument("--image", default=str(HERE / "build" / "frontdoor.bin"))
+    ap.add_argument("--image", default=str(HERE / "build" / "switchboard.bin"))
     a = ap.parse_args()
     if len(a.direct) > 4:
         raise SystemExit("at most four --direct numbers")
@@ -159,7 +159,7 @@ def main():
     image = Path(a.image).read_bytes()
     blob = pad4(image) + payload + pad4(lib) + pad4(ip) + pad4(fld)
     if len(blob) > xb_size:
-        raise SystemExit("front door (%d bytes) larger than XBAND.BIN's extent (%d)" % (len(blob), xb_size))
+        raise SystemExit("switchboard (%d bytes) larger than XBAND.BIN's extent (%d)" % (len(blob), xb_size))
 
     # Sanity check of the sector writer against an untouched sector of the original.
     o = xb_lba * SECTOR
@@ -170,14 +170,14 @@ def main():
     for k in range(len(padded) // USER):
         t1.write_user(xb_lba + k, padded[k * USER:(k + 1) * USER])
 
-    # Directory record: data length (both-endian) = front door size.
+    # Directory record: data length (both-endian) = switchboard size.
     sec = bytearray(t1.user(xb_rec_sector))
     sec[xb_rec_off + 10:xb_rec_off + 18] = struct.pack("<I", len(blob)) + struct.pack(">I", len(blob))
     t1.write_user(xb_rec_sector, bytes(sec))
 
     out = Path(a.outdir)
     out.mkdir(parents=True, exist_ok=True)
-    stem = src_cue.stem + " FRONTDOOR"
+    stem = src_cue.stem + " SWITCHBOARD"
     t1_name = stem + " (Track 01).bin"
     (out / t1_name).write_bytes(t1.data)
     cue_text = src_cue.read_text().replace('"%s"' % files[0], '"%s"' % t1_name, 1)

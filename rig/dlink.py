@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 One Beetle Saturn on the Mac with the MiSTer daemon (a copy of Saturn_NetLink netlink/bridge, NLB)
-behind its UART, in this process: the front door sees the same modem as on the MiSTer, AT*NL included.
+behind its UART, in this process: the switchboard sees the same modem as on the MiSTer, AT*NL included.
 Disc control comes from worker_probe.py (PROBE); rig/modem.py makes the kit's UART a bare wire.
 
   RIG=<kit> NLB=<bridge copy> $RIG/.venv/bin/python dlink.py DISCS.m3u --out DIR [--control 7788]
