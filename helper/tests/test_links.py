@@ -418,14 +418,83 @@ class Play(LinkTest):
         self.assertEqual(got[a], b"")
         self.assertEqual(a.done[pid].late, 4)
 
-    def test_patch_ends_when_the_peer_is_lost(self):
+    def playing(self):
         a, b, got = self.started()
+        hung = {a: 0, b: 0}
+        a.hangup = lambda: hung.__setitem__(a, hung[a] + 1)
+        b.hangup = lambda: hung.__setitem__(b, hung[b] + 1)
         a.go(self.idx(a, "BOB"), GAME_A)
-        self.advance(sb.LOSS_S + 1, skip=(a,))
+        b.go(self.idx(b, "ALICE"), GAME_A)
+        self.pump()
+        return a, b, got, hung
+
+    def test_a_dropped_call_holds_the_relay_and_the_peer_drops_its_own(self):
+        a, b, got, hung = self.playing()
+        a.hold_patch("local call ended")                 # A's Saturn lost carrier: its game will redial
+        self.pump()
+        self.assertIsNotNone(a.patch.held_since)
+        self.assertIsNotNone(b.patch.held_since)
+        self.assertEqual((hung[a], hung[b]), (0, 1))     # B's call dropped for it, as one phone call would
+        self.assertEqual(a.resume_patch(), GAME_A)       # each game's redial reaches its own helper
+        self.assertEqual(b.resume_patch(), GAME_A)
+        a.relay_out(b"after the redial")
+        b.relay_out(b"me too")
+        self.pump()
+        self.assertEqual((bytes(got[b]), bytes(got[a])), (b"after the redial", b"me too"))
+        a._send_hangup(a.patch)                          # a stale repeat of the same drop
+        self.pump()
+        self.assertEqual(hung[b], 1)
+        a.hold_patch("local call ended")                 # a second drop is a new event
+        self.pump()
+        self.assertEqual(hung[b], 2)
+        self.assertEqual(rows(b)[1]["ALICE"][1], sb.W_WITH_ME)
+
+    def test_peer_lost_mid_game_drops_our_call_and_keeps_the_relay(self):
+        a, b, got, hung = self.playing()
+        self.advance(sb.LOSS_S + 1, skip=(a,))           # A hears nothing from B; B still hears A
+        self.assertEqual(rows(a)[1]["BOB"][1], sb.W_LOST)
+        self.assertIsNotNone(a.patch.held_since)
+        self.assertEqual(hung[a], 1)
+        self.assertEqual(hung[b], 1)                     # A's drop notice reached B
+        a.resume_patch()
+        b.resume_patch()
+        self.advance(3.0)
+        self.assertEqual((hung[a], hung[b]), (1, 1))     # the link coming back drops nobody again
+        a.relay_out(b"rejoined")
+        self.pump()
+        self.assertEqual(bytes(got[b]), b"rejoined")
+
+    def test_a_lost_drop_notice_is_repeated_when_the_peer_returns(self):
+        a, b, got, hung = self.playing()
+        real, lose = a._send, [True]
+        a._send = lambda t, body, addr: None if lose[0] and t == sb.D_HANGUP else real(t, body, addr)
+        self.advance(sb.LOSS_S + 1, skip=(a,))           # A hears nothing from B, and all three notices are lost
+        self.assertEqual((hung[a], hung[b]), (1, 0))
+        lose[0] = False
+        self.advance(2.0)
+        self.assertEqual(hung[b], 1)
+        self.assertIsNotNone(b.patch.held_since)
+
+    def test_held_relay_ends_if_the_game_never_calls_back(self):
+        a, b, got, hung = self.playing()
+        a.hold_patch("local call ended")
+        self.advance(sb.HELD_S - 2)
+        self.assertTrue(a.patch)
+        self.advance(3.0)
         self.assertIsNone(a.patch)
-        self.assertIn(b.patch.pid, a.done)
+        self.assertEqual(a.local["where"], sb.W_AWAY)
         a.relay_out(b"nobody")
         self.assertEqual(a.stats["relay_dropped"], 6)
+
+    def test_held_relay_ends_when_the_peer_leaves_the_game(self):
+        a, b, got, hung = self.playing()
+        a.hold_patch("local call ended")
+        self.pump()
+        b.end_patch("re-attach")                         # B's player reset to the switchboard
+        b.set_local(where=sb.W_SWITCHBOARD, partner=sb.NO_HID)
+        self.pump()
+        self.assertIsNone(a.patch)
+        self.assertEqual(a.local["where"], sb.W_AWAY)
 
     def test_pending_start_dropped_when_ready_cleared(self):
         a, b, got = self.started()

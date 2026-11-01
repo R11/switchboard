@@ -75,6 +75,8 @@ class Wire:
             if bool(on) != self.dcd:
                 self.dcd = bool(on)
                 self.dcd_event = self.dcd
+                if not on:
+                    self.to_game.clear()    # call data not yet delivered dies with the line, as on a modem
 
     def take(self, n):
         with self.lock:

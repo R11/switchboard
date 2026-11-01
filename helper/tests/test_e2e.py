@@ -158,7 +158,7 @@ class HelperProc:
 class Saturn:
     """The switchboard's side of the local call, as frames."""
 
-    def __init__(self, helper, game, title):
+    def __init__(self, helper, game, title, hello=True):
         self.helper, self.seq, self.game, self.title = helper, 0, game, title
         for _ in range(100):
             try:
@@ -167,7 +167,24 @@ class Saturn:
             except OSError:
                 time.sleep(0.05)
         self.dec = sb.Decoder()
-        self.welcome = self.hello()
+        self.welcome = self.hello() if hello else None
+
+    def hung_up(self, secs):
+        """True once the helper has closed this call (the Saturn sees NO CARRIER)."""
+        end = time.monotonic() + secs
+        self.s.settimeout(0.2)
+        try:
+            while time.monotonic() < end:
+                try:
+                    if not self.s.recv(65536):
+                        return True
+                except socket.timeout:
+                    pass
+                except OSError:
+                    return True
+        finally:
+            self.s.settimeout(3)
+        return False
 
     def hello(self):
         t, _, body = self.ask(sb.T_HELLO, bytes([3]) + struct.pack(">II", 15, self.game) + bytes([len(self.title)]) +
@@ -526,6 +543,64 @@ class Play(E2E):
         self.assertEqual(b.ready("ALICE")[0], sb.T_OK)
         self.assertTrue(a.wait_start() and b.wait_start())
 
+    def redial(self, h, s):
+        """The game's own redial after carrier loss: a new call to the helper code, raw bytes, no HELLO."""
+        s.close()
+        g = Saturn(h, s.game, s.title, hello=False)
+        self.saturns.append(g)
+        return g
+
+    def test_game_redial_rejoins_the_same_peer(self):
+        ha, a, hb, b = self.linked()
+        self.start_both(a, b)
+        self.relay_round(a, b, 21)
+        a.close()                                        # A's carrier drops mid-game
+        self.assertTrue(b.hung_up(2.0), hb.log())        # B's helper drops B's call too, as one phone line would
+        a2, b2 = self.redial(ha, a), self.redial(hb, b)   # master redials, slave re-waits: both reach their helper
+        self.relay_round(a2, b2, 23)
+        self.assertEqual(len(self.mm.log), self.mm_after_link)
+        self.assertIn("the game called back", ha.log())
+        self.assertIn("the game called back", hb.log())
+        self.assertNotIn("re-attach", ha.log() + hb.log())
+        a2.s.sendall(b"\xA5" * 8)                        # later the game exits to its switchboard on that call
+        time.sleep(1.2)
+        a2.dec = sb.Decoder()
+        a2.welcome = a2.hello()
+        self.assertEqual(a2.patch_was(), DIE_HARD)
+        a2.until(lambda f, r: r["BOB"][1] == sb.W_WITH_ME, 2, "B still in the game")
+
+    def test_switchboard_dialling_in_after_a_drop_re_attaches(self):
+        ha, a, hb, b = self.linked()
+        self.start_both(a, b)
+        a.close()
+        self.assertTrue(b.hung_up(2.0))
+        a2 = Saturn(ha, DIE_HARD, b"DIE HARD ARCADE")   # a reset instead: the switchboard dials and says HELLO
+        self.saturns.append(a2)
+        self.assertEqual(a2.patch_was(), DIE_HARD)
+        a2.until(lambda f, r: r["BOB"][1] == sb.W_AWAY, 2, "B's held game ends: A left it")
+        b2 = self.redial(hb, b)
+        b2.raw(b"anyone?")
+        self.assertEqual(a2.read_raw(1, secs=1.0), b"")   # a switchboard in control mode gets no game bytes
+
+    def test_peer_frozen_mid_game_both_games_redial_and_rejoin(self):
+        ha, a, hb, b = self.linked()
+        self.start_both(a, b)
+        self.relay_round(a, b, 31)
+        hb.p.send_signal(signal.SIGSTOP)                 # B's helper stops answering for longer than the loss time
+        t0 = time.monotonic()
+        self.assertTrue(a.hung_up(sb.LOSS_S + 3), ha.log())
+        self.assertGreater(time.monotonic() - t0, sb.LOSS_S - 1.5)
+        a2 = self.redial(ha, a)
+        time.sleep(1.0)
+        hb.p.send_signal(signal.SIGCONT)
+        self.assertTrue(b.hung_up(3.0), hb.log())         # B hears of A's drop when it runs again
+        b2 = self.redial(hb, b)
+        self.relay_round(a2, b2, 33)
+        self.assertEqual(len(self.mm.log), self.mm_after_link)
+        self.assertEqual(ha.log().count("linked to "), 1)
+        self.assertEqual(ha.log().count("held ("), 1)    # one redial per game for one silence
+        self.assertEqual(hb.log().count("held ("), 1)
+
     def test_peer_lost_mid_game_then_relinked(self):
         ha, a, hb, b = self.linked()
         self.start_both(a, b)
@@ -533,17 +608,20 @@ class Play(E2E):
         hb.stop(signal.SIGKILL)
         t0 = time.monotonic()
         a.raw(b"into the void")
-        while "ended (peer lost)" not in ha.log():
-            self.assertLess(time.monotonic() - t0, 20, ha.log())
-            time.sleep(0.2)
+        self.assertTrue(a.hung_up(sb.LOSS_S + 3), ha.log())   # carrier loss for A's game: it redials
         self.assertGreater(time.monotonic() - t0, sb.LOSS_S - 1.5)
-        a.reattach()                                     # A's game gave up on its partner
-        self.assertEqual(a.patch_was(), DIE_HARD)
-        a.until(lambda f, r: r["BOB"][1] == sb.W_LOST, 2, "A shows BOB lost")
+        a2 = self.redial(ha, a)
+        a2.raw(b"redialled")
+        time.sleep(1.3)
+        a2.s.sendall(b"\xA5" * 8)                        # A's game gave up on its partner
+        a2.dec = sb.Decoder()
+        a2.welcome = a2.hello()
+        self.assertEqual(a2.patch_was(), DIE_HARD)
+        a2.until(lambda f, r: r["BOB"][1] == sb.W_LOST, 2, "A shows BOB lost")
         hb.start()                                       # B's helper comes back with its identity
         b2 = Saturn(hb, DIE_HARD, b"DIE HARD ARCADE")
         self.saturns.append(b2)
-        a.until(lambda f, r: r["BOB"][1] == sb.W_SWITCHBOARD, 8, "A relinked to BOB")
+        a2.until(lambda f, r: r["BOB"][1] == sb.W_SWITCHBOARD, 8, "A relinked to BOB")
         b2.until(lambda f, r: "ALICE" in r, 3, "B relinked to ALICE")
         self.assertEqual(len(self.mm.log), self.mm_after_link)
         self.assertIn("relinked to recent peer", ha.log() + hb.log())

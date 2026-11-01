@@ -90,8 +90,11 @@ One local call, two modes, switched by the helper:
   both act on it locally), then dial the helper.
 - **Game redial.** The record's redial pointers (+0x1C master, +0x2C slave) get
   `ATS91=15S92=15DT<code>` / the wait init plus `DT<code>`. A driver that loses carrier mid-game
-  then redials the helper. If raw bytes arrive with no HELLO while a patch is live, the helper
-  resumes relay. (Phase 5; until then a mid-game drop ends that game, as today.)
+  then redials the helper. A local call that drops mid-game holds the patch (150 s) and the peer's
+  helper drops its own call (`HANGUP` datagram), so both games see one carrier loss, as on a phone
+  line; peer loss (15 s) does the same. A new local call while a patch is held resumes the relay;
+  a HELLO on it re-attaches instead. The XBAND library's slave then waits up to 60 s for the
+  modem's RI line before going on (XBLIBNET 0x060036B8); nothing in-band can raise it.
 
 ## 3. The helper's link layer
 
@@ -188,6 +191,7 @@ The prefix is `SBL1` plus a type byte, so stock peers drop them.
 | GO | game, my epoch, your epoch, nonce u32, reply u8 (a reply is never answered) |
 | BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |
 | DATA | seq u32, payloads (upstream layout) |
+| HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
 
 ### The match rule (decision 4)
 

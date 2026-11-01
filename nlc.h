@@ -10,7 +10,7 @@
 /* Frame clock, owned by main.c. */
 extern uint32_t g_frames, g_fps;
 void tick(void);
-void tick_quiet(void);      /* clock only: the 16-byte FIFO overruns in ~5 ms at line rate */
+void tick_quiet(void);      /* clock and a pad read that never waits: the 16-byte FIFO overruns in ~5 ms */
 bool before(uint32_t deadline);
 
 typedef enum { NLC_NONE = 0, NLC_OK, NLC_ERROR, NLC_CONNECT, NLC_NO_CARRIER } nlc_result_t;

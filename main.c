@@ -139,33 +139,49 @@ static void sput(int row, uint16_t color, const char* s)
 
 /* ---- frame clock ---- */
 
+#define SMPC_COMREG 0x2010001Fu
+#define SMPC_SR     0x20100061u
+#define SMPC_SF     0x20100063u
+#define SMPC_IREG(n) (0x20100001u + 2u * (n))
+#define SMPC_OREG(n) (0x20100021u + 2u * (n))
+
 uint32_t g_frames, g_fps = 60;
 static bool g_last_vb;
 
 static uint16_t pad_read(void);
+static void     pad_begin(void);
+static uint16_t pad_collect(void);
 static bool     g_pad_tick;               /* tick() collects presses for pad_pressed() */
+static bool     g_pad_busy;               /* an INTBACK started by tick_quiet() is in flight */
 static uint16_t g_pad_prev = 0xFFFF, g_pad_edges;
+
+static void pad_edges(uint16_t now)
+{
+    g_pad_edges |= (uint16_t)(now & ~g_pad_prev);
+    g_pad_prev = now;
+}
 
 void tick(void)
 {
     bool vb = (TVSTAT & 0x0008) != 0;
     if (vb && !g_last_vb) {
         g_frames++;
-        if (g_pad_tick) {        /* INTBACK early in VBLANK; drawing comes after */
-            uint16_t now = pad_read();
-            g_pad_edges |= (uint16_t)(now & ~g_pad_prev);
-            g_pad_prev = now;
-        }
+        if (g_pad_tick) pad_edges(pad_read());   /* INTBACK early in VBLANK; drawing comes after */
         present();
     }
     g_last_vb = vb;
 }
 
+/* Never waits on the SMPC: the INTBACK is started at the edge and collected on a later call. */
 void tick_quiet(void)
 {
     bool vb = (TVSTAT & 0x0008) != 0;
-    if (vb && !g_last_vb) g_frames++;
+    if (vb && !g_last_vb) {
+        g_frames++;
+        if (g_pad_tick && !g_pad_busy && !(REG8(SMPC_SF) & 1)) pad_begin();
+    }
     g_last_vb = vb;
+    if (g_pad_busy && !(REG8(SMPC_SF) & 1)) pad_edges(pad_collect());
 }
 
 bool before(uint32_t deadline) { return (int32_t)(g_frames - deadline) < 0; }
@@ -178,12 +194,6 @@ static void wait_frames(uint32_t n)
 
 /* ---- port 1 digital pad through SMPC INTBACK ---- */
 
-#define SMPC_COMREG 0x2010001Fu
-#define SMPC_SR     0x20100061u
-#define SMPC_SF     0x20100063u
-#define SMPC_IREG(n) (0x20100001u + 2u * (n))
-#define SMPC_OREG(n) (0x20100021u + 2u * (n))
-
 enum { PAD_B = 1, PAD_C = 2, PAD_A = 4, PAD_START = 8,
        PAD_UP = 16, PAD_DOWN = 32, PAD_LEFT = 64, PAD_RIGHT = 128,
        PAD_L = 0x800, PAD_Z = 0x1000, PAD_Y = 0x2000, PAD_X = 0x4000, PAD_R = 0x8000 };
@@ -195,17 +205,30 @@ static bool smpc_idle(void)
     return false;
 }
 
-/* Either port's digital or 3D pad; the bench's virtual pad may sit on port 2. */
-static uint16_t pad_read(void)
+static void pad_begin(void)
 {
-    if (!smpc_idle()) return 0;
     REG8(SMPC_SF) = 1;
     REG8(SMPC_IREG(0)) = 0x00;   /* no SMPC status */
     REG8(SMPC_IREG(1)) = 0x08;   /* peripheral data, 15-byte mode */
     REG8(SMPC_IREG(2)) = 0xF0;
     REG8(SMPC_COMREG) = 0x10;    /* INTBACK */
+    g_pad_busy = true;
+}
+
+/* Either port's digital or 3D pad; the bench's virtual pad may sit on port 2. */
+static uint16_t pad_read(void)
+{
     if (!smpc_idle()) return 0;
+    if (g_pad_busy) pad_edges(pad_collect());
+    pad_begin();
+    if (!smpc_idle()) { g_pad_busy = false; return 0; }
+    return pad_collect();
+}
+
+static uint16_t pad_collect(void)
+{
     uint16_t held = 0;
+    g_pad_busy = false;
     int o = 0;
     for (int port = 0; port < 2 && o < 30; port++) {
         uint8_t st = REG8(SMPC_OREG(o++));
@@ -459,6 +482,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
     };
     if (online && saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
     (void)smpc_idle();
+    if (g_pad_busy) (void)pad_collect();     /* sends the INTBACK break if one is owed */
     xos_launch(&lp);
 }
 
@@ -1107,7 +1131,8 @@ static void helper_start(const sb_start_t* s)
         char name[13];
         memcpy(name, s->name, sizeof(name));
         agree_t a = agree(&master, false, &seed, name, 0);
-        if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, name, true, true);
+        /* the game's own redial (carrier loss) must reach the helper, never the matchmaker */
+        if (a == AGREE_OK) launch(master, SB_HELPER_CODE, seed, name, true, true);
         why = a == AGREE_OK ? "HANDOVER FAILED" : agree_name(a);
     }
     char msg[COLS + 1];

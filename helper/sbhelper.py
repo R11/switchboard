@@ -3,6 +3,7 @@
 sbhelper: the switchboard's helper (notes/design.md). Listens where the dial code's transparent
 route points, speaks the Saturn's control channel, and holds UDP links to peer helpers.
 Phase 3: name, game, peer links, ready/start and the relay of one game to one peer.
+Phase 5: a game that redials (carrier loss) reaches this helper and rejoins the same relay.
 
 Environment (the daemon's launch contract): SBHELPER_HOST, SBHELPER_PORT, SBHELPER_PLAYER_FILE,
 SBHELPER_NETLINK (directory holding netlink.py, for the matchmaker calls), SBHELPER_UDP_PORT,
@@ -62,7 +63,7 @@ W_PLAYING = W_WITH_ME
 ROLE_WAIT, ROLE_JOIN, ROLE_AUTO, ROLE_DIRECT = 0, 1, 2, 3
 
 DGRAM = b"SBL1"
-D_HELLO, D_INFO, D_INTRO, D_GO, D_BYE, D_DATA = 1, 2, 3, 4, 5, 6
+D_HELLO, D_INFO, D_INTRO, D_GO, D_BYE, D_DATA, D_HANGUP = 1, 2, 3, 4, 5, 6, 7
 HELLO_REPLY = 0x01
 GO_REPLY = 0x01
 BYE_HANGUP, BYE_STOPPING = 0, 1     # stopping: the helper means to come back, so keep it as a recent peer
@@ -90,6 +91,7 @@ REATTACH_QUIET_S = 1.0      # design 2: HELLO after this much Saturn silence may
 HOLD_S = 0.15
 HOLD_MAX = 192
 GO_RETRY_S = 3.0
+HELD_S = 150.0              # the H2H library redials for up to two minutes
 RECENT_S = 3600.0           # a peer linked this recently is relinked without the matchmaker
 RECENT_MAX = 16
 RELINK_FAST_S, RELINK_SLOW_S, RELINK_FAST_FOR = 2.0, 10.0, 60.0
@@ -338,6 +340,10 @@ class Patch:
         self.late_logged = 0
         self.last_late = 0.0
         self.theirs = 0
+        self.held_since = None          # our Saturn's call dropped mid-game; waiting for the game to call back
+        self.drops = self.peer_drops = self.resumes = 0
+        self.lost_drop = False          # we dropped our call because the link went silent: the peer did too
+        self.peer_joined = False        # its INFO has said it plays this game with us
 
     def summary(self):
         return "sent %d B, received %d B, %d payloads lost, %d B after it ended, %d B dropped" % (
@@ -387,6 +393,7 @@ class Links:
         self.patch = None               # Patch, pending or active
         self.done = collections.OrderedDict()
         self.deliver = lambda data: False
+        self.hangup = lambda: None      # drop our Saturn's call: its game sees carrier loss and redials
         self.next_save = clock() + SAVE_S
         self.started = clock()
         self.relink_next = {}
@@ -781,12 +788,15 @@ class Links:
         if p.state == "lost":
             log.info("%s is back after %.1fs", p.label(), now - p.since)
             p.state, p.since = "linked", now
+            self._back(p)
         if dtype == D_INFO:
             self._on_info(p, body)
         elif dtype == D_GO:
             self._on_go(p, body)
         elif dtype == D_DATA:
             self._on_data(p, body)
+        elif dtype == D_HANGUP:
+            self._on_hangup(p, body)
         elif dtype == D_BYE:
             if body[:1] == bytes([BYE_STOPPING]):
                 if p.state == "linked":
@@ -814,6 +824,7 @@ class Links:
             if p.state == "lost":
                 log.info("%s is back after %.1fs", p.label(), now - p.since)
                 p.state, p.since = "linked", now
+                self._back(p)
             if self.find:
                 self._resolve(p)
         else:
@@ -878,6 +889,12 @@ class Links:
                      "; ready to start with us" if they else "")
         p.name, p.where, p.game, p.title = name, where, game, title
         p.ready_for, p.epoch, p.partner = ready, epoch, partner
+        pt = self.patch
+        if pt and pt.hid == p.hid:
+            if where == W_PLAYING and partner == self.hid:
+                pt.peer_joined = True
+            elif pt.peer_joined and pt.held_since is not None:
+                self._end_held("it left the game")
         self._try_match()
 
     # -- ready, the match latch (design 4, decision 4) and the relay --
@@ -1073,6 +1090,65 @@ class Links:
             self._info_all()
         return pt.game
 
+    def hold_patch(self, why, tell=True, hang_up=False, lost=False):
+        """Our Saturn's call is down mid-game: keep the relay for the game's redial. tell: the peer mirrors it."""
+        pt = self.patch
+        if not pt or not pt.active or pt.held_since is not None:
+            return
+        pt.held_since = self.clock()
+        if tell:
+            pt.drops += 1
+            pt.lost_drop = lost
+            self._send_hangup(pt)
+        log.info("relay %08X held (%s): waiting up to %.0fs for the game to call back", pt.pid, why, HELD_S)
+        if hang_up:
+            self.hangup()
+
+    def _send_hangup(self, pt):
+        p = self.peers.get(pt.hid)
+        if p and p.state != "gone":
+            for _ in range(3):
+                self._send(D_HANGUP, struct.pack(">IHB", pt.pid, pt.drops, int(pt.lost_drop)), p.addr)
+
+    def resume_patch(self):
+        """A new local call while the relay is live: the game's redial. Returns the game."""
+        pt = self.patch
+        if not pt or not pt.active:
+            return 0
+        p = self.peers.get(pt.hid)
+        held = " after %.1fs" % (self.clock() - pt.held_since) if pt.held_since is not None else ""
+        pt.held_since = None
+        pt.resumes += 1
+        log.info("relay %08X to %s: the game called back%s; relay resumed (call-back %d)", pt.pid,
+                 p.label() if p else pt.name, held, pt.resumes)
+        return pt.game
+
+    def _on_hangup(self, p, body):
+        if len(body) < 7:
+            return
+        pid, n, lost = struct.unpack(">IHB", body[:7])
+        pt = self.patch
+        if not pt or not pt.active or pt.pid != pid or pt.hid != p.hid or n <= pt.peer_drops:
+            return
+        pt.peer_drops = n
+        if lost and pt.lost_drop:
+            pt.lost_drop = False
+            log.info("relay %08X: %s dropped its call for the same silence; ours is already down", pid, p.label())
+            return
+        log.info("relay %08X: %s's call dropped (%d); dropping ours so both games redial", pid, p.label(), n)
+        self.hold_patch("its call dropped", tell=False, hang_up=True)
+
+    def _back(self, p):
+        pt = self.patch
+        if pt and pt.active and pt.hid == p.hid and pt.drops:
+            self._send_hangup(pt)       # it may have missed our call dropping while it was lost
+
+    def _end_held(self, why):
+        held = self.patch is not None and self.patch.held_since is not None
+        self.end_patch(why)
+        if held:
+            self.set_local(where=W_AWAY, partner=NO_HID)
+
     def _peer_ended(self, p, why):
         if self.patch and self.patch.hid == p.hid:
             self.end_patch(why)
@@ -1104,8 +1180,15 @@ class Links:
                 p.state, p.since = "lost", now
                 log.info("lost %s: silent for %.1fs", p.label(), now - p.last_rx)
                 self._save_state()
-                self._peer_ended(p, "peer lost")
+                if self.patch and self.patch.active and self.patch.hid == p.hid:
+                    self.hold_patch("peer lost", hang_up=True, lost=True)
+                    if self.ready_for == p.hid:
+                        self.clear_ready("peer lost")
+                else:
+                    self._peer_ended(p, "peer lost")
             elif p.state == "lost" and now - p.since > LOST_KEEP_S:
+                if self.patch and self.patch.hid == p.hid:
+                    self._end_held("peer forgotten")
                 del self.peers[p.hid]
                 log.info("forgot %s", p.label())
                 continue
@@ -1114,6 +1197,9 @@ class Links:
                 continue
             if p.state != "gone" and now >= p.next_info:
                 self._info(p)
+        pt = self.patch
+        if pt and pt.held_since is not None and now - pt.held_since > HELD_S:
+            self._end_held("the game did not call back")
         self._relink(now)
         self._try_match()
         for pt in self.done.values():
@@ -1214,6 +1300,10 @@ class Helper:
         return {"hello": False, "ver": 0, "caps": 0}
 
     def call_ended(self, call):
+        pt = self.links.patch if self.links else None
+        if pt and pt.active and (call.get("hello") or call.get("resumed")):
+            self.links.hold_patch("local call ended")
+            return
         if self.links and call.get("hello"):
             self.links.end_patch("local call ended")
             self.links.clear_ready("local call ended")
@@ -1364,6 +1454,7 @@ class Server:
             self.sel.register(self.links.udp, selectors.EVENT_READ)
             self.sel.register(self.links.wake_r, selectors.EVENT_READ)
             self.links.deliver = self._to_saturn
+            self.links.hangup = self._hangup
         self.addr = self.lsock.getsockname()
         self.conn = None
         self.ncall = 0
@@ -1386,10 +1477,19 @@ class Server:
         sock.setblocking(True)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.ncall += 1
-        self.conn = {"sock": sock, "dec": Decoder(), "call": self.helper.new_call(), "n": self.ncall, "mode": "control",
-                     "last_rx": self.clock(), "hold": None}
+        call, mode, now = self.helper.new_call(), "control", self.clock()
+        if self.links and self.links.patch and self.links.patch.active:
+            call.update(resumed=True, relay_game=self.links.resume_patch())
+            mode = "relay"              # a game's redial; a switchboard's HELLO still re-attaches (held bytes)
+        self.conn = {"sock": sock, "dec": Decoder(), "call": call, "n": self.ncall, "mode": mode,
+                     "last_rx": now - REATTACH_QUIET_S if mode == "relay" else now, "hold": None,
+                     "go": (None, None), "go_until": 0.0}
         self.sel.register(sock, selectors.EVENT_READ)
-        log.info("call %d open from %s:%d", self.ncall, peer[0], peer[1])
+        log.info("call %d open from %s:%d%s", self.ncall, peer[0], peer[1], "; relay mode" if mode == "relay" else "")
+
+    def _hangup(self):
+        if self.conn and self.conn["mode"] == "relay":
+            self._close("hung up: the game's partner is gone")
 
     def _send(self, c, data):
         try:
