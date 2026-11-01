@@ -292,12 +292,12 @@ static bool msg_feed(uint8_t v, peer_msg_t* out)
 }
 
 typedef enum { AGREE_OK, AGREE_TIMEOUT, AGREE_XOS_PEER, AGREE_SAME_ROLE, AGREE_OTHER_GAME,
-               AGREE_NO_CALL } agree_t;
+               AGREE_NO_CALL, AGREE_CALL_ENDED } agree_t;
 
 static const char* agree_name(agree_t a)
 {
     return a == AGREE_XOS_PEER ? "PEER RUNS XBAND OS" : a == AGREE_SAME_ROLE ? "SAME ROLE" :
-           a == AGREE_OTHER_GAME ? "OTHER GAME" : "TIMEOUT";
+           a == AGREE_OTHER_GAME ? "OTHER GAME" : a == AGREE_CALL_ENDED ? "THE CALL ENDED" : "TIMEOUT";
 }
 
 enum { R_TITLE, R_GAME, R_BLANK1, R_OPT0, R_OPT1, R_OPT2, R_OPT3, R_OPT4, R_OPT5,
@@ -322,8 +322,9 @@ static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[1
                       .game_id = P->match_id, .seed = *seed };
     peer_msg_t in;
     uint8_t buf[32];
-    uint32_t deadline = g_frames + 25u * g_fps, next_tx = g_frames, linger_end = 0;
-    bool done = false;
+    uint32_t deadline = g_frames + 25u * g_fps, next_tx = g_frames, linger_end = 0, frame = g_frames;
+    bool done = false, had_dcd = false;
+    int nc = 0;
 
     memcpy(me.name, g_me, 12);
     g_win_n = 0;
@@ -335,6 +336,8 @@ static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[1
         tick_quiet();
         int n = saturn_io_read_raw(buf, sizeof(buf));
         for (int i = 0; i < n; i++) {
+            nc = buf[i] == (uint8_t)"NO CARRIER"[nc] ? nc + 1 : buf[i] == 'N';
+            if (nc == 10) return AGREE_CALL_ENDED;
             if (!msg_feed(buf[i], &in)) continue;
             if (in.game_id != P->match_id) return AGREE_OTHER_GAME;
             if (decide) {
@@ -360,6 +363,13 @@ static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[1
             } else if (done && in.state < 2) {
                 msg_send(&me);   /* peer has not finished: answer, never initiate */
             }
+        }
+        /* The daemon sends CONNECT before it reaches the peer; a failed call then drops DCD. */
+        if (frame != g_frames) {
+            frame = g_frames;
+            int dcd = saturn_io_modem_dcd();
+            if (dcd == 1) had_dcd = true;
+            else if (dcd == 0 && had_dcd) return AGREE_CALL_ENDED;
         }
         if (!done && me.state == 2) {
             done = true;
@@ -494,7 +504,8 @@ static void legacy_session(bool master, const char* number)
     agree_t a = session(master, number, &seed, peer_name, 0);
     if (a == AGREE_NO_CALL) return;
     if (a == AGREE_OK) { launch(master, number, seed, peer_name, true); return; }
-    fail("NO AGREEMENT: ", agree_name(a));
+    if (a == AGREE_CALL_ENDED) fail("NO CALL: ", "NO CARRIER");
+    else fail("NO AGREEMENT: ", agree_name(a));
     saturn_io_disconnect();
     saturn_io_shutdown();
 }
@@ -916,6 +927,7 @@ static bool poll_daemon(int* misses)
         for (int i = 0; i < st.npeers; i++)
             if (peer_here(&st.peer[i])) { memcpy(partner, peer_label(&st.peer[i]), 13); break; }
         start_game(partner);
+        if (saturn_io_modem_dcd() == 0) { call_over("THE CALL ENDED"); return false; }
         nlc_escape();
         attach();
     }
@@ -946,7 +958,8 @@ static void connect_to(bool master, const char* number)
             while (before(end)) { tick_quiet(); nlc_drain(); }
         }
     }
-    fail("NO AGREEMENT: ", agree_name(a));
+    if (a == AGREE_CALL_ENDED) fail("NO CALL: ", "NO CARRIER");
+    else fail("NO AGREEMENT: ", agree_name(a));
     saturn_io_disconnect();
     saturn_io_shutdown();
     g_open = false;

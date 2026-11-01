@@ -76,11 +76,11 @@ nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max)
                 continue;
             }
             nlc_result_t r = classify(line);
-            if (r == NLC_NO_CARRIER) nlc_saw_no_carrier = true;
+            if (r == NLC_NO_CARRIER) { nlc_saw_no_carrier = true; continue; }   /* may predate the command */
             if (r != NLC_NONE) return r;
         }
     }
-    return NLC_NONE;
+    return nlc_saw_no_carrier ? NLC_NO_CARRIER : NLC_NONE;
 }
 
 static uint32_t hex_field(const char** p)

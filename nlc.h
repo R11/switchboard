@@ -31,7 +31,8 @@ typedef struct {
     nlc_peer_t peer[NLC_MAX_PEERS];
 } nlc_status_t;
 
-/* One command line (CR added). info gets the text after "*NLx: " if such a line came. */
+/* One command line (CR added). info gets the text after "*NLx: " if such a line came.
+ * NO CARRIER is not taken as the answer; it is returned only if nothing else came in 2 s. */
 nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max);
 
 /* Hayes escape with 1.3 s guard times; peer bytes and the OK are discarded. */
