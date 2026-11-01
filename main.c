@@ -586,6 +586,10 @@ enum { H_STATUS = 12, H_RESULT = 13 };
 static const struct { uint32_t id; const char* title; } k_titles[] = {
     { 0xA007FED9u, "DIE HARD ARCADE" },
     { 0x299ABC16u, "LAST BRONX" },
+    { 0xACDC7656u, "TOUGE KING" },
+    { 0xF9E58058u, "HERC'S ADVENTURES" },
+    { 0x3FF25F22u, "WINTER HEAT" },
+    { 0x15899F14u, "KERIOTOSSE" },
 };
 
 /* Titles of peers' discs, from the helper (TITLE?). */

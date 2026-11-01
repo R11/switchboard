@@ -22,13 +22,13 @@ The screens are built as saturn-app `lobby_scene_t` scenes with saturn-app's key
 ## Make a disc
 
 ```sh
-python3 -I mkdisc.py "SRC.cue" OUTDIR --dial '#123#' --wait '#023#' [--direct '#127*0*0*1#' ...] \
+python3 -I mkdisc.py "SRC.cue" OUTDIR [--dial '#123#' --wait '#023#'] [--direct '#127*0*0*1#' ...] \
         [--name SATURN-IO] [--game-id HEX] [--image build/switchboard.bin]
 ```
 
-It reads XBMAP.BIN and the game's GAMEINFO.BIN from the source disc and appends the payload to the image. The result goes over XBAND.BIN's extent in a new Track 01 (fresh EDC/ECC), and a new cue (`<stem> SWITCHBOARD.cue`) points at the untouched audio tracks. It never writes to the source disc.
+It reads XBMAP.BIN and the game's GAMEINFO.BIN from the source disc and appends the payload to the image. The matchmaking numbers default to the route in the disc's XBAND.BIN (`#1nn#` to dial, `#0nn#` to wait). The result goes over XBAND.BIN's extent in a new Track 01 (fresh EDC/ECC), and a new cue (`<stem> SWITCHBOARD.cue`) points at the untouched audio tracks. It never writes to the source disc.
 
-`rig/nasdisc.sh` rebuilds, runs mkdisc and uploads Track 01 + cue to the NAS (`netlink-tests/<NAME>/`). The other `rig/` scripts drive the MiSTer and Mac Beetle test bench.
+`rig/nasdisc.sh` rebuilds, runs mkdisc and uploads Track 01 + cue to the NAS (`netlink-tests/<NAME>/<NAME>.cue`). The other `rig/` scripts drive the MiSTer and Mac Beetle test bench.
 
 ## Helper
 

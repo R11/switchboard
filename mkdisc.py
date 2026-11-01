@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a copy of an XBAND disc with the switchboard in place of XBAND/XBAND.BIN.
 
-  mkdisc.py SRC.cue OUTDIR --dial '#123#' --wait '#023#' [--direct '#127*0*0*1#' ...]
+  mkdisc.py SRC.cue OUTDIR [--dial '#123#' --wait '#023#'] [--direct '#127*0*0*1#' ...]
             [--name SATURN-IO] [--game-id HEX] [--image build/switchboard.bin]
 
 Reads XBMAP.BIN and the game's GAMEINFO.BIN from the source image, appends the
@@ -21,7 +21,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SATURN_LIBS = Path(os.environ.get("SATURN_LIBS", "/Users/r11/Projects/retro/saturn/libs/.claude/worktrees/front-door-menu"))
+SATURN_LIBS = Path(os.environ.get("SATURN_LIBS", "/Users/r11/Projects/retro/saturn/libs"))
 sys.path.insert(0, str(SATURN_LIBS / "saturn-io" / "examples" / "netlink-dialtest"))   # same checkout build.sh uses
 from mkcue import mode1_sector  # noqa: E402
 
@@ -99,8 +99,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cue")
     ap.add_argument("outdir")
-    ap.add_argument("--dial", required=True, help="matchmaking dial number, e.g. #123#")
-    ap.add_argument("--wait", required=True, help="matchmaking wait number, e.g. #023#")
+    ap.add_argument("--dial", help="matchmaking dial number (default: XBAND.BIN's #1nn#)")
+    ap.add_argument("--wait", help="matchmaking wait number (default: #0nn# for that route)")
     ap.add_argument("--direct", action="append", default=[], help="extra dial numbers (C, X, Y, Z)")
     ap.add_argument("--name", default="SATURN-IO")
     ap.add_argument("--game-id", help="hex ID that SIOF and AT*NLG= carry (default: CRC32 of the game's files)")
@@ -142,6 +142,13 @@ def main():
     xb_dir = find(t1, root_lba, root_size, "XBAND")
     xb = find(t1, xb_dir[2], xb_dir[3], "XBAND.BIN")
     _, _, xb_lba, xb_size, _, xb_rec_sector, xb_rec_off = xb
+    if not (a.dial and a.wait):
+        # XBAND OS dials #1nn# and waits on #0nn#; the patched XBAND.BIN holds only the dial string.
+        routes = set(re.findall(rb"#1([0-9]{2})#\x00", t1.extent(xb_lba, xb_size)))
+        if len(routes) != 1:
+            raise SystemExit("XBAND.BIN route not found (%r); pass --dial and --wait" % routes)
+        nn = routes.pop().decode()
+        a.dial, a.wait = a.dial or "#1%s#" % nn, a.wait or "#0%s#" % nn
 
     def pad4(b):
         return b + b"\x00" * (-len(b) % 4)
@@ -192,6 +199,7 @@ def main():
     got = find(check, xb_dir[2], xb_dir[3], "XBAND.BIN")
     assert got[3] == len(blob) and check.extent(got[2], got[3]) == blob, "verify failed"
     print("game     %s (id %08X), dir %s fid %d, track %d" % (title, game_id, game_dir, dir_fid, track_no))
+    print("route    dial %s, wait %s" % (a.dial, a.wait))
     print("match id %08X (first game file %s)" % (match_id, first[1]))
     print("files    %s %d B, %s %d B, FLD_KNL.BIN %d B" % (lib_name, len(lib), ip_name, len(ip), len(fld)))
     print("XBAND.BIN lba %d: %d -> %d bytes" % (xb_lba, xb_size, len(blob)))

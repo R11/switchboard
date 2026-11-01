@@ -5,7 +5,7 @@
 import json
 import sys
 
-ROWS = ["ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789.!?"]
+ROWS = ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789_"]   # saturn-app keyboard widget
 MAC = {"up": 4, "down": 5, "left": 6, "right": 7, "a": 0, "b": 8, "start": 3}
 MISTER = {"up": "lsup", "down": "lsdown", "left": "lsleft", "right": "lsright"}   # the hat does not reach the core
 
