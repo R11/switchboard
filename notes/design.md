@@ -197,6 +197,9 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each, 6 peers fit) |
 | 14 | S->H | TITLE? | game u32 |
 | 15 | H->S | TITLE | game u32, title len+bytes (a peer's disc you may not own) |
+| 16 | S->H | GAMES? | start u8 |
+| 17 | H->S | GAMES | gen u8, flags u8 (0x40 still reading the folder), total u8, start u8, n u8, n x {game u32, flags u8, title len+bytes} |
+| 18 | S->H | PICK | game u32 -> OK arg 1 (the helper is loading it: MiSTer) or arg 0 (peers told; put the disc in), ERROR 12 (MGL not written) |
 | 20 | S->H | FIND | room u8 x2 (matchmaker id), role u8 (join/wait) or address len+bytes |
 | 21 | S->H | CANCEL_FIND | |
 | 22 | S->H | DROP | peer u8 (hang up one peer; 0xFF = all) |
@@ -208,7 +211,8 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start) |
 
 `where` takes these values: 0 connecting, 1 in the switchboard on `game`, 2 playing `game` with
-me, 3 playing `game` with someone else, 4 away (no local call to its helper). The helper knows
+me, 3 playing `game` with someone else, 4 away (no local call to its helper), 7 picked `game` and
+changing discs (only to a switchboard of version 4 or later). The helper knows
 each of these directly, unlike AT*NL state 1, which could not tell agreeing, playing and rebooting
 apart.
 
@@ -221,7 +225,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | Datagram | Body |
 |---|---|
 | HELLO | ver, flags (reply, first contact), LAN target port, my external port, my nonce, your nonce (echo), DH share if first contact, 16-byte HMAC under the token |
-| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id |
+| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32 (0: none; older helpers ignore it) |
 | INTRO | salt, token (encrypted), ip, port, name of a helper to link to; only between played-with peers, or from the helper a find just reached |
 | GO | game, my epoch, your epoch, nonce u32, reply u8 (a reply is never answered) |
 | BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |

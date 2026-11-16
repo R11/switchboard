@@ -118,8 +118,8 @@ def free_port(kind=socket.SOCK_STREAM):
 
 
 class HelperProc:
-    def __init__(self, tag, d, mm, stun, name):
-        self.tag = tag
+    def __init__(self, tag, d, mm, stun, name, args=()):
+        self.tag, self.args = tag, list(args)
         self.port, self.udp = free_port(), free_port(socket.SOCK_DGRAM)
         self.pf = os.path.join(d, tag + ".txt")
         with open(self.pf, "w") as f:
@@ -134,7 +134,7 @@ class HelperProc:
                    SBHELPER_UDP_PORT=str(self.udp), SBHELPER_STATE_FILE=self.state, PYTHONDONTWRITEBYTECODE="1")
         with open(self.log_path, "a") as out:
             self.p = subprocess.Popen([sys.executable, SUT, "--matchmaker", self.mm.url, "--stun",
-                                       "127.0.0.1:%d" % self.stun.port, "--room", "79"], env=env, stdout=out,
+                                       "127.0.0.1:%d" % self.stun.port, "--room", "79"] + self.args, env=env, stdout=out,
                                       stderr=subprocess.STDOUT)
 
     def log(self):
@@ -158,8 +158,8 @@ class HelperProc:
 class Saturn:
     """The switchboard's side of the local call, as frames."""
 
-    def __init__(self, helper, game, title, hello=True):
-        self.helper, self.seq, self.game, self.title = helper, 0, game, title
+    def __init__(self, helper, game, title, hello=True, ver=3):
+        self.helper, self.seq, self.game, self.title, self.ver = helper, 0, game, title, ver
         for _ in range(100):
             try:
                 self.s = socket.create_connection(("127.0.0.1", helper.port), timeout=3)
@@ -187,7 +187,7 @@ class Saturn:
         return False
 
     def hello(self):
-        t, _, body = self.ask(sb.T_HELLO, bytes([3]) + struct.pack(">II", 15, self.game) + bytes([len(self.title)]) +
+        t, _, body = self.ask(sb.T_HELLO, bytes([self.ver]) + struct.pack(">II", 15, self.game) + bytes([len(self.title)]) +
                               self.title)
         assert t == sb.T_WELCOME, t
         return body
@@ -318,10 +318,10 @@ class E2E(unittest.TestCase):
         else:
             shutil.rmtree(self.dir)
 
-    def player(self, tag, name, game=DIE_HARD, title=b"DIE HARD ARCADE"):
-        h = HelperProc(tag, self.dir, self.mm, self.stun, name)
+    def player(self, tag, name, game=DIE_HARD, title=b"DIE HARD ARCADE", args=(), ver=3):
+        h = HelperProc(tag, self.dir, self.mm, self.stun, name, args)
         self.helpers.append(h)
-        s = Saturn(h, game, title)
+        s = Saturn(h, game, title, ver=ver)
         self.saturns.append(s)
         return h, s
 
@@ -385,6 +385,59 @@ class Group(E2E):
         self.assertNotIn("timeout", [x[0] for x in log[:2]])
         self.assertEqual([q["gameID"] for q in self.mm.log], ["79"] * len(self.mm.log))
         print("\nmatchmaker requests:", " ".join(x[0] for x in log))
+
+
+class Games(E2E):
+    """A picks Last Bronx on a MiSTer (mock MiSTer_cmd); B on a DreamPi sees the pick, then A on Last Bronx."""
+
+    def test_pick_loads_on_the_mister_and_the_partner_sees_it(self):
+        import test_games
+        root = os.path.join(self.dir, "Saturn")
+        test_games.make_disc(os.path.join(root, "netlink-tests", "SBLB"), "SBLB", LAST_BRONX)
+        test_games.make_disc(os.path.join(root, "netlink-tests", "SBDH"), "SBDH", DIE_HARD)
+        cmd = os.path.join(self.dir, "MiSTer_cmd")
+        open(cmd, "w").close()
+        ha, a = self.player("a", "ALICE", args=["--games", root, "--mister-cmd", cmd, "--mgl-dir", self.dir], ver=4)
+        hb, b = self.player("b", "BOB", args=["--mister-cmd", os.path.join(self.dir, "none")], ver=4)
+        caps = lambda s: struct.unpack(">I", s.welcome[1:5])[0]
+        self.assertEqual((caps(a) & sb.CAP_LAUNCH, caps(b) & sb.CAP_LAUNCH), (sb.CAP_LAUNCH, 0))
+        a.find(sb.ROLE_WAIT)
+        time.sleep(1.0)
+        b.find(sb.ROLE_JOIN)
+        b.until(lambda f, r: r.get("ALICE", (0, 0))[1] == sb.W_SWITCHBOARD, 10, "B sees ALICE")
+
+        for _ in range(20):
+            t, _, body = a.ask(sb.T_GAMES_Q, b"\0")
+            if not body[1] & sb.F_GAMES_BUSY:
+                break
+            time.sleep(0.1)
+        self.assertEqual((body[2], body[4]), (2, 2))
+        self.assertEqual(a.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
+        b.until(lambda f, r: r["ALICE"][1:] == (sb.W_SWITCHING, LAST_BRONX), 3, "B sees ALICE picked LB")
+        b.ver = 3                                           # a version 3 switchboard is not told
+        b.welcome = b.hello()
+        self.assertEqual(b.poll()[1]["ALICE"][1:], (sb.W_SWITCHBOARD, DIE_HARD))
+        b.ver = 4
+        b.welcome = b.hello()
+        time.sleep(1.0)
+        with open(cmd) as f:
+            self.assertEqual(f.read(), "load_core %s\n" % os.path.join(self.dir, "sbhelper.mgl"))
+        with open(os.path.join(self.dir, "sbhelper.mgl")) as f:
+            self.assertIn('path="%s"' % os.path.join(root, "netlink-tests", "SBLB", "SBLB.cue"), f.read())   # outside /media/fat
+
+        a.close()                                           # the core reloads; the call may drop
+        b.until(lambda f, r: r["ALICE"][1:] == (sb.W_SWITCHING, LAST_BRONX), 3, "still switching while away")
+        a = Saturn(ha, LAST_BRONX, b"LAST BRONX", ver=4)    # the new disc's switchboard
+        self.saturns.append(a)
+        b.until(lambda f, r: r["ALICE"][1:] == (sb.W_SWITCHBOARD, LAST_BRONX), 3, "B sees ALICE on LB")
+
+        self.assertEqual(b.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x00"))
+        a.until(lambda f, r: r["BOB"][1:] == (sb.W_SWITCHING, LAST_BRONX), 3, "A sees BOB picked LB")
+        b.close()
+        b = Saturn(hb, LAST_BRONX, b"LAST BRONX", ver=4)    # BOB swapped the disc by hand
+        self.saturns.append(b)
+        a.until(lambda f, r: r["BOB"][1:] == (sb.W_SWITCHBOARD, LAST_BRONX), 3, "A sees BOB on LB")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "none")))
 
 
 class Loss(E2E):

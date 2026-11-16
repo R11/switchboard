@@ -129,6 +129,28 @@ MUTATIONS = [
      "            pass\n            log.info(\"hung up on"),
     (PY, "GO replies answered", "and not body[16:17] == bytes([GO_REPLY]):", ":"),
     (PY, "committed GO never repeated", "                self._send_go(p, pt.my_go, reply=True)", "                pass"),
+    (PY, "picked disc not loaded", "            self.launch_at = self.clock() + LAUNCH_DELAY_S", "            pass"),
+    (PY, "load before the answer", "LAUNCH_DELAY_S = 0.5 ", "LAUNCH_DELAY_S = 0.0 "),
+    (PY, "loaded without MiSTer_cmd", "launch = bool(g and self.launcher and self.launcher.available())",
+     "launch = bool(g and self.launcher)"),
+    (PY, "MGL names no core", "<rbf>%s</rbf>", "<rbf></rbf>"),
+    (PY, "MGL path not relative to the games folder", "                return rel\n        return os.path.abspath(cue)",
+     "                return cue\n        return os.path.abspath(cue)"),
+    (PY, "HELLO keeps a pending load", "            self.launch_at = None\n            self._set_pick(0)",
+     "            self._set_pick(0)"),
+    (PY, "pick never expires", "self.pick_until = self.clock() + PICK_S if game else None", "self.pick_until = None"),
+    (PY, "pick not sent to peers", "            self.links.set_local(pick=game)", "            pass"),
+    (PY, "peer's pick not read", "        p.name, p.where, p.game, p.title, p.pick = name, where, game, title, pick",
+     "        p.name, p.where, p.game, p.title = name, where, game, title"),
+    (PY, "pick not shown in STATE", "                where, game = W_SWITCHING, p.pick", "                pass"),
+    (PY, "old Saturn told SWITCHING", "call[\"ver\"] >= PICK_SATURN_VERSION", "True"),
+    (PY, "payload sizes not checked", "if match_id and at + size + sum(", "if match_id or at + size + sum("),
+    (PY, "newest disc build not preferred", "st.st_mtime > found[got[0]][\"mtime\"]", "st.st_mtime < found[got[0]][\"mtime\"]"),
+    (PY, "scan depth unbounded", "            if d.rstrip(os.sep).count(os.sep) - base >= self.depth:", "            if False:"),
+    (PY, "GAMES page overflows a frame", "if 5 + len(rows) + len(row) > MAX_LEN - 2:", "if 5 + len(rows) > MAX_LEN - 2:"),
+    (PY, "cache keeps vanished discs", "self.games = [g for g in json.load(f) if os.path.isfile(g[\"cue\"])]",
+     "self.games = json.load(f)"),
+    (PY, "MiSTer_cmd write blocks", "os.O_WRONLY | os.O_NONBLOCK |", "os.O_WRONLY |"),
     (C, "C crc poly", "^ 0x1021", "^ 0x1020"),
     (C, "C 2B not stuffed", "b == SB_SYNC || b == SB_ESC || b == SB_PLUS", "b == SB_SYNC || b == SB_ESC"),
     (C, "C CRC not checked", "if (sb_crc16(d->buf, len) != c) { d->bad++; return false; }", ""),
@@ -154,7 +176,7 @@ def main():
                 f.write(src.replace(old, new))
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             env["SBHELPER_UNDER_TEST" if path == PY else "SBFRAME_UNDER_TEST"] = dst
-            mods = ["test_sbhelper"] + (["test_links", "test_e2e"] if path == PY else [])
+            mods = ["test_sbhelper"] + (["test_games", "test_links", "test_e2e"] if path == PY else [])
             r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
             ok = r.returncode != 0

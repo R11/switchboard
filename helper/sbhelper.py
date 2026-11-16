@@ -5,10 +5,13 @@ route points, speaks the Saturn's control channel, and holds UDP links to peer h
 Phase 3: name, game, peer links, ready/start and the relay of one game to one peer.
 Phase 5: a game that redials (carrier loss) reaches this helper and rejoins the same relay; a newcomer is
 introduced to the players this helper has played with, and every link needs a token (notes/design.md 3).
+Games: offers the switchboard discs it finds in the games folder, announces the one our player picks, and on a
+MiSTer loads it (an MGL through /dev/MiSTer_cmd).
 
 Environment (the daemon's launch contract): SBHELPER_HOST, SBHELPER_PORT, SBHELPER_PLAYER_FILE,
 SBHELPER_NETLINK (directory holding netlink.py, for the matchmaker calls), SBHELPER_UDP_PORT,
-SBHELPER_STATE_FILE (identity and recent peers; default beside the player file).
+SBHELPER_STATE_FILE (identity and recent peers; default beside the player file), SBHELPER_GAMES (games folders,
+colon-separated; default: the Saturn games folders found on this host).
 Python 3.5+, stdlib only (netlink.py brings its own imports).
 """
 
@@ -32,13 +35,16 @@ import threading
 import time
 import types
 
-VERSION = 4
+VERSION = 5
 MIN_SATURN_VERSION = 1
+PICK_SATURN_VERSION = 4     # understands W_SWITCHING in STATE
 CAP_NAME = 0x01
 CAP_GAME = 0x02
 CAP_PEERS = 0x04
 CAP_PLAY = 0x08
-CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY
+CAP_GAMES = 0x10            # GAMES? and PICK
+CAP_LAUNCH = 0x20           # PICK loads the disc here (a MiSTer)
+CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES
 
 SYNC = 0xA5
 ESC = 0x7D
@@ -49,19 +55,21 @@ MAX_LEN = 128
 
 T_HELLO, T_WELCOME, T_BYE = 0x01, 0x02, 0x03
 T_SET_NAME, T_MY_GAME, T_POLL, T_STATE, T_TITLE_Q, T_TITLE = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15
+T_GAMES_Q, T_GAMES, T_PICK = 0x16, 0x17, 0x18
 T_FIND, T_CANCEL_FIND, T_DROP = 0x20, 0x21, 0x22
 T_READY, T_UNREADY, T_START, T_GO, T_GO_ACK = 0x30, 0x31, 0x32, 0x33, 0x34
 T_OK, T_ERROR = 0x7E, 0x7F
 
 E_VERSION, E_BAD_NAME, E_NEED_HELLO, E_BAD_BODY, E_STORE, E_NO_PEER, E_NO_LINKS, E_FULL = 1, 2, 3, 4, 5, 6, 7, 8
-E_OTHER_GAME, E_BUSY, E_NO_MATCH = 9, 10, 11
+E_OTHER_GAME, E_BUSY, E_NO_MATCH, E_LAUNCH = 9, 10, 11, 12
 
 # STATE flags: a find in progress, and how the last one ended
 F_FINDING, F_ROOM_BUSY, F_FIND_NONE, F_FIND_ERROR, F_FIND_KNOWN, F_FIND_FOUND = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+F_GAMES_BUSY = 0x40         # the games folder is being read: ask GAMES? again when it clears
 F_RESULTS = F_FIND_NONE | F_FIND_ERROR | F_FIND_KNOWN | F_FIND_FOUND
 
 # where a peer is (STATE and INFO); INFO carries W_PLAYING plus the partner's helper id
-W_CONNECTING, W_SWITCHBOARD, W_WITH_ME, W_WITH_OTHER, W_AWAY, W_LOST, W_GONE = 0, 1, 2, 3, 4, 5, 6
+W_CONNECTING, W_SWITCHBOARD, W_WITH_ME, W_WITH_OTHER, W_AWAY, W_LOST, W_GONE, W_SWITCHING = 0, 1, 2, 3, 4, 5, 6, 7
 W_PLAYING = W_WITH_ME
 
 ROLE_WAIT, ROLE_JOIN, ROLE_AUTO, ROLE_DIRECT = 0, 1, 2, 3
@@ -118,6 +126,20 @@ SAVE_S = 30.0
 
 NAME_RE = re.compile(r"[A-Z0-9 .!?_-]{1,12}")   # same rule as the daemon's front_door.Session
 TITLE_MAX = 24
+
+PICK_S = 120.0              # a pick is shown to peers this long unless our new disc says HELLO first
+LAUNCH_DELAY_S = 0.5        # the Saturn reads PICK's answer before its core reloads
+GAMES_RESCAN_S = 300.0
+GAME_HERE = 0x01            # GAMES entry flag: the disc is in our games folder
+SECTOR, SECTOR_USER = 2352, 2048
+PAYLOAD_FMT = ">4sIIHBB32s24s24s96s12sIII"     # mkdisc.py's, appended after the switchboard image
+MISTER_CMD = "/dev/MiSTer_cmd"
+MISTER_RBF = "_Console/SaturnNetLink"
+SATURN_ROOTS = ["/media/fat/Saturn", "/media/fat/games/Saturn"] + [
+    "/media/usb%d%s/Saturn" % (n, sub) for n in range(6) for sub in ("", "/games")]
+# Short titles by match id, the same table as the switchboard's k_titles.
+SHORT_TITLES = {0xA007FED9: "DIE HARD ARCADE", 0x299ABC16: "LAST BRONX", 0xACDC7656: "TOUGE KING",
+                0xF9E58058: "HERC'S ADVENTURES", 0x3FF25F22: "WINTER HEAT", 0x15899F14: "KERIOTOSSE"}
 
 log = logging.getLogger("sbhelper")
 
@@ -343,6 +365,8 @@ class Peer:
         self.vouched_by = None
         self.state = "linked"           # linked, lost, gone
         self.name, self.game, self.title, self.where = "", 0, "", W_CONNECTING
+        self.pick = 0                   # the disc its player picked and is switching to
+        self.ver = 0
         self.last_rx = self.since = now
         self.gen = 0                    # the find that made this link
         self.next_info = now
@@ -442,7 +466,7 @@ class Links:
         self.peers = {}
         self.cands = []
         self.next_idx = 1
-        self.local = {"name": "", "game": 0, "title": "", "where": W_AWAY, "partner": NO_HID}
+        self.local = {"name": "", "game": 0, "title": "", "where": W_AWAY, "partner": NO_HID, "pick": 0}
         self.ready_for = None           # the one peer (helper id) our Saturn chose to start with
         self.epoch = 0
         self.go_sent = None             # (key, nonce, next send) while both sides look ready
@@ -573,7 +597,8 @@ class Links:
         L = self.local
         ready = [self.ready_for] if self.ready_for else []
         body = (struct.pack(">IBII", self.info_seq, L["where"], L["game"], self.epoch) + _pack_str(L["name"], 12) +
-                _pack_str(L["title"], TITLE_MAX) + bytes([len(ready)]) + b"".join(ready) + L["partner"])
+                _pack_str(L["title"], TITLE_MAX) + bytes([len(ready)]) + b"".join(ready) + L["partner"] +
+                struct.pack(">I", L["pick"]))
         self._send(D_INFO, body, p)
         self.stats["info_tx"] += 1
         p.next_info = self.clock() + INFO_S
@@ -604,17 +629,21 @@ class Links:
     def listed(self):
         return sorted(self.peers.values(), key=lambda p: p.idx)
 
-    def state_body(self):
+    def state_body(self, switching=False, flags=0):
+        """STATE; switching: the Saturn knows W_SWITCHING, shown for a peer that picked another disc."""
         rows = b""
         shown = self.listed()[:MAX_PEERS]
         for p in shown:
             where = {"lost": W_LOST, "gone": W_GONE}.get(p.state, p.where)
+            game = p.game
             if where == W_PLAYING and p.partner != self.hid:
                 where = W_WITH_OTHER
+            if switching and p.pick and where in (W_CONNECTING, W_SWITCHBOARD, W_AWAY):
+                where, game = W_SWITCHING, p.pick
             nm = p.name.encode("ascii", "replace")[:12]
-            rows += struct.pack(">BBIBB", p.idx, where, p.game, int(self.ready_for == p.hid),
+            rows += struct.pack(">BBIBB", p.idx, where, game, int(self.ready_for == p.hid),
                                 int(self._they_ready(p))) + nm + bytes(12 - len(nm))
-        return bytes([self.flags, len(shown)]) + rows
+        return bytes([self.flags | flags, len(shown)]) + rows
 
     def title_for(self, game):
         if game == self.local["game"]:
@@ -1052,7 +1081,7 @@ class Links:
                 self.stats["relinks"] += 1
                 log.info("relinked to recent peer %s (helper ver %d%s)", p.label(), ver,
                          "; played with before" if p.played else "")
-        p.sess, p.sess_nonces = sess, (theirs, mine)
+        p.sess, p.sess_nonces, p.ver = sess, (theirs, mine), ver
         p.tx_ctr = p.rx_max = p.rx_mask = 0
         p.addr, p.last_rx, p.ext_port = addr, now, ext_port
         self.hs[hid] = Handshake(h.key)  # a fresh nonce: a replay of this exchange proves nothing
@@ -1129,16 +1158,17 @@ class Links:
         ready = {bytes(body[off + 1 + 8 * i:off + 9 + 8 * i]) for i in range(n)}
         off += 1 + 8 * n
         partner = bytes(body[off:off + 8]) if off + 8 <= len(body) else NO_HID
+        pick = struct.unpack(">I", body[off + 8:off + 12])[0] if off + 12 <= len(body) else 0
         self.stats["info_rx"] += 1
         name, title = _ascii(name), _ascii(title)
         they = self.hid in ready
-        if (name, where, game, title, partner, they) != (p.name, p.where, p.game, p.title, p.partner,
-                                                         self.hid in p.ready_for):
+        if (name, where, game, title, partner, they, pick) != (p.name, p.where, p.game, p.title, p.partner,
+                                                               self.hid in p.ready_for, p.pick):
             what = {W_CONNECTING: "connecting", W_SWITCHBOARD: "in the switchboard", W_AWAY: "away",
                     W_PLAYING: "playing with us" if partner == self.hid else "playing with someone else"}
-            log.info("%s: %s %s %08X %r%s", p.label(), name, what.get(where, where), game, title,
-                     "; ready to start with us" if they else "")
-        p.name, p.where, p.game, p.title = name, where, game, title
+            log.info("%s: %s %s %08X %r%s%s", p.label(), name, what.get(where, where), game, title,
+                     "; picked %08X" % pick if pick else "", "; ready to start with us" if they else "")
+        p.name, p.where, p.game, p.title, p.pick = name, where, game, title, pick
         p.ready_for, p.epoch, p.partner = ready, epoch, partner
         pt = self.patch
         if pt and pt.hid == p.hid:
@@ -1529,6 +1559,217 @@ def parse_address(raw, default_port=DEFAULT_UDP_PORT):
     return ".".join(str(x) for x in parts), port
 
 
+# ---- games: switchboard discs in the games folder, and loading one on a MiSTer ----
+
+def _cue_track1(cue):
+    """Track 01's file beside the cue if it is MODE1/2352, else None."""
+    try:
+        with open(cue, errors="replace") as f:
+            text = f.read(65536)
+    except OSError:
+        return None
+    m = re.search(r'FILE\s+"([^"]+)"[^\n]*\n\s*TRACK\s+0?1\s+MODE1/2352', text, re.I)
+    return os.path.join(os.path.dirname(cue), m.group(1)) if m else None
+
+
+def _iso_records(read, lba, size):
+    raw = b"".join(read(lba + k) for k in range((size + SECTOR_USER - 1) // SECTOR_USER))[:size]
+    i = 0
+    while i < len(raw):
+        n = raw[i]
+        if n == 0:
+            i = (i // SECTOR_USER + 1) * SECTOR_USER
+            continue
+        e = raw[i:i + n]
+        if n < 34 or 33 + e[32] > n:
+            return
+        name = e[33:33 + e[32]].decode("ascii", "replace").split(";")[0].upper()
+        yield name, struct.unpack("<I", e[2:6])[0], struct.unpack("<I", e[10:14])[0], bool(e[25] & 2)
+        i += n
+
+
+def read_disc(cue):
+    """(match id, disc title) from the payload mkdisc.py put in XBAND/XBAND.BIN, or None if it has none."""
+    bin_path = _cue_track1(cue)
+    if bin_path is None:
+        return None
+    try:
+        with open(bin_path, "rb") as f:
+            def read(lba):
+                f.seek(lba * SECTOR + 16)
+                return f.read(SECTOR_USER)
+            pvd = read(16)
+            if pvd[1:6] != b"CD001":
+                return None
+            root = (struct.unpack("<I", pvd[158:162])[0], struct.unpack("<I", pvd[166:170])[0])
+            xb = next((r for r in _iso_records(read, *root) if r[0] == "XBAND" and r[3]), None)
+            if xb is None:
+                return None
+            fb = next((r for r in _iso_records(read, xb[1], xb[2]) if r[0] == "XBAND.BIN" and not r[3]), None)
+            if fb is None or fb[2] > 4 << 20:
+                return None
+            blob = b"".join(read(fb[1] + k) for k in range((fb[2] + SECTOR_USER - 1) // SECTOR_USER))[:fb[2]]
+    except (OSError, struct.error, IndexError):
+        return None
+    size = struct.calcsize(PAYLOAD_FMT)
+    at = blob.find(b"FDP2")
+    while at >= 0:
+        if at + size <= len(blob):
+            v = struct.unpack(PAYLOAD_FMT, blob[at:at + size])
+            match_id, lib, ip, fld = v[2], v[-3], v[-2], v[-1]
+            if match_id and at + size + sum(-(-n // 4) * 4 for n in (lib, ip, fld)) == len(blob):
+                return match_id, v[6].split(b"\0", 1)[0].decode("ascii", "replace")
+        at = blob.find(b"FDP2", at + 1)
+    return None
+
+
+class GameShelf:
+    """The switchboard discs under the games folders, read in the background and kept by match id."""
+
+    def __init__(self, folders=None, roots=None, clock=time.monotonic, depth=4, cache=None):
+        self.roots = list(SATURN_ROOTS if roots is None else roots)
+        self.folders = list(folders) if folders else None     # None: every Saturn root that exists
+        self.clock, self.depth, self.cache = clock, depth, cache
+        self.games = []                 # [{"id", "title", "cue", "mtime"}] in title order
+        self.gen = 0
+        self.busy = False
+        self.scanned = None
+        self.lock = threading.Lock()
+        self._seen = {}                 # cue -> (bin size, bin mtime, read_disc result)
+        try:
+            with open(cache) as f:      # the last scan's list, served until this scan ends
+                self.games = [g for g in json.load(f) if os.path.isfile(g["cue"])]
+        except (OSError, TypeError, ValueError, KeyError):
+            pass
+
+    def searched(self):
+        return self.folders if self.folders is not None else [r for r in self.roots if os.path.isdir(r)]
+
+    def _cues(self, top):
+        base = top.rstrip(os.sep).count(os.sep)
+        for d, dirs, files in os.walk(top):
+            dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+            if d.rstrip(os.sep).count(os.sep) - base >= self.depth:
+                dirs[:] = []
+            for f in sorted(files):
+                if f.lower().endswith(".cue") and not f.startswith("."):
+                    yield os.path.join(d, f)
+
+    def scan(self):
+        found, seen = {}, {}
+        for top in self.searched():
+            for cue in self._cues(top):
+                b = _cue_track1(cue)
+                try:
+                    st = os.stat(b) if b else None
+                except OSError:
+                    st = None
+                if st is None:
+                    continue
+                key = (st.st_size, st.st_mtime)
+                old = self._seen.get(cue)
+                got = old[2] if old and old[:2] == key else read_disc(cue)
+                seen[cue] = key + (got,)
+                if got and (got[0] not in found or st.st_mtime > found[got[0]]["mtime"]):
+                    found[got[0]] = {"id": got[0], "title": SHORT_TITLES.get(got[0]) or got[1].upper()[:TITLE_MAX] or
+                                     "GAME %08X" % got[0], "cue": cue, "mtime": st.st_mtime}
+        games = sorted(found.values(), key=lambda g: (g["title"], g["id"]))
+        with self.lock:
+            self._seen = seen
+            if [(g["id"], g["title"], g["cue"]) for g in games] != [(g["id"], g["title"], g["cue"]) for g in self.games]:
+                self.games = games
+                self.gen = (self.gen + 1) & 0xFF
+            self.scanned = self.clock()
+        if self.cache:
+            try:
+                with open(self.cache + ".tmp", "w") as f:
+                    json.dump(games, f)
+                os.replace(self.cache + ".tmp", self.cache)
+            except OSError as e:
+                log.warning("games cache %s: %s", self.cache, e)
+        log.info("games: %d switchboard disc%s in %s%s", len(games), "" if len(games) == 1 else "s",
+                 ", ".join(self.searched()) or "(no games folder)",
+                 "".join("\n  %08X %s: %s" % (g["id"], g["title"], g["cue"]) for g in games))
+        return games
+
+    def scan_async(self):
+        if not self.searched():
+            return
+        with self.lock:
+            if self.busy:
+                return
+            self.busy = True
+
+        def run():
+            try:
+                self.scan()
+            except Exception:
+                log.exception("games scan")
+            finally:
+                with self.lock:
+                    self.busy = False
+        threading.Thread(target=run, daemon=True).start()
+
+    def refresh(self):
+        if not self.searched():
+            return
+        if self.scanned is None or self.clock() - self.scanned > GAMES_RESCAN_S:
+            self.scan_async()
+
+    def find(self, game):
+        with self.lock:
+            return next((g for g in self.games if g["id"] == game), None)
+
+    def page(self, start):
+        """GAMES body: gen, flags, total, start, n, then n x {game u32, flags u8, title len+bytes}."""
+        with self.lock:
+            games, gen, busy = list(self.games), self.gen, self.busy
+        rows, n = b"", 0
+        for g in games[start:]:
+            row = struct.pack(">IB", g["id"], GAME_HERE) + _pack_str(g["title"], TITLE_MAX)
+            if 5 + len(rows) + len(row) > MAX_LEN - 2:
+                break
+            rows += row
+            n += 1
+        return bytes([gen, F_GAMES_BUSY if busy else 0, min(len(games), 255), start, n]) + rows
+
+    def mgl_path(self, cue):
+        """The cue as an MGL names it: relative to the Saturn games folder holding it, else absolute."""
+        for r in self.roots:
+            rel = os.path.relpath(cue, r)
+            if not rel.startswith(os.pardir + os.sep) and rel != os.pardir:
+                return rel
+        return os.path.abspath(cue)
+
+
+class Launcher:
+    """Loads a disc on a MiSTer: an MGL naming the NetLink core and the cue, then load_core on MiSTer_cmd."""
+
+    def __init__(self, cmd=MISTER_CMD, mgl_dir="/tmp", rbf=MISTER_RBF):
+        self.cmd, self.mgl_dir, self.rbf = cmd, mgl_dir, rbf
+        self.mgl = os.path.join(mgl_dir, "sbhelper.mgl")
+
+    def available(self):
+        return bool(self.cmd) and os.path.exists(self.cmd)
+
+    def write_mgl(self, path):
+        esc = path.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+        text = ('<mistergamedescription>\n    <rbf>%s</rbf>\n    <file delay="5" type="s" index="0" path="%s"/>\n'
+                '</mistergamedescription>\n' % (self.rbf, esc))
+        tmp = self.mgl + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, self.mgl)
+
+    def load(self):
+        """Never blocks: a MiSTer_cmd with no reader fails instead (ENXIO)."""
+        fd = os.open(self.cmd, os.O_WRONLY | os.O_NONBLOCK | getattr(os, "O_APPEND", 0))
+        try:
+            os.write(fd, ("load_core %s\n" % self.mgl).encode())
+        finally:
+            os.close(fd)
+
+
 class PlayerFile:
     """The stored name, in the daemon's netlink_player.txt format: the name and a newline."""
 
@@ -1555,15 +1796,67 @@ class PlayerFile:
 class Helper:
     """Control-mode answers; one instance outlives every local call."""
 
-    KNOWN = (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE, T_TITLE_Q, T_FIND, T_CANCEL_FIND, T_DROP, T_READY, T_UNREADY, T_GO)
+    KNOWN = (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE, T_TITLE_Q, T_FIND, T_CANCEL_FIND, T_DROP, T_READY, T_UNREADY, T_GO,
+             T_GAMES_Q, T_PICK)
 
-    def __init__(self, player_file, links=None):
+    def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None):
         self.player = PlayerFile(player_file)
         self.links = links
+        self.shelf = shelf or GameShelf(folders=[])
+        self.launcher = launcher
+        self.clock = clock or (links.clock if links else time.monotonic)
         self.game = 0
         self.title = ""
+        self.pick = 0
+        self.pick_until = None
+        self.launch_at = None
         if links:
             links.set_local(name=self.player.load())
+
+    def _set_pick(self, game):
+        self.pick = game
+        self.pick_until = self.clock() + PICK_S if game else None
+        if self.links:
+            self.links.set_local(pick=game)
+
+    def next_due(self):
+        due = [t for t in (self.launch_at, self.pick_until) if t is not None]
+        return max(0.0, min(due) - self.clock()) if due else None
+
+    def tick(self):
+        now = self.clock()
+        if self.launch_at is not None and now >= self.launch_at:
+            self.launch_at = None
+            try:
+                self.launcher.load()
+                log.info("load_core %s sent to %s", self.launcher.mgl, self.launcher.cmd)
+            except OSError as e:
+                log.warning("cannot load the disc: %s: %s", self.launcher.cmd, e)
+        if self.pick_until is not None and now >= self.pick_until:
+            log.info("pick %08X expired: no HELLO from that disc", self.pick)
+            self._set_pick(0)
+
+    def _pick(self, seq, body):
+        if len(body) < 4:
+            return self._error(seq, E_BAD_BODY)
+        game = struct.unpack(">I", body[:4])[0]
+        if game == self.game:
+            self._set_pick(0)
+            return self._ok(seq)
+        g = self.shelf.find(game)
+        launch = bool(g and self.launcher and self.launcher.available())
+        if launch:
+            path = self.shelf.mgl_path(g["cue"])
+            try:
+                self.launcher.write_mgl(path)
+            except OSError as e:
+                log.warning("PICK %08X: cannot write %s: %s", game, self.launcher.mgl, e)
+                return self._error(seq, E_LAUNCH)
+            self.launch_at = self.clock() + LAUNCH_DELAY_S
+        self._set_pick(game)
+        log.info("PICK %08X %s%s", game, g["title"] if g else "(not in the games folder)",
+                 "; loading %s" % self.shelf.mgl_path(g["cue"]) if launch else "; the player swaps the disc")
+        return encode(T_OK, seq, bytes([0, 1 if launch else 0]))
 
     def new_call(self):
         return {"hello": False, "ver": 0, "caps": 0}
@@ -1610,6 +1903,9 @@ class Helper:
             call.update(hello=True, ver=ver, caps=caps)
             was = call.pop("relay_game", 0)
             name = self.player.load()
+            self.launch_at = None
+            self._set_pick(0)
+            self.shelf.refresh()
             if self.links:
                 self.links.end_patch("re-attach")
                 self.links.clear_ready("HELLO")
@@ -1618,6 +1914,8 @@ class Helper:
                      "; back from %08X" % was if was else "")
             nb = name.encode("ascii")
             caps_out = CAPS if self.links else CAPS & ~(CAP_PEERS | CAP_PLAY)
+            if self.launcher and self.launcher.available():
+                caps_out |= CAP_LAUNCH
             return encode(T_WELCOME, seq, bytes([VERSION]) + struct.pack(">I", caps_out) + bytes([len(nb)]) + nb +
                           struct.pack(">I", was))
         if ftype not in self.KNOWN:
@@ -1645,13 +1943,18 @@ class Helper:
                 self.links.clear_ready("MY_GAME")
             if not self._set_game(body, 0):
                 return self._error(seq, E_BAD_BODY)
+            if self.pick == self.game:
+                self._set_pick(0)
             log.info("MY_GAME %08X %r", self.game, self.title)
             return self._ok(seq)
         if ftype == T_POLL:
             start = self.links.start_body() if self.links else None
             if start:
                 return encode(T_START, seq, start)
-            return encode(T_STATE, seq, self.links.state_body() if self.links else b"\x00\x00")
+            busy = F_GAMES_BUSY if self.shelf.busy else 0
+            if not self.links:
+                return encode(T_STATE, seq, bytes([busy, 0]))
+            return encode(T_STATE, seq, self.links.state_body(call["ver"] >= PICK_SATURN_VERSION, busy))
         if ftype == T_TITLE_Q:
             if len(body) < 4:
                 return self._error(seq, E_BAD_BODY)
@@ -1661,6 +1964,10 @@ class Helper:
         if ftype == T_BYE:
             log.info("BYE reason %d", body[0] if body else 0)
             return self._ok(seq)
+        if ftype == T_GAMES_Q:
+            return encode(T_GAMES, seq, self.shelf.page(body[0] if body else 0))
+        if ftype == T_PICK:
+            return self._pick(seq, body)
         if not self.links:
             return self._error(seq, E_NO_LINKS)
         if ftype == T_FIND:
@@ -1827,8 +2134,7 @@ class Server:
         self.links.relay_out(held)
 
     def step(self, timeout=None):
-        if self.links:
-            due = self.links.next_due()
+        for due in (self.links.next_due() if self.links else None, self.helper.next_due()):
             if due is not None and (timeout is None or due < timeout):
                 timeout = due
         c = self.conn
@@ -1847,6 +2153,7 @@ class Server:
             self._release(c)
         if self.links:
             self.links.tick()
+        self.helper.tick()
 
     def serve_forever(self):
         while True:
@@ -1875,6 +2182,12 @@ def main(argv=None):
     ap.add_argument("--room", default=DEFAULT_ROOM, help="matchmaker room (two digits)")
     ap.add_argument("--matchmaker", help="match_service.php URL (default: the installed netlink.py's)")
     ap.add_argument("--stun", default="%s:%d" % DEFAULT_STUN, help="STUN server host:port")
+    env_games = [g for g in os.environ.get("SBHELPER_GAMES", "").split(":") if g]
+    ap.add_argument("--games", action="append", default=None,
+                    help="folder holding switchboard discs (repeatable; default: the Saturn games folders found)")
+    ap.add_argument("--mister-cmd", default=MISTER_CMD, help="MiSTer command FIFO; picking a disc loads it if present")
+    ap.add_argument("--mgl-dir", default="/tmp", help="where the MGL for a picked disc is written")
+    ap.add_argument("--rbf", default=MISTER_RBF, help="core the MGL names")
     ap.add_argument("--log-level", default="info")
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stdout, level=a.log_level.upper(),
@@ -1886,14 +2199,21 @@ def main(argv=None):
     nl_dir = os.environ.get("SBHELPER_NETLINK")
     mm = (lambda: HttpMatchmaker(a.matchmaker)) if a.matchmaker else (lambda: NetlinkMatchmaker(nl_dir))
     state = a.state_file or os.path.join(os.path.dirname(os.path.abspath(a.player_file)), "sbhelper_state.json")
+    shelf = GameShelf(folders=a.games or env_games or None,
+                      cache=os.path.join(os.path.dirname(os.path.abspath(state)), "sbhelper_games.json"))
+    launcher = Launcher(a.mister_cmd, a.mgl_dir, a.rbf)
     try:
         links = Links(port=a.udp_port, room=a.room, matchmaker=mm, stun=(sh, int(sp)), state_file=state)
-        srv = Server(Helper(a.player_file, links), a.host, a.port)
+        srv = Server(Helper(a.player_file, links, shelf, launcher), a.host, a.port)
     except OSError as e:
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
         return 1
     log.info("version %d listening on %s:%d pid %d; player file %s; links on UDP %d id %s room %s", VERSION, a.host,
              srv.addr[1], os.getpid(), a.player_file, links.port, links.hid.hex(), a.room)
+    log.info("games from %s; %s", ", ".join(shelf.searched()) or "(no games folder)",
+             "discs load through %s" % a.mister_cmd if launcher.available() else "no %s: the player swaps discs" %
+             a.mister_cmd)
+    shelf.scan_async()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         srv.serve_forever()

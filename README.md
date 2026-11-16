@@ -15,7 +15,7 @@ SATURN_LIBS=/path/to/saturn-libs ./build.sh  # use a different checkout
 
 `build.sh` mounts the checkout read-only at `/libs` and compiles `saturn-io/src/net.c`, `saturn-base/font_8x8.c`, `saturn-app/core/saturn_app_core.c`, `saturn-app/widgets/keyboard.c` and `saturn-vdp2/core/saturn_vdp2_core.c` from it (`--gc-sections` keeps only the scene helpers and the keyboard widget of saturn-app).
 
-The screens are built as saturn-app `lobby_scene_t` scenes with saturn-app's keyboard widget for names; `ui.c` lowers them onto VDP2 NBG0 through saturn-vdp2 with its own register-level PAL (no SGL, so nothing is left installed when the game starts). With a helper the menu lists this game's players with their ready state, the other players with what they play, and FIND PLAYERS / CALL AN ADDRESS / RENAME / HANG UP; the AT*NL and role menus keep the older text layout. The default checkout is `retro/saturn/libs`.
+The screens are built as saturn-app `lobby_scene_t` scenes with saturn-app's keyboard widget for names; `ui.c` lowers them onto VDP2 NBG0 through saturn-vdp2 with its own register-level PAL (no SGL, so nothing is left installed when the game starts). With a helper the menu shows the players (with what each is on, or the disc they just picked), then GAMES, then FIND PLAYERS / CALL / RENAME / HANG UP on one row. Picking a game, or a player on another game, picks that disc: on a MiSTer the helper loads it, elsewhere the screen says which disc to put in, and peers see the pick; the AT*NL and role menus keep the older text layout. The default checkout is `retro/saturn/libs`.
 
 `build/switchboard.bin` is the image without its payload. It shows "NO PAYLOAD" if booted as is.
 
@@ -35,12 +35,14 @@ It reads XBMAP.BIN and the game's GAMEINFO.BIN from the source disc and appends 
 `helper/sbhelper.py` (Python 3, stdlib only) runs beside the daemon or netlink.py and answers the switchboard's local call to `7926` (notes/design.md). At boot the switchboard re-attaches to a helper call left up, or dials one; with no helper it falls back to the AT*NL menu, then the role menu. Phase 2: the helper holds UDP links to other players' helpers (port 20011). FIND PLAYERS meets one through saturn.dreampipe.net (room 79, provisional) using the installed netlink.py's own requests; links then stay up on a 1/s keepalive across disc swaps, are shown lost after 15 s of silence, and end with a BYE on hang-up. The helper keeps its identity and recent peers in `sbhelper_state.json` beside the player file, so a restarted helper relinks to them without the matchmaker. Phase 3: select a player in the same game and choose to play; when both have chosen, the helpers agree roles and seed, the call is relayed raw to that one peer, today's agreement runs end to end, and the game launches. Quit, a reset or a disc swap re-attaches to the helper on the same call, with the links still held. Phase 5: a launched game's own redial (after carrier loss) dials `7926`, not the disc's matchmaking number; the helper holds the relay while the call is down, drops the partner's call too, and joins the redialled call back to the same peer. When a newcomer links through a find, the helper it reached introduces it to the players that helper has played a game with (and them to it), and nobody else; every link needs a secret token agreed at first contact or vouched for in an introduction, and every datagram is authenticated (notes/design.md 3).
 
 ```sh
-cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper test_links test_e2e   # e2e: several helpers, local matchmaker
+cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper test_games test_links test_e2e   # e2e: several helpers, local matchmaker
 /usr/bin/python3 prove_fail.py                                                    # every mutation must be caught (about 40 min)
 ```
 
 `rig/peer.py` runs a headless player (its own helper and a scripted Saturn) for bench runs with more than two players. `rig/fakemm.py` stands in for the matchmaker and STUN on the LAN for bench rehearsals (`[helper] args = --matchmaker ... --stun ...`).
 
-On the Mac rig, `rig/mac.sh start DISC OUT --ini netlink.ini` launches the helper from the ini's `[helper] path`, as the MiSTer daemon does.
+Games: the helper lists the switchboard discs (a cue whose XBAND/XBAND.BIN carries mkdisc's payload) under the Saturn games folders it finds (`/media/fat/Saturn`, `/media/fat/games/Saturn`, the USB ones), or under `--games DIR` / `SBHELPER_GAMES`, and keeps the last list in `sbhelper_games.json`. With `/dev/MiSTer_cmd` present (`--mister-cmd`), a pick writes `/tmp/sbhelper.mgl` (`--mgl-dir`, core `--rbf _Console/SaturnNetLink`) and sends `load_core`; the new disc's switchboard re-attaches on the same call.
+
+On the Mac rig, `rig/mac.sh start DISC OUT --ini netlink.ini` launches the helper from the ini's `[helper] path`, as the MiSTer daemon does. Give it an absolute disc path (the kit resolves relative ones in its own directory).
 
 `notes/` holds design notes. `evidence/`, `out/` and `build/` are gitignored.
