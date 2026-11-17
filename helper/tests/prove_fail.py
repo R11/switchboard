@@ -60,7 +60,7 @@ MUTATIONS = [
     (PY, "peer cap ignored", "        return len(self.active()) >= MAX_PEERS", "        return False"),
     (PY, "lost peer never comes back", "        if p.state == \"lost\":\n            log.info(\"%s is back after %.1fs\", p.label(), now - p.since)\n            p.state, p.since = \"linked\", now\n            self._back(p)\n        if dtype",
      "        if False:\n            pass\n        if dtype"),
-    (PY, "INFO not parsed", "        p.name, p.where, p.game, p.title = name, where, game, title", "        pass"),
+    (PY, "INFO not parsed", "        p.name, p.where, p.game, p.title, p.pick = name, where, game, title, pick", "        pass"),
     (PY, "match on one side's ready", "(p.where == W_SWITCHBOARD and self.hid in p.ready_for)", "(p.where == W_SWITCHBOARD)"),
     (PY, "GO epochs not checked", "if g and g[0] == game and g[2] == self.epoch and g[1] == p.epoch:", "if g and g[0] == game:"),
     (PY, "match across games", "if p is None or not self._they_ready(p) or p.game != game:",
