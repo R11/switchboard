@@ -46,6 +46,9 @@ class Matchmaker:
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.headers.get("User-Agent", "").startswith("Python-urllib"):
+                    self.send_error(406)        # what saturn.dreampipe.net answers urllib's default
+                    return
                 q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
                 mm.log.append(q)
                 act, gid, body = q.get("action"), q.get("gameID"), {}

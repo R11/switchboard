@@ -43,6 +43,8 @@ cd helper/tests && /usr/bin/python3 -m unittest test_sbhelper test_games test_li
 
 Games: the helper lists the switchboard discs (a cue whose XBAND/XBAND.BIN carries mkdisc's payload) under the Saturn games folders it finds (`/media/fat/Saturn`, `/media/fat/games/Saturn`, the USB ones), or under `--games DIR` / `SBHELPER_GAMES`, and keeps the last list in `sbhelper_games.json`. With `/dev/MiSTer_cmd` present (`--mister-cmd`), a pick writes `/tmp/sbhelper.mgl` (`--mgl-dir`, core `--rbf _Console/SaturnNetLink`) and sends `load_core`; the new disc's switchboard re-attaches on the same call.
 
+On a DreamPi (real Saturn + NetLink), `helper/install-dreampi.sh pi@DREAMPI` installs the helper in `/home/pi/sbhelper/` as the `sbhelper` systemd service and adds a transparent `[server:7926]` section to `netlink_config.ini` (dated backup beside it; upstream's config update keeps local server sections), then restarts dreampi only if no call is up. `helper/uninstall-dreampi.sh pi@DREAMPI [--purge]` undoes it. The DreamPi's python3 cannot import its netlink.py (that runs under Python 2), so the helper calls saturn.dreampipe.net directly with the same requests. `rig/dreampi_probe.py NAME --via netlink` plays the Saturn on the DreamPi, dialling 7926 through netlink.py's own routing and relay. `helper/tests/py37.sh` runs the suites under Python 3.7 in Docker.
+
 On the Mac rig, `rig/mac.sh start DISC OUT --ini netlink.ini` launches the helper from the ini's `[helper] path`, as the MiSTer daemon does. Give it an absolute disc path (the kit resolves relative ones in its own directory).
 
 `notes/` holds design notes. `evidence/`, `out/` and `build/` are gitignored.

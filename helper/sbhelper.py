@@ -99,6 +99,7 @@ DH_LEN = 256
 DEFAULT_UDP_PORT = 20011
 DEFAULT_ROOM = "79"         # provisional; must stay a room no stock game waits on
 DEFAULT_STUN = ("stun.l.google.com", 19302)
+MATCH_URL = "https://saturn.dreampipe.net/match_service.php"
 INFO_S = 1.0
 LOSS_S = 15.0
 HELLO_S = 0.5
@@ -314,11 +315,13 @@ class NetlinkMatchmaker:
 
 
 class HttpMatchmaker:
-    """The same match_service.php requests by URL, stdlib only (tests, or a mirror)."""
+    """The same match_service.php requests by URL, stdlib only (a host whose netlink.py cannot import, tests)."""
 
     KEY = "mySuperSecretSaturnKey1234"
+    # netlink.py's header; saturn.dreampipe.net answers urllib's default User-Agent with 406
+    UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
 
-    def __init__(self, url):
+    def __init__(self, url=MATCH_URL):
         self.url = url
 
     def _get(self, **params):
@@ -326,7 +329,8 @@ class HttpMatchmaker:
         import urllib.parse
         import urllib.request
         params["key"] = self.KEY
-        with urllib.request.urlopen(self.url + "?" + urllib.parse.urlencode(params), timeout=10) as r:
+        req = urllib.request.Request(self.url + "?" + urllib.parse.urlencode(params), headers={"User-Agent": self.UA})
+        with urllib.request.urlopen(req, timeout=10) as r:
             data = r.read()
         return json.loads(data.decode() or "{}") if data else {}
 
@@ -348,6 +352,16 @@ class HttpMatchmaker:
 
     def timeout(self, room, ip):
         self._get(action="timeout", gameID=room, client_ip=ip12(ip))
+
+
+def default_matchmaker(netlink_dir=None):
+    """netlink.py's own client where it imports (the MiSTer); else the same requests by URL (a DreamPi, whose
+    netlink.py runs under Python 2 and whose Python 3 has no requests)."""
+    try:
+        return NetlinkMatchmaker(netlink_dir)
+    except ImportError as e:
+        log.info("matchmaker: netlink.py unusable here (%s); calling %s directly", e, MATCH_URL)
+        return HttpMatchmaker(MATCH_URL)
 
 
 # ---- the peer link layer ----
@@ -2180,7 +2194,7 @@ def main(argv=None):
     ap.add_argument("--udp-port", type=int, default=int(os.environ.get("SBHELPER_UDP_PORT", DEFAULT_UDP_PORT)),
                     help="peer link port (0 = any)")
     ap.add_argument("--room", default=DEFAULT_ROOM, help="matchmaker room (two digits)")
-    ap.add_argument("--matchmaker", help="match_service.php URL (default: the installed netlink.py's)")
+    ap.add_argument("--matchmaker", help="match_service.php URL (default: the installed netlink.py's, else %s)" % MATCH_URL)
     ap.add_argument("--stun", default="%s:%d" % DEFAULT_STUN, help="STUN server host:port")
     env_games = [g for g in os.environ.get("SBHELPER_GAMES", "").split(":") if g]
     ap.add_argument("--games", action="append", default=None,
@@ -2197,7 +2211,7 @@ def main(argv=None):
         return 2
     sh, _, sp = a.stun.rpartition(":")
     nl_dir = os.environ.get("SBHELPER_NETLINK")
-    mm = (lambda: HttpMatchmaker(a.matchmaker)) if a.matchmaker else (lambda: NetlinkMatchmaker(nl_dir))
+    mm = (lambda: HttpMatchmaker(a.matchmaker)) if a.matchmaker else (lambda: default_matchmaker(nl_dir))
     state = a.state_file or os.path.join(os.path.dirname(os.path.abspath(a.player_file)), "sbhelper_state.json")
     shelf = GameShelf(folders=a.games or env_games or None,
                       cache=os.path.join(os.path.dirname(os.path.abspath(state)), "sbhelper_games.json"))

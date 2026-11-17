@@ -331,6 +331,21 @@ class Process(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    def test_matchmaker_falls_back_when_netlink_py_cannot_import(self):
+        d = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(d, "netlink.py"), "w") as f:
+                f.write("import requests_absent_here\n")
+            sys.modules.pop("netlink", None)
+            mm = sb.default_matchmaker(d)
+            self.assertIsInstance(mm, sb.HttpMatchmaker)
+            self.assertEqual(mm.url, "https://saturn.dreampipe.net/match_service.php")
+            self.assertTrue(mm.UA.startswith("Mozilla/5.0"))
+        finally:
+            sys.path[:] = [p for p in sys.path if not p.startswith(d)]
+            sys.modules.pop("netlink", None)
+            shutil.rmtree(d)
+
 
 class CrossCheckC(unittest.TestCase):
     """sbframe.c (the Saturn's framing) against this file's, built for the host."""
