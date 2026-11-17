@@ -112,6 +112,14 @@ class Links(LinkTest):
         self.pump(rounds=2)
         self.assertEqual(rows(b)[1]["ALICE2"][1], sb.W_AWAY)
 
+    def test_a_menu_with_no_disc_is_logged_as_a_menu(self):
+        a, b = self.make("ALICE"), self.make("MENU", 0)
+        with self.assertLogs("sbhelper", "INFO") as got:
+            self.link(a, b)
+        self.assertTrue(any("MENU in a menu 00000000 'T MENU'" in m for m in got.output), got.output)
+        self.assertTrue(any("ALICE in the switchboard A007FED9" in m for m in got.output), got.output)
+        self.assertEqual(rows(a)[1]["MENU"][1:], (sb.W_SWITCHBOARD, 0))
+
     def test_hello_ignored_unless_finding(self):
         a, b = self.make("ALICE"), self.make("BOB")
         a.start_find(None, sb.ROLE_DIRECT, self.addr(b))

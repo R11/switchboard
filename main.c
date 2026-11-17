@@ -1407,7 +1407,7 @@ static int lwhere(line_t* l, const sb_peer_t* p)
 {
     switch (p->where) {
     case SB_W_CONNECTING: ls(l, "JOINING"); return UI_DIM;
-    case SB_W_MENU:       if (p->game) ltitle(l, p->game); return UI_WHITE;
+    case SB_W_MENU:       if (p->game) ltitle(l, p->game); else ls(l, "IN MENU"); return UI_WHITE;
     case SB_W_WITH_ME:    ls(l, "PLAYING WITH YOU"); return UI_GREEN;
     case SB_W_WITH_OTHER: ls(l, "PLAYING "); if (p->game) ltitle(l, p->game); return UI_DIM;
     case SB_W_AWAY:       ls(l, "AWAY"); return UI_DIM;
@@ -1554,7 +1554,7 @@ static void h_render_player(void)
     line_t l = { .n = 0 };
     if (!p) { sstr(2, 3, UI_DIM, "NOT CONNECTED NOW"); h_action(HI_BACK, 0, 6, "BACK"); return; }
     sstr(2, 3, UI_YELLOW, pname(p));
-    if (p->where == SB_W_MENU) ls(&l, "ON ");
+    if (p->where == SB_W_MENU && p->game) ls(&l, "ON ");
     int pal = lwhere(&l, p);
     sline(2, 4, pal, &l);
     if (p->where < SB_W_GONE) h_action(HI_DROP, p->idx, 6, "HANG UP");

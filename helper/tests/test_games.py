@@ -179,7 +179,7 @@ def hello(ver=4, game=DIE_HARD, title=b"DIE HARD ARCADE"):
     return bytes([ver]) + struct.pack(">II", 0x3F, game) + bytes([len(title)]) + title
 
 
-class Pick(unittest.TestCase):
+class PickBase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.root = os.path.join(self.dir, "Saturn")
@@ -192,7 +192,7 @@ class Pick(unittest.TestCase):
         self.mgl_dir = os.path.join(self.dir, "mgl")
         os.mkdir(self.mgl_dir)
         self.clock = Clock()
-        self.helper(sb.Launcher(self.cmd, self.mgl_dir))
+        self.helper(sb.Launcher(self.cmd, self.mgl_dir, clock=self.clock))
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -219,6 +219,8 @@ class Pick(unittest.TestCase):
             self.clock.t += 0.05
             self.h.tick()
 
+
+class Pick(PickBase):
     def test_games_list_and_caps(self):
         caps = self.helper(sb.Launcher(self.cmd, self.mgl_dir))
         self.assertTrue(caps & sb.CAP_GAMES and caps & sb.CAP_LAUNCH)
@@ -292,6 +294,72 @@ class Pick(unittest.TestCase):
 
     def test_short_pick(self):
         self.assertEqual(self.ask(sb.T_PICK, b"\x29\x9a")[2][0], sb.E_BAD_BODY)
+
+    def replace_cmd(self):
+        """What MiSTer Main does when it restarts for a core: a new MiSTer_cmd at the same path."""
+        with open(self.cmd + ".new", "w"):
+            pass
+        os.replace(self.cmd + ".new", self.cmd)
+
+    def test_no_load_while_main_restarts_for_the_last_one(self):
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.run_for(1)
+        self.assertEqual(self.cmd_text().count("load_core"), 1)
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.run_for(3)
+        self.assertEqual(self.cmd_text().count("load_core"), 1)     # still the old MiSTer_cmd: Main is not back
+        self.replace_cmd()
+        self.run_for(1)
+        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, "sbhelper.mgl"))
+
+    def test_a_core_that_never_restarts_holds_a_load_only_so_long(self):
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.run_for(1)
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.run_for(sb.LOAD_SETTLE_S - 2)
+        self.assertEqual(self.cmd_text().count("load_core"), 1)
+        self.run_for(2)
+        self.assertEqual(self.cmd_text().count("load_core"), 2)
+
+
+@unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
+class FifoPick(PickBase):
+    """PICK against a FIFO with no reader yet: Main is between cores."""
+
+    def setUp(self):
+        super().setUp()
+        os.remove(self.cmd)
+        os.mkfifo(self.cmd)
+        self.helper(sb.Launcher(self.cmd, self.mgl_dir, clock=self.clock))
+        self.reader = None
+
+    def tearDown(self):
+        if self.reader is not None:
+            os.close(self.reader)
+        super().tearDown()
+
+    def read(self):
+        try:
+            return os.read(self.reader, 4096).decode()
+        except BlockingIOError:
+            return ""
+
+    def test_no_reader_is_retried_until_main_is_back(self):
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.run_for(3)
+        self.reader = os.open(self.cmd, os.O_RDONLY | os.O_NONBLOCK)
+        self.run_for(1)
+        self.assertEqual(self.read(), "load_core %s\n" % os.path.join(self.mgl_dir, "sbhelper.mgl"))
+        self.run_for(2)
+        self.assertEqual(self.read(), "")
+
+    def test_no_reader_for_too_long_gives_up(self):
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.run_for(sb.LAUNCH_WAIT_S + 1)
+        self.reader = os.open(self.cmd, os.O_RDONLY | os.O_NONBLOCK)
+        self.run_for(2)
+        self.assertEqual(self.read(), "")
+        self.assertIsNone(self.h.launch_at)
 
 
 @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")

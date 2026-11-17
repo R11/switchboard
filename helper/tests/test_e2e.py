@@ -443,6 +443,92 @@ class Games(E2E):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "none")))
 
 
+class Menu(E2E):
+    """B is a Satiator menu's Online panel (HELLO game 0): A lists it as in a menu, then on the disc it picked."""
+
+    def test_menu_then_pick_then_the_disc(self):
+        ha, a = self.player("a", "ALICE", ver=4)
+        hb, b = self.player("b", "BOB", 0, b"SATIATOR MENU", args=["--mister-cmd", os.path.join(self.dir, "none")],
+                            ver=4)
+        a.find(sb.ROLE_WAIT)
+        time.sleep(1.0)
+        b.find(sb.ROLE_JOIN)
+        a.until(lambda f, r: r.get("BOB", (0, 0, 1))[1:] == (sb.W_SWITCHBOARD, 0), 10, "A sees BOB in the menu")
+        self.assertIn("BOB in a menu 00000000 'SATIATOR MENU'", ha.log())
+        self.assertEqual(b.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x00"))
+        a.until(lambda f, r: r["BOB"][1:] == (sb.W_SWITCHING, LAST_BRONX), 3, "A sees BOB picked LB")
+        b.close()                                           # the menu launches the disc, whose switchboard calls
+        b = Saturn(hb, LAST_BRONX, b"LAST BRONX", ver=4)
+        self.saturns.append(b)
+        a.until(lambda f, r: r["BOB"][1:] == (sb.W_SWITCHBOARD, LAST_BRONX), 3, "A sees BOB on LB")
+        self.assertIn("BOB in the switchboard 299ABC16 'LAST BRONX'", ha.log())
+
+
+class FakeMain(threading.Thread):
+    """MiSTer Main's MiSTer_cmd: after load_core it stops reading for busy_s, exits, and its successor makes a new
+    FIFO restart_s later. Lines written to the old FIFO in between are lost, as on the device."""
+
+    def __init__(self, path, busy_s, restart_s):
+        super().__init__(daemon=True)
+        self.path, self.busy_s, self.restart_s = path, busy_s, restart_s
+        self.got, self.halt, self.gen = [], threading.Event(), 0
+        self._open()
+
+    def _open(self):
+        if os.path.exists(self.path):
+            os.unlink(self.path)
+        os.mkfifo(self.path)
+        self.fd = os.open(self.path, os.O_RDWR | os.O_NONBLOCK)
+        self.gen += 1
+
+    def run(self):
+        while not self.halt.is_set():
+            try:
+                data = os.read(self.fd, 4096).decode()
+            except BlockingIOError:
+                time.sleep(0.02)
+                continue
+            for line in data.splitlines():
+                self.got.append((self.gen, line))
+            if "load_core" in data:
+                time.sleep(self.busy_s)
+                os.close(self.fd)
+                time.sleep(self.restart_s)
+                self._open()
+        os.close(self.fd)
+
+
+class Launch(E2E):
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
+    def test_a_load_waits_for_main_to_come_back(self):
+        import test_games
+        root = os.path.join(self.dir, "Saturn")
+        test_games.make_disc(os.path.join(root, "netlink-tests", "SBLB"), "SBLB", LAST_BRONX)
+        cmd = os.path.join(self.dir, "MiSTer_cmd")
+        main = FakeMain(cmd, busy_s=2.0, restart_s=2.0)
+        main.start()
+        try:
+            ha, a = self.player("a", "ALICE", args=["--games", root, "--mister-cmd", cmd, "--mgl-dir", self.dir],
+                                ver=4)
+            for _ in range(50):
+                if not a.ask(sb.T_GAMES_Q, b"\0")[2][1] & sb.F_GAMES_BUSY:
+                    break
+                time.sleep(0.1)
+            line = "load_core %s" % os.path.join(self.dir, "sbhelper.mgl")
+            self.assertEqual(a.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
+            time.sleep(1.0)                                 # the first load_core is in; Main is busy loading
+            self.assertEqual(a.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
+            end = time.monotonic() + sb.LOAD_SETTLE_S + 5     # a reused inode number waits out the settle time
+            while len(main.got) < 2 and time.monotonic() < end:
+                time.sleep(0.1)
+        finally:
+            main.halt.set()
+            main.join(10)
+        self.assertEqual([l for _, l in main.got], [line, line], ha.log())
+        self.assertEqual([g for g, _ in main.got], [1, 2])   # the second went to the new FIFO
+        self.assertIn("load_core waits: a core is still loading", ha.log())
+
+
 class Loss(E2E):
     def test_loss_seen_at_fifteen_seconds(self):
         ha, a = self.player("a", "ALICE")

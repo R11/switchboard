@@ -17,6 +17,7 @@ Python 3.5+, stdlib only (netlink.py brings its own imports).
 
 import argparse
 import collections
+import errno
 import hashlib
 import hmac
 import ipaddress
@@ -130,6 +131,9 @@ TITLE_MAX = 24
 
 PICK_S = 120.0              # a pick is shown to peers this long unless our new disc says HELLO first
 LAUNCH_DELAY_S = 0.5        # the Saturn reads PICK's answer before its core reloads
+LAUNCH_RETRY_S = 0.5
+LAUNCH_WAIT_S = 15.0        # MiSTer_cmd has no reader while Main restarts for a core: ENXIO is retried this long
+LOAD_SETTLE_S = 10.0        # a load_core that brings no new MiSTer_cmd by then is taken as failed
 GAMES_RESCAN_S = 300.0
 GAME_HERE = 0x01            # GAMES entry flag: the disc is in our games folder
 SECTOR, SECTOR_USER = 2352, 2048
@@ -1178,7 +1182,8 @@ class Links:
         they = self.hid in ready
         if (name, where, game, title, partner, they, pick) != (p.name, p.where, p.game, p.title, p.partner,
                                                                self.hid in p.ready_for, p.pick):
-            what = {W_CONNECTING: "connecting", W_SWITCHBOARD: "in the switchboard", W_AWAY: "away",
+            what = {W_CONNECTING: "connecting", W_SWITCHBOARD: "in the switchboard" if game else "in a menu",
+                    W_AWAY: "away",
                     W_PLAYING: "playing with us" if partner == self.hid else "playing with someone else"}
             log.info("%s: %s %s %08X %r%s%s", p.label(), name, what.get(where, where), game, title,
                      "; picked %08X" % pick if pick else "", "; ready to start with us" if they else "")
@@ -1759,9 +1764,10 @@ class GameShelf:
 class Launcher:
     """Loads a disc on a MiSTer: an MGL naming the NetLink core and the cue, then load_core on MiSTer_cmd."""
 
-    def __init__(self, cmd=MISTER_CMD, mgl_dir="/tmp", rbf=MISTER_RBF):
-        self.cmd, self.mgl_dir, self.rbf = cmd, mgl_dir, rbf
+    def __init__(self, cmd=MISTER_CMD, mgl_dir="/tmp", rbf=MISTER_RBF, clock=time.monotonic):
+        self.cmd, self.mgl_dir, self.rbf, self.clock = cmd, mgl_dir, rbf, clock
         self.mgl = os.path.join(mgl_dir, "sbhelper.mgl")
+        self.sent_ino = self.sent_at = None
 
     def available(self):
         return bool(self.cmd) and os.path.exists(self.cmd)
@@ -1775,13 +1781,28 @@ class Launcher:
             f.write(text)
         os.replace(tmp, self.mgl)
 
+    def loading(self):
+        """From our load_core until Main, restarted for the core, has made a new MiSTer_cmd (a write before is lost)."""
+        if self.sent_ino is None:
+            return False
+        try:
+            same = os.stat(self.cmd).st_ino == self.sent_ino
+        except OSError:
+            same = True
+        if same and self.clock() - self.sent_at < LOAD_SETTLE_S:
+            return True
+        self.sent_ino = None
+        return False
+
     def load(self):
         """Never blocks: a MiSTer_cmd with no reader fails instead (ENXIO)."""
         fd = os.open(self.cmd, os.O_WRONLY | os.O_NONBLOCK | getattr(os, "O_APPEND", 0))
         try:
+            ino = os.fstat(fd).st_ino
             os.write(fd, ("load_core %s\n" % self.mgl).encode())
         finally:
             os.close(fd)
+        self.sent_ino, self.sent_at = ino, self.clock()
 
 
 class PlayerFile:
@@ -1823,7 +1844,8 @@ class Helper:
         self.title = ""
         self.pick = 0
         self.pick_until = None
-        self.launch_at = None
+        self.launch_at = self.launch_until = None
+        self.launch_waited = False
         if links:
             links.set_local(name=self.player.load())
 
@@ -1840,15 +1862,34 @@ class Helper:
     def tick(self):
         now = self.clock()
         if self.launch_at is not None and now >= self.launch_at:
-            self.launch_at = None
-            try:
-                self.launcher.load()
-                log.info("load_core %s sent to %s", self.launcher.mgl, self.launcher.cmd)
-            except OSError as e:
-                log.warning("cannot load the disc: %s: %s", self.launcher.cmd, e)
+            self._launch(now)
         if self.pick_until is not None and now >= self.pick_until:
             log.info("pick %08X expired: no HELLO from that disc", self.pick)
             self._set_pick(0)
+
+    def _launch(self, now):
+        """Send the pending load_core, or wait while Main restarts (a core loading, MiSTer_cmd without a reader)."""
+        why = "a core is still loading" if self.launcher.loading() else None
+        if why is None:
+            try:
+                self.launcher.load()
+                log.info("load_core %s sent to %s", self.launcher.mgl, self.launcher.cmd)
+                self.launch_at = None
+                return
+            except OSError as e:
+                if e.errno != errno.ENXIO:
+                    log.warning("cannot load the disc: %s: %s", self.launcher.cmd, e)
+                    self.launch_at = None
+                    return
+                why = "%s has no reader" % self.launcher.cmd
+        if now >= self.launch_until:
+            log.warning("cannot load the disc: %s after %.0f s", why, LAUNCH_WAIT_S)
+            self.launch_at = None
+            return
+        if not self.launch_waited:
+            log.info("load_core waits: %s", why)
+            self.launch_waited = True
+        self.launch_at = now + LAUNCH_RETRY_S
 
     def _pick(self, seq, body):
         if len(body) < 4:
@@ -1867,6 +1908,7 @@ class Helper:
                 log.warning("PICK %08X: cannot write %s: %s", game, self.launcher.mgl, e)
                 return self._error(seq, E_LAUNCH)
             self.launch_at = self.clock() + LAUNCH_DELAY_S
+            self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
         self._set_pick(game)
         log.info("PICK %08X %s%s", game, g["title"] if g else "(not in the games folder)",
                  "; loading %s" % self.shelf.mgl_path(g["cue"]) if launch else "; the player swaps the disc")
