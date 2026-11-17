@@ -1612,7 +1612,8 @@ static void h_render(void)
     int pal = h_next(&l);
     if (l.n > 36) l.n = 36;
     sline(2, 23, pal, &l);
-    if (h_event[0] && before(h_event_until)) sstr(2, 24, h_event_pal, h_event);
+    if (h_event[0] && before(h_event_until) && !((int)strlen(h_event) == l.n && !memcmp(h_event, l.b, (size_t)l.n)))
+        sstr(2, 24, h_event_pal, h_event);
     sstr(2, 26, UI_DIM, h_view == V_MAIN ? "UP/DOWN MOVE   A SELECT" : "UP/DOWN MOVE   A SELECT   B BACK");
     g_dirty = true;
 }
