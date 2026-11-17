@@ -116,8 +116,8 @@ so it never collides with upstream's 20001/20002 or TCP 65432.
 
 - **First contact.** `FIND(room, join|wait)` from the switchboard. The helper STUNs its own UDP
   port and calls the matchmaker's `wait`+`status` or `match` with that room, as
-  `Netlink.register/get_status/get_match` do. It imports those from the installed netlink.py
-  rather than copying them. Then it punches through to the returned ip:port and exchanges HELLO
+  `Netlink.register/get_status/get_match` do, in room `-1` by default (`--room` overrides). It
+  imports those from the installed netlink.py rather than copying them. Then it punches through to the returned ip:port and exchanges HELLO
   datagrams. A peer that does not answer the helper HELLO within 10 s is not a switchboard; it is
   dropped and the room is deregistered (`timeout`). A typed direct address skips the matchmaker.
 - **Keepalive and loss.** An INFO datagram goes to every peer once a second and on every change.
@@ -343,7 +343,8 @@ DreamPi (`rig/stockpair.sh`), unchanged from today.
 
 ## 8. Open questions for the user
 
-1. Which matchmaker room ids may the switchboard use? They must be ones no stock game waits on.
+1. (Answered 2026-11-17: room `-1`. Games only reach 00-99; the server takes any two-character
+   number, and `-1` is outside what a dial string can give.)
 2. (Answered 2026-11-01: a newcomer meets only the players its helper has played with.)
 3. Is claiming one fixed helper dial number (for example `7926`) fine, and should it be proposed
    upstream?

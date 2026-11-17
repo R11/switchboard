@@ -98,7 +98,7 @@ DH_P = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020B
 DH_LEN = 256
 
 DEFAULT_UDP_PORT = 20011
-DEFAULT_ROOM = "79"         # provisional; must stay a room no stock game waits on
+DEFAULT_ROOM = "-1"         # the server takes any 2-character number; a Saturn dial string can only give 00-99
 DEFAULT_STUN = ("stun.l.google.com", 19302)
 MATCH_URL = "https://saturn.dreampipe.net/match_service.php"
 INFO_S = 1.0
@@ -345,8 +345,8 @@ class HttpMatchmaker:
         return ip_from12(addr), int(port)
 
     def wait(self, room, ip, port):
-        self._get(action="wait", gameID=room, client_ip=ip12(ip), port=port)
-        return True
+        r = self._get(action="wait", gameID=room, client_ip=ip12(ip), port=port)
+        return r.get("status") == "waiting for a match"
 
     def status(self, room, ip):
         return self._opp(self._get(action="status", gameID=room, client_ip=ip12(ip)), "matched")
@@ -2235,7 +2235,7 @@ def main(argv=None):
                     help="identity and recent peers (default: sbhelper_state.json beside the player file)")
     ap.add_argument("--udp-port", type=int, default=int(os.environ.get("SBHELPER_UDP_PORT", DEFAULT_UDP_PORT)),
                     help="peer link port (0 = any)")
-    ap.add_argument("--room", default=DEFAULT_ROOM, help="matchmaker room (two digits)")
+    ap.add_argument("--room", default=DEFAULT_ROOM, help="matchmaker room: -1, or two digits (rooms games use)")
     ap.add_argument("--matchmaker", help="match_service.php URL (default: the installed netlink.py's, else %s)" % MATCH_URL)
     ap.add_argument("--stun", default="%s:%d" % DEFAULT_STUN, help="STUN server host:port")
     env_games = [g for g in os.environ.get("SBHELPER_GAMES", "").split(":") if g]
@@ -2248,8 +2248,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stdout, level=a.log_level.upper(),
                         format="%(asctime)s sbhelper %(levelname)s %(message)s")
-    if not re.fullmatch(r"\d\d", a.room):
-        log.error("--room must be two digits")
+    if not re.fullmatch(r"-1|\d\d", a.room):
+        log.error("--room must be -1 or two digits")
         return 2
     sh, _, sp = a.stun.rpartition(":")
     nl_dir = os.environ.get("SBHELPER_NETLINK")

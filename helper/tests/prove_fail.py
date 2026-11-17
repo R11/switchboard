@@ -56,6 +56,8 @@ MUTATIONS = [
     (PY, "drop keeps the peer", "            del self.peers[p.hid]\n            self._forget_recent(p.hid)",
      "            p.state = p.state\n            self._forget_recent(p.hid)"),
     (PY, "STUN port not unXORed", "^ (STUN_MAGIC >> 16)", "^ 0"),
+    (PY, "old room 79", 'DEFAULT_ROOM = "-1"', 'DEFAULT_ROOM = "79"'),
+    (PY, "wait reply not checked", 'return r.get("status") == "waiting for a match"', "return True"),
     (PY, "room ignored", "        room = room or self.room", "        room = \"00\""),
     (PY, "peer cap ignored", "        return len(self.active()) >= MAX_PEERS", "        return False"),
     (PY, "lost peer never comes back", "        if p.state == \"lost\":\n            log.info(\"%s is back after %.1fs\", p.label(), now - p.since)\n            p.state, p.since = \"linked\", now\n            self._back(p)\n        if dtype",

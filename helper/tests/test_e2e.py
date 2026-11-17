@@ -40,6 +40,15 @@ DIE_HARD, LAST_BRONX = 0xA007FED9, 0x299ABC16
 class Matchmaker:
     """saturn.dreampipe.net/match_service.php as netlink.py's client code uses it."""
 
+    @staticmethod
+    def valid_room(gid):
+        """The live server's gameID check as observed: exactly two characters that PHP reads as a number."""
+        try:
+            float(gid)
+        except (TypeError, ValueError):
+            return False
+        return len(gid) == 2
+
     def __init__(self, bind=("127.0.0.1", 0)):
         self.waiting, self.matched, self.log = {}, {}, []
         mm = self
@@ -52,8 +61,11 @@ class Matchmaker:
                 q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
                 mm.log.append(q)
                 act, gid, body = q.get("action"), q.get("gameID"), {}
-                if act == "wait":
+                if not Matchmaker.valid_room(gid):
+                    body = {"status": "invalid input"}
+                elif act == "wait":
                     mm.waiting[gid] = (q["client_ip"], q["port"])
+                    body = {"status": "waiting for a match"}
                 elif act == "status":
                     body = {"status": "matched", "opponent ip_address": mm.matched.pop(gid)} \
                         if gid in mm.matched else {"status": "waiting"}
@@ -137,7 +149,7 @@ class HelperProc:
                    SBHELPER_UDP_PORT=str(self.udp), SBHELPER_STATE_FILE=self.state, PYTHONDONTWRITEBYTECODE="1")
         with open(self.log_path, "a") as out:
             self.p = subprocess.Popen([sys.executable, SUT, "--matchmaker", self.mm.url, "--stun",
-                                       "127.0.0.1:%d" % self.stun.port, "--room", "79"] + self.args, env=env, stdout=out,
+                                       "127.0.0.1:%d" % self.stun.port] + self.args, env=env, stdout=out,
                                       stderr=subprocess.STDOUT)
 
     def log(self):
@@ -386,7 +398,7 @@ class Group(E2E):
 
         log = [(q["action"], q["port"] if "port" in q else "") for q in self.mm.log]
         self.assertNotIn("timeout", [x[0] for x in log[:2]])
-        self.assertEqual([q["gameID"] for q in self.mm.log], ["79"] * len(self.mm.log))
+        self.assertEqual([q["gameID"] for q in self.mm.log], ["-1"] * len(self.mm.log))
         print("\nmatchmaker requests:", " ".join(x[0] for x in log))
 
 
@@ -880,6 +892,22 @@ class Restart(E2E):
         self.assertEqual(len(a.poll()[1]), 1)
 
 
+class Room(unittest.TestCase):
+    """The default room is one the server takes and no Saturn dial string (#0xx#, #1xx#) can reach."""
+
+    def test_default_room(self):
+        self.assertIsNone(re.fullmatch(r"\d\d", sb.DEFAULT_ROOM))
+        mm = Matchmaker()
+        try:
+            m = sb.HttpMatchmaker(mm.url)
+            self.assertFalse(m.wait("9999", "10.0.0.60", 20011))
+            self.assertTrue(m.wait(sb.DEFAULT_ROOM, "10.0.0.60", 20011))
+            self.assertEqual(m.match(sb.DEFAULT_ROOM, "10.0.0.22", 20012), ("10.0.0.60", 20011))
+            self.assertEqual(m.status(sb.DEFAULT_ROOM, "10.0.0.60"), ("10.0.0.22", 20012))
+        finally:
+            mm.close()
+
+
 class NetlinkPath(unittest.TestCase):
     """The default matchmaker client: the installed netlink.py's own request code."""
 
@@ -894,9 +922,9 @@ import sbhelper
 real = requests.get
 requests.get = lambda url, *a, **k: real(url.replace("https://saturn.dreampipe.net/match_service.php", %r), *a, **k)
 m = sbhelper.NetlinkMatchmaker(%r)
-print(m.wait("79", "10.0.0.60", 20011), m.status("79", "10.0.0.60"))
-print(m.match("79", "10.0.0.22", 20012), m.status("79", "10.0.0.60"), m.match("79", "10.0.0.22", 20012))
-m.timeout("79", "10.0.0.22")
+print(m.wait("-1", "10.0.0.60", 20011), m.status("-1", "10.0.0.60"))
+print(m.match("-1", "10.0.0.22", 20012), m.status("-1", "10.0.0.60"), m.match("-1", "10.0.0.22", 20012))
+m.timeout("-1", "10.0.0.22")
 """ % (os.path.dirname(SUT), mm.url, NETLINK_VENDOR)
         try:
             env = dict(os.environ, PYTHONPATH=os.path.join(NETLINK_VENDOR, "pylib"), PYTHONDONTWRITEBYTECODE="1")
