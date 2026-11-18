@@ -173,7 +173,7 @@ LOOK_RETRY_S = 4.5          # a lobby member is unseen for up to POLL_S + MM_GAP
 IDLE_S = 120.0
 IDLE_LEAVE_S = 600.0
 GONE_LEAVE_S = 120.0        # the Saturn has not been back on the helper call for this long
-PRESENT_S = 8.0             # a Saturn in control mode that sends nothing for this long is not in the switchboard
+PRESENT_S = 4.0             # a Saturn in control mode that sends nothing for this long is not in the switchboard
 HOUSE_BLOCK_S = 150.0       # a household member whose Saturn left this recently may be in a stock wait (120 s)
 WANT_S = 300.0              # a picked game waits this long for both systems to load it
 DECLINED_S = 10.0
@@ -1220,7 +1220,7 @@ class Links:
         if p.addr != addr:
             log.info("%s moved to %s:%d", p.label(), addr[0], addr[1])
             p.addr = addr
-        if p.state == "lost":
+        if p.state == "lost" and dtype != D_BYE:
             log.info("%s is back after %.1fs", p.label(), now - p.since)
             p.state, p.since = "linked", now
             self._back(p)
@@ -2871,7 +2871,8 @@ class Helper:
                 self.links.set_local(name=name)
             return self._ok(seq)
         if ftype == T_MY_GAME:
-            if self.links:
+            same = len(body) >= 4 and struct.unpack(">I", body[:4])[0] == self.game
+            if self.links and not same:     # the switchboard repeats HELLO's game: a start agreed since then stands
                 self.links.clear_ready("MY_GAME")
             if not self._set_game(body, 0):
                 return self._error(seq, E_BAD_BODY)

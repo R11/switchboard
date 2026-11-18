@@ -8,7 +8,9 @@ import importlib.util
 import ipaddress
 import os
 import random
+import shutil
 import struct
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -120,6 +122,8 @@ class LocalMM(test_e2e.Matchmaker):
 class Lobby(unittest.TestCase):
     def setUp(self):
         random.seed(7)
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
         self.clock = Clock()
         self.wall = lambda: 1.7e9 + self.clock.t
         self.net = Net()
@@ -476,6 +480,23 @@ class Ask(Lobby):
         self.advance(5)
         self.assertEqual((a.patch, b.patch, a.want, b.want), (None, None, 0, 0))
         self.assertIs(a.partner_peer(), a.peers[b.hid])
+
+    def test_my_game_right_after_hello_keeps_the_start_agreed_between(self):
+        a, b = self.pair()
+        a.ask_peer(self.idx(a, b))
+        b.ask_peer(self.idx(b, a))
+        self.advance(1.5)
+        ha = sb.Helper(os.path.join(self.dir, "a.txt"), links=a, clock=self.clock)
+        call = ha.new_call()
+        hello = bytes([5]) + struct.pack(">I", 0x5F) + struct.pack(">I", GAME_A) + bytes([3]) + b"T A"
+        self.assertEqual(sb.Decoder().feed(ha.handle(call, sb.T_HELLO, 1, hello))[0][0], sb.T_WELCOME)
+        b.pick_want(GAME_A)                         # the partner's pick lands between HELLO and MY_GAME
+        self.advance(1.0)
+        self.assertTrue(a.patch)
+        ha.handle(call, sb.T_MY_GAME, 2, struct.pack(">I", GAME_A) + bytes([3]) + b"T A")
+        self.assertTrue(a.patch and a.start_body())
+        ha.handle(call, sb.T_MY_GAME, 3, struct.pack(">I", GAME_B) + bytes([3]) + b"T B")
+        self.assertIsNone(a.patch)                  # a different disc does cancel it
 
     def test_the_partner_load_is_asked_of_the_helper(self):
         a, b = self.pair(GAME_B)
