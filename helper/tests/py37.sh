@@ -1,9 +1,9 @@
 #!/bin/sh
 # The helper's suites under Python 3.7 (a DreamPi's python3) in a python:3.7-slim container.
-# usage: helper/tests/py37.sh [unittest module ...]   (default: test_sbhelper test_games test_links test_e2e)
+# usage: helper/tests/py37.sh [unittest module ...]   (default: test_sbhelper test_games test_links test_lobby test_e2e)
 set -eu
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-MODS=${*:-test_sbhelper test_games test_links test_e2e}
+MODS=${*:-test_sbhelper test_games test_links test_lobby test_e2e}
 exec docker run --rm -v "$REPO/helper:/src/helper:ro" python:3.7-slim sh -c \
     "python -V && mkdir -p /tmp/r && cp -r /src/helper /tmp/r/ && cd /tmp/r/helper/tests && \
      PYTHONDONTWRITEBYTECODE=1 python -m unittest $MODS"

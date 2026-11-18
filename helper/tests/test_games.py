@@ -101,18 +101,31 @@ class Shelf(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir)
 
-    def test_located_anywhere_under_the_root_titles_and_order(self):
-        make_disc(os.path.join(self.root, "netlink-tests", "SBLB"), "SBLB", LAST_BRONX, "LAST BRONX USA")
-        make_disc(os.path.join(self.root, "netlink-tests", "SBDH"), "SBDH", DIE_HARD, "DIE HARD XBAND H7")
-        make_disc(os.path.join(self.root, "7_XBAND", "Mine"), "MINE", OTHER, "my test game")
-        make_disc(os.path.join(self.root, "7_XBAND", "Stock"), "STOCK", payload=False)
-        make_disc(os.path.join(self.root, ".hidden", "SBX"), "SBX", 0x0BADF00D, "HIDDEN")
-        shelf = sb.GameShelf(roots=[self.root, os.path.join(self.dir, "games", "Saturn")])
-        self.assertEqual(shelf.searched(), [self.root])
+    def test_only_the_online_folder_of_each_location_any_case(self):
+        usb = os.path.join(self.dir, "usb0", "games", "Saturn")
+        make_disc(os.path.join(self.root, "Online", "SBLB"), "SBLB", LAST_BRONX, "LAST BRONX USA")
+        make_disc(os.path.join(usb, "ONLINE", "SBDH"), "SBDH", DIE_HARD, "DIE HARD XBAND H7")
+        make_disc(os.path.join(self.root, "Online", "7_XBAND", "Mine"), "MINE", OTHER, "my test game")
+        make_disc(os.path.join(self.root, "Online", "Stock"), "STOCK", payload=False)
+        make_disc(os.path.join(self.root, "Online", ".hidden", "SBX"), "SBX", 0x0BADF00D, "HIDDEN")
+        make_disc(os.path.join(self.root, "netlink-tests", "SBX"), "SBX", 0x0BADF00E, "NOT ONLINE")
+        shelf = sb.GameShelf(roots=[os.path.join(self.dir, "games", "Saturn"), self.root, usb])
+        self.assertTrue(shelf.plain())                          # nothing read yet
         got = [(g["id"], g["title"]) for g in shelf.scan()]
+        self.assertEqual(shelf.searched(), [os.path.join(self.root, "Online"), os.path.join(usb, "ONLINE")])
+        self.assertFalse(shelf.plain())
         self.assertEqual(got, [(DIE_HARD, "DIE HARD ARCADE"), (LAST_BRONX, "LAST BRONX"), (OTHER, "MY TEST GAME")])
-        self.assertEqual(shelf.mgl_path(shelf.find(LAST_BRONX)["cue"]), "netlink-tests/SBLB/SBLB.cue")
+        self.assertEqual(shelf.mgl_path(shelf.find(LAST_BRONX)["cue"]), "Online/SBLB/SBLB.cue")
+        self.assertEqual(shelf.mgl_path(shelf.find(DIE_HARD)["cue"]), "ONLINE/SBDH/SBDH.cue")
         self.assertIsNone(shelf.find(0x0BADF00D))
+        self.assertIsNone(shelf.find(0x0BADF00E))
+
+    def test_no_online_folder_is_a_plain_saturn(self):
+        make_disc(os.path.join(self.root, "SBLB"), "SBLB", LAST_BRONX)
+        shelf = sb.GameShelf(roots=[self.root])
+        self.assertEqual(shelf.scan(), [])
+        self.assertTrue(shelf.plain())
+        self.assertTrue(sb.GameShelf(folders=[]).plain())
 
     def test_configured_folder_and_absolute_path_outside_the_roots(self):
         mine = os.path.join(self.dir, "elsewhere")
@@ -123,28 +136,28 @@ class Shelf(unittest.TestCase):
         self.assertEqual(shelf.mgl_path(shelf.find(LAST_BRONX)["cue"]), os.path.join(mine, "SBLB", "SBLB.cue"))
 
     def test_newest_build_of_a_disc_wins_and_depth_is_bounded(self):
-        old = make_disc(os.path.join(self.root, "a"), "OLD", LAST_BRONX)
-        new = make_disc(os.path.join(self.root, "b"), "NEW", LAST_BRONX)
+        old = make_disc(os.path.join(self.root, "online", "a"), "OLD", LAST_BRONX)
+        new = make_disc(os.path.join(self.root, "online", "b"), "NEW", LAST_BRONX)
         t = time.time()
         os.utime(old.replace(".cue", " SWITCHBOARD (Track 01).bin"), (t - 100, t - 100))
         os.utime(new.replace(".cue", " SWITCHBOARD (Track 01).bin"), (t, t))
-        make_disc(os.path.join(self.root, "1", "2", "3", "4", "5"), "DEEP", OTHER)
+        make_disc(os.path.join(self.root, "online", "1", "2", "3", "4", "5"), "DEEP", OTHER)
         shelf = sb.GameShelf(roots=[self.root])
         self.assertEqual([(g["id"], g["cue"]) for g in shelf.scan()], [(LAST_BRONX, new)])
 
     def test_cached_list_serves_until_the_scan_ends(self):
         cache = os.path.join(self.dir, "games.json")
-        make_disc(os.path.join(self.root, "SBLB"), "SBLB", LAST_BRONX)
-        gone = make_disc(os.path.join(self.root, "SBDH"), "SBDH", DIE_HARD)
+        make_disc(os.path.join(self.root, "online", "SBLB"), "SBLB", LAST_BRONX)
+        gone = make_disc(os.path.join(self.root, "online", "SBDH"), "SBDH", DIE_HARD)
         sb.GameShelf(roots=[self.root], cache=cache).scan()
         os.remove(gone)
         later = sb.GameShelf(roots=[self.root], cache=cache)
         self.assertEqual([g["id"] for g in later.games], [LAST_BRONX])     # before any scan, minus the vanished cue
-        self.assertEqual(later.mgl_path(later.find(LAST_BRONX)["cue"]), "SBLB/SBLB.cue")
+        self.assertEqual(later.mgl_path(later.find(LAST_BRONX)["cue"]), "online/SBLB/SBLB.cue")
 
     def test_pages_fit_a_frame_and_cover_the_list(self):
         for i in range(12):
-            make_disc(os.path.join(self.root, "d%02d" % i), "D", 0x1000 + i, "A LONG TITLE FOR GAME %02d XX" % i)
+            make_disc(os.path.join(self.root, "online", "d%02d" % i), "D", 0x1000 + i, "A LONG TITLE FOR GAME %02d XX" % i)
         shelf = sb.GameShelf(roots=[self.root])
         shelf.scan()
         seen, start = [], 0
@@ -183,8 +196,8 @@ class PickBase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.root = os.path.join(self.dir, "Saturn")
-        make_disc(os.path.join(self.root, "netlink-tests", "SBLB"), "SBLB", LAST_BRONX)
-        make_disc(os.path.join(self.root, "netlink-tests", "SBDH"), "SBDH", DIE_HARD)
+        make_disc(os.path.join(self.root, "online", "SBLB"), "SBLB", LAST_BRONX)
+        make_disc(os.path.join(self.root, "online", "SBDH"), "SBDH", DIE_HARD)
         self.shelf = sb.GameShelf(roots=[self.root])
         self.shelf.scan()
         self.cmd = os.path.join(self.dir, "MiSTer_cmd")
@@ -235,7 +248,7 @@ class Pick(PickBase):
         with open(os.path.join(self.mgl_dir, "sbhelper.mgl")) as f:
             mgl = f.read()
         self.assertIn("<rbf>_Console/SaturnNetLink</rbf>", mgl)
-        self.assertIn('path="netlink-tests/SBLB/SBLB.cue"', mgl)
+        self.assertIn('path="online/SBLB/SBLB.cue"', mgl)
         self.assertEqual(self.cmd_text(), "")              # not before the Saturn has its answer
         self.run_for(0.3)
         self.assertEqual(self.cmd_text(), "")

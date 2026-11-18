@@ -53,8 +53,8 @@ MUTATIONS = [
     (PY, "call end not away", "            self.links.set_local(where=W_AWAY, partner=NO_HID)", "            pass"),
     (PY, "changes wait for keepalive", "            if p.state in (\"linked\", \"lost\"):\n                self._info(p)",
      "            if False:\n                self._info(p)"),
-    (PY, "drop keeps the peer", "            del self.peers[p.hid]\n            self._forget_recent(p.hid)",
-     "            p.state = p.state\n            self._forget_recent(p.hid)"),
+    (PY, "drop keeps the peer", "            del self.peers[p.hid]\n            self._forget_recent(p.hid)\n            self.hung_up",
+     "            p.state = p.state\n            self._forget_recent(p.hid)\n            self.hung_up"),
     (PY, "STUN port not unXORed", "^ (STUN_MAGIC >> 16)", "^ 0"),
     (PY, "old room 79", 'DEFAULT_ROOM = "-1"', 'DEFAULT_ROOM = "79"'),
     (PY, "wait reply not checked", 'return r.get("status") == "waiting for a match"', "return True"),
@@ -75,7 +75,7 @@ MUTATIONS = [
     (PY, "READY for another game accepted", "        if game != self.local[\"game\"]:\n            return E_OTHER_GAME",
      "        if False:\n            return E_OTHER_GAME"),
     (PY, "MY_GAME keeps ready", "                self.links.clear_ready(\"MY_GAME\")", "                pass"),
-    (PY, "HELLO keeps ready", "                self.links.clear_ready(\"HELLO\")", "                pass"),
+    (PY, "HELLO keeps ready", "                L.clear_ready(\"HELLO\", forget=ver < LOBBY_SATURN_VERSION)", "                pass"),
     (PY, "UNREADY ignored", "        self.clear_ready(\"UNREADY\")", "        pass"),
     (PY, "DATA from another peer relayed", "self.patch.pid == pid and self.patch.hid == p.hid else None",
      "self.patch.pid == pid else None"),
@@ -104,7 +104,7 @@ MUTATIONS = [
     (PY, "held relay outlives the peer leaving", "            elif pt.peer_joined and pt.held_since is not None:", "            elif False:"),
     (PY, "redial loses patch_was", "call.update(resumed=True, relay_game=self.links.resume_patch())",
      "call.update(resumed=True, relay_game=0 * self.links.resume_patch())"),
-    (PY, "WELCOME without patch_was", "struct.pack(\">I\", was))", "struct.pack(\">I\", 0))"),
+    (PY, "WELCOME without patch_was", "nb + struct.pack(\">I\", was)", "nb + struct.pack(\">I\", 0)"),
     (PY, "identity not persisted", "            hid = bytes.fromhex(d[\"id\"])", "            hid = os.urandom(8)"),
     (PY, "recent peer HELLO refused", "        elif self._is_recent(hid):\n            out.append(", "        elif False:\n            out.append("),
     (PY, "no relink HELLOs", "            self._hello(p.addr if p is not None else r[\"addr\"], h.n, key=h.key)", "            pass"),
@@ -112,8 +112,8 @@ MUTATIONS = [
     (PY, "newcomer never introduced", "                p.found = p.intro_due = True", "                p.found = True"),
     (PY, "relinked peer introduced as a newcomer", "                self.stats[\"relinks\"] += 1",
      "                self.stats[\"relinks\"] += 1; p.intro_due = True"),
-    (PY, "introduction from any peer accepted", "        if not (p.played or (p.found and now - p.since < INTRO_WINDOW_S)):",
-     "        if False:"),
+    (PY, "introduction from any peer accepted", "        if not (p.members is not None or p.played or (p.found and now - "
+     "p.since < INTRO_WINDOW_S)):", "        if False:"),
     (PY, "introduction window unbounded", "(p.found and now - p.since < INTRO_WINDOW_S)", "(p.found)"),
     (PY, "played on our GO alone", "        if pt.peer_joined:\n            self.mark_played", "        if True:\n            self.mark_played"),
     (PY, "played on its INFO alone", "                if pt.active:\n                    self.mark_played(p)",
@@ -130,11 +130,16 @@ MUTATIONS = [
     (PY, "handshake nonce reused", "        self.hs[hid] = Handshake(h.key)  #", "        pass  #"),
     (PY, "echo not checked", "        if authed and echo == h.n:", "        if authed:"),
     (PY, "stopping BYE taken as a hang-up", "if body[:1] == bytes([BYE_STOPPING]):", "if False:"),
-    (PY, "hung-up peer relinked", "            self._forget_recent(p.hid)\n            log.info(\"hung up on",
-     "            pass\n            log.info(\"hung up on"),
+    (PY, "hung-up peer relinked", "            self._forget_recent(p.hid)\n            self.hung_up[p.hid]",
+     "            pass\n            self.hung_up[p.hid]"),
     (PY, "GO replies answered", "and not body[16:17] == bytes([GO_REPLY]):", ":"),
     (PY, "committed GO never repeated", "                self._send_go(p, pt.my_go, reply=True)", "                pass"),
-    (PY, "picked disc not loaded", "            self.launch_at = self.clock() + LAUNCH_DELAY_S", "            pass"),
+    (PY, "picked disc not loaded", "            self.launch_at = self.clock() + LAUNCH_DELAY_S\n            self.launch_until, "
+     "self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False\n            if self.links", "            pass\n"
+     "            self.launch_until, self.launch_waited = 0, False\n            if self.links"),
+    (PY, "partner's pick not loaded", "            self.launch_at = self.clock() + LAUNCH_DELAY_S\n            self.launch_until, "
+     "self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False\n            self.links.want_launch", "            pass\n"
+     "            self.launch_until, self.launch_waited = 0, False\n            self.links.want_launch"),
     (PY, "load before the answer", "LAUNCH_DELAY_S = 0.5 ", "LAUNCH_DELAY_S = 0.0 "),
     (PY, "loaded without MiSTer_cmd", "launch = bool(g and self.launcher and self.launcher.available())",
      "launch = bool(g and self.launcher)"),
@@ -147,12 +152,12 @@ MUTATIONS = [
     (PY, "pick not sent to peers", "            self.links.set_local(pick=game)", "            pass"),
     (PY, "peer's pick not read", "        p.name, p.where, p.game, p.title, p.pick = name, where, game, title, pick",
      "        p.name, p.where, p.game, p.title = name, where, game, title"),
-    (PY, "pick not shown in STATE", "                where, game = W_SWITCHING, p.pick", "                pass"),
+    (PY, "pick not shown in STATE", "            return W_SWITCHING, p.pick", "            pass"),
     (PY, "old Saturn told SWITCHING", "call[\"ver\"] >= PICK_SATURN_VERSION", "True"),
     (PY, "payload sizes not checked", "if match_id and at + size + sum(", "if match_id or at + size + sum("),
     (PY, "newest disc build not preferred", "st.st_mtime > found[got[0]][\"mtime\"]", "st.st_mtime < found[got[0]][\"mtime\"]"),
     (PY, "scan depth unbounded", "            if d.rstrip(os.sep).count(os.sep) - base >= self.depth:", "            if False:"),
-    (PY, "GAMES page overflows a frame", "if 5 + len(rows) + len(row) > MAX_LEN - 2:", "if 5 + len(rows) > MAX_LEN - 2:"),
+    (PY, "GAMES page overflows a frame", "if 5 + len(out) + len(row) > MAX_LEN - 2:", "if 5 + len(out) > MAX_LEN - 2:"),
     (PY, "cache keeps vanished discs", "self.games = [g for g in json.load(f) if os.path.isfile(g[\"cue\"])]",
      "self.games = json.load(f)"),
     (PY, "MiSTer_cmd write blocks", "os.O_WRONLY | os.O_NONBLOCK |", "os.O_WRONLY |"),
@@ -162,6 +167,40 @@ MUTATIONS = [
     (PY, "no reader not retried", "if e.errno != errno.ENXIO:", "if True:"),
     (PY, "launch retried forever", "        if now >= self.launch_until:", "        if False:"),
     (PY, "a failed core load blocks loads", "if same and self.clock() - self.sent_at < LOAD_SETTLE_S:", "if same:"),
+    (PY, "lobby waits on while away", "if self.entry and not (self.in_lobby and self.present and not "
+     "self._house_blocked()):", "if self.entry and not self.in_lobby:"),
+    (PY, "no wait after a pairing", "                if \"wait\" not in self.mm_plan:\n"
+     "                    self.mm_plan.append(\"wait\")", "                if False:\n                    pass"),
+    (PY, "status polled every second", "            self.next_status = now + POLL_S\n        self.mm_issued",
+     "            self.next_status = now + 1.0\n        self.mm_issued"),
+    (PY, "re-wait every 20 s", "self.next_rewait = now + random.uniform(*REWAIT_S)", "self.next_rewait = now + 20.0"),
+    (PY, "link cap 6", "MAX_PEERS = 20", "MAX_PEERS = 6"),
+    (PY, "every household member holds the entry", "        return min(holders) == self.hid", "        return True"),
+    (PY, "household not blocked by a member away", "            if not p.lflags & L_PRESENT and p.absent < "
+     "HOUSE_BLOCK_S:\n                return False", "            if False:\n                return False"),
+    (PY, "no mesh introductions", "if min((a.members & b.members) | {self.hid}) != self.hid:", "if True:"),
+    (PY, "decline not sent", "                self._send(D_DECLINE, b\"\", p)", "                pass"),
+    (PY, "accept starts a game", "        return p.hid if self.want == g else None", "        return p.hid"),
+    (PY, "partner's pick not taken", "        self.want, self.want_t, self.want_pick = p.want, p.want_t, True",
+     "        return"),
+    (PY, "pick used again after a game", "self.want, self.want_until, self.want_launch = 0, None, False      # the "
+     "pick is used up", "pass"),
+    (PY, "idle never leaves", "elif self.touch_counts and now - self.last_touch >= IDLE_LEAVE_S:", "elif False:"),
+    (PY, "away never leaves", "now - self.absent_since >= GONE_LEAVE_S):", "now - self.absent_since >= 10 * "
+     "GONE_LEAVE_S):"),
+    (PY, "OFF not shown", "if self.lobby_on and where == W_SWITCHBOARD and not self.present:", "if False:"),
+    (PY, "a silent Saturn still present", "(c[\"mode\"] == \"relay\" or self.clock() - c[\"last_frame\"] < "
+     "PRESENT_S)", "True"),
+    (PY, "game list not asked for", "            self._send(D_GAMES_Q, bytes([p.games_gen & 0xFF]), p)",
+     "            pass"),
+    (PY, "other version not said", "            fl |= GAME_OTHER_VERSION", "            pass"),
+    (PY, "no pending start in WELCOME", "if ver >= LOBBY_SATURN_VERSION and pend:", "if False:"),
+    (PY, "any folder read", "if n.lower() == ONLINE_FOLDER and", "if True and"),
+    (PY, "LAN announce ignored", "if cand is None and self._lan_ok(addr, flags, echo):", "if False:"),
+    (PY, "leaving says no BYE", "                continue\n            self._bye(p)\n            self._peer_ended(p, "
+     "\"we left the lobby\")", "                continue\n            self._peer_ended(p, \"we left the lobby\")"),
+    (PY, "clean exit keeps the entry", "        if self.entry and self.entry_ip:", "        if False:"),
+    (PY, "hung-up peer introduced again", "            if self.clock() < self.hung_up.get(hid, 0):", "            if False:"),
     (C, "C crc poly", "^ 0x1021", "^ 0x1020"),
     (C, "C 2B not stuffed", "b == SB_SYNC || b == SB_ESC || b == SB_PLUS", "b == SB_SYNC || b == SB_ESC"),
     (C, "C CRC not checked", "if (sb_crc16(d->buf, len) != c) { d->bad++; return false; }", ""),
@@ -187,7 +226,7 @@ def main():
                 f.write(src.replace(old, new))
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             env["SBHELPER_UNDER_TEST" if path == PY else "SBFRAME_UNDER_TEST"] = dst
-            mods = ["test_sbhelper"] + (["test_games", "test_links", "test_e2e"] if path == PY else [])
+            mods = ["test_sbhelper"] + (["test_lobby", "test_games", "test_links", "test_e2e"] if path == PY else [])
             r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
             ok = r.returncode != 0

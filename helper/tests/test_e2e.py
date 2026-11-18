@@ -38,7 +38,12 @@ DIE_HARD, LAST_BRONX = 0xA007FED9, 0x299ABC16
 
 
 class Matchmaker:
-    """saturn.dreampipe.net/match_service.php as netlink.py's client code uses it."""
+    """saturn.dreampipe.net/match_service.php as measured (notes/matchmaker-behaviour.md): one waiting row per client
+    IP across every room; FIFO per room; match pops the oldest waiter and leaves a sticky matched record on it; wait
+    moves the IP's row (latest port, back of the queue) and wipes its matched records in every room; status, match
+    and timeout are per room; a waiter expires after `expire` seconds. Replies are the server's, byte for byte."""
+
+    EXPIRE_S = 900.0
 
     @staticmethod
     def valid_room(gid):
@@ -49,8 +54,11 @@ class Matchmaker:
             return False
         return len(gid) == 2
 
-    def __init__(self, bind=("127.0.0.1", 0)):
-        self.waiting, self.matched, self.log = {}, {}, []
+    def __init__(self, bind=("127.0.0.1", 0), expire=EXPIRE_S, clock=time.monotonic):
+        self.rows = {}              # client ip12 -> [room, port, since, seq]
+        self.matched = {}           # (room, ip12) -> [ip12, port]
+        self.log, self.expire, self.clock, self.seq = [], expire, clock, 0
+        self.lock = threading.Lock()
         mm = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -59,27 +67,13 @@ class Matchmaker:
                     self.send_error(406)        # what saturn.dreampipe.net answers urllib's default
                     return
                 q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
-                mm.log.append(q)
-                act, gid, body = q.get("action"), q.get("gameID"), {}
-                if not Matchmaker.valid_room(gid):
-                    body = {"status": "invalid input"}
-                elif act == "wait":
-                    mm.waiting[gid] = (q["client_ip"], q["port"])
-                    body = {"status": "waiting for a match"}
-                elif act == "status":
-                    body = {"status": "matched", "opponent ip_address": mm.matched.pop(gid)} \
-                        if gid in mm.matched else {"status": "waiting"}
-                elif act == "match":
-                    if gid in mm.waiting:
-                        mm.matched[gid] = (q["client_ip"], q["port"])
-                        body = {"status": "found opponent", "opponent ip_address": mm.waiting.pop(gid)}
-                    else:
-                        body = {"status": "no opponent"}
-                elif act == "timeout":
-                    mm.waiting.pop(gid, None)
-                data = json.dumps(body).encode()
+                q["t"] = mm.clock()
+                with mm.lock:
+                    mm.log.append(q)
+                    body = mm.answer(q)
+                data = b"\r\n" + json.dumps(body, separators=(",", ":")).encode()
                 self.send_response(200)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", "text/html; charset=UTF-8")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -90,6 +84,42 @@ class Matchmaker:
         self.srv = socketserver.ThreadingTCPServer(bind, H)
         self.url = "http://%s:%d/match_service.php" % (bind[0], self.srv.server_address[1])
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def answer(self, q):
+        act, gid, ip = q.get("action"), q.get("gameID"), q.get("client_ip")
+        if not Matchmaker.valid_room(gid):
+            return {"status": "invalid input"}
+        now = self.clock()
+        for k in [k for k, r in self.rows.items() if now - r[2] >= self.expire]:
+            del self.rows[k]
+        if act == "wait":
+            for key in [k for k in self.matched if k[1] == ip]:
+                del self.matched[key]
+            self.seq += 1
+            self.rows[ip] = [gid, int(q["port"]), now, self.seq]
+            return {"status": "waiting for a match"}
+        if act == "status":
+            m = self.matched.get((gid, ip))
+            return {"status": "matched", "opponent ip_address": m} if m else \
+                {"status": "match not found", "opponent ip_address": "None"}
+        if act == "match":
+            waiting = sorted((r[3], k) for k, r in self.rows.items() if r[0] == gid)
+            if not waiting:
+                return {"status": "match not found"}
+            k = waiting[0][1]
+            r = self.rows.pop(k)
+            self.matched[(gid, k)] = [ip, int(q["port"])]
+            return {"status": "found opponent", "opponent ip_address": [k, r[1]]}
+        if act == "timeout":
+            if ip in self.rows and self.rows[ip][0] == gid:
+                del self.rows[ip]
+            self.matched.pop((gid, ip), None)
+            return {"status": "cleared"}
+        return {"status": "invalid input"}
+
+    def requests(self, port=None, action=None):
+        return [q for q in list(self.log) if (port is None or q.get("port") == str(port)) and
+                (action is None or q.get("action") == action)]
 
     def close(self):
         self.srv.shutdown()
@@ -133,9 +163,9 @@ def free_port(kind=socket.SOCK_STREAM):
 
 
 class HelperProc:
-    def __init__(self, tag, d, mm, stun, name, args=()):
+    def __init__(self, tag, d, mm, stun, name, args=(), udp=None):
         self.tag, self.args = tag, list(args)
-        self.port, self.udp = free_port(), free_port(socket.SOCK_DGRAM)
+        self.port, self.udp = free_port(), udp or free_port(socket.SOCK_DGRAM)
         self.pf = os.path.join(d, tag + ".txt")
         with open(self.pf, "w") as f:
             f.write(name + "\n")
@@ -315,6 +345,7 @@ class Saturn:
 
 class E2E(unittest.TestCase):
     public_ip = None
+    lobby = False               # the suites written before the lobby drive FIND themselves
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -334,6 +365,7 @@ class E2E(unittest.TestCase):
             shutil.rmtree(self.dir)
 
     def player(self, tag, name, game=DIE_HARD, title=b"DIE HARD ARCADE", args=(), ver=3):
+        args = list(args) + ([] if self.lobby else ["--lobby", "off"])
         h = HelperProc(tag, self.dir, self.mm, self.stun, name, args)
         self.helpers.append(h)
         s = Saturn(h, game, title, ver=ver)
@@ -365,8 +397,8 @@ class Group(E2E):
         time.sleep(1.5)
         a.find(sb.ROLE_JOIN)
         a.until(lambda f, r: "CAROL" in r and "BOB" in r, 10, "A holds BOB and CAROL")
-        c.until(lambda f, r: list(r) == ["ALICE"], 5, "C sees only ALICE")
-        self.assertEqual(list(b.poll()[1]), ["ALICE"])     # introductions are phase 5
+        c.until(lambda f, r: sorted(r) == ["ALICE", "BOB"], 8, "C meets BOB through ALICE")
+        b.until(lambda f, r: sorted(r) == ["ALICE", "CAROL"], 3, "B meets CAROL through ALICE")
 
         b.find(sb.ROLE_WAIT)                                # BOB waits again; ALICE joins: same pair
         time.sleep(1.5)
@@ -375,7 +407,7 @@ class Group(E2E):
         self.assertEqual(fa & sb.F_RESULTS, sb.F_FIND_KNOWN)
         self.assertEqual(sorted(ra), ["BOB", "CAROL"])
         fb, rb = b.until(lambda f, r: f & sb.F_RESULTS, 5, "B find result")
-        self.assertEqual((fb & sb.F_RESULTS, list(rb)), (sb.F_FIND_KNOWN, ["ALICE"]))
+        self.assertEqual((fb & sb.F_RESULTS, sorted(rb)), (sb.F_FIND_KNOWN, ["ALICE", "CAROL"]))
         self.assertEqual(ha.log().count("linked to "), 2)      # BOB and CAROL, once each
 
         a.ask(sb.T_MY_GAME, struct.pack(">I", LAST_BRONX) + b"\x0aLAST BRONX")      # disc swap on A
@@ -391,7 +423,9 @@ class Group(E2E):
         t0 = time.monotonic()
         a.until(lambda f, r: r["BOB"][1] == sb.W_GONE, 3, "A sees BOB hang up")
         self.assertLess(time.monotonic() - t0, 2.0)
-        self.assertEqual(b.poll()[1], {})
+        self.assertNotIn("ALICE", b.poll()[1])
+        time.sleep(3.0)
+        self.assertNotIn("ALICE", b.poll()[1])              # CAROL does not introduce them again
 
         hc.stop(signal.SIGTERM)                              # CAROL's helper stops cleanly: BYE, kept to relink
         a.until(lambda f, r: r["CAROL"][1] == sb.W_LOST, 3, "A sees CAROL's helper stop")
@@ -803,71 +837,272 @@ class Play(E2E):
         self.assertNotIn("match with", hc.log())
 
 
-class Introductions(E2E):
-    def meet(self, waiter, hw, joiner, hj):
-        waiter.find(sb.ROLE_WAIT)
+def distinct_hosts():
+    """127.0.0.N addresses this host can bind (Linux: all of 127/8; macOS: only 127.0.0.1)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("127.0.0.2", 0))
+        return True
+    except OSError:
+        return False
+
+
+class LobbySaturn(Saturn):
+    """A version 5 switchboard: pages STATE, says when it was touched, asks and answers."""
+
+    def __init__(self, helper, game, title, keep=False):
+        self.lock = threading.RLock()
+        self.keep = None
+        super().__init__(helper, game, title, ver=5)
+        if keep:
+            self.keep_polling()
+
+    def ask(self, t, body=b""):
+        with self.lock:
+            return super().ask(t, body)
+
+    def state(self, touched=True):
+        """({name: (idx, where, game, mine, theirs)}, trailer), or (None, {"start": body}) if a START came."""
+        rows, start, total, tr = {}, 0, 1, {}
+        with self.lock:
+            while start < total:
+                t, _, b = self.ask(sb.T_POLL, bytes([start, 1 if touched else 0]))
+                if t == sb.T_START:
+                    return None, {"start": b}
+                n = b[1]
+                for i in range(n):
+                    r = b[2 + 20 * i:22 + 20 * i]
+                    rows[r[8:20].rstrip(b"\0").decode()] = (r[0], r[1], struct.unpack(">I", r[2:6])[0], r[6], r[7])
+                o = 2 + 20 * n
+                total = b[o]
+                tr = dict(flags=b[0], total=total, lobby=b[o + 2], partner=b[o + 3],
+                          want=struct.unpack(">I", b[o + 4:o + 8])[0], loading=b[o + 8], games_gen=b[o + 9])
+                if n == 0:
+                    break
+                start += n
+        return rows, tr
+
+    def lobby_until(self, cond, secs, what):
+        end, last = time.monotonic() + secs, None
+        while time.monotonic() < end:
+            last = self.state()
+            if last[0] is not None and cond(*last):
+                return last
+            time.sleep(0.3)
+        raise AssertionError("%s: not within %.0fs; last %r\n%s" % (what, secs, last, self.helper.log()[-3000:]))
+
+    def req(self, t, body=b""):
+        with self.lock:
+            return self.ask(t, body)[0]
+
+    def pending(self):
+        """(game, partner name) from WELCOME's trailer, or None."""
+        b = self.welcome
+        at = 6 + b[5] + 4
+        if len(b) < at + 5:
+            return None
+        return struct.unpack(">I", b[at:at + 4])[0], b[at + 5:at + 5 + b[at + 4]].decode()
+
+    def keep_polling(self):
+        """Stay present: the helper counts a Saturn silent for PRESENT_S as away."""
+        def run():
+            while self.keep:
+                try:
+                    with self.lock:
+                        if self.keep:
+                            self.state(touched=False)
+                except (OSError, AssertionError, IndexError, struct.error):
+                    return
+                time.sleep(1.0)
+        self.keep = threading.Thread(target=run, daemon=True)
+        self.keep.start()
+
+    def stop_polling(self):
+        with self.lock:
+            self.keep = None
+
+    def close(self):
+        self.keep = None
+        super().close()
+
+
+class LobbyE2E(E2E):
+    lobby = True
+
+    def setUp(self):
+        super().setUp()
+        self.ports = [free_port(socket.SOCK_DGRAM) for _ in range(sb.MAX_PEERS + 2)]
+        self.lan = ["--lan-ports", ",".join(map(str, self.ports))]
+
+    def lplayer(self, tag, name, n, game=DIE_HARD, title=b"DIE HARD ARCADE", args=()):
+        host = "127.0.0.%d" % (n + 2) if self.distinct else "127.0.0.1"
+        h = HelperProc(tag, self.dir, self.mm, self.stun, name, list(args) + self.lan +
+                       (["--udp-host", host] if self.distinct else []), udp=self.ports[n])
+        h.host = host
+        self.helpers.append(h)
+        s = LobbySaturn(h, game, title, keep=True)
+        self.saturns.append(s)
+        return h, s
+
+    def others(self, rows, me=None):
+        return sorted(n for n, r in rows.items() if r[1] not in (sb.W_LOST, sb.W_GONE) and n != me)
+
+    def group(self, n, **kw):
+        out = []
+        for i in range(n):
+            out.append(self.lplayer("p%d" % i, "P%d" % i, i, **kw))
+            time.sleep(1.0)
+        names = ["P%d" % i for i in range(n)]
+        for i, (h, s) in enumerate(out):
+            s.lobby_until(lambda r, t: self.others(r) == sorted(set(names) - {"P%d" % i}), 60, "P%d sees all" % i)
+        return out
+
+
+class Lobby(LobbyE2E):
+    distinct = False
+
+    def test_six_players_one_lobby_off_and_the_hub_leaving(self):
+        g = self.group(6)
+        self.assertEqual({q["gameID"] for q in self.mm.log}, {"-1"})
+        self.assertTrue({q["action"] for q in self.mm.log} <= {"match", "wait", "status", "timeout"})
+        for h, s in g:
+            self.assertNotIn("FIND", h.log())
+        (h0, s0), (h1, s1) = g[0], g[1]
+        s0.stop_polling()
+        with s0.lock:                               # P0's Saturn resets: the call stays up, nothing is sent
+            time.sleep(sb.PRESENT_S + 2)
+            r, _ = s1.state()
+            self.assertEqual(r["P0"][1], sb.W_AWAY)
+        s0.keep_polling()
+        s1.lobby_until(lambda r, t: r["P0"][1] == sb.W_SWITCHBOARD, 5, "P0 back in the menu")
+        n = len(self.mm.log)
+        h0.stop(signal.SIGTERM)                     # the first one in: every other link was made through it
+        for h, s in g[1:]:
+            s.lobby_until(lambda r, t: r["P0"][1] == sb.W_LOST, 5, "P0's helper stopped")
+        time.sleep(3)
+        names = {"P%d" % i for i in range(1, 6)}
+        for i, (h, s) in enumerate(g[1:], 1):
+            r, _ = s.state()
+            self.assertEqual(set(self.others(r)) - {"P0"}, names - {"P%d" % i})
+        if self.distinct:
+            self.assertIn("timeout", [q["action"] for q in self.mm.log[n:] if q["client_ip"] == sb.ip12(h0.host)])
+
+    def test_ask_decline_accept_and_one_pick_starts_both_with_no_menu(self):
+        import test_games
+        cmds = []
+        for tag in "ab":
+            root = os.path.join(self.dir, tag + "-games")
+            test_games.make_disc(os.path.join(root, "SBLB"), "SBLB", LAST_BRONX, "LAST BRONX")
+            test_games.make_disc(os.path.join(root, "SBDH"), "SBDH", DIE_HARD, "DIE HARD ARCADE")
+            cmd = os.path.join(self.dir, tag + "-MiSTer_cmd")
+            open(cmd, "w").close()
+            cmds.append((root, cmd))
+        args = lambda i: ["--games", cmds[i][0], "--mister-cmd", cmds[i][1], "--mgl-dir", os.path.dirname(cmds[i][0])
+                          if False else cmds[i][0]]
+        ha, a = self.lplayer("a", "ALICE", 0, args=args(0))
         time.sleep(1.0)
-        joiner.find(sb.ROLE_JOIN)
-        name = re.search(r"name '(\w+)'", hj.log()).group(1)
-        waiter.until(lambda f, r: r.get(name, (0, 0))[1] == sb.W_SWITCHBOARD, 10, "linked to " + name)
+        hb, b = self.lplayer("b", "BOB", 1, args=args(1))
+        ra, _ = a.lobby_until(lambda r, t: "BOB" in r, 30, "A sees B")
+        b.lobby_until(lambda r, t: "ALICE" in r, 5, "B sees A")
+        self.assertEqual(a.req(sb.T_ASK, bytes([ra["BOB"][0]])), sb.T_OK)
+        rb, _ = b.lobby_until(lambda r, t: r["ALICE"][4] & sb.R_THEY_ASKED, 5, "B sees the ask")
+        self.assertEqual(b.req(sb.T_ANSWER, bytes([rb["ALICE"][0], 0])), sb.T_OK)       # DECLINE
+        a.lobby_until(lambda r, t: r["BOB"][4] & sb.R_DECLINED and not r["BOB"][3] & sb.R_ASKED, 5, "A declined")
+        a.req(sb.T_ASK, bytes([ra["BOB"][0]]))
+        rb, _ = b.lobby_until(lambda r, t: r["ALICE"][4] & sb.R_THEY_ASKED, 5, "B sees the second ask")
+        self.assertEqual(b.req(sb.T_ANSWER, bytes([rb["ALICE"][0], 1])), sb.T_OK)       # ACCEPT
+        a.lobby_until(lambda r, t: r["BOB"][3] & sb.R_PARTNER and t["partner"] == ra["BOB"][0], 5, "partners")
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            t, _, games = a.ask(sb.T_GAMES_Q, b"\0")
+            rows, off = [], 5
+            for _ in range(games[4]):
+                rows.append(struct.unpack(">IB", games[off:off + 5]))
+                off += 6 + games[off + 5]
+            if {g for g, fl in rows if fl & sb.GAME_PLAYABLE} == {DIE_HARD, LAST_BRONX}:
+                break
+            time.sleep(0.5)
+        self.assertEqual({g for g, fl in rows if fl & sb.GAME_PLAYABLE}, {DIE_HARD, LAST_BRONX})     # B's list came
+        t, _, body = a.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))                    # one pick, on A
+        self.assertEqual((t, body), (sb.T_OK, b"\x00\x01"))
+        time.sleep(2.0)
+        for root, cmd in cmds:                                                         # both systems load it
+            with open(cmd) as f:
+                self.assertIn("load_core", f.read())
+        a.close()                                                                       # both cores reload
+        b.close()
+        time.sleep(3)
+        a2 = LobbySaturn(ha, LAST_BRONX, b"LAST BRONX")
+        b2 = LobbySaturn(hb, LAST_BRONX, b"LAST BRONX")
+        self.saturns += [a2, b2]
+        self.assertEqual((a2.pending(), b2.pending()), ((LAST_BRONX, "BOB"), (LAST_BRONX, "ALICE")))
+        sa, sb_ = a2.wait_start(8), b2.wait_start(8)                                    # no READY from anyone
+        self.assertEqual((sa[1], sb_[1], sa[3] == sb_[3], sa[2] + sb_[2]), (LAST_BRONX, LAST_BRONX, True, 1))
+        self.assertEqual((a2.go(sa), b2.go(sb_)), (sb.T_GO_ACK, sb.T_GO_ACK))
+        a2.raw(b"from alice")
+        self.assertEqual(b2.read_raw(10), b"from alice")
+        for h in (ha, hb):
+            self.assertNotIn("READY for", h.log())
+        a2.reattach()
+        b2.reattach()
+        self.assertEqual((a2.pending(), b2.pending()), (None, None))                    # the pick is used up
+        time.sleep(2)
+        self.assertEqual(a2.state()[1]["want"], 0)
 
-    def names(self, s):
-        return sorted(n for n, r in s.poll()[1].items() if r[1] not in (sb.W_LOST, sb.W_GONE))
+    def test_an_old_switchboard_still_plays(self):
+        ha, a = self.lplayer("a", "ALICE", 0)
+        time.sleep(1.0)
+        hb = HelperProc("b", self.dir, self.mm, self.stun, "OLDIE", self.lan + (["--udp-host", "127.0.0.9"] if
+                                                                           self.distinct else []), udp=self.ports[1])
+        self.helpers.append(hb)
+        b = LobbySaturn.__new__(LobbySaturn)
+        b.lock, b.keep = threading.RLock(), None
+        Saturn.__init__(b, hb, DIE_HARD, b"DIE HARD ARCADE", ver=4)
+        b.keep_polling = lambda: None
+        self.saturns.append(b)
+        stop = []
 
-    def test_newcomer_meets_the_played_with_players_only(self):
-        ha, a = self.player("a", "ALICE")
-        hb, b = self.player("b", "BOB")
-        hl, l = self.player("l", "LINKED")
-        self.meet(a, ha, b, hb)
-        self.meet(a, ha, l, hl)                         # A has played with nobody yet: no introductions
-        self.assertEqual(a.ready("BOB")[0], sb.T_OK)
-        self.assertEqual(b.ready("ALICE")[0], sb.T_OK)
-        sa, sb_ = a.wait_start(), b.wait_start()
-        self.assertEqual((a.go(sa), b.go(sb_)), (sb.T_GO_ACK, sb.T_GO_ACK))
-        a.raw(b"a game")
-        self.assertEqual(b.read_raw(6), b"a game")
-        a.reattach()
-        b.reattach()
-        self.assertIn("played with BOB", ha.log())
-        self.assertNotIn("and them to it", ha.log())
-        time.sleep(sb.INTRO_WINDOW_S - 10)              # the window in which L could introduce A's friends is over
+        def old_poll():
+            while not stop:
+                with b.lock:
+                    try:
+                        Saturn.poll(b)
+                    except (OSError, IndexError):
+                        return
+                time.sleep(1.0)
+        threading.Thread(target=old_poll, daemon=True).start()
+        self.addCleanup(stop.append, 1)
+        ra, _ = a.lobby_until(lambda r, t: "OLDIE" in r, 30, "A sees the old switchboard")
+        b.until(lambda f, r: "ALICE" in r, 5, "the old switchboard sees A")
+        self.assertEqual(b.ready("ALICE")[0], sb.T_OK)                                 # its READY is an ask
+        a.lobby_until(lambda r, t: r["OLDIE"][4] & sb.R_THEY_ASKED, 5, "A sees it asked")
+        a.req(sb.T_ASK, bytes([ra["OLDIE"][0]]))
+        self.assertEqual(a.ask(sb.T_PICK, struct.pack(">I", DIE_HARD))[:2], (sb.T_OK, a.seq))
+        stop.append(1)
+        a.stop_polling()
+        sa, sb_ = a.wait_start(8), b.wait_start(8)
+        self.assertEqual(sa[3], sb_[3])
 
-        n0 = len(self.mm.log)
-        hn, n = self.player("n", "NEWCOMER")
-        self.meet(a, ha, n, hn)
-        n.until(lambda f, r: "BOB" in r, 8, "NEWCOMER introduced to BOB")
-        b.until(lambda f, r: "NEWCOMER" in r, 3, "BOB introduced to NEWCOMER")
-        time.sleep(3.0)
-        self.assertEqual(self.names(n), ["ALICE", "BOB"])
-        self.assertEqual(self.names(b), ["ALICE", "NEWCOMER"])
-        self.assertEqual(self.names(l), ["ALICE"])
-        ports = {q["port"] for q in self.mm.log[n0:] if "port" in q}
-        self.assertEqual(ports, {str(ha.udp), str(hn.udp)})  # BOB and LINKED made no matchmaker request
-        self.assertEqual(hb.log().count("introduced link to NEWCOMER"), 1)
+    def test_twenty_links(self):
+        g = [self.lplayer("p%02d" % i, "P%02d" % i, i) for i in range(sb.MAX_PEERS + 1)]
+        for h, s in g:
+            s.keep_polling()
+        names = {"P%02d" % i for i in range(sb.MAX_PEERS + 1)}
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
+            done = [set(self.others(s.state()[0])) == names - {"P%02d" % i} for i, (h, s) in enumerate(g)]
+            if all(done):
+                break
+            time.sleep(2)
+        self.assertTrue(all(done), done)
+        r, t = g[0][1].state()
+        self.assertEqual((t["total"], t["lobby"]), (sb.MAX_PEERS, sb.LB_FULL))
 
-        hid_n = bytes.fromhex(re.search(r"id ([0-9a-f]{16})", hn.log()).group(1))
-        evil = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        head = struct.pack(">BBHH", sb.VERSION, 0, 0, 0) + os.urandom(8) + sb.NO_NONCE
-        evil.sendto(sb.DGRAM + bytes([sb.D_HELLO]) + hid_n + head + os.urandom(sb.HELLO_MAC), ("127.0.0.1", hb.udp))
-        evil.sendto(sb.DGRAM + bytes([sb.D_HELLO]) + os.urandom(8) + head + os.urandom(sb.HELLO_MAC),
-                    ("127.0.0.1", hl.udp))
-        evil.close()
-        time.sleep(0.5)
-        self.assertIn("ignored: wrong token for %s" % hid_n.hex()[:8], hb.log())
-        self.assertIn("ignored: no token we issued or were vouched", hl.log())
-        self.assertEqual(self.names(l), ["ALICE"])
 
-        n1 = len(self.mm.log)
-        hn.stop(signal.SIGKILL)                          # NEWCOMER's helper dies: lost, then back without a find
-        b.until(lambda f, r: r["NEWCOMER"][1] == sb.W_LOST, sb.LOSS_S + 3, "BOB sees NEWCOMER lost")
-        hn.start()
-        n2 = Saturn(hn, DIE_HARD, b"DIE HARD ARCADE")
-        self.saturns.append(n2)
-        n2.until(lambda f, r: sorted(r) == ["ALICE", "BOB"] and all(x[1] == sb.W_SWITCHBOARD for x in r.values()),
-                 8, "NEWCOMER relinked to both")
-        self.assertEqual(len(self.mm.log), n1)
-        self.assertEqual(b.drop(b.poll()[1]["NEWCOMER"][0]), sb.T_OK)
-        n2.until(lambda f, r: r["BOB"][1] == sb.W_GONE, 3, "NEWCOMER sees BOB hang up")
+@unittest.skipUnless(distinct_hosts(), "needs 127.0.0.N (Linux; run helper/tests/py37.sh)")
+class LobbyDistinct(Lobby):
+    """The same, each helper on its own address: one matchmaker entry each, no household."""
+    distinct = True
 
 
 class Restart(E2E):

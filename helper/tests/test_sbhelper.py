@@ -235,7 +235,7 @@ class Logic(unittest.TestCase):
 
     def test_unknown_types_ignored(self):
         self.welcome()
-        for t in (0x00, 0x19, 0x23, 0x35, 0x7E, 0xFF):
+        for t in (0x00, 0x19, 0x23, 0x38, 0x7E, 0xFF):
             self.assertIsNone(self.h.handle(self.call, t, 1, b""))
 
 

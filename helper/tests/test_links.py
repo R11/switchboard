@@ -199,8 +199,12 @@ class Links(LinkTest):
         self.assertFalse(a.start_find(None, sb.ROLE_DIRECT, self.addr(extra)))
         extra.start_find(None, sb.ROLE_DIRECT, self.addr(a))
         self.pump()
-        self.assertEqual((len(a.peers), a.state_body()[1]), (sb.MAX_PEERS, sb.MAX_PEERS))
-        self.assertNotIn("EXTRA", rows(a)[1])
+        self.assertEqual((len(a.peers), a.state_body()[1]), (sb.MAX_PEERS, sb.OLD_STATE_ROWS))
+        pages = [a.state_body(ver=sb.LOBBY_SATURN_VERSION, start=s) for s in range(0, sb.MAX_PEERS, sb.STATE_PAGE)]
+        self.assertEqual({b[2 + 20 * b[1]] for b in pages}, {sb.MAX_PEERS})      # the trailer's total
+        names = [b[2 + 20 * i + 8:2 + 20 * i + 20].rstrip(b"\0").decode() for b in pages for i in range(b[1])]
+        self.assertEqual(sorted(names), sorted("P%d" % i for i in range(sb.MAX_PEERS)))
+        self.assertNotIn("EXTRA", names)
         self.assertEqual(rows(extra)[1], {})
 
     def test_hello_from_a_known_peer_is_not_a_new_link(self):
@@ -303,7 +307,7 @@ class Play(LinkTest):
         self.assertIsNone(a.patch)
         self.assertIsNone(b.patch)
         self.assertEqual((a.stats["go_tx"], b.stats["go_tx"]), (0, 0))
-        b.clear_ready("MY_GAME")                         # B swaps to A's disc: its ready is gone
+        b.clear_ready("MY_GAME", forget=True)            # B swaps to A's disc: its ready is gone
         b.set_local(game=GAME_A)
         self.advance(3.0)
         self.assertIsNone(a.patch)
@@ -330,17 +334,21 @@ class Play(LinkTest):
         sent = []
         real = b._send
         b._send = lambda t, body, addr: (sent.append(body) if t == sb.D_GO else None, real(t, body, addr))
+        drop = [True]
+        b._send = lambda t, body, p: (sent.append(body) if t == sb.D_GO else None,
+                                      None if t == sb.D_GO and drop[0] else real(t, body, p))
         a.ready(self.idx(a, "BOB"), GAME_A)
         self.pump()
         b.ready(self.idx(b, "ALICE"), GAME_A)
-        self.pump(skip=(a,))                             # B's GO never reaches A
+        self.pump()                                      # B's GO never reaches A
         self.assertTrue(sent)
         old = sent[-1]
+        self.assertIsNone(a.patch)
         a.unready()
         a.ready(self.idx(a, "BOB"), GAME_A)              # a new round on A
         a._on_go(a.peers[b.hid], old)
         self.assertIsNone(a.patch)
-        b._send = real
+        drop[0] = False
         self.advance(1.5)
         self.assertTrue(a.patch and b.patch)
         self.assertEqual(a.patch.pid, b.patch.pid)
@@ -608,8 +616,36 @@ class Restart(LinkTest):
         return rows(l)[1][name][0]
 
 
+def as_v5(l):
+    """Make l speak like a version 5 helper: INFO without the lobby fields, no mesh, no game lists."""
+    def v5(body):
+        off = 13
+        off += 1 + body[off]
+        off += 1 + body[off]
+        off += 1 + 8 * body[off]
+        return body[:off + 12]
+    real_send, real_info, real_hello = l._send, l._on_info, l._hello
+
+    def send(t, body, p):
+        if t in (sb.D_DECLINE, sb.D_GAMES_Q, sb.D_GAMES):
+            return
+        real_send(t, v5(body) if t == sb.D_INFO else body, p)
+
+    def hello(*a, **k):
+        old, sb.VERSION = sb.VERSION, 5
+        try:
+            real_hello(*a, **k)
+        finally:
+            sb.VERSION = old
+    l._send, l._hello = send, hello
+    l._on_info = lambda p, body: real_info(p, v5(body))
+    l._mesh = lambda now: None
+    return l
+
+
 class Intro(LinkTest):
-    """Introductions follow the played-with rule; links need a token issued at first contact or vouched for."""
+    """Every two linked helpers are introduced by one they share (a mesh); links need a token issued at first
+    contact or vouched for. A version 5 helper keeps the played-with rule."""
 
     def setUp(self):
         super().setUp()
@@ -640,52 +676,53 @@ class Intro(LinkTest):
         self.advance(1.5)
         for l in (a, b):
             l.end_patch("re-attach")
-            l.clear_ready("HELLO")
+            l.clear_ready("HELLO", forget=True)
             l.set_local(where=sb.W_SWITCHBOARD, partner=sb.NO_HID)
         self.advance(1.5)
 
-    def group(self):
-        """A has played with B; L is linked to A only; nobody has been introduced yet."""
+    def test_every_member_is_introduced_to_every_other(self):
         a, b, l = self.make_s("ALICE", "a"), self.make_s("BOB", "b"), self.make_s("LINKED", "l")
         self.link(a, b)
-        self.link(a, l)                                          # a newcomer then, but A had played with nobody
-        self.play(a, b)
-        self.advance(sb.INTRO_WINDOW_S + 1)
-        self.assertEqual((self.names(b), self.names(l)), (["ALICE"], ["ALICE"]))
-        self.assertEqual((a.peers[b.hid].played, a.peers[l.hid].played, b.peers[a.hid].played), (True, False, True))
-        return a, b, l
-
-    def test_a_newcomer_meets_only_the_players_its_helper_played_with(self):
-        a, b, l = self.group()
+        self.link(a, l)
+        self.advance(3.0)
+        self.assertEqual((self.names(b), self.names(l)), (["ALICE", "LINKED"], ["ALICE", "BOB"]))
         n = self.make_s("NEWCOMER", "n")
-        self.link(a, n)
+        self.link(b, n)                                          # the newcomer reached B; A and L never looked
         self.advance(3.0)
-        self.assertEqual(self.names(n), ["ALICE", "BOB"])
-        self.assertEqual(self.names(b), ["ALICE", "NEWCOMER"])
-        self.assertEqual(self.names(l), ["ALICE"])               # linked to A, never played: never passed on
-        self.assertEqual((a.stats["intro_tx"], n.find, b.find), (2, None, None))
-        self.assertEqual(n.peers[b.hid].token, b.peers[n.hid].token)
-        self.assertFalse(n.peers[b.hid].played)
-        n2 = self.make_s("LATER", "n2")                          # a later newcomer: B again, not N, not L
-        self.link(a, n2)
-        self.advance(3.0)
-        self.assertEqual(self.names(n2), ["ALICE", "BOB"])
-        self.assertEqual(self.names(n), ["ALICE", "BOB"])
-        self.assertEqual(self.names(l), ["ALICE"])
+        everyone = {"ALICE", "BOB", "LINKED", "NEWCOMER"}
+        for x in (a, b, l, n):
+            self.assertEqual(set(self.names(x)), everyone - {x.local["name"]}, x.local["name"])
+        self.assertEqual((a.find, l.find), (None, None))
+        self.assertEqual(n.peers[a.hid].token, a.peers[n.hid].token)
+        self.assertEqual(sum(x.stats["intro_tx"] for x in (a, b, l, n)), 2 * 3)  # 3 pairs, each side told once
+        self.advance(sb.MESH_RETRY_S + 2)
+        self.assertEqual(sum(x.stats["intro_tx"] for x in (a, b, l, n)), 2 * 3)
 
-    def test_played_with_survives_a_restart(self):
-        a, b, l = self.group()
-        a.shutdown()
-        a.close()
-        self.all.remove(a)
-        a = self.make_s("ALICE", "a")
+    def test_the_hub_leaving_changes_nothing_for_the_rest(self):
+        a = self.make_s("HUB", "a")
+        rest = [self.make_s("P%d" % i, "p%d" % i) for i in range(5)]
+        for x in rest:
+            self.link(a, x)
         self.advance(3.0)
-        self.assertEqual((a.peers[b.hid].played, a.peers[l.hid].played), (True, False))
+        self.assertTrue(a.drop(0xFF))                            # the hub hangs up on everyone
+        self.advance(sb.LOSS_S + 2)
+        for x in rest:
+            self.assertEqual(set(self.names(x)), {y.local["name"] for y in rest} - {x.local["name"]})
+
+    def test_a_version_5_helper_is_introduced_only_by_the_played_with_rule(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        old = as_v5(self.make_s("OLD", "o"))
+        self.link(a, b)
+        self.link(a, old)
+        self.advance(3.0)
+        self.assertEqual((self.names(b), self.names(old)), (["ALICE"], ["ALICE"]))
+        self.assertIsNone(a.peers[old.hid].members)
+        self.play(a, old)
         n = self.make_s("NEWCOMER", "n")
-        self.link(a, n)
+        old.start_find(None, sb.ROLE_DIRECT, self.addr(n))      # the old helper's find reaches a newcomer
+        n.start_find(None, sb.ROLE_DIRECT, self.addr(old))
         self.advance(3.0)
-        self.assertEqual(self.names(n), ["ALICE", "BOB"])
-        self.assertEqual(self.names(l), ["ALICE"])               # relinked after the restart: not a newcomer
+        self.assertIn("ALICE", self.names(n))                    # it passes on the player it played with
 
     def test_a_start_that_never_ran_is_not_played(self):
         a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
@@ -701,13 +738,15 @@ class Intro(LinkTest):
         self.assertEqual((a.peers[b.hid].played, b.peers[a.hid].played), (True, True))
 
     def test_introduced_link_relinks_after_a_restart_and_hangs_up(self):
-        a, b, l = self.group()
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
         n = self.make_s("NEWCOMER", "n")
         self.link(a, n)
         self.advance(3.0)
+        self.assertEqual(self.names(n), ["ALICE", "BOB"])
         n.close()                                                # killed: B sees it lost, then it comes back
         self.all.remove(n)
-        self.advance(sb.LOSS_S + 1, a, b, l)
+        self.advance(sb.LOSS_S + 1, a, b)
         self.assertEqual(rows(b)[1]["NEWCOMER"][1], sb.W_LOST)
         n = self.make_s("NEWCOMER", "n")
         self.advance(sb.RELINK_FAST_S * 2)
@@ -719,36 +758,34 @@ class Intro(LinkTest):
         self.advance(sb.RELINK_SLOW_S + 1)
         self.assertNotIn("NEWCOMER", rows(b)[1])
 
-    def test_introductions_only_from_a_played_peer_or_the_one_we_just_found(self):
-        a, b, l = self.group()
-        x = self.make_s("X", "x")
-        token = os.urandom(sb.TOKEN_LEN)
-        l._send_intro(l.peers[a.hid], l.peers[a.hid], token)     # L never played with A: ignored
-        self.pump()
-        self.assertEqual((a.vouched, a.stats["intro_rx"]), ([], 0))
-        n = self.make_s("NEWCOMER", "n")
-        self.link(n, x)
-        n._send_intro(n.peers[x.hid], n.peers[x.hid], token)     # the helper x's find just reached: accepted
-        self.pump()
-        self.assertEqual(len(x.vouched), 1)
-        self.advance(sb.INTRO_WINDOW_S + 1)
-        n._send_intro(n.peers[x.hid], n.peers[x.hid], os.urandom(sb.TOKEN_LEN))
-        self.pump()
-        self.assertEqual(x.stats["intro_rx"], 1)
-
-    def test_an_impostor_with_a_played_peers_id_gets_no_played_mark(self):
-        a, b, l = self.group()
-        b.close()                                                # B gone and forgotten; A still holds its token
-        self.all.remove(b)
-        self.advance(sb.LOSS_S + sb.LOST_KEEP_S + 2)
-        imp = self.make_s("BOB", "imp")
-        imp.hid = b.hid                                          # knows B's id (it was in INFO), not B's token
-        self.link(a, imp)
-        self.assertFalse(a.peers[b.hid].played)
-        n = self.make_s("NEWCOMER", "n")
+    def test_a_hung_up_peer_is_refused_even_if_introduced(self):
+        a, b, n = self.make_s("ALICE", "a"), self.make_s("BOB", "b"), self.make_s("NEWCOMER", "n")
+        self.link(a, b)
         self.link(a, n)
-        self.advance(3.0)
-        self.assertEqual(self.names(n), ["ALICE"])
+        self.advance(4.0)
+        self.assertEqual(self.names(b), ["ALICE", "NEWCOMER"])
+        self.assertTrue(b.drop(rows(b)[1]["NEWCOMER"][0]))
+        self.advance(1.0)
+        token = os.urandom(sb.TOKEN_LEN)                         # an introducer that ignores B's list
+        a._send_intro(a.peers[b.hid], a.peers[n.hid], token)
+        a._send_intro(a.peers[n.hid], a.peers[b.hid], token)
+        self.advance(4.0)
+        self.assertNotIn("NEWCOMER", rows(b)[1])
+        self.assertGreater(b.stats["refused"], 0)
+
+    def test_introductions_only_over_a_link_from_a_lobby_helper_or_one_played_with(self):
+        a, x = self.make_s("ALICE", "a"), self.make_s("X", "x")
+        old = as_v5(self.make_s("OLD", "o"))
+        self.link(a, old)
+        self.link(a, x)
+        self.advance(sb.INTRO_WINDOW_S + 1)                     # past the window after our own find reached it
+        token = os.urandom(sb.TOKEN_LEN)
+        sb.Links._send_intro(old, old.peers[a.hid], old.peers[a.hid], token)    # never played with A: ignored
+        self.pump()
+        self.assertEqual(a.stats["intro_rx"], 0)
+        x._send_intro(x.peers[a.hid], x.peers[a.hid], os.urandom(sb.TOKEN_LEN))  # a lobby helper: accepted
+        self.pump()
+        self.assertEqual(a.stats["intro_rx"], 1)
 
 
 class Security(LinkTest):
