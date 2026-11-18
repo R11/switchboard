@@ -77,7 +77,7 @@ MUTATIONS = [
     (PY, "MY_GAME keeps ready", "                self.links.clear_ready(\"MY_GAME\")", "                pass"),
     (PY, "a repeated MY_GAME cancels an agreed start", "if self.links and not same:", "if self.links:"),
     (PY, "HELLO keeps ready", "                L.clear_ready(\"HELLO\", forget=ver < LOBBY_SATURN_VERSION)", "                pass"),
-    (PY, "UNREADY ignored", "        self.clear_ready(\"UNREADY\")", "        pass"),
+    (PY, "UNREADY ignored", "        self._set_ask(None, None)\n        self.clear_ready(\"UNREADY\")", "        pass"),
     (PY, "DATA from another peer relayed", "self.patch.pid == pid and self.patch.hid == p.hid else None",
      "self.patch.pid == pid else None"),
     (PY, "DATA not deduplicated", "            if q < target.rx_next:\n                continue",
@@ -111,8 +111,6 @@ MUTATIONS = [
     (PY, "no relink HELLOs", "            self._hello(p.addr if p is not None else r[\"addr\"], h.n, key=h.key)", "            pass"),
     (PY, "linked-only peer introduced", "if q is not n and q.played and q.state", "if q is not n and q.state"),
     (PY, "newcomer never introduced", "                p.found = p.intro_due = True", "                p.found = True"),
-    (PY, "relinked peer introduced as a newcomer", "                self.stats[\"relinks\"] += 1",
-     "                self.stats[\"relinks\"] += 1; p.intro_due = True"),
     (PY, "introduction from any peer accepted", "        if not (p.members is not None or p.played or (p.found and now - "
      "p.since < INTRO_WINDOW_S)):", "        if False:"),
     (PY, "introduction window unbounded", "(p.found and now - p.since < INTRO_WINDOW_S)", "(p.found)"),

@@ -737,6 +737,30 @@ class Intro(LinkTest):
         self.advance(1.0)
         self.assertEqual((a.peers[b.hid].played, b.peers[a.hid].played), (True, True))
 
+    def test_played_with_survives_a_restart(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
+        self.play(a, b)
+        a.shutdown()
+        a.close()
+        self.all.remove(a)
+        a = self.make_s("ALICE", "a")
+        self.advance(3.0)
+        self.assertTrue(a.peers[b.hid].played)
+
+    def test_an_impostor_with_a_played_peers_id_gets_no_played_mark(self):
+        a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
+        self.link(a, b)
+        self.play(a, b)
+        b.close()                                                # B gone and forgotten; A still holds its token
+        self.all.remove(b)
+        self.advance(sb.LOSS_S + sb.LOST_KEEP_S + 2)
+        imp = self.make_s("BOB", "imp")
+        imp.hid = b.hid                                          # knows B's id (it was in INFO), not B's token
+        self.link(a, imp)
+        self.assertIn(b.hid, a.peers)
+        self.assertFalse(a.peers[b.hid].played)
+
     def test_introduced_link_relinks_after_a_restart_and_hangs_up(self):
         a, b = self.make_s("ALICE", "a"), self.make_s("BOB", "b")
         self.link(a, b)

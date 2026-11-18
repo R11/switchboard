@@ -355,9 +355,12 @@ class StockGuard(Lobby):
         self.until(lambda: self.meshed([a, b]), 20, "linked")
         self.advance(10)
         self.assertIn(a.ext[0], self.mm.waiting())
+        ip = sb.ip12(a.ext[0])
+        self.until(lambda: self.mm.log[-1]["client_ip"] == ip and self.mm.log[-1]["t"] == self.clock.t, 10,
+                   "a request from A just now")
         a.set_present(False)                        # the Saturn left the helper call (a stock game, a reset)
         n = len(self.mm.log)
-        self.step()
+        self.step()                                 # 0.25 s later: the timeout goes ahead of the 1 s gap
         self.assertEqual([q["action"] for q in self.mm.log[n:] if q["client_ip"] == sb.ip12(a.ext[0])], ["timeout"])
         self.mm.answer({"action": "wait", "gameID": "09", "client_ip": sb.ip12(a.ext[0]), "port": "5555"})
         self.advance(sb.GONE_LEAVE_S - 5)
