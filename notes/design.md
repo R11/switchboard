@@ -45,9 +45,9 @@ the same upstream code (`MisterNetlink._run`).
 | Piece | Runs on | Job |
 |---|---|---|
 | switchboard | Saturn (replaces `XBAND/XBAND.BIN`) | UI; dials the helper code; speaks the control channel; launches the game the way XBAND OS does (`notes/h7-handover.md`) |
-| sbhelper | DreamPi or MiSTer HPS, next to netlink.py | stores the name; first contact through the matchmaker; holds peer links; decides matches; relays one game at a time |
+| sbhelper | DreamPi or MiSTer HPS, next to netlink.py | stores the name; keeps its Saturn in the lobby; holds peer links; asks, picks and starts games; loads the disc on a MiSTer; relays one game at a time |
 | peer helper | each other player's DreamPi or MiSTer | same program |
-| matchmaker | saturn.dreampipe.net, unchanged | first contact only (wait/match/status/timeout on a room number) |
+| matchmaker | saturn.dreampipe.net, unchanged | the lobby's entry in room -1 (wait/match/status/timeout); members meet the rest in-band |
 
 An unconfigured code fails cleanly. Upstream treats an unknown plain-digit number as PPP. The
 DreamPi then starts pppd, and the switchboard already recognises an LCP opening
@@ -114,48 +114,83 @@ so it never collides with upstream's 20001/20002 or TCP 65432.
  +-------------------+        patch: at most one peer joined to the Saturn
 ```
 
-- **First contact.** `FIND(room, join|wait)` from the switchboard. The helper STUNs its own UDP
-  port and calls the matchmaker's `wait`+`status` or `match` with that room, as
-  `Netlink.register/get_status/get_match` do, in room `-1` by default (`--room` overrides). It
-  imports those from the installed netlink.py rather than copying them. Then it punches through to the returned ip:port and exchanges HELLO
-  datagrams. A peer that does not answer the helper HELLO within 10 s is not a switchboard; it is
-  dropped and the room is deregistered (`timeout`). A typed direct address skips the matchmaker.
+- **The lobby (user plan, 2026-11-18).** A Saturn on the helper call is online, and its helper joins
+  the lobby in matchmaker room `-1` (two characters, so the server takes it; no dial string reaches
+  it). It STUNs its own UDP port, then *looks*: one `match`, and one more 4.5 s later if nobody was
+  waiting (a member paired a moment ago is invisible until its next `status` poll). Then it
+  *listens*: `wait`, and `status` every 3 s, never faster. A `matched` answer gives it a newcomer to
+  link with; it re-waits at once, which also puts it at the back of the queue. Otherwise it renews
+  every 300-420 s (a waiter expires after about 15 minutes). A look that found nobody is followed by
+  one more look 6-12 s after the first wait, which merges two lobbies started at the same instant;
+  the renewal looks too. A member that is waiting looks without a `timeout` first, because a timeout
+  is per address and would erase a household member's entry; if its own entry is the oldest, `match`
+  returns itself and it looks again. A helper with 20 links is full and holds no entry. A candidate
+  that does not answer HELLO in 10 s was a dead helper's entry, and the newcomer looks again (up to 3
+  tries). The rules the server follows are in `matchmaker-behaviour.md`.
+- **Stock games keep working.** One waiting entry per client IP spans every room, so a lobby `wait`
+  from the same address would move a stock `#0NN#` waiter out of its room. The helper holds an entry
+  only while its Saturn is *present*: on the helper call and sending frames within 4 s, or in a
+  relayed game. A stock session needs the Saturn off the switchboard first, so absence sends
+  `timeout` at once and nothing waits until the switchboard is back. Renewals are rare, as above.
+- **Households.** Helpers behind one public address (a MiSTer and a DreamPi at home) cannot both be in
+  the queue. INFO carries each helper's STUN address, whether its Saturn is present, and how long it
+  has been away. Among the members with our address, only the lowest present helper id holds the
+  entry, and none does while any member's Saturn left in the last 150 s (a stock wait lasts 120 s).
+  Household members find each other with a LAN announce: a lobby member broadcasts a first-contact
+  HELLO (flag LAN) to UDP 20011-20019 every 5 s for its first minute, then every minute, and a lobby
+  member accepts first contact from a private address. A helper on the LAN is introduced to the
+  outside at our public address and its own external port. Residual risk: a device on our address
+  that runs no helper (a stock DreamPi) cannot be seen; rare renewals bound it.
+- **Introductions: a mesh.** INFO lists the helper ids each peer is linked to (plus any it hung up on
+  in the last hour). For any two of our peers that are not linked, the lowest helper id linked to
+  both introduces them, once the lists have been stable for 2 s, at most every 30 s per pair. The
+  matchmaker's longest waiter therefore acts as hub for a newcomer, the newcomer meets every member
+  within seconds, and links are direct, so the hub leaving changes nothing. An introduction is
+  accepted from any linked lobby helper. A version 5 helper sends no list: it is introduced, and
+  introduces, by the played-with rule it has always had.
+- **Game lists.** Online-ready discs live in a folder named `online` (any case) at the top of each
+  place MiSTer Main looks for Saturn games (`games/Saturn` and `Saturn` on the SD card, on `cifs`, on
+  `usb0-5`); only those folders are read, four levels deep, newest build of each game id winning. A
+  helper with none is a plain Saturn (a DreamPi): its player may own any disc. Each list travels to
+  peers when INFO shows a new generation. The pick list for a pair puts the games both can play
+  first; a plain side can play anything the other lists.
+- **Leaving.** A helper leaves the lobby (BYE to every lobby link, `timeout`) when its player goes
+  offline (ONLINE 0), after 10 minutes untouched, or when its Saturn has been away 2 minutes outside
+  a game (a DreamPi left on). Household links stay. A touch, ONLINE 1, or the Saturn coming back
+  rejoins. Stopping the helper says BYE (stopping: peers keep it to relink) and sends `timeout`. A dead
+  helper's entry lasts about 15 minutes on the server; each newcomer that draws it pops it.
 - **Keepalive and loss.** An INFO datagram goes to every peer once a second and on every change.
   It is the keepalive and also keeps the NAT mapping open. A peer silent for 15 s is lost, matching
   today's `peer_link.LOSS_S`. On an explicit hang-up, BYE is sent three times.
-- **Introductions (user, 2026-11-01).** A helper marks a peer *played* once a game has run between
-  them: both chose, both Saturns said GO, and the peer's INFO says it is playing with us. The mark
-  is kept in the state file. When a newcomer links through a find (matchmaker or typed address),
-  the helper it reached introduces it to every linked peer it has played with, and each of those
-  to it. Nobody else is ever passed on: not a peer we only linked to, not a peer we were
-  introduced to, and not the newcomer itself once that moment has passed. The two introduced
-  helpers punch through to each other's address as the introducer sees it. One matchmaker call
-  per newcomer; the played-with players make none.
+- **FIND** (older switchboards) starts a look while in the lobby. With `--lobby off` the helper only
+  links on FIND, as before: `wait`+`status` or `match` in the room, punch through, HELLO. A typed
+  direct address skips the matchmaker in either mode.
 - **Tokens.** Every link is keyed by a per-pair secret token. First contact agrees it by
-  Diffie-Hellman (RFC 3526 group 14) inside the HELLOs, accepted only from the address our own
-  find is reaching, while it runs. An introduction carries a fresh token from the introducer,
-  encrypted under its session with each side. A HELLO is accepted only if it proves a token we
-  hold for that helper id (agreed at first contact, kept with the recent peers) or one vouched
-  for in an introduction; anything else is ignored and not answered. Each link's session key
-  comes from the token and one fresh nonce per side (three-message handshake, a nonce is never
-  reused), and every other datagram carries a counter and a 64-bit HMAC-SHA256 tag under it.
+  Diffie-Hellman (RFC 3526 group 14) inside the HELLOs, accepted only from an address the
+  matchmaker or a find gave us, or (in the lobby) from a private address on our LAN. An
+  introduction carries a fresh token from the introducer, encrypted under its session with each
+  side. A HELLO is accepted only if it proves a token we hold for that helper id (agreed at first
+  contact, kept with the recent peers) or one vouched for in an introduction, and never from a
+  helper we hung up on in the last hour; anything else is ignored and not answered. Each link's
+  session key comes from the token and one fresh nonce per side (three-message handshake, a nonce
+  is never reused), and every other datagram carries a counter and a 64-bit HMAC-SHA256 tag under it.
 - **Threats.** An attacker on the internet who can send to UDP 20011 but not see our traffic
-  cannot link, cannot replay a captured HELLO or datagram, and cannot hang up, rename, move or
-  inject into a link; without having played with us it cannot introduce anyone. What it *can* do:
-  - Wait in the matchmaker room. If our find matches it, it gets a first contact like anyone,
-    shows on the list and can be hung up on. For 30 s after that it may introduce helpers of its
-    own, up to the cap of 6.
+  cannot link without the matchmaker, cannot replay a captured HELLO or datagram, and cannot hang
+  up, rename, move or inject into a link. What it *can* do:
+  - Join the lobby like anyone: `match` or `wait` in room -1. It is then a member, is introduced to
+    every member, can introduce helpers of its own (up to the cap of 20), can ask to play, and can
+    be hung up on (which also stops it being introduced to us again for an hour).
+  - Anyone on our LAN can link while we are in the lobby.
   - Sit in the middle of a first contact if it is on the path at that moment (the DH is
     unauthenticated and the matchmaker has no identities), and stay there for that link.
   - When matched with us, claim the id of a player we know but are not linked to now. That
-    replaces the old token and clears the played mark, so it gains nothing, but that player's
-    automatic relink stops until we meet again.
-  - An introducer knows the token it made, so it could act as either introduced player to the
-    other. It is trusted because we played with it.
+    replaces the old token, so it gains nothing, but that player's automatic relink stops until
+    we meet again.
+  - An introducer knows the token it made, so it could act as either introduced player to the other.
   - Someone on the path sees who talks to whom, sizes and timing; INFO and game bytes are
     authenticated, not encrypted.
-  - Flood the port: a bogus HELLO costs one HMAC; a first-contact HELLO from the matched address
-    costs one modular exponentiation (about 135 ms on the MiSTer), only during a find.
+  - Flood the port: a bogus HELLO costs one HMAC; a first-contact HELLO from a candidate address
+    costs one modular exponentiation (about 135 ms on the MiSTer).
 
   Out of scope: the local call on 127.0.0.1, the DreamPi/MiSTer itself, and the state file,
   which holds the tokens in plain text.
@@ -189,30 +224,40 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | Type | Dir | Name | Body |
 |---|---|---|---|
 | 01 | S->H | HELLO | ver u8, caps u32, game u32, title len+bytes (<=24) |
-| 02 | H->S | WELCOME | ver u8, caps u32, name len+bytes (0 = none stored), patch_was u32 (game left on re-attach, 0 if none) |
+| 02 | H->S | WELCOME | ver u8, caps u32, name len+bytes (0 = none stored), patch_was u32 (game left on re-attach, 0 if none); to version 5, then pending game u32 and partner name len+bytes if a start is agreed and waiting for a disc |
 | 03 | S->H | BYE | reason u8 (local call ending) |
 | 10 | S->H | SET_NAME | name len+bytes (1-12 of `A-Z 0-9 space . ! ? _ -`) -> OK/ERROR |
-| 11 | S->H | MY_GAME | game u32, title len+bytes; clears my readies |
-| 12 | S->H | POLL | (empty); sent every 0.5 s and after each input |
-| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each, 6 peers fit) |
+| 11 | S->H | MY_GAME | game u32, title len+bytes; a different game ends a pending start (the same game, sent after HELLO, does not) |
+| 12 | S->H | POLL | empty (before version 5), or page start u8, touched u8 (bit 0: a button since the last POLL); sent every 0.5 s and after each input |
+| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each). Before version 5: the first 6 peers. Version 5: 5 rows from the page start, then total u8, start u8, lobby u8, partner peer u8 (0: none), pending game u32, loading u8 (1: this helper is loading it), games gen u8 |
 | 14 | S->H | TITLE? | game u32 |
 | 15 | H->S | TITLE | game u32, title len+bytes (a peer's disc you may not own) |
 | 16 | S->H | GAMES? | start u8 |
-| 17 | H->S | GAMES | gen u8, flags u8 (0x40 still reading the folder), total u8, start u8, n u8, n x {game u32, flags u8, title len+bytes} |
-| 18 | S->H | PICK | game u32 -> OK arg 1 (the helper is loading it: MiSTer) or arg 0 (peers told; put the disc in), ERROR 12 (MGL not written) |
+| 17 | H->S | GAMES | gen u8, flags u8 (0x40 still reading the folder), total u8, start u8, n u8, n x {game u32, flags u8, title len+bytes}. Entry flags: 01 ours, 02 the partner's, 04 playable by both, 08 other version (same title, another game id). To version 5 with a partner: the pair's list, playable first |
+| 18 | S->H | PICK | game u32 -> OK arg 1 (the helper is loading it: MiSTer), arg 0 (put the disc in), arg 2 (this disc: the start follows); ERROR 12 (MGL not written), 14 (not playable by both: arg is the entry's flags). With a partner it is the pair's pick and the partner's system loads it too |
 | 20 | S->H | FIND | room u8 x2 (matchmaker id), role u8 (join/wait) or address len+bytes |
 | 21 | S->H | CANCEL_FIND | |
 | 22 | S->H | DROP | peer u8 (hang up one peer; 0xFF = all) |
-| 30 | S->H | READY | peer u8, game u32 (I choose to start this game with this player) |
-| 31 | S->H | UNREADY | peer u8 |
+| 30 | S->H | READY | peer u8, game u32: before version 5, ask this player and pick this game in one step |
+| 31 | S->H | UNREADY | peer u8: cancel our ask (and the partnership and pick) |
 | 32 | H->S | START | peer u8, game u32, master u8, seed u32, peer name 12; answers a POLL |
 | 33 | S->H | GO | peer u8, game u32: switch me to relay now |
 | 34 | H->S | GO_ACK | the last control frame; relay begins after it |
-| 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start) |
+| 35 | S->H | ASK | peer u8: ask to play; if they asked us, this accepts |
+| 36 | S->H | ANSWER | peer u8, yes u8: accept (as ASK) or decline their ask |
+| 37 | S->H | ONLINE | on u8: leave the lobby (0) or rejoin it (1) |
+| 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable) |
+
+Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby. Row flags for a
+version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
+01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
+they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
+by choice, 5 full (20 links), 6 left because the Saturn was away.
 
 `where` takes these values: 0 connecting, 1 in the switchboard on `game`, 2 playing `game` with
-me, 3 playing `game` with someone else, 4 away (no local call to its helper), 7 picked `game` and
-changing discs (only to a switchboard of version 4 or later). The helper knows
+me, 3 playing `game` with someone else, 4 away, shown OFF (no local call, or a switchboard silent
+for 4 s: reset, disc swap), 7 picked `game` and changing discs (version 4 or later), 8 loading
+`game` (its helper sent load_core) and 9 idle (no button for 2 minutes), both version 5 only. The helper knows
 each of these directly, unlike AT*NL state 1, which could not tell agreeing, playing and rebooting
 apart.
 
@@ -224,30 +269,73 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 
 | Datagram | Body |
 |---|---|
-| HELLO | ver, flags (reply, first contact), LAN target port, my external port, my nonce, your nonce (echo), DH share if first contact, 16-byte HMAC under the token |
-| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32 (0: none; older helpers ignore it) |
-| INTRO | salt, token (encrypted), ip, port, name of a helper to link to; only between played-with peers, or from the helper a find just reached |
+| HELLO | ver, flags (reply, first contact, LAN announce), LAN target port, my external port, my nonce, your nonce (echo), DH share if first contact, 16-byte HMAC under the token |
+| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32; then (version 6) lobby flags u8 (in the lobby, Saturn present, idle, loading, plain Saturn, full), seconds away u16 (FFFF never present), STUN ip 4, asked helper id 8, picked game u32, pick stamp u32, games gen u8, n u8, n x linked helper id 8. Older helpers ignore the tail |
+| INTRO | salt, token (encrypted), ip, port, name of a helper to link to; from any lobby (version 6) helper, or as before from a played-with peer or the helper a find just reached |
+| DECLINE | (empty): we declined your ask |
+| GAMES? | gen u8: send me your online folder's list |
+| GAMES | gen u8, total u16, start u16, n u8, n x {game u32, title len+bytes}; up to 40 per datagram |
 | GO | game, my epoch, your epoch, nonce u32, reply u8 (a reply is never answered) |
 | BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
 
-### The match rule (decision 4)
+### Asking, picking and the match rule (decision 4)
+
+A asks B; B accepts by asking A back (or declines). Then they are partners, and either picks a game
+G that both can play. A pick carries a stamp one higher than any either side has seen, so two picks
+at once settle on the same game; the partner's helper takes it and loads the disc where it can. The
+pick is the pending start: each helper is READY for its partner in G while its Saturn is in the
+switchboard on G, and only then. It is used up at GO. A version 4 switchboard's READY is an ask
+plus its current game, and a version 5 helper's READY is read as that.
 
 A match needs both sides: A is READY for B in game G, and B is READY for A in G, in the same
-round. The epoch bumps on every READY or MY_GAME. Each side's GO must name the other side's
+round. The epoch bumps on every change of READY. Each side's GO must name the other side's
 current epoch, the same latch the MiSTer `front_door.Session` uses today. Nothing else starts a
 game. The higher nonce is master, and its nonce is the seed. Both helpers then queue START for
 their Saturn's next POLL.
 
 ## 5. Flows
 
-**Start a game.** Both players are in the same disc's switchboard.
+**Online.** A switchboard that reaches its helper is in the lobby; nobody presses anything.
+
+```
+ newcomer N (helper)            matchmaker room -1               member H, the longest waiter
+  STUN; match         -------->  pops H, records "matched N" on H
+                      <--------  H's ip:port
+  HELLO (first, DH)  ----------------------------------------->  (not yet a candidate: ignored)
+                                 <------ status (every 3 s)  ---  "matched N": N is a candidate
+  linked N <-> H  <=================== HELLO x3 =================>  wait again (back of the queue)
+  wait                                                             INFO lists: H has M1..Mk, N has H
+                                                                   H introduces N <-> each Mi
+  N <-> M1..Mk linked directly (tokens vouched by H)
+```
+
+On a LAN the announce links household members before any matchmaker request.
+
+**Play.** The menu lists everyone; selecting a player opens ASK TO PLAY, and an ask opens ACCEPT /
+DECLINE on the other screen by itself. Partners see the pair's games, playable first, the rest dim
+with the reason. One pick:
+
+```
+ Saturn A    helper A (MiSTer)              helper B (MiSTer or DreamPi)     Saturn B
+  PICK(G) ->  want=G stamp s; load_core  -->  INFO want=G s: want=G; load_core if it has G
+  (core reloads: OFF, LOADING)                (MiSTer reloads / player puts in G)
+  boots G: HELLO -> WELCOME + pending(G, B)   boots G: HELLO -> WELCOME + pending(G, A)
+  "STARTING G WITH B"   READY <-> READY, GO latch, START       "STARTING G WITH A"
+  POLL -> START, GO -> relay, SIOF agreement, launch G   ...    same on B
+```
+
+The pending start waits 5 minutes for both discs; the switchboard waits 90 s for its START (B
+cancels). The pick is used up at GO, so returning from the game starts nothing by itself; the
+partnership stays until either cancels or leaves.
+
+**Start a game.** Both players are in the same disc's switchboard and picked it.
 
 ```
  Saturn A        helper A               helper B         Saturn B
-  READY(B,G) ->   INFO ready_for=B  -->
-                                   <--  INFO ready_for=A  <- READY(A,G)
+  (pick)     ->   INFO ready_for=B  -->
+                                   <--  INFO ready_for=A
                   GO(G,eA,eB,nA)   <->  GO(G,eB,eA,nB)
   POLL       ->   START(B,G,master,seed)        START(...) <- POLL
   GO         ->   GO_ACK, patch A<->B           GO_ACK      <- GO
@@ -256,7 +344,7 @@ their Saturn's next POLL.
 ```
 
 SIOF is kept because it fails in under 25 s on a broken path, before a game hangs. If it fails,
-re-attach and return to the menu, with ready cleared.
+re-attach and return to the menu.
 
 **Disc swap / reset / game exit.**
 
@@ -340,12 +428,14 @@ DreamPi (`rig/stockpair.sh`), unchanged from today.
 | 4 | disc swap across games | H7 -> Quit -> swap to Last Bronx H9 -> both ready -> fight -> swap back | one matchmaker `match`/`wait` per helper for the whole session (count from the log); in-game screenshots per game |
 | 5 | introductions (played-with only), tokens; game redial into helper | third player (real Saturn + DreamPi, or a scripted helper with a fake Saturn): C matches A, B sees C | B's helper log shows zero matchmaker requests and a direct link to C; B's screen lists C |
 | 6 | retire AT*NL v2 | the switchboard never sends AT*NL; old discs fall back cleanly | daemon log has no `*NL` lines across a phase-4 session; stock regression unchanged |
+| 7 | the lobby (plan of 2026-11-18, step 1): always findable in room -1, mesh introductions, household election, ask/accept, `online` folder lists, one pick starts both, idle/off/loading timers | MiSTer + Mac rig + headless players on the live matchmaker, all on one LAN (one household) | screenshots of the lobby, the ask prompt, OFF during a reset, both in the same game scene; helper logs (matchmaker requests, relay totals) |
 
 ## 8. Open questions for the user
 
 1. (Answered 2026-11-17: room `-1`. Games only reach 00-99; the server takes any two-character
    number, and `-1` is outside what a dial string can give.)
-2. (Answered 2026-11-01: a newcomer meets only the players its helper has played with.)
+2. (Answered 2026-11-01: a newcomer meets only the players its helper has played with. Replaced
+   2026-11-18 by the lobby: everyone found is linked, introduced by the helpers they share.)
 3. Is claiming one fixed helper dial number (for example `7926`) fine, and should it be proposed
    upstream?
 4. Is the DreamPi at `ssh pi` with the real Saturn available for phase 0 and phase 1?
