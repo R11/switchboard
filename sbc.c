@@ -9,7 +9,8 @@
 #include "sbframe.h"
 
 int sbc_error;
-uint32_t sbc_helper_caps, sbc_patch_was;
+uint32_t sbc_helper_caps, sbc_patch_was, sbc_pending_game;
+char     sbc_pending_name[13];
 
 static uint8_t      s_seq, s_type;
 static sb_decoder_t s_dec;
@@ -104,6 +105,14 @@ bool sbc_hello(uint32_t game, const char* title, char name_out[13])
     memcpy(name_out, r + 6, r[5]);
     name_out[r[5]] = '\0';
     sbc_patch_was = got >= 10 + r[5] ? get32(r + 6 + r[5]) : 0;
+    int at = 10 + r[5];
+    sbc_pending_game = 0;
+    sbc_pending_name[0] = '\0';
+    if (got >= at + 5 && r[at + 4] <= 12 && got >= at + 5 + r[at + 4]) {
+        sbc_pending_game = get32(r + at);
+        memcpy(sbc_pending_name, r + at + 5, r[at + 4]);
+        sbc_pending_name[r[at + 4]] = '\0';
+    }
     sbc_helper_caps = (uint32_t)r[1] << 24 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 8 | r[4];
     return true;
 }
@@ -129,10 +138,10 @@ bool sbc_my_game(uint32_t game, const char* title)
     return ok_request(SB_T_MY_GAME, b, put_game(b, game, title));
 }
 
-int sbc_poll(sb_state_t* st, sb_start_t* start)
+int sbc_poll(sb_state_t* st, sb_start_t* start, uint8_t page, bool touched, uint8_t* next)
 {
-    uint8_t r[SB_MAX_BODY];
-    int got = request(SB_T_POLL, 0, 0, 0, r, sizeof(r), 2);
+    uint8_t r[SB_MAX_BODY], b[2] = { page, touched ? 1 : 0 };
+    int got = request(SB_T_POLL, b, 2, 0, r, sizeof(r), 2);
     if (got >= 22 && s_type == SB_T_START) {
         start->idx = r[0];
         start->game = get32(r + 1);
@@ -143,11 +152,31 @@ int sbc_poll(sb_state_t* st, sb_start_t* start)
         return 2;
     }
     if (got < 2 || s_type != SB_T_STATE) return 0;
+    int rows = r[1], t = 2 + 20 * rows;
+    if (2 + 20 * rows > got) return 0;
     st->flags = r[0];
-    st->n = 0;
-    for (int i = 0; i < r[1] && st->n < SB_MAX_PEERS && 2 + 20 * (i + 1) <= got; i++) {
+    if (got >= t + 10) {                     /* a lobby helper: one page, then the trailer */
+        int total = r[t] < SB_MAX_PEERS ? r[t] : SB_MAX_PEERS;
+        for (int i = st->n; i < total; i++) st->peer[i].idx = 0;
+        st->n = total;
+        page = r[t + 1];
+        st->lobby = r[t + 2];
+        st->partner = r[t + 3];
+        st->want = get32(r + t + 4);
+        st->want_flags = r[t + 8];
+        st->games_gen = r[t + 9];
+        *next = (uint8_t)(page + rows < total ? page + rows : 0);
+    } else {
+        page = 0;
+        st->n = rows;
+        st->lobby = SB_LB_OFF;
+        st->partner = st->want_flags = st->games_gen = 0;
+        st->want = 0;
+        *next = 0;
+    }
+    for (int i = 0; i < rows && page + i < SB_MAX_PEERS; i++) {
         const uint8_t* p = r + 2 + 20 * i;
-        sb_peer_t* q = &st->peer[st->n++];
+        sb_peer_t* q = &st->peer[page + i];
         q->idx = p[0];
         q->where = p[1];
         q->game = get32(p + 2);
@@ -156,6 +185,7 @@ int sbc_poll(sb_state_t* st, sb_start_t* start)
         memcpy(q->name, p + 8, 12);
         q->name[12] = '\0';
     }
+    if (page + rows > st->n) st->n = page + rows > SB_MAX_PEERS ? SB_MAX_PEERS : page + rows;
     return 1;
 }
 
@@ -252,7 +282,24 @@ int sbc_pick(uint32_t game)
     uint8_t b[4] = { (uint8_t)(game >> 24), (uint8_t)(game >> 16), (uint8_t)(game >> 8), (uint8_t)game }, r[4];
     int got = request(SB_T_PICK, b, 4, SB_T_OK, r, sizeof(r), 3);
     if (got < 0) return -1;
-    return got >= 2 && r[1] == 1;
+    return got >= 2 && r[1] <= 2 ? r[1] : 0;
+}
+
+bool sbc_ask(uint8_t idx)
+{
+    return ok_request(SB_T_ASK, &idx, 1);
+}
+
+bool sbc_answer(uint8_t idx, bool yes)
+{
+    uint8_t b[2] = { idx, yes ? 1 : 0 };
+    return ok_request(SB_T_ANSWER, b, 2);
+}
+
+bool sbc_online(bool on)
+{
+    uint8_t b = on ? 1 : 0;
+    return ok_request(SB_T_ONLINE, &b, 1);
 }
 
 void sbc_bye(uint8_t reason)
