@@ -6,8 +6,8 @@ was timed out and status-checked afterwards; all came back `match not found`.
 
 ## Summary
 
-**What the server is.** Each room holds a FIFO queue of waiters, one entry per client IP. `match` pops the
-oldest entry, hands its ip:port to the caller and leaves a sticky `matched` record (the caller's ip:port)
+**What the server is.** Each room holds a FIFO queue of waiters, but a client IP has only one entry across
+all rooms (see *Rooms* below): a `wait` in any room moves it there. `match` pops the oldest entry, hands its ip:port to the caller and leaves a sticky `matched` record (the caller's ip:port)
 on the waiter's IP. Nothing else: no list, no per-port identity, no record for the matcher.
 
 | Question | Answer |
@@ -19,6 +19,7 @@ on the waiter's IP. Nothing else: no list, no per-port identity, no record for t
 | `matched` record lifetime | Sticky: still there 150 s later, not consumed by `status`. Cleared only by `wait` or `timeout`. |
 | Waiter lifetime, never renewed | Expires between 752 and 902 s, consistent with a 15-minute limit. Single waiters were findable at 60, 130, 200, 330 and 600 s and gone at 1800 s; in a staggered run, ages 153-752 s came back and 902-1352 s did not. Not refreshed by anything but a new `wait`. |
 | Same public IP, two ports | Only one is findable: the second `wait` overwrites the first (the latest port wins). `status` and `timeout` carry no port, so they cannot tell the two apart either. |
+| Same public IP, two rooms | One entry for the IP across all rooms. A `wait` in room B removes the IP's waiting entry in room A, and also wipes an unread `matched` record there. `status`, `timeout` and `match` are room-scoped and leave the other room alone. |
 | `match` with nobody waiting | `{"status":"match not found"}`. Neither `match` nor `status` registers the caller. |
 | Can `match` return the caller itself? | Yes. A waiting IP that calls `match` while it is the oldest entry gets its own address (any port), and becomes `matched` to itself. |
 | Two `match` calls at once, one waiter | Exactly one gets it, the other gets `match not found`; 3 of 3 races, both requests sent within 1 ms. |
@@ -39,8 +40,9 @@ on the waiter's IP. Nothing else: no list, no per-port identity, no record for t
   any one member, and the member list travels in-band over the peer links.
 - A member never expires while it re-`wait`s within 15 minutes (every 5 minutes leaves margin); each
   re-`wait` also sends it to the back of the queue, which spreads newcomers across the members.
-- One identity per public IP per room. Two consoles behind one home router cannot both be findable through
-  the matchmaker; the second has to be reached in-band or on the LAN.
+- One identity per public IP, across all rooms. Two consoles behind one home router cannot both be findable
+  through the matchmaker; the second has to be reached in-band or on the LAN. A lobby `wait` in `-1` also
+  takes the household out of any stock room it is waiting in (see *Rooms*).
 - A member that is waiting must not `match` without a `timeout` first: if it is the oldest entry it gets
   itself (the helper's AUTO mode already times out before it joins).
 - Entries outlive their owner for up to about 15 minutes. A crashed helper leaves a ghost at the head of the
@@ -50,10 +52,8 @@ on the waiter's IP. Nothing else: no list, no per-port identity, no record for t
 - Load: 20 members polling `status` once a second is 20 requests/s against a community server, for a room
   that is usually idle. netlink.py polls every 3 s.
 
-**Not measured.** Whether a record is keyed by (room, IP) or by IP alone across rooms. If by IP alone, a
-household waiting in `-1` that starts a stock game waiting in room 20 would overwrite its own lobby entry
-(or the reverse), and a lobby `matched` record might show in that household's stock-room `status`. Testing
-it needs a second non-dialable room (e.g. `-2`); it was not run because this probe was limited to `-1`.
+**Per room or global:** measured in *Rooms* below. The entry is global per IP; only `wait` reaches across
+rooms.
 
 **Where our code disagrees with the server** (report only; nothing changed):
 
@@ -64,6 +64,116 @@ it needs a second non-dialable room (e.g. `-2`); it was not run because this pro
 - `sbhelper.py` `_find_run` calls `status` on exit to "consume a match the peer's HELLO beat us to";
   `status` consumes nothing. The following `timeout` does the clearing.
 - Replies start with `\r\n` before the JSON. `json.loads` tolerates it.
+
+## Rooms: is one entry per IP per room, or across rooms?
+
+Measured 2026-11-18 13:57 and 13:58 EST, in rooms `-1` and `-2` only (both are two characters and no dial
+string reaches either), from 192.0.2.221-242. Run with `rig/mm_probe.py rooms`. Steps 0-5 ran twice with
+identical replies; step 6 was added for the second run. Every identity was timed out in both rooms and
+status-checked in both afterwards: all clean. All 22 IPs then got `match not found` from `status` in all ten
+stock rooms (220 requests). No `wait` or `match` was sent to a stock room.
+
+**Answer: global per IP for waiting, per room for everything else.** The results fit one row per client IP
+holding (room, port, state). `wait` upserts that row by IP alone. `match`, `status` and `timeout` select by
+(room, IP).
+
+| Step | What happened | Result |
+|---|---|---|
+| 0 | Y waits in -2; M matches in -1, then in -2 | -1: `match not found`. -2: Y. The queues are separate rooms. |
+| 1 | X waits in -1 (port 41001), then in -2 (port 41002) | -1: `match not found`. -2: X:41002. The -2 wait took X out of -1. |
+| 2 | The same in reverse order | -2: `match not found`. -1: X:41002. Whichever wait came last wins. |
+| 3 | X waits in -1; Y waits in -2; X `match`es in -2 | X gets Y (not itself). X's -1 entry survives: a matcher in -1 then gets X:42001. Y is `matched` in -2 only; X has no record in either room. |
+| 4 | X waits in -1; X `timeout`s in -2 | `cleared`, but X is still findable in -1. `timeout` is room-scoped. |
+| 5 | X waits in -1, then -2; Z matches X in -2 | X `status`: -1 `match not found`, -2 `matched` to Z. A -1 matcher gets nobody. The record shows only in the room it happened in. |
+| 6 | Z matches X in -2; X waits in -1 before reading -2 | X's -2 `matched` record is gone (`match not found`). The -1 wait wiped an unread match in another room. A -1 matcher then gets X:45011. |
+
+**How stock netlink.py uses the matchmaker** (vendored copy in Saturn_NetLink, `netlink/bridge/vendor/netlink.py`).
+A stock waiter (`#0NN#`) `wait`s in room NN once and polls `status` about once a second for up to 120 s.
+It re-`wait`s only if STUN reports a new address. It `timeout`s when it gives up or connects over TCP. A
+stock caller sends one `match` in room NN.
+
+**What this means for the lobby helper on the same public IP.**
+
+- **A lobby `wait` in `-1` breaks a stock wait from that IP.** It moves the household's entry out of room NN.
+  The stock waiter never re-registers, so for the rest of its 120 s every caller gets `match not found`.
+  If a caller has already matched it and the waiter has not polled yet (up to about 1 s), the `matched`
+  record is wiped too: the caller connects to a waiter that never hears the RING.
+- **A stock `wait` silently removes the lobby entry.** The helper cannot see this from the matchmaker:
+  `status` in `-1` says `match not found` both while waiting and after the move. It has to learn it from
+  the daemon.
+- **Harmless across rooms:** a stock `match` (calling), any `status`, any `timeout`. A lobby `match` or
+  `timeout` in `-1` does not touch a stock row in NN, and the reverse also holds. A lobby match never
+  shows up in a stock-room `status`, so it cannot make a stock waiter RING.
+- **What the helper must do:** never send `wait` in `-1` while the local Saturn is in a stock session
+  (the daemon is dialling or waiting on `#0NN#`, or connected), and never in the ~1 s before that state
+  becomes visible to the helper. When a stock session starts, send `timeout` in `-1`. That is safe for the
+  stock row, and it stops lobby newcomers being handed a member whose modem is busy (a stock *call* does not
+  move the lobby entry, so without it the member stays findable). When the stock session ends, `wait` in
+  `-1` again to rejoin.
+- **Remaining risk this cannot fix:** a second device on the same public IP (a DreamPi or PC NetLink in the
+  same house) that the helper cannot see. Any lobby `wait` that lands during that device's 120 s stock
+  wait breaks it, and nothing in the API shows a waiting row in another room. Exposure is the number of
+  lobby re-`wait`s, so the helper should re-`wait` only when it must (after its own match, and once per
+  ~5-10 minutes for the 15-minute expiry), never on a timer measured in seconds.
+
+```
+# start rooms 2026-11-18 13:58:33 EST   (second run; cleanup lines omitted, all cleared/clean)
+# rooms0: are the queues separate at all?
+   0.00  wait    -2  192.0.2.221:40001  Y wait -2                               -> {"status":"waiting for a match"}
+   0.66  match   -1  192.0.2.222:40002  M match -1                              -> {"status":"match not found"}
+   1.28  match   -2  192.0.2.222:40002  M match -2                              -> {"status":"found opponent","opponent ip_address":["192000002221",40001]}
+# rooms1: X waits in -1 (port 1), then in -2 (port 2)
+   6.78  wait    -1  192.0.2.226:41001  X wait -1 port 41001                    -> {"status":"waiting for a match"}
+   7.40  wait    -2  192.0.2.226:41002  X wait -2 port 41002                    -> {"status":"waiting for a match"}
+   8.01  status  -1  192.0.2.226        X status -1                             -> {"status":"match not found","opponent ip_address":"None"}
+   8.62  status  -2  192.0.2.226        X status -2                             -> {"status":"match not found","opponent ip_address":"None"}
+   9.23  match   -1  192.0.2.227:40101  M1 match -1 (X still there?)            -> {"status":"match not found"}
+   9.84  match   -2  192.0.2.228:40201  M2 match -2                             -> {"status":"found opponent","opponent ip_address":["192000002226",41002]}
+  10.46  status  -1  192.0.2.226        X status -1 after both                  -> {"status":"match not found","opponent ip_address":"None"}
+  11.08  status  -2  192.0.2.226        X status -2 after both                  -> {"status":"matched","opponent ip_address":["192000002228",40201]}
+# rooms2: X waits in -2 (port 1), then in -1 (port 2)
+  19.05  wait    -2  192.0.2.229:41001  X wait -2 port 41001                    -> {"status":"waiting for a match"}
+  19.67  wait    -1  192.0.2.229:41002  X wait -1 port 41002                    -> {"status":"waiting for a match"}
+  20.28  status  -2  192.0.2.229        X status -2                             -> {"status":"match not found","opponent ip_address":"None"}
+  20.89  status  -1  192.0.2.229        X status -1                             -> {"status":"match not found","opponent ip_address":"None"}
+  21.51  match   -2  192.0.2.230:40102  M1 match -2 (X still there?)            -> {"status":"match not found"}
+  22.14  match   -1  192.0.2.231:40202  M2 match -1                             -> {"status":"found opponent","opponent ip_address":["192000002229",41002]}
+  22.76  status  -2  192.0.2.229        X status -2 after both                  -> {"status":"match not found","opponent ip_address":"None"}
+  23.39  status  -1  192.0.2.229        X status -1 after both                  -> {"status":"matched","opponent ip_address":["192000002231",40202]}
+# rooms3: X waits in -1; Y waits in -2; X matches in -2
+  31.37  wait    -1  192.0.2.232:42001  X wait -1                               -> {"status":"waiting for a match"}
+  31.96  wait    -2  192.0.2.233:42002  Y wait -2                               -> {"status":"waiting for a match"}
+  32.57  match   -2  192.0.2.232:42011  X match -2 port 42011                   -> {"status":"found opponent","opponent ip_address":["192000002233",42002]}
+  33.19  status  -1  192.0.2.232        X status -1                             -> {"status":"match not found","opponent ip_address":"None"}
+  33.80  status  -2  192.0.2.232        X status -2                             -> {"status":"match not found","opponent ip_address":"None"}
+  34.43  status  -1  192.0.2.233        Y status -1                             -> {"status":"match not found","opponent ip_address":"None"}
+  35.04  status  -2  192.0.2.233        Y status -2                             -> {"status":"matched","opponent ip_address":["192000002232",42011]}
+  35.66  match   -1  192.0.2.234:42003  M match -1 (X's -1 entry survived?)     -> {"status":"found opponent","opponent ip_address":["192000002232",42001]}
+# rooms4: X waits in -1; X times out in -2
+  43.65  wait    -1  192.0.2.235:43001  X wait -1                               -> {"status":"waiting for a match"}
+  44.26  timeout -2  192.0.2.235        X timeout -2                            -> {"status":"cleared"}
+  44.87  status  -1  192.0.2.235        X status -1                             -> {"status":"match not found","opponent ip_address":"None"}
+  45.48  match   -1  192.0.2.236:43002  M match -1 (X survived a -2 timeout?)   -> {"status":"found opponent","opponent ip_address":["192000002235",43001]}
+# rooms5: X waits in -1 and -2; Z matches X in -2; X's status in each room
+  50.98  wait    -1  192.0.2.237:44001  X wait -1 port 44001                    -> {"status":"waiting for a match"}
+  51.60  wait    -2  192.0.2.237:44011  X wait -2 port 44011                    -> {"status":"waiting for a match"}
+  52.21  match   -2  192.0.2.238:44002  Z match -2                              -> {"status":"found opponent","opponent ip_address":["192000002237",44011]}
+  52.82  status  -1  192.0.2.237        X status -1                             -> {"status":"match not found","opponent ip_address":"None"}
+  53.44  status  -2  192.0.2.237        X status -2                             -> {"status":"matched","opponent ip_address":["192000002238",44002]}
+  54.05  match   -1  192.0.2.239:44003  M match -1 (X still waiting in -1?)     -> {"status":"match not found"}
+  54.67  status  -1  192.0.2.237        X status -1 after M                     -> {"status":"match not found","opponent ip_address":"None"}
+  55.29  status  -2  192.0.2.237        X status -2 after M                     -> {"status":"matched","opponent ip_address":["192000002238",44002]}
+# rooms6: Z matches X in -2; X waits in -1 before reading -2
+  63.21  wait    -2  192.0.2.240:45001  X wait -2                               -> {"status":"waiting for a match"}
+  63.82  match   -2  192.0.2.241:45002  Z match -2                              -> {"status":"found opponent","opponent ip_address":["192000002240",45001]}
+  64.44  wait    -1  192.0.2.240:45011  X wait -1, -2 record unread             -> {"status":"waiting for a match"}
+  65.05  status  -2  192.0.2.240        X status -2 (still matched to Z?)       -> {"status":"match not found","opponent ip_address":"None"}
+  65.70  status  -1  192.0.2.240        X status -1                             -> {"status":"match not found","opponent ip_address":"None"}
+  66.32  match   -1  192.0.2.242:45003  M match -1                              -> {"status":"found opponent","opponent ip_address":["192000002240",45011]}
+  66.94  status  -2  192.0.2.240        X status -2 after M                     -> {"status":"match not found","opponent ip_address":"None"}
+```
+
+All 445 requests in these runs (both `rooms` runs plus the stock check) were HTTP 200 and took 87-228 ms, median 108 ms.
 
 ## Raw evidence
 

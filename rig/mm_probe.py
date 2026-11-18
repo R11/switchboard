@@ -2,7 +2,8 @@
 """Probe saturn.dreampipe.net/match_service.php semantics in room -1 with TEST-NET identities.
   /usr/bin/python3 rig/mm_probe.py EXPERIMENT [--log FILE]      (EXPERIMENT: see EXPERIMENTS below, or "all")
 Every identity an experiment registers is timed out and status-checked before it returns.
-Stock rooms are only ever asked `status`: a `match` there could take a real player's waiter."""
+Stock rooms are only ever asked `status`: a `match` there could take a real player's waiter.
+Only rooms -1 and -2 are ever written to."""
 
 import argparse
 import json
@@ -15,6 +16,7 @@ URL = "https://saturn.dreampipe.net/match_service.php"
 KEY = "mySuperSecretSaturnKey1234"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
 ROOM = "-1"
+ROOM2 = "-2"                    # the only other two-character room no dial string reaches
 STOCK_ROOMS = ["20", "21", "22", "23", "24", "25", "26", "09", "04", "35"]
 GAP_S = 0.5                     # at most two requests a second
 
@@ -75,20 +77,23 @@ def opp(r):
 class Ids:
     """The identities an experiment used, so cleanup cannot miss one."""
 
-    def __init__(self):
+    def __init__(self, rooms=(ROOM,)):
         self.ips = set()
+        self.rooms = rooms
 
     def __call__(self, ip, port):
         self.ips.add(ip)
         return ip, port
 
     def clean(self):
-        for ip in sorted(self.ips):
-            call("timeout", ip, tag="cleanup")
-        for ip in sorted(self.ips):
-            r = call("status", ip, tag="cleanup-check")
-            if r.get("status") == "matched":
-                note("NOT CLEAN after timeout: %s %s" % (ip, r))
+        for room in self.rooms:
+            for ip in sorted(self.ips):
+                call("timeout", ip, room=room, tag="cleanup")
+        for room in self.rooms:
+            for ip in sorted(self.ips):
+                r = call("status", ip, room=room, tag="cleanup-check")
+                if r.get("status") == "matched":
+                    note("NOT CLEAN after timeout: %s room %s %s" % (ip, room, r))
 
 
 def x_rewait(ids):
@@ -318,6 +323,85 @@ def x_self(ids):
     call("status", B[0], tag="B status")
 
 
+def x_rooms(ids):
+    """8: is one-entry-per-IP per room or across rooms? Only rooms -1 and -2; X's port says which wait answered."""
+    ids.rooms = (ROOM, ROOM2)
+    A, B = ROOM, ROOM2
+
+    def step(n, title):
+        ids.clean()
+        ids.ips.clear()
+        note("rooms%d: %s" % (n, title))
+
+    step(0, "are the queues separate at all?")
+    Y, M = ids("192.0.2.221", 40001), ids("192.0.2.222", 40002)
+    call("wait", Y[0], Y[1], room=B, tag="Y wait -2")
+    r = call("match", M[0], M[1], room=A, tag="M match -1 (finds Y if rooms share one queue)")
+    note("M in -1 got %s" % opp(r))
+    r = call("match", M[0], M[1], room=B, tag="M match -2")
+    note("M in -2 got %s" % opp(r))
+
+    for n, (first, second) in ((1, (A, B)), (2, (B, A))):
+        step(n, "X waits in %s (port 1), then in %s (port 2)" % (first, second))
+        X = ids("192.0.2.%d" % (223 + 3 * n), 0)[0]
+        M1, M2 = ids("192.0.2.%d" % (224 + 3 * n), 40100 + n), ids("192.0.2.%d" % (225 + 3 * n), 40200 + n)
+        call("wait", X, 41001, room=first, tag="X wait %s port 41001" % first)
+        call("wait", X, 41002, room=second, tag="X wait %s port 41002" % second)
+        call("status", X, room=first, tag="X status %s" % first)
+        call("status", X, room=second, tag="X status %s" % second)
+        r = call("match", M1[0], M1[1], room=first, tag="M1 match %s (X still there?)" % first)
+        note("rooms%d M1 in %s got %s" % (n, first, opp(r)))
+        r = call("match", M2[0], M2[1], room=second, tag="M2 match %s" % second)
+        note("rooms%d M2 in %s got %s" % (n, second, opp(r)))
+        call("status", X, room=first, tag="X status %s after both" % first)
+        call("status", X, room=second, tag="X status %s after both" % second)
+
+    step(3, "X waits in -1; Y waits in -2; X matches in -2")
+    X, Y, M = ids("192.0.2.232", 42001), ids("192.0.2.233", 42002), ids("192.0.2.234", 42003)
+    call("wait", X[0], X[1], room=A, tag="X wait -1")
+    call("wait", Y[0], Y[1], room=B, tag="Y wait -2")
+    r = call("match", X[0], 42011, room=B, tag="X match -2 port 42011 (Y, or X itself if one queue)")
+    note("rooms3 X in -2 got %s" % opp(r))
+    for ip, nm in ((X[0], "X"), (Y[0], "Y")):
+        call("status", ip, room=A, tag="%s status -1" % nm)
+        call("status", ip, room=B, tag="%s status -2" % nm)
+    r = call("match", M[0], M[1], room=A, tag="M match -1 (X's -1 entry survived?)")
+    note("rooms3 M in -1 got %s" % opp(r))
+
+    step(4, "X waits in -1; X times out in -2")
+    X, M = ids("192.0.2.235", 43001), ids("192.0.2.236", 43002)
+    call("wait", X[0], X[1], room=A, tag="X wait -1")
+    call("timeout", X[0], room=B, tag="X timeout -2")
+    call("status", X[0], room=A, tag="X status -1")
+    r = call("match", M[0], M[1], room=A, tag="M match -1 (X survived a -2 timeout?)")
+    note("rooms4 M in -1 got %s" % opp(r))
+
+    step(5, "X waits in -1 and -2; Z matches X in -2; X's status in each room")
+    X, Z, M = ids("192.0.2.237", 0)[0], ids("192.0.2.238", 44002), ids("192.0.2.239", 44003)
+    call("wait", X, 44001, room=A, tag="X wait -1 port 44001")
+    call("wait", X, 44011, room=B, tag="X wait -2 port 44011")
+    r = call("match", Z[0], Z[1], room=B, tag="Z match -2")
+    note("rooms5 Z in -2 got %s" % opp(r))
+    call("status", X, room=A, tag="X status -1 (Z's match visible here?)")
+    call("status", X, room=B, tag="X status -2")
+    r = call("match", M[0], M[1], room=A, tag="M match -1 (X still waiting in -1?)")
+    note("rooms5 M in -1 got %s" % opp(r))
+    call("status", X, room=A, tag="X status -1 after M")
+    call("status", X, room=B, tag="X status -2 after M (Z's record survived a -1 match?)")
+
+    step(6, "Z matches X in -2; X waits in -1 before reading -2: does the -2 matched record survive?")
+    X, Z, M = ids("192.0.2.240", 45001), ids("192.0.2.241", 45002), ids("192.0.2.242", 45003)
+    call("wait", X[0], X[1], room=B, tag="X wait -2")
+    r = call("match", Z[0], Z[1], room=B, tag="Z match -2")
+    note("rooms6 Z in -2 got %s" % opp(r))
+    call("wait", X[0], 45011, room=A, tag="X wait -1 port 45011, -2 record unread")
+    call("status", X[0], room=B, tag="X status -2 (still matched to Z?)")
+    call("status", X[0], room=A, tag="X status -1")
+    r = call("match", M[0], M[1], room=A, tag="M match -1")
+    note("rooms6 M in -1 got %s" % opp(r))
+    call("status", X[0], room=B, tag="X status -2 after M")
+
+
 def x_stock(ids, ips):
     """Every TEST-NET IP the probe used, status in the stock rooms: must not be matched there."""
     for room in STOCK_ROOMS:
@@ -330,18 +414,19 @@ def x_stock(ids, ips):
 ALL_IPS = (["192.0.2.%d" % k for k in (11, 12, 13)] + ["192.0.2.%d" % k for k in range(20, 57)]
            + ["192.0.2.%d" % k for k in range(60, 96)] + ["198.51.100.7", "198.51.100.21", "198.51.100.22"]
            + ["192.0.2.%d" % k for k in range(101, 105)] + ["192.0.2.%d" % k for k in range(110, 133)]
-           + ["192.0.2.%d" % k for k in range(141, 148)] + ["198.51.100.%d" % k for k in range(100, 173)] + ["192.0.2.%d" % k for k in range(170, 211)])
+           + ["192.0.2.%d" % k for k in range(141, 148)] + ["198.51.100.%d" % k for k in range(100, 173)] + ["192.0.2.%d" % k for k in range(170, 211)]
+           + ["192.0.2.%d" % k for k in range(221, 243)])
 
 EXPERIMENTS = {
     "rewait": x_rewait, "order": x_order, "dup": x_rewait_dup, "sameip": x_same_ip,
     "empty": x_empty, "race": x_race, "misc": x_misc, "order-rev": lambda ids: x_order(ids, 2, reverse=True),
-    "pool": x_pool, "self": x_self,
+    "pool": x_pool, "self": x_self, "rooms": x_rooms,
 }
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("experiment", choices=sorted(EXPERIMENTS) + ["lifetime", "stagger", "stock", "sweep"])
+    ap.add_argument("experiment", choices=sorted(EXPERIMENTS) + ["lifetime", "stagger", "stock", "stock-rooms", "sweep"])
     ap.add_argument("--ages", default="30,90,150,240", help="lifetime: comma-separated seconds")
     ap.add_argument("--log")
     a = ap.parse_args()
@@ -359,6 +444,9 @@ def main():
         elif a.experiment == "sweep":
             for ip in sorted(set(ALL_IPS)):
                 call("timeout", ip, tag="sweep")
+                call("timeout", ip, room=ROOM2, tag="sweep")
+        elif a.experiment == "stock-rooms":
+            x_stock(ids, ["192.0.2.%d" % k for k in range(221, 243)])
         else:
             EXPERIMENTS[a.experiment](ids)
     finally:
