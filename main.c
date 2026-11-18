@@ -1642,6 +1642,8 @@ static void lgame_why(line_t* l, uint8_t fl)
     else ls(l, "YOU DON'T HAVE IT");
 }
 
+#define LOBBY_ROW_W 35      /* a player row after h_row's "> ": it ends at column 38, one short of the edge */
+
 static void h_render_lobby(void)
 {
     line_t l = { .n = 0 };
@@ -1657,10 +1659,12 @@ static void h_render_lobby(void)
     ls(&l, "PLAYERS");
     if (n) { ls(&l, " "); lc(&l, (char)('0' + n / 10)); lc(&l, (char)('0' + n % 10)); }
     sline(2, r++, UI_YELLOW, &l);
-    int prow = partner ? 4 : 7, at = -1, k = 0;
+    int prow = partner ? 4 : 7, at = -1, k = 0, namew = 6;
     for (int i = 0; i < n; i++) {
         if (!g_hs.peer[i].idx) continue;
         if (h_is(HI_OTHER, g_hs.peer[i].idx)) at = k;
+        int w = (int)strnlen(pname(&g_hs.peer[i]), 12) + 1;
+        if (w > namew) namew = w;
         k++;
     }
     if (at >= 0 && at < h_ptop) h_ptop = at;
@@ -1672,13 +1676,14 @@ static void h_render_lobby(void)
         if (!p->idx) continue;
         bool vis = k >= h_ptop && k < h_ptop + prow;
         k++;
+        line_t m = { .n = 0 };
+        int mp = lmark(&m, p), end = m.n ? LOBBY_ROW_W - m.n - 1 : LOBBY_ROW_W;
         l.n = 0;
         ls(&l, pname(p));
-        lpad(&l, 13);
-        int before_n = l.n, pal = lwhere(&l, p);
-        if (l.n > before_n + 13) l.n = before_n + 13;
-        lpad(&l, 27);                               /* h_row keeps 36 columns after its "> " */
-        int mp = lmark(&l, p);
+        lpad(&l, namew);
+        int pal = lwhere(&l, p);
+        if (l.n > end) l.n = end;
+        if (m.n) { lpad(&l, LOBBY_ROW_W - m.n); lsn(&l, m.b, m.n); }
         if (mp >= 0) pal = mp;
         else if (p->where == SB_W_MENU) pal = UI_WHITE;
         h_row(HI_OTHER, p->idx, vis ? r + shown++ : -1, pal, &l);

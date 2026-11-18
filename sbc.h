@@ -14,13 +14,16 @@
 #define SB_CAP_GAMES   0x00000010u    /* GAMES? and PICK */
 #define SB_CAP_LAUNCH  0x00000020u    /* the helper loads a picked disc (MiSTer) */
 #define SB_CAP_LOBBY   0x00000040u    /* ASK/ANSWER/ONLINE; STATE pages with a trailer */
+#define SB_CAP_MENU    0x00000080u    /* helper: takes MY_GAMES and LOADING, sends LOAD */
+#define SB_CAP_LOADS_DISCS 0x00000100u /* client: mounts images itself (a Satiator menu); never in SB_CAPS */
 #define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY)
 
 enum { SB_T_HELLO = 0x01, SB_T_WELCOME = 0x02, SB_T_BYE = 0x03, SB_T_SET_NAME = 0x10, SB_T_MY_GAME = 0x11,
        SB_T_POLL = 0x12, SB_T_STATE = 0x13, SB_T_TITLE_Q = 0x14, SB_T_TITLE = 0x15, SB_T_GAMES_Q = 0x16,
-       SB_T_GAMES = 0x17, SB_T_PICK = 0x18, SB_T_FIND = 0x20,
+       SB_T_GAMES = 0x17, SB_T_PICK = 0x18, SB_T_MY_GAMES = 0x19, SB_T_LOADING = 0x1A, SB_T_FIND = 0x20,
        SB_T_CANCEL_FIND = 0x21, SB_T_DROP = 0x22, SB_T_READY = 0x30, SB_T_UNREADY = 0x31, SB_T_START = 0x32,
        SB_T_GO = 0x33, SB_T_GO_ACK = 0x34, SB_T_ASK = 0x35, SB_T_ANSWER = 0x36, SB_T_ONLINE = 0x37,
+       SB_T_LOAD = 0x38,
        SB_T_OK = 0x7E, SB_T_ERROR = 0x7F };
 
 enum { SB_E_NONE = 0, SB_E_VERSION = 1, SB_E_BAD_NAME = 2, SB_E_NEED_HELLO = 3, SB_E_BAD_BODY = 4,
