@@ -234,7 +234,9 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 15 | H->S | TITLE | game u32, title len+bytes (a peer's disc you may not own) |
 | 16 | S->H | GAMES? | start u8 |
 | 17 | H->S | GAMES | gen u8, flags u8 (0x40 still reading the folder), total u8, start u8, n u8, n x {game u32, flags u8, title len+bytes}. Entry flags: 01 ours, 02 the partner's, 04 playable by both, 08 other version (same title, another game id). To version 5 with a partner: the pair's list, playable first |
-| 18 | S->H | PICK | game u32 -> OK arg 1 (the helper is loading it: MiSTer), arg 0 (put the disc in), arg 2 (this disc: the start follows); ERROR 12 (MGL not written), 14 (not playable by both: arg is the entry's flags). With a partner it is the pair's pick and the partner's system loads it too |
+| 18 | S->H | PICK | game u32 -> OK arg 1 (the helper is loading it: MiSTer), arg 0 (put the disc in), arg 2 (this disc: the start follows), arg 3 (a client with caps 100: load it yourself, LOAD follows); ERROR 12 (MGL not written), 14 (not playable by both: arg is the entry's flags). With a partner it is the pair's pick and the partner's system loads it too |
+| 19 | S->H | MY_GAMES | the client's own game list, paged: see *Menu clients* |
+| 1A | S->H | LOADING | game u32, status u8: this client is mounting a game (0), or cannot (1) |
 | 20 | S->H | FIND | room u8 x2 (matchmaker id), role u8 (join/wait) or address len+bytes |
 | 21 | S->H | CANCEL_FIND | |
 | 22 | S->H | DROP | peer u8 (hang up one peer; 0xFF = all) |
@@ -246,9 +248,12 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 35 | S->H | ASK | peer u8: ask to play; if they asked us, this accepts |
 | 36 | S->H | ANSWER | peer u8, yes u8: accept (as ASK) or decline their ask |
 | 37 | S->H | ONLINE | on u8: leave the lobby (0) or rejoin it (1) |
+| 38 | H->S | LOAD | game u32, why u8, title len+bytes, partner name len+bytes: mount this game now; answers a POLL |
 | 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable) |
 
-Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby. Row flags for a
+Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby, 80 menu clients
+(helper only: takes MY_GAMES and LOADING, sends LOAD), 100 loads discs itself (client only: a Satiator
+menu). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -260,6 +265,88 @@ for 4 s: reset, disc swap), 7 picked `game` and changing discs (version 4 or lat
 `game` (its helper sent load_core) and 9 idle (no button for 2 minutes), both version 5 only. The helper knows
 each of these directly, unlike AT*NL state 1, which could not tell agreeing, playing and rebooting
 apart.
+
+### Menu clients (a Satiator menu)
+
+A menu client is a Saturn program that is not on a switchboard disc but stays on the helper call: the
+Satiator menu's Online panel. It sees its own games (the SD card's `online` folder) where the helper
+cannot, and it mounts images itself. Everything below is additive; a helper without cap 80 has none of
+it, and a switchboard that never sends caps 100 or types 19/1A is answered exactly as before.
+
+**Handshake.** HELLO with ver 5 (the lobby STATE), caps `0000015F` (01 02 04 08 10 40 and 100 loads
+discs), game 0 and a title such as `SATIATOR MENU`. Peers list game 0 as IN MENU. Send MY_GAMES, LOADING
+or rely on LOAD only if the WELCOME caps include 80: an older helper ignores unknown types and never
+answers, so the request would time out.
+
+**MY_GAMES (19, S->H).** Paged like GAMES, without entry flags:
+
+```
+ gen u8 | flags u8 | total u8 | start u8 | n u8 | n x { game u32 BE | len u8 | title (len <= 24) }
+ flags: 01 clear (forget the client's list; the helper's own folders, or "has every game", again)
+ reply: OK, arg = entries the helper holds for this gen (total once the list is complete)
+        ERROR 4: short body, an entry past the frame, a title over 24, or start + n > total
+```
+
+- A body is at most 126 bytes, so a frame holds four 24-character titles; pack as many as fit. Send
+  pages for one gen in any order (start = index of the first entry); resending a page is harmless. A
+  page with a new gen discards the pages held for the old one.
+- The list takes effect when every entry for the gen is in; until then the previous list stands.
+  `total` 0 (with n 0) is an empty list: the client has no online games. Game 0 entries are ignored.
+- `game` is the disc's match id, the id its switchboard sends in HELLO. In the image it is in the mkdisc
+  payload inside `XBAND/XBAND.BIN` (format `>4sIIHBB32s24s24s96s12sIII`, magic `FDP2`): the big-endian
+  u32 at payload offset 8. The title is the payload's 32-byte field at offset 16 (NUL-terminated), cut
+  to 24; the helper upper-cases it and otherwise keeps it as sent.
+- The helper then uses this list instead of its folders or "has every game": the pick list, GAMES?,
+  PICK's playable check, and the list peers fetch (INFO's games gen changes, so they ask again).
+- The list outlives re-attaches and new calls (the disc booted from it does not resend it) and lapses
+  when the Saturn has been away 2 minutes (not on the helper call, or silent 4 s, for 120 s). Send it
+  after every HELLO; an unchanged list costs peers nothing.
+
+**LOAD (38, H->S).** The helper's "load game X now", part of the pending start:
+
+```
+ game u32 BE | why u8 (1 our own PICK, 2 the partner's pick) | len u8 | title | len u8 | partner name (0: none)
+```
+
+- It answers POLL in place of STATE, on every POLL, until the client sends LOADING for that game, a
+  HELLO, or the pick it came from ends (it expires, the partner cancels, or another pick replaces it).
+  A START due at the same POLL goes first. GAMES? and the other requests are answered as usual.
+- It is sent only to a client whose HELLO carried caps 100. Our own PICK answers OK arg 3 and the
+  LOAD follows on the next POLL; the partner's pick (the pair's pending start) makes it appear with
+  no key press, if the game is in the client's MY_GAMES list (or no list was sent).
+- The title is the client's own for that id, else the best the helper knows.
+
+**LOADING (1A, S->H).** `game u32 BE | status u8` -> OK, ERROR 4 if short.
+
+- Status 0: the client is mounting and booting `game` now; send it before the boot goes silent, also
+  for a game the player chose in the menu without a pick (game 0 for an image with no switchboard).
+  Peers see LOADING `game` (INFO loading flag, our pick = game) through the silence and OFF; our
+  STATE trailer's loading byte is 1 when it is the pending start's game. It ends at the next HELLO
+  (the booted disc's switchboard re-attaches and finds the pending start in WELCOME), or after 120 s.
+- Status 1: the client cannot load it (no such image, mount failed). The pending start for that game
+  ends on this side and is not taken up again; the partner's stays until it expires (5 minutes) or
+  either picks again. Our pick of it is cleared.
+
+**Keepalive.** A menu client must send POLL at least every 2 s whenever it is on the helper call, with
+its online panel open or closed. A switchboard silent for 4 s is shown OFF and leaves the matchmaker
+queue (stock-game guard, section 3), and one gone 2 minutes leaves the lobby and loses its MY_GAMES
+list. Set POLL's touched bit for any button press anywhere in the menu, or the player reads IDLE after
+2 minutes and leaves the lobby after 10. No SD-card command may run between sending a request and
+reading its reply: the UART FIFO overruns in about 5 ms (`satiator-menu.md` 4).
+
+**One pick from a Satiator.**
+
+```
+ Satiator menu A      helper A (DreamPi)              helper B (MiSTer)          Saturn B
+  HELLO caps 15F  ->  WELCOME caps ..80
+  MY_GAMES pages  ->  OK n ... OK total               INFO gen -> GAMES? / GAMES (A's list)
+                                                      <- PICK(G) from B: want=G; load_core here
+  POLL            ->  LOAD(G, 2, title, "B")   <----  INFO want=G
+  LOADING(G, 0)   ->  OK; INFO loading, pick=G  ---->  row A: LOADING G
+  (mounts G, boots it; silent, then the disc's switchboard re-attaches)
+  HELLO game G    ->  WELCOME + pending(G, B)          boots G: WELCOME + pending(G, A)
+  ... START / GO on both, as in section 5
+```
 
 ### Helper <-> helper datagrams
 

@@ -47,7 +47,9 @@ CAP_PLAY = 0x08
 CAP_GAMES = 0x10            # GAMES? and PICK
 CAP_LAUNCH = 0x20           # PICK loads the disc here (a MiSTer)
 CAP_LOBBY = 0x40            # ASK, ANSWER, ONLINE; STATE pages and its trailer
-CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY
+CAP_MENU = 0x80             # MY_GAMES and LOADING are taken; LOAD goes to a client with CAP_LOADS_DISCS
+CAP_LOADS_DISCS = 0x100     # HELLO only: the client mounts images itself (a Satiator menu)
+CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU
 
 SYNC = 0xA5
 ESC = 0x7D
@@ -58,10 +60,10 @@ MAX_LEN = 128
 
 T_HELLO, T_WELCOME, T_BYE = 0x01, 0x02, 0x03
 T_SET_NAME, T_MY_GAME, T_POLL, T_STATE, T_TITLE_Q, T_TITLE = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15
-T_GAMES_Q, T_GAMES, T_PICK = 0x16, 0x17, 0x18
+T_GAMES_Q, T_GAMES, T_PICK, T_MY_GAMES, T_LOADING = 0x16, 0x17, 0x18, 0x19, 0x1A
 T_FIND, T_CANCEL_FIND, T_DROP = 0x20, 0x21, 0x22
 T_READY, T_UNREADY, T_START, T_GO, T_GO_ACK = 0x30, 0x31, 0x32, 0x33, 0x34
-T_ASK, T_ANSWER, T_ONLINE = 0x35, 0x36, 0x37
+T_ASK, T_ANSWER, T_ONLINE, T_LOAD = 0x35, 0x36, 0x37, 0x38
 T_OK, T_ERROR = 0x7E, 0x7F
 
 E_VERSION, E_BAD_NAME, E_NEED_HELLO, E_BAD_BODY, E_STORE, E_NO_PEER, E_NO_LINKS, E_FULL = 1, 2, 3, 4, 5, 6, 7, 8
@@ -154,6 +156,10 @@ LAUNCH_WAIT_S = 15.0        # MiSTer_cmd has no reader while Main restarts for a
 LOAD_SETTLE_S = 10.0        # a load_core that brings no new MiSTer_cmd by then is taken as failed
 GAMES_RESCAN_S = 300.0
 GAME_HERE, GAME_THEIRS, GAME_PLAYABLE, GAME_OTHER_VERSION = 0x01, 0x02, 0x04, 0x08
+PICK_PUT_IN, PICK_LOADING, PICK_THIS_DISC, PICK_LOAD_IT = 0, 1, 2, 3     # OK arg to PICK
+LOAD_OWN, LOAD_PARTNER = 1, 2   # LOAD: why the client is told to mount a game
+MYG_CLEAR = 0x01                # MY_GAMES flags: forget the client's list
+LD_FAILED = 1                   # LOADING status (0: started)
 ONLINE_FOLDER = "online"    # only this folder (any case) under each Saturn games location is read
 SECTOR, SECTOR_USER = 2352, 2048
 PAYLOAD_FMT = ">4sIIHBB32s24s24s96s12sIII"     # mkdisc.py's, appended after the switchboard image
@@ -929,6 +935,17 @@ class Links:
         self._update_ready()
         self._info_all()
         return 0
+
+    def drop_want(self, why):
+        """The pending start ends here (our client cannot load it); the same pick is never adopted again."""
+        if not self.want:
+            return
+        p = self.partner_peer()
+        self.want_done_t = max(self.want_t, p.want_t if p else 0, self.want_done_t)
+        log.info("pick %08X dropped: %s", self.want, why)
+        self.want, self.want_until, self.want_launch = 0, None, False
+        self._update_ready()
+        self._info_all()
 
     def _adopt_want(self, p):
         if (p is not self.partner_peer() or not p.want or p.want == self.want or p.want_t <= self.want_done_t or
@@ -2513,11 +2530,11 @@ class GameShelf:
         with self.lock:
             return [(g["id"], g["title"]) for g in self.games]
 
-    def page(self, start, rows=None, gen=None):
+    def page(self, start, rows=None, gen=None, busy=None):
         """GAMES body: gen, flags, total, start, n, then n x {game u32, flags u8, title len+bytes}. rows: (id, flags,
         title) to page instead of our own list."""
         with self.lock:
-            games, busy = list(self.games), self.busy
+            games, busy = list(self.games), self.busy if busy is None else busy
             gen = self.gen if gen is None else gen
         if rows is None:
             rows = [(g["id"], GAME_HERE, g["title"]) for g in games]
@@ -2635,7 +2652,7 @@ class Helper:
     """Control-mode answers; one instance outlives every local call."""
 
     KNOWN = (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE, T_TITLE_Q, T_FIND, T_CANCEL_FIND, T_DROP, T_READY, T_UNREADY, T_GO,
-             T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE)
+             T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE, T_MY_GAMES, T_LOADING)
 
     def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None):
         self.player = PlayerFile(player_file)
@@ -2649,21 +2666,54 @@ class Helper:
         self.pick_until = None
         self.launch_at = self.launch_until = None
         self.launch_waited = False
-        self.saturn_ver = 0
+        self.saturn_ver = self.saturn_caps = 0
+        self.client_games = None        # {id: title} from MY_GAMES: used instead of the online folders
+        self.client_part = {}
+        self.load = None                # (game, LOAD_ why): a LOAD answers the next POLL
+        self.loading_until = None
+        self.away_since = self.clock()
+        self.list_key, self.list_gen = None, random.randrange(256)
         if links:
             links.on_want = self._partner_pick
-            links.games_source = lambda: (self.shelf.gen, self.shelf.listing(), self.shelf.plain())
+            links.games_source = self.games_source
             links.set_local(name=self.player.load())
 
     def set_presence(self, present):
+        if present:
+            self.away_since = None
+        elif self.away_since is None:
+            self.away_since = self.clock()
         if self.links:
             self.links.set_present(present)
+
+    def mine(self):
+        """([(id, title)], plain): the client's MY_GAMES list when it sent one, else the online folders'."""
+        if self.client_games is not None:
+            return sorted(self.client_games.items(), key=lambda kv: (kv[1], kv[0])), False
+        return self.shelf.listing(), self.shelf.plain()
+
+    def games_source(self):
+        listing, plain = self.mine()
+        key = (self.client_games is not None, plain, tuple(listing))
+        if key != self.list_key:
+            self.list_key, self.list_gen = key, (self.list_gen + 1) & 0xFF
+        return self.list_gen, listing, plain
+
+    def _games_busy(self):
+        return self.client_games is None and self.shelf.busy
 
     def _partner_pick(self, game):
         """The partner picked game: load it here when we can (a MiSTer with the disc), else our player puts it in."""
         if game == self.game:
             return
-        g = self.shelf.find(game)
+        if self.saturn_caps & CAP_LOADS_DISCS:
+            if self.client_games is not None and game not in self.client_games:
+                log.info("partner's pick %08X: not in the list our Saturn sent", game)
+                return
+            self.load = (game, LOAD_PARTNER)
+            log.info("partner's pick %08X: our Saturn is told to load it", game)
+            return
+        g = self.shelf.find(game) if self.client_games is None else None
         if g and self.launcher and self.launcher.available():
             try:
                 self.launcher.write_mgl(self.shelf.mgl_path(g["cue"]))
@@ -2681,10 +2731,11 @@ class Helper:
     def pick_list(self):
         """(rows, gen) for GAMES to a lobby Saturn: with a partner, the pair's list, playable first."""
         p = self.links.partner_peer() if self.links else None
+        listing, plain = self.mine()
         if p is None:
-            rows = [(gid, GAME_HERE | GAME_PLAYABLE, t) for gid, t in self.shelf.listing()]
+            rows = [(gid, GAME_HERE | GAME_PLAYABLE, t) for gid, t in listing]
         else:
-            mine = None if self.shelf.plain() else dict(self.shelf.listing())
+            mine = None if plain else dict(listing)
             theirs = None if p.lflags & L_PLAIN or p.members is None else (p.games if p.games is not None else {})
             rows = pick_rows(mine, theirs)
         return rows, zlib_gen(rows, p.idx if p else 0)
@@ -2696,7 +2747,9 @@ class Helper:
             self.links.set_local(pick=game)
 
     def next_due(self):
-        due = [t for t in (self.launch_at, self.pick_until) if t is not None]
+        due = [t for t in (self.launch_at, self.pick_until, self.loading_until) if t is not None]
+        if self.client_games is not None and self.away_since is not None:
+            due.append(self.away_since + GONE_LEAVE_S)
         return max(0.0, min(due) - self.clock()) if due else None
 
     def tick(self):
@@ -2706,6 +2759,15 @@ class Helper:
         if self.pick_until is not None and now >= self.pick_until:
             log.info("pick %08X expired: no HELLO from that disc", self.pick)
             self._set_pick(0)
+        if self.loading_until is not None and now >= self.loading_until:
+            log.info("LOADING lapsed: no HELLO in %.0f s", PICK_S)
+            self.loading_until = None
+            if self.links:
+                self.links.loading = self.links.want_launch = False
+                self.links._info_all()
+        if self.client_games is not None and self.away_since is not None and now - self.away_since >= GONE_LEAVE_S:
+            log.info("the Saturn's game list lapsed: away %.0f s", now - self.away_since)
+            self.client_games, self.client_part = None, {}
 
     def _launch(self, now):
         """Send the pending load_core, or wait while Main restarts (a core loading, MiSTer_cmd without a reader)."""
@@ -2750,11 +2812,17 @@ class Helper:
             if game == self.game:
                 self._set_pick(0)
                 log.info("PICK %08X: this disc; starting it with %s", game, partner.label())
-                return encode(T_OK, seq, bytes([0, 2]))
+                return encode(T_OK, seq, bytes([0, PICK_THIS_DISC]))
         elif game == self.game:
             self._set_pick(0)
             return self._ok(seq)
-        g = self.shelf.find(game)
+        if self.saturn_caps & CAP_LOADS_DISCS:
+            self.launch_at = None
+            self.load = (game, LOAD_OWN)
+            self._set_pick(game)
+            log.info("PICK %08X: our Saturn loads it", game)
+            return encode(T_OK, seq, bytes([0, PICK_LOAD_IT]))
+        g = self.shelf.find(game) if self.client_games is None else None
         launch = bool(g and self.launcher and self.launcher.available())
         if launch:
             path = self.shelf.mgl_path(g["cue"])
@@ -2770,7 +2838,7 @@ class Helper:
         self._set_pick(game)
         log.info("PICK %08X %s%s", game, g["title"] if g else "(not in the games folder)",
                  "; loading %s" % self.shelf.mgl_path(g["cue"]) if launch else "; the player swaps the disc")
-        return encode(T_OK, seq, bytes([0, 1 if launch else 0]))
+        return encode(T_OK, seq, bytes([0, PICK_LOADING if launch else PICK_PUT_IN]))
 
     def new_call(self):
         return {"hello": False, "ver": 0, "caps": 0}
@@ -2782,6 +2850,8 @@ class Helper:
         return (L.want, p.name) if p is not None and L.want else None
 
     def call_ended(self, call):
+        if call.get("hello"):
+            self.saturn_caps, self.load = 0, None
         pt = self.links.patch if self.links else None
         if pt and pt.active and (call.get("hello") or call.get("resumed")):
             self.links.hold_patch("local call ended")
@@ -2790,6 +2860,78 @@ class Helper:
             self.links.end_patch("local call ended")
             self.links.clear_ready("local call ended", forget=call.get("ver", 0) < LOBBY_SATURN_VERSION)
             self.links.set_local(where=W_AWAY, partner=NO_HID)
+
+    def _load_body(self):
+        """LOAD for a client that mounts images itself, while its pick or the partner's still stands, else None."""
+        if not self.load:
+            return None
+        game, why = self.load
+        L = self.links
+        p = L.partner_peer() if L else None
+        if not ((L is not None and L.want == game) if p is not None or why == LOAD_PARTNER else self.pick == game):
+            self.load = None
+            return None
+        title = (self.client_games or {}).get(game) or (L.title_for(game) if L else "") or SHORT_TITLES.get(game, "")
+        return (struct.pack(">IB", game, why) + _pack_str(title, TITLE_MAX) +
+                _pack_str(p.name if p is not None else "", 12))
+
+    def _my_games(self, seq, body):
+        if len(body) < 5:
+            return self._error(seq, E_BAD_BODY)
+        gen, flags, total, start, n = body[:5]
+        if flags & MYG_CLEAR:
+            if self.client_games is not None:
+                log.info("MY_GAMES: cleared; the online folders' list again")
+            self.client_games, self.client_part = None, {}
+            return self._ok(seq)
+        off, part = 5, []
+        for _ in range(n):
+            if off + 5 > len(body):
+                return self._error(seq, E_BAD_BODY)
+            gid = struct.unpack(">I", body[off:off + 4])[0]
+            t, off = _lenstr(body, off + 4, TITLE_MAX)
+            if t is None:
+                return self._error(seq, E_BAD_BODY)
+            part.append((gid, _ascii(t).upper()))
+        if start + n > total:
+            return self._error(seq, E_BAD_BODY)
+        if self.client_part.get("gen") != gen:
+            self.client_part = {"gen": gen}
+        self.client_part[start] = part
+        got = sum(len(v) for k, v in self.client_part.items() if k != "gen")
+        if got >= total:
+            self.client_games = {g: t for k, v in self.client_part.items() if k != "gen" for g, t in v if g}
+            self.client_part = {}
+            log.info("MY_GAMES: %d game%s from the Saturn%s", len(self.client_games),
+                     "" if len(self.client_games) == 1 else "s",
+                     "".join("\n  %08X %s" % kv for kv in sorted(self.client_games.items())))
+        return encode(T_OK, seq, bytes([0, min(got, 255)]))
+
+    def _loading(self, seq, body):
+        if len(body) < 5:
+            return self._error(seq, E_BAD_BODY)
+        game, status = struct.unpack(">IB", body[:5])
+        if self.load and self.load[0] == game:
+            self.load = None
+        L = self.links
+        if status == LD_FAILED:
+            log.info("LOADING %08X: the Saturn cannot load it", game)
+            if L and L.want == game:
+                L.drop_want("our Saturn cannot load it")
+            if self.pick == game:
+                self._set_pick(0)
+            return self._ok(seq)
+        log.info("LOADING %08X %s", game, (self.client_games or {}).get(game, ""))
+        self.launch_at = None
+        self.loading_until = self.clock() + PICK_S
+        if L:
+            L.loading = True
+            L.want_launch = bool(game) and L.want == game
+        if game:
+            self._set_pick(game)
+        if L:
+            L._info_all()
+        return self._ok(seq)
 
     def _error(self, seq, code, arg=0):
         return encode(T_ERROR, seq, bytes([code, arg]))
@@ -2821,10 +2963,10 @@ class Helper:
             if not self._set_game(body, 5):
                 return self._error(seq, E_BAD_BODY)
             call.update(hello=True, ver=ver, caps=caps)
-            self.saturn_ver = ver
+            self.saturn_ver, self.saturn_caps = ver, caps
             was = call.pop("relay_game", 0)
             name = self.player.load()
-            self.launch_at = None
+            self.launch_at = self.load = self.loading_until = None
             self._set_pick(0)
             self.shelf.refresh()
             if self.links:
@@ -2884,7 +3026,10 @@ class Helper:
             start = self.links.start_body() if self.links else None
             if start:
                 return encode(T_START, seq, start)
-            busy = F_GAMES_BUSY if self.shelf.busy else 0
+            load = self._load_body()
+            if load:
+                return encode(T_LOAD, seq, load)
+            busy = F_GAMES_BUSY if self._games_busy() else 0
             if not self.links:
                 return encode(T_STATE, seq, bytes([busy, 0]))
             gen = self.pick_list()[1] if call["ver"] >= LOBBY_SATURN_VERSION else 0
@@ -2900,12 +3045,20 @@ class Helper:
             log.info("BYE reason %d", body[0] if body else 0)
             return self._ok(seq)
         if ftype == T_GAMES_Q:
+            busy = self._games_busy()
             if call["ver"] >= LOBBY_SATURN_VERSION and self.links:
                 rows, gen = self.pick_list()
-                return encode(T_GAMES, seq, self.shelf.page(body[0] if body else 0, rows, gen))
+                return encode(T_GAMES, seq, self.shelf.page(body[0] if body else 0, rows, gen, busy))
+            if self.client_games is not None:
+                rows = [(gid, GAME_HERE, t) for gid, t in self.mine()[0]]
+                return encode(T_GAMES, seq, self.shelf.page(body[0] if body else 0, rows, self.games_source()[0], busy))
             return encode(T_GAMES, seq, self.shelf.page(body[0] if body else 0))
         if ftype == T_PICK:
             return self._pick(seq, body)
+        if ftype == T_MY_GAMES:
+            return self._my_games(seq, body)
+        if ftype == T_LOADING:
+            return self._loading(seq, body)
         if not self.links:
             return self._error(seq, E_NO_LINKS)
         if ftype == T_ONLINE:

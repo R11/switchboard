@@ -203,6 +203,8 @@ class HelperProc:
 class Saturn:
     """The switchboard's side of the local call, as frames."""
 
+    caps = 15
+
     def __init__(self, helper, game, title, hello=True, ver=3):
         self.helper, self.seq, self.game, self.title, self.ver = helper, 0, game, title, ver
         for _ in range(100):
@@ -232,7 +234,7 @@ class Saturn:
         return False
 
     def hello(self):
-        t, _, body = self.ask(sb.T_HELLO, bytes([self.ver]) + struct.pack(">II", 15, self.game) + bytes([len(self.title)]) +
+        t, _, body = self.ask(sb.T_HELLO, bytes([self.ver]) + struct.pack(">II", self.caps, self.game) + bytes([len(self.title)]) +
                               self.title)
         assert t == sb.T_WELCOME, t
         return body
@@ -869,6 +871,8 @@ class LobbySaturn(Saturn):
                 t, _, b = self.ask(sb.T_POLL, bytes([start, 1 if touched else 0]))
                 if t == sb.T_START:
                     return None, {"start": b}
+                if t == 0x38:
+                    return None, self.on_load(b)
                 n = b[1]
                 for i in range(n):
                     r = b[2 + 20 * i:22 + 20 * i]
@@ -881,6 +885,9 @@ class LobbySaturn(Saturn):
                     break
                 start += n
         return rows, tr
+
+    def on_load(self, body):
+        raise AssertionError("LOAD sent to a switchboard that does not load discs: %r" % body)
 
     def lobby_until(self, cond, secs, what):
         end, last = time.monotonic() + secs, None
@@ -924,6 +931,30 @@ class LobbySaturn(Saturn):
     def close(self):
         self.keep = None
         super().close()
+
+
+class MenuSaturn(LobbySaturn):
+    """A Satiator menu's Online panel: game 0, caps 100 (it loads images itself), sends its own list; it answers a
+    LOAD with LOADING, as the real one does before it mounts the image."""
+    caps = 0x5F | 0x100
+
+    def __init__(self, helper, games, keep=False):
+        self.loads, self.games = [], games
+        super().__init__(helper, 0, b"SATIATOR MENU", keep=keep)
+
+    def send_list(self, gen=1):
+        rows = [struct.pack(">I", g) + bytes([len(t)]) + t for g, t in self.games]
+        for start in range(0, len(rows), 4):
+            part = rows[start:start + 4]
+            t, _, b = self.ask(0x19, bytes([gen, 0, len(rows), start, len(part)]) + b"".join(part))
+            assert (t, b[1]) == (sb.T_OK, start + len(part)), (t, b)
+
+    def on_load(self, body):
+        game, why = struct.unpack(">IB", body[:5])
+        self.loads.append((game, why, body))
+        t, _, _ = self.ask(0x1A, struct.pack(">IB", game, 0))
+        assert t == sb.T_OK
+        return {"load": body}
 
 
 class LobbyE2E(E2E):
@@ -1082,6 +1113,58 @@ class Lobby(LobbyE2E):
         a.stop_polling()
         sa, sb_ = a.wait_start(8), b.wait_start(8)
         self.assertEqual(sa[3], sb_[3])
+
+    def test_a_satiator_menu_gets_the_partners_pick_and_loads_it_itself(self):
+        import test_games
+        root = os.path.join(self.dir, "b-games")
+        for stem, gid, title in (("SBLB", LAST_BRONX, "LAST BRONX"), ("SBDH", DIE_HARD, "DIE HARD ARCADE")):
+            test_games.make_disc(os.path.join(root, stem), stem, gid, title)
+        cmd = os.path.join(self.dir, "b-MiSTer_cmd")
+        open(cmd, "w").close()
+        h = HelperProc("a", self.dir, self.mm, self.stun, "MENU", self.lan + ["--mister-cmd", os.path.join(
+            self.dir, "none")] + (["--udp-host", "127.0.0.2"] if self.distinct else []), udp=self.ports[0])
+        h.host = "127.0.0.2" if self.distinct else "127.0.0.1"
+        self.helpers.append(h)
+        a = MenuSaturn(h, [(LAST_BRONX, b"LAST BRONX"), (DIE_HARD, b"DIE HARD ARCADE"), (0x5155, b"ONLY ON THE SD")])
+        self.saturns.append(a)
+        self.assertTrue(struct.unpack(">I", a.welcome[1:5])[0] & 0x80)
+        a.send_list()
+        a.keep_polling()
+        time.sleep(1.0)
+        hb, b = self.lplayer("b", "BOB", 1, args=["--games", root, "--mister-cmd", cmd, "--mgl-dir", root])
+        ra, _ = a.lobby_until(lambda r, t: "BOB" in r, 30, "the menu sees BOB")
+        rb, _ = b.lobby_until(lambda r, t: "MENU" in r, 5, "BOB sees the menu")
+        self.assertEqual(rb["MENU"][1:3], (sb.W_SWITCHBOARD, 0))
+        a.req(sb.T_ASK, bytes([ra["BOB"][0]]))
+        rb, _ = b.lobby_until(lambda r, t: r["MENU"][4] & sb.R_THEY_ASKED, 5, "BOB sees the ask")
+        b.req(sb.T_ANSWER, bytes([rb["MENU"][0], 1]))
+        b.lobby_until(lambda r, t: t["partner"], 5, "partners")
+        end = time.monotonic() + 8
+        while time.monotonic() < end:                       # BOB's pair list is built from the menu's list
+            fl = {g: f for g, f, _ in test_games.games_rows(b.ask(sb.T_GAMES_Q, b"\0")[2])}
+            if fl.get(0x5155) == sb.GAME_THEIRS:
+                break
+            time.sleep(0.5)
+        self.assertEqual((fl.get(0x5155), fl.get(LAST_BRONX, 0) & sb.GAME_PLAYABLE), (sb.GAME_THEIRS, sb.GAME_PLAYABLE))
+        self.assertEqual(b.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
+        b.stop_polling()
+        end = time.monotonic() + 5
+        while not a.loads and time.monotonic() < end:       # no key press on the menu
+            time.sleep(0.2)
+        self.assertEqual(a.loads[:1], [(LAST_BRONX, 2, struct.pack(">IB", LAST_BRONX, 2) + b"\x0aLAST BRONX\x03BOB")])
+        b2 = LobbySaturn(hb, LAST_BRONX, b"LAST BRONX", keep=True)       # BOB's MiSTer core came back on LB
+        self.saturns.append(b2)
+        b2.lobby_until(lambda r, t: r["MENU"][1:3] == (sb.W_LOADING, LAST_BRONX), 5, "BOB sees the menu LOADING")
+        a.close()                                           # the menu boots the image: its switchboard re-attaches
+        b.close()
+        a2 = LobbySaturn(h, LAST_BRONX, b"LAST BRONX")
+        self.saturns.append(a2)
+        self.assertEqual(a2.pending(), (LAST_BRONX, "BOB"))
+        b2.stop_polling()
+        sa, sb_ = a2.wait_start(8), b2.wait_start(8)
+        self.assertEqual((sa[1], sb_[1], sa[3] == sb_[3], sa[2] + sb_[2]), (LAST_BRONX, LAST_BRONX, True, 1))
+        self.assertIn("MY_GAMES: 3 games from the Saturn", h.log())
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "none")))
 
     def test_twenty_links(self):
         g = [self.lplayer("p%02d" % i, "P%02d" % i, i) for i in range(sb.MAX_PEERS + 1)]

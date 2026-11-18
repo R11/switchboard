@@ -335,6 +335,170 @@ class Pick(PickBase):
         self.assertEqual(self.cmd_text().count("load_core"), 2)
 
 
+# The menu-client wire values (notes/design.md 4), written out so a changed constant fails here.
+MY_GAMES, LOADING, LOAD, POLL = 0x19, 0x1A, 0x38, 0x12
+HELPER_MENU, LOADS_DISCS = 0x80, 0x100
+
+
+def my_games(gen, total, start, rows, flags=0):
+    return bytes([gen, flags, total, start, len(rows)]) + b"".join(
+        struct.pack(">I", g) + bytes([len(t)]) + t for g, t in rows)
+
+
+def games_rows(body):
+    """[(id, flags, title)] from a GAMES body."""
+    out, off = [], 5
+    for _ in range(body[4]):
+        g, fl = struct.unpack(">IB", body[off:off + 5])
+        out.append((g, fl, body[off + 6:off + 6 + body[off + 5]].decode()))
+        off += 6 + body[off + 5]
+    return out
+
+
+class MenuClient(PickBase):
+    """A Satiator menu on a helper that can also load discs (a MiSTer): its own list and its own loading win."""
+
+    MENU_LIST = [(LAST_BRONX, b"LAST BRONX"), (0x5001, b"TOUGE KING"), (0x5002, b"winter heat"), (DIE_HARD, b"DIE HARD"),
+                 (0x5003, b"KERIOTOSSE"), (0x5004, b"HERC'S ADVENTURES")]
+
+    def menu(self, caps=0x5F | LOADS_DISCS):
+        self.call = self.h.new_call()
+        t, _, body = self.ask(sb.T_HELLO, bytes([5]) + struct.pack(">II", caps, 0) + b"\x0dSATIATOR MENU")
+        self.assertEqual(t, sb.T_WELCOME)
+        return struct.unpack(">I", body[1:5])[0]
+
+    def send_list(self, gen=1):
+        rows, before = self.MENU_LIST, self.h.client_games
+        self.assertEqual(self.ask(MY_GAMES, my_games(gen, 6, 0, rows[:4]))[::2], (sb.T_OK, b"\x00\x04"))
+        self.assertEqual(self.h.client_games, before)            # not until every entry is in
+        self.assertEqual(self.ask(MY_GAMES, my_games(gen, 6, 4, rows[4:]))[::2], (sb.T_OK, b"\x00\x06"))
+
+    def poll(self):
+        return self.ask(POLL, b"\x00\x00")
+
+    def test_caps(self):
+        self.assertTrue(self.menu() & HELPER_MENU)
+
+    def test_four_full_entries_fit_one_frame(self):
+        rows = [(0x6000 + i, b"X" * 24) for i in range(4)]
+        self.assertLessEqual(len(sb.encode(MY_GAMES, 1, my_games(1, 4, 0, rows))), 1 + 2 * (128 + 3))
+        self.menu()
+        self.assertEqual(self.ask(MY_GAMES, my_games(1, 4, 0, rows))[::2], (sb.T_OK, b"\x00\x04"))
+
+    def test_the_list_replaces_the_folders_and_is_upper_cased(self):
+        self.menu()
+        self.send_list()
+        gen, listing, plain = self.h.games_source()
+        self.assertFalse(plain)
+        self.assertEqual(len(listing), 6)
+        t, _, body = self.ask(sb.T_GAMES_Q, b"\0")
+        self.assertEqual((t, body[1], body[2]), (sb.T_GAMES, 0, 6))
+        rows = games_rows(body)
+        self.assertEqual([r[2] for r in rows], ["DIE HARD", "HERC'S ADVENTURES", "KERIOTOSSE", "LAST BRONX",
+                                                "TOUGE KING", "WINTER HEAT"])
+        self.assertTrue(all(r[1] == sb.GAME_HERE for r in rows))          # no links: the folder-list shape
+        self.assertEqual(games_rows(self.ask(sb.T_GAMES_Q, b"\x05")[2]), [(0x5002, 1, "WINTER HEAT")])
+        self.send_list(gen=2)                                    # the same list again: peers need not ask
+        self.assertEqual(self.h.games_source()[0], gen)
+        self.ask(MY_GAMES, my_games(3, 1, 0, [(DIE_HARD, b"DIE HARD")]))
+        self.assertNotEqual(self.h.games_source()[0], gen)
+        self.assertEqual(self.h.games_source()[1], [(DIE_HARD, "DIE HARD")])
+
+    def test_an_empty_list_has_nothing_and_clear_goes_back_to_the_folders(self):
+        self.menu()
+        self.assertEqual(self.ask(MY_GAMES, my_games(1, 0, 0, []))[::2], (sb.T_OK, b"\x00\x00"))
+        self.assertEqual(self.h.games_source()[1:], ([], False))
+        self.assertEqual(self.ask(MY_GAMES, my_games(2, 0, 0, [], flags=1))[0], sb.T_OK)
+        self.assertEqual(len(self.h.games_source()[1]), 2)        # the online folder's two discs
+
+    def test_bad_lists(self):
+        self.menu()
+        for body in (b"\x01\x00\x02", my_games(1, 1, 0, [(1, b"A"), (2, b"B")]),
+                     my_games(1, 2, 0, [(1, b"A")])[:-1], my_games(1, 1, 0, [(1, b"X" * 25)])):
+            self.assertEqual(self.ask(MY_GAMES, body)[2][0], sb.E_BAD_BODY)
+        self.assertIsNone(self.h.client_games)
+
+    def test_a_new_generation_restarts_the_pages(self):
+        self.menu()
+        self.ask(MY_GAMES, my_games(1, 6, 0, self.MENU_LIST[:4]))
+        self.assertEqual(self.ask(MY_GAMES, my_games(2, 6, 4, self.MENU_LIST[4:]))[2], b"\x00\x02")
+        self.assertIsNone(self.h.client_games)
+
+    def test_own_pick_is_loaded_by_the_client_not_the_mister(self):
+        self.menu()
+        self.send_list()
+        t, _, body = self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.assertEqual((t, body), (sb.T_OK, b"\x00\x03"))
+        for _ in range(2):                                       # every POLL until the client says LOADING
+            t, _, body = self.poll()
+            self.assertEqual((t, body), (LOAD, struct.pack(">IB", LAST_BRONX, 1) + b"\x0aLAST BRONX\x00"))
+        self.run_for(2)
+        self.assertEqual((self.cmd_text(), os.listdir(self.mgl_dir)), ("", []))
+        self.assertEqual(self.ask(LOADING, struct.pack(">IB", LAST_BRONX, 0))[0], sb.T_OK)
+        self.assertEqual(self.poll()[0], sb.T_STATE)
+        self.assertEqual(self.h.pick, LAST_BRONX)
+        self.assertIsNotNone(self.h.loading_until)
+        self.run_for(sb.PICK_S + 1)
+        self.assertIsNone(self.h.loading_until)                  # no HELLO from the disc: LOADING lapses
+
+    def test_the_new_disc_hello_ends_the_load(self):
+        self.menu()
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.ask(LOADING, struct.pack(">IB", LAST_BRONX, 0))
+        self.assertEqual(self.ask(sb.T_HELLO, hello(5, LAST_BRONX, b"LAST BRONX"))[0], sb.T_WELCOME)
+        self.assertEqual((self.h.pick, self.h.loading_until, self.h.load), (0, None, None))
+        self.assertEqual(self.poll()[0], sb.T_STATE)
+
+    def test_a_failed_load_clears_the_pick(self):
+        self.menu()
+        self.ask(sb.T_PICK, struct.pack(">I", OTHER))
+        self.assertEqual(self.ask(LOADING, struct.pack(">IB", OTHER, 1))[0], sb.T_OK)
+        self.assertEqual((self.h.pick, self.h.loading_until), (0, None))
+        self.assertEqual(self.poll()[0], sb.T_STATE)
+
+    def test_load_is_withdrawn_when_the_pick_lapses(self):
+        self.menu()
+        self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
+        self.run_for(sb.PICK_S + 1)
+        self.assertEqual(self.poll()[0], sb.T_STATE)
+
+    def test_short_loading(self):
+        self.menu()
+        self.assertEqual(self.ask(LOADING, b"\x00\x00\x00")[2][0], sb.E_BAD_BODY)
+
+    def test_list_kept_across_calls_and_lapses_when_the_saturn_stays_away(self):
+        self.menu()
+        self.send_list()
+        self.h.call_ended(self.call)
+        self.h.set_presence(False)
+        self.run_for(sb.GONE_LEAVE_S - 5)
+        self.h.set_presence(True)
+        self.disc_hello()
+        self.assertEqual(len(self.h.client_games), 6)            # the disc's switchboard does not resend it
+        self.h.set_presence(False)
+        self.run_for(sb.GONE_LEAVE_S + 1)
+        self.assertIsNone(self.h.client_games)
+
+    def disc_hello(self):
+        self.call = self.h.new_call()
+        self.assertEqual(self.ask(sb.T_HELLO, hello(5, LAST_BRONX, b"LAST BRONX"))[0], sb.T_WELCOME)
+
+    def test_a_switchboard_without_the_cap_is_never_told_to_load(self):
+        self.menu(caps=0x5F)
+        self.send_list()                                          # a list alone does not make a client load
+        t, _, body = self.ask(sb.T_PICK, struct.pack(">I", OTHER))
+        self.assertEqual((t, body), (sb.T_OK, b"\x00\x00"))
+        self.assertEqual(self.poll()[0], sb.T_STATE)
+
+    def test_old_switchboard_pick_unchanged(self):
+        self.call = self.h.new_call()
+        self.ask(sb.T_HELLO, hello())                             # version 4, caps 3F
+        self.assertEqual(self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
+        self.assertEqual(self.ask(POLL)[0], sb.T_STATE)
+        self.run_for(1)
+        self.assertIn("load_core", self.cmd_text())
+
+
 @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
 class FifoPick(PickBase):
     """PICK against a FIFO with no reader yet: Main is between cores."""

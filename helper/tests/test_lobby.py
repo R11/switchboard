@@ -529,6 +529,116 @@ class Ask(Lobby):
         self.assertEqual(a.pick_want(GAME_A), sb.E_NOT_PARTNER)
 
 
+class MenuClient(Lobby):
+    """A's Saturn is a Satiator menu (it loads images itself) on a DreamPi helper, which sees no discs; B is a MiSTer.
+    Wire values are written out: MY_GAMES 19, LOADING 1A, LOAD 38, caps 100 (loads discs) and 80 (helper takes it)."""
+    pair, idx = Ask.pair, Ask.idx
+
+    def menu_helper(self, a, caps=0x5F | 0x100):
+        with open(os.path.join(self.dir, "a.txt"), "w") as f:
+            f.write("A\n")
+        ha = sb.Helper(os.path.join(self.dir, "a.txt"), links=a, shelf=sb.GameShelf(folders=[]), clock=self.clock)
+        ha.call = ha.new_call()
+        t, _, body = self.frame(ha, sb.T_HELLO, bytes([5]) + struct.pack(">II", caps, 0) + b"\x0dSATIATOR MENU")
+        self.assertEqual(t, sb.T_WELCOME)
+        self.assertTrue(struct.unpack(">I", body[1:5])[0] & 0x80)
+        return ha
+
+    def frame(self, h, t, body=b""):
+        return sb.Decoder().feed(h.handle(h.call, t, 1, body))[0]
+
+    def poll(self, h):
+        return self.frame(h, 0x12, b"\x00\x00")
+
+    def partners(self, a, b):
+        a.ask_peer(self.idx(a, b))
+        b.ask_peer(self.idx(b, a))
+        self.advance(1.5)
+        self.assertIs(a.partner_peer(), a.peers[b.hid])
+
+    def send_list(self, ha, rows, gen=1):
+        body = bytes([gen, 0, len(rows), 0, len(rows)]) + b"".join(struct.pack(">I", g) + bytes([len(t)]) + t
+                                                                  for g, t in rows)
+        self.assertEqual(self.frame(ha, 0x19, body)[0], sb.T_OK)
+
+    def test_the_partners_pick_tells_the_menu_to_load_it_and_peers_see_loading(self):
+        a, b = self.pair(GAME_B)
+        ha = self.menu_helper(a)
+        self.send_list(ha, [(GAME_A, b"DIE HARD"), (GAME_B, b"LAST BRONX"), (0x777, b"ONLY THE MENU")])
+        b.games_source = lambda: (1, [(GAME_A, "DIE HARD"), (GAME_B, "LAST BRONX")], False)
+        self.until(lambda: b.peers[a.hid].games is not None and len(b.peers[a.hid].games) == 3, 10, "A's list at B")
+        self.assertFalse(b.peers[a.hid].lflags & sb.L_PLAIN)     # the menu's list, not "has every game"
+        self.partners(a, b)
+        rows = {r[0]: r[1] for r in sb.pick_rows(dict(b.games_source()[1]), b.peers[a.hid].games)}
+        self.assertEqual(rows[0x777], sb.GAME_THEIRS)            # B: "you don't have it"
+        self.assertEqual(self.poll(ha)[0], sb.T_STATE)
+        b.pick_want(GAME_A)
+        self.advance(1.0)
+        t, _, body = self.poll(ha)
+        self.assertEqual((t, body), (0x38, struct.pack(">IB", GAME_A, 2) + b"\x08DIE HARD\x01B"))
+        self.assertEqual(self.poll(ha)[0], 0x38)                 # again until LOADING
+        self.assertEqual(self.frame(ha, 0x1A, struct.pack(">IB", GAME_A, 0))[0], sb.T_OK)
+        t, _, st = self.poll(ha)
+        self.assertEqual(t, sb.T_STATE)
+        tr = st[2 + 20 * st[1]:]
+        self.assertEqual((tr[4:8], tr[8]), (struct.pack(">I", GAME_A), 1))   # pending game, loading here
+        self.advance(1.0)
+        self.assertEqual(self.row(b, "A")[0][:2], (sb.W_LOADING, GAME_A))
+        a.set_present(False)                                     # the menu boots the image: silent
+        self.advance(5)
+        self.assertEqual(self.row(b, "A")[0][:2], (sb.W_LOADING, GAME_A))
+        ha.call = ha.new_call()                                  # the disc's switchboard re-attaches
+        t, _, w = self.frame(ha, sb.T_HELLO, bytes([5]) + struct.pack(">II", 0x5F, GAME_A) + b"\x08DIE HARD")
+        at = 6 + w[5] + 4
+        self.assertEqual((w[at:at + 4], w[at + 5:at + 6]), (struct.pack(">I", GAME_A), b"B"))
+        a.set_present(True)
+        self.advance(1.0)
+        self.assertEqual(self.row(b, "A")[0][:2], (sb.W_SWITCHBOARD, GAME_A))
+        self.assertEqual(len(ha.client_games), 3)                # kept: the disc's switchboard does not resend it
+        b.set_local(game=GAME_A)                                 # B's MiSTer loaded it too
+        self.advance(2.0)
+        self.assertTrue(a.patch and b.patch and a.start_body() and b.start_body())
+
+    def test_a_menu_that_cannot_load_ends_the_pending_start_for_good(self):
+        a, b = self.pair(GAME_B)
+        ha = self.menu_helper(a)
+        self.partners(a, b)
+        b.pick_want(GAME_B)
+        self.advance(1.0)
+        self.assertEqual(self.poll(ha)[0], 0x38)
+        self.assertEqual(self.frame(ha, 0x1A, struct.pack(">IB", GAME_B, 1))[0], sb.T_OK)
+        self.assertEqual(a.want, 0)
+        self.advance(3.0)
+        self.assertEqual((a.want, self.poll(ha)[0]), (0, sb.T_STATE))     # B's standing pick is not taken again
+        b.pick_want(GAME_A)                                      # a new pick is
+        self.advance(1.0)
+        self.assertEqual(a.want, GAME_A)
+        self.assertEqual(self.poll(ha)[0], 0x38)
+
+    def test_a_pick_outside_the_menus_list_is_not_loaded(self):
+        a, b = self.pair(GAME_B)
+        ha = self.menu_helper(a)
+        self.send_list(ha, [(GAME_A, b"DIE HARD")])
+        self.partners(a, b)
+        b.pick_want(GAME_B)
+        self.advance(1.0)
+        self.assertEqual(self.poll(ha)[0], sb.T_STATE)
+
+    def test_an_old_switchboard_is_never_sent_load(self):
+        a, b = self.pair(GAME_B)
+        ha = self.menu_helper(a, caps=0x5F)
+        self.partners(a, b)
+        b.pick_want(GAME_B)
+        self.advance(1.0)
+        t, _, st = self.poll(ha)
+        self.assertEqual(t, sb.T_STATE)
+        self.assertEqual(st[2 + 20 * st[1] + 8], 0)              # not loading here: its player puts the disc in
+        old = sb.Helper(os.path.join(self.dir, "a.txt"), links=a, shelf=sb.GameShelf(folders=[]), clock=self.clock)
+        old.call = old.new_call()
+        self.frame(old, sb.T_HELLO, bytes([4]) + struct.pack(">II", 0x3F, GAME_A) + b"\x08DIE HARD")
+        self.assertEqual(self.frame(old, 0x12)[0], sb.T_STATE)
+
+
 class GameLists(Lobby):
     def test_lists_are_swapped_on_link_and_rows_say_why(self):
         a, b = self.make("A"), self.make("B")
