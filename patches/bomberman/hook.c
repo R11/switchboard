@@ -183,6 +183,28 @@ static void start(void)
         (void)rd(RBR);
 }
 
+/* With every interrupt masked: the whole game, its interrupt work included, is frozen while this waits. */
+static void wait_bundle(void)
+{
+    unsigned short spins = 0;
+
+    S.stalls++;
+    send_up(STALL);                         /* earns the helper's budget for this bundle */
+    for (;;) {
+        rx();
+        if (S.rx_next > S.run)
+            return;
+        if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
+            S.seats = 0;
+            return;
+        }
+        if (++spins == 0x2000) {            /* about 30 ms of A-bus polls; nothing else counts while masked */
+            spins = 0;
+            send_up(STALL);
+        }
+    }
+}
+
 /* Called in place of SBL's per-get from the game's vblank-out pad read (0x06007454). */
 int hook_getper(per_rec **r, unsigned char **p)
 {
@@ -193,9 +215,14 @@ int hook_getper(per_rec **r, unsigned char **p)
         start();
     if (!S.seats || !*r)
         return ret;
-    b = (*r)[0].size ? (unsigned char)(~(*r)[0].data >> 8) : 0;
+    b = (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;
     S.local = (b & 0xF0) == 0xF0 ? b & 0x3F : b;
     rx();
+    if (S.rx_next <= S.run) {               /* before this field is counted: a stall costs no game time */
+        unsigned long sr = mask_irq();
+        wait_bundle();
+        restore_irq(sr);
+    }
     *r = S.recs;
     *p = S.ports;
     return ret;
@@ -204,7 +231,7 @@ int hook_getper(per_rec **r, unsigned char **p)
 /* Called in place of 0x06029364 by the game's input task, once per game frame (never during loads). */
 void hook_step(void)
 {
-    unsigned long sr, next;
+    unsigned long sr;
     int i;
 
     GAME_STEP();
@@ -215,26 +242,11 @@ void hook_step(void)
     send_up(0);
     sr = mask_irq();
     rx();
+    if (S.rx_next <= S.run)
+        wait_bundle();
     restore_irq(sr);
-    if (S.rx_next <= S.run) {
-        S.stalls++;
-        next = TICKS + 2;
-        for (;;) {
-            sr = mask_irq();
-            rx();
-            restore_irq(sr);
-            if (S.rx_next > S.run)
-                break;
-            if (!(rd(MSR) & 0x80)) {        /* the call is gone: play on as the stock disc */
-                S.seats = 0;
-                return;
-            }
-            if ((long)(TICKS - next) >= 0) {
-                next = TICKS + 2;
-                send_up(STALL);
-            }
-        }
-    }
+    if (!S.seats)
+        return;
     for (i = 0; i < S.seats; i++)
         LOGICAL[i] = (unsigned short)(S.q[S.run % QN][i] << 8);
     S.run++;
