@@ -2,9 +2,10 @@
 """A headless player for bench runs: an sbhelper with its own name, ports and state, and a scripted version 5
 switchboard on its local side (helper/tests/test_e2e.LobbySaturn) sitting in the lobby on GAME.
 
-  /usr/bin/python3 rig/peer.py DIR NAME --port 20012 [--game dh] [--matchmaker URL --stun HOST:PORT]
+  /usr/bin/python3 rig/peer.py DIR NAME --port 20012 [--game dh] [--matchmaker URL --stun HOST:PORT] [--real-lan]
 
-Without --matchmaker the helper uses saturn.dreampipe.net (room -1) and Google's STUN, as installed.
+The helper's peer links and LAN announces stay on 127.0.0.1 (a Mac-only run with rig/fakemm.py) unless --real-lan.
+Without --matchmaker the helper uses saturn.dreampipe.net (room -1) and Google's STUN, as installed: --real-lan only.
 Files dropped in DIR are commands, read once a second and removed:
   ask      (holding a player name)  ask that player to play
   accept   (a name, or empty: anyone)  accept the next ask from them; decline (a name): decline it
@@ -41,6 +42,8 @@ class Helper:
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(a.port), SBHELPER_PLAYER_FILE=pf,
                    SBHELPER_UDP_PORT=str(a.port), SBHELPER_STATE_FILE=os.path.join(a.dir, "sbhelper_state.json"),
                    PYTHONDONTWRITEBYTECODE="1")
+        if not a.real_lan:
+            env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
         args = (["--matchmaker", a.matchmaker] if a.matchmaker else []) + (["--stun", a.stun] if a.stun else [])
         self.p = test_e2e.subprocess.Popen([sys.executable, test_e2e.SUT] + args, env=env,
                                            stdout=open(self.log_path, "a"), stderr=test_e2e.subprocess.STDOUT)
@@ -72,7 +75,10 @@ def main():
     ap.add_argument("--game", choices=sorted(GAMES), default="dh")
     ap.add_argument("--matchmaker")
     ap.add_argument("--stun")
+    ap.add_argument("--real-lan", action="store_true", help="peer links and LAN announces on the real network")
     a = ap.parse_args()
+    if not a.real_lan and not (a.matchmaker and a.stun):
+        ap.error("off the real LAN the helper needs --matchmaker and --stun (rig/fakemm.py); or give --real-lan")
     h = Helper(a)
     accept, decline = None, None
     try:

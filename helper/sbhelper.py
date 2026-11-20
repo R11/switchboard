@@ -8,7 +8,8 @@ play; once accepted, either picks a game both have, both systems load it and the
 it without a menu step. A launched game that redials reaches this helper and rejoins the same relay.
 
 Environment (the daemon's launch contract): SBHELPER_HOST, SBHELPER_PORT, SBHELPER_PLAYER_FILE,
-SBHELPER_NETLINK (directory holding netlink.py, for the matchmaker calls), SBHELPER_UDP_PORT,
+SBHELPER_NETLINK (directory holding netlink.py, for the matchmaker calls), SBHELPER_UDP_PORT, SBHELPER_UDP_HOST,
+SBHELPER_LAN_ADDR (where LAN announces go; rigs and tests use 127.0.0.1 to stay off the real LAN),
 SBHELPER_STATE_FILE (identity and recent peers; default beside the player file), SBHELPER_GAMES (games folders,
 colon-separated; default: the `online` folders in the Saturn games locations found on this host).
 Python 3.5+, stdlib only (netlink.py brings its own imports).
@@ -606,6 +607,7 @@ class Links:
         self.stun_next = None
         self.intro_sent = {}            # (hid, hid) -> when we last introduced that pair
         self.lan_ports = LAN_PORTS
+        self.lan_addr = "255.255.255.255"
         self.lan_n, self.lan_since, self.lan_next = NO_NONCE, 0.0, 0.0
         self.intro_seen = {}            # (hid, hid) -> when we first saw that pair unlinked
         self.hung_up = {}               # hid -> until when we refuse it (INFO lists it so nobody introduces it)
@@ -1890,7 +1892,7 @@ class Links:
                 self._hello(c.addr, c.n, first=True)
                 if c.lan_target:
                     for port in set(self.broadcast_ports) | {c.lan_target}:
-                        self._hello(("255.255.255.255", port), c.n, first=True, target=c.lan_target)
+                        self._hello((self.lan_addr, port), c.n, first=True, target=c.lan_target)
         for v in list(self.vouched):
             if now >= v.until:
                 self.vouched.remove(v)
@@ -2051,7 +2053,7 @@ class Links:
         fast = now - self.lan_since < LAN_FAST_FOR
         self.lan_next = now + (LAN_FAST_S if fast else LAN_SLOW_S)
         for port in sorted(set(self.lan_ports) | {self.port}):
-            self._hello(("255.255.255.255", port), self.lan_n, first=True, lan=True)
+            self._hello((self.lan_addr, port), self.lan_n, first=True, lan=True)
 
     def _household_peer(self, p):
         return (p.members is not None and p.ext_ip is not None and self.ext is not None and p.ext_ip == self.ext[0]
@@ -3288,6 +3290,8 @@ def main(argv=None):
     ap.add_argument("--udp-host", default=os.environ.get("SBHELPER_UDP_HOST", "0.0.0.0"), help="peer link address")
     ap.add_argument("--lan-ports", default=os.environ.get("SBHELPER_LAN_PORTS", "%d-%d" % (LAN_PORTS[0], LAN_PORTS[-1])),
                     help="UDP ports a lobby announce is broadcast to on the LAN (A-B or a,b,c)")
+    ap.add_argument("--lan-addr", default=os.environ.get("SBHELPER_LAN_ADDR", "255.255.255.255"),
+                    help="where LAN announces are sent (127.0.0.1: helpers on this host only)")
     ap.add_argument("--lobby", choices=("on", "off"), default=os.environ.get("SBHELPER_LOBBY", "on"),
                     help="on: join the lobby while the Saturn is online; off: only FIND makes links")
     ap.add_argument("--room", default=DEFAULT_ROOM, help="matchmaker room: -1, or two digits (rooms games use)")
@@ -3317,6 +3321,7 @@ def main(argv=None):
         links = Links(port=a.udp_port, host=a.udp_host, room=a.room, matchmaker=mm, stun=(sh, int(sp)),
                       state_file=state, lobby=a.lobby == "on")
         links.lan_ports = parse_ports(a.lan_ports)
+        links.lan_addr = a.lan_addr
         srv = Server(Helper(a.player_file, links, shelf, launcher), a.host, a.port)
     except OSError as e:
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)

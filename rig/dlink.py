@@ -8,6 +8,7 @@ Disc control comes from worker_probe.py (PROBE); rig/modem.py makes the kit's UA
 
 --ini: the daemon's netlink.ini; its [helper] section routes the code and launches the helper as
 netlink_bridge.py does. Without it the 7926 -> 127.0.0.1:20011 route is there but nothing is launched.
+The helper's peer links and LAN announces stay on 127.0.0.1 unless --real-lan (a bench with real peers).
 
 Control, one JSON object per line on 127.0.0.1:<control>:
   {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
@@ -135,6 +136,8 @@ class Rig:
             if helper_cfg:
                 helper_cfg.env["SBHELPER_PLAYER_FILE"] = player
                 helper_cfg.log_path = str(self.out / "sbhelper.log")
+                if not a.real_lan:
+                    helper_cfg.env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
         self.helper = helper.HelperProcess(helper_cfg if a.ini else None)
         self.wire = Wire()
         self.session = Session(player)
@@ -272,6 +275,7 @@ def main():
     ap.add_argument("--control", type=int, default=7788)
     ap.add_argument("--log-level", default="info")
     ap.add_argument("--ini", help="netlink.ini with a [helper] section")
+    ap.add_argument("--real-lan", action="store_true", help="the helper links and announces on the real network")
     a = ap.parse_args()
     Rig(a).run(a.control)
 

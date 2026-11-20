@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""LAN stand-ins for saturn.dreampipe.net and STUN, for bench rehearsals without the public matchmaker.
+"""Stand-ins for saturn.dreampipe.net and STUN, for bench rehearsals without the public matchmaker.
   /usr/bin/python3 rig/fakemm.py [--host 10.0.0.22] [--http 8779] [--stun 8778] [--public 203.0.113.7]
 Helpers then take: --matchmaker http://HOST:HTTP/match_service.php --stun HOST:STUN
+HOST is 127.0.0.1 (Mac-only runs) unless given: --host 10.0.0.22 serves a real bench's MiSTer or DreamPi.
 --public makes every helper look as if it shared one NAT (the same-NAT path)."""
 
 import argparse
@@ -16,7 +17,7 @@ import test_e2e  # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--http", type=int, default=8779)
     ap.add_argument("--stun", type=int, default=8778)
     ap.add_argument("--public")
