@@ -226,6 +226,26 @@ MUTATIONS = [
     (PY, "same-NAT HELLO ignores --lan-addr", "self._hello((self.lan_addr, port), c.n,",
      "self._hello((\"255.255.255.255\", port), c.n,"),
     (PY, "--lan-addr not applied", "        links.lan_addr = a.lan_addr\n", ""),
+    (PY, "ls: pad in the wrong seat", "            self.relay.put(seat, first + i, body[14 + i])",
+     "            self.relay.put((seat + 1) % self.seats, first + i, body[14 + i])"),
+    (PY, "ls: delta not on the last bundle", "                cur, k = bytearray(self.last), 2", "                cur, k = bytearray(self.seats), 2"),
+    (PY, "ls: down check byte ignored", "                if ls_chk(self.body) != b:", "                if False:"),
+    (PY, "ls: any frame taken", "                if b == self.next & 0xFF:", "                if True:"),
+    (PY, "ls: up check byte ignored", "            if ls_chk(self.buf[1:4]) == self.buf[4]:", "            if True:"),
+    (PY, "ls: no go-back", "                    self.sent = r\n", "                    pass\n"),
+    (PY, "ls: go-back while in flight", "self.clock() - self.sent_at.get(r, 0.0) >= LS_NAK_S):", "True):"),
+    (PY, "ls: budgets reset, not added", "self.credit = min(self.credit + LS_BURST, LS_BURST_MAX)", "self.credit = LS_BURST"),
+    (PY, "ls: budget never capped", "self.credit = min(self.credit + LS_BURST, LS_BURST_MAX)", "self.credit += LS_BURST"),
+    (PY, "ls: lost seat waits forever", "now - self.heard[s] >= LS_LOST_S]", "False]"),
+    (PY, "ls: silent seat given up at once", "now - self.heard[s] >= LS_LOST_S]", "now - self.heard[s] >= 0]"),
+    (PY, "ls: desync not counted", "        if len(set(row.values())) > 1 and not row.get(\"bad\"):", "        if False:"),
+    (PY, "ls: frames below the delay wait for pads", "        if self.next < self.delay:\n            return []\n", ""),
+    (PY, "ls: HELLO does not re-attach", "        if any(t == T_HELLO for t, _, _ in frames):", "        if False:"),
+    (PY, "ls: lost packets not filled", "                out += [(q + self.delay, self.pad) for q in range(self.run + 1, r)]", "                pass"),
+    (PY, "ls: run byte not unwrapped", "        r = (base & ~0xFF) | fr8\n", "        r = fr8\n"),
+    (PY, "ls: START not given", "                start = self.links.ls.pending", "                pass"),
+    (PY, "ls: a seat leaving holds the host", "                    self.relay.dead.add(seat)\n                    log.info(", "                    pass\n                    log.info("),
+    (PY, "ls: nothing before the first packet", "        while self.sent < self.have and self.sent <= self.run + LS_QUEUE - 1:", "        while self.sent < self.have:"),
     (C, "C crc poly", "^ 0x1021", "^ 0x1020"),
     (C, "C 2B not stuffed", "b == SB_SYNC || b == SB_ESC || b == SB_PLUS", "b == SB_SYNC || b == SB_ESC"),
     (C, "C CRC not checked", "if (sb_crc16(d->buf, len) != c) { d->bad++; return false; }", ""),
@@ -258,8 +278,10 @@ def main():
                 f.write(src.replace(old, new))
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             env[{PY: "SBHELPER_UNDER_TEST", C: "SBFRAME_UNDER_TEST", SBC: "SBC_UNDER_TEST"}[path]] = dst
-            mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e"], C: ["test_sbhelper"],
-                    SBC: ["test_lobby.MenuClientC"]}[path]
+            mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e", "test_lockstep"],
+                    C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}[path]
+            if what.startswith("ls:"):
+                mods = ["test_lockstep"]
             r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
             ok = r.returncode != 0
