@@ -92,6 +92,13 @@ typedef struct {
     sb_game_t game[SB_MAX_GAMES];
 } sb_games_t;
 
+/* LOAD (menu clients): mount `game` now; why 1: our own pick, 2: the partner's. */
+typedef struct {
+    uint32_t game;
+    uint8_t  why;
+    char     title[25], partner[13];
+} sb_load_t;
+
 /* Why the last request failed: an SB_E_* (helper ERROR code, no answer, or the call ended). */
 extern int sbc_error;
 
@@ -106,11 +113,15 @@ void sbc_reattach_marker(void);
 
 /* HELLO -> WELCOME; name_out gets the stored name ("" if none). */
 bool sbc_hello(uint32_t game, const char* title, char name_out[13]);
+/* The same for any client: a menu client adds SB_CAP_LOADS_DISCS. */
+bool sbc_hello_as(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13]);
 bool sbc_set_name(const char* name);
 bool sbc_my_game(uint32_t game, const char* title);
 /* 0: failed; 1: *st holds the helper's STATE (rows from start); 2: *start is a START (answer it with sbc_go).
  * touched: a button was pressed since the last POLL (the helper's idle timer). Returns the next page's start in *next. */
 int  sbc_poll(sb_state_t* st, sb_start_t* start, uint8_t page, bool touched, uint8_t* next);
+/* As sbc_poll, plus 3: *load holds a LOAD (only a client with SB_CAP_LOADS_DISCS is sent one). */
+int  sbc_poll_menu(sb_state_t* st, sb_start_t* start, sb_load_t* load, uint8_t page, bool touched, uint8_t* next);
 void sbc_bye(uint8_t reason);
 
 /* FIND in the helper's default room; addr ("#10*0*0*22#" or "10.0.0.22[:port]") for SB_ROLE_DIRECT only. */
@@ -123,11 +134,14 @@ bool sbc_unready(void);
 /* The helper's games list, every page. */
 bool sbc_games(sb_games_t* out);
 /* -1: refused or no answer; 0: announced to peers (swap the disc yourself); 1: the helper is loading it;
- * 2: it is this disc and the partner's helper starts it with us. */
+ * 2: it is this disc and the partner's helper starts it with us; 3: a LOAD follows (SB_CAP_LOADS_DISCS). */
 int  sbc_pick(uint32_t game);
 bool sbc_ask(uint8_t idx);                   /* ask to play, or accept their ask */
 bool sbc_answer(uint8_t idx, bool yes);
 bool sbc_online(bool on);
+/* Helpers with SB_CAP_MENU only. MY_GAMES: every page of the list; game_at(i, &id) returns entry i's title. */
+bool sbc_my_games(uint8_t gen, int total, const char* (*game_at)(int i, uint32_t* id));
+bool sbc_loading(uint32_t game, bool failed);  /* mounting `game` now, or it cannot be loaded */
 /* GO -> GO_ACK: after true, the call is relayed raw to the peer. */
 bool sbc_go(uint8_t idx, uint32_t game);
 

@@ -73,7 +73,7 @@ static uint32_t get32(const uint8_t* p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-static int put_game(uint8_t* b, uint32_t game, const char* title)
+static inline __attribute__((always_inline)) int put_game(uint8_t* b, uint32_t game, const char* title)
 {
     int n = 0, t = (int)strnlen(title, 24);
     b[n++] = (uint8_t)(game >> 24); b[n++] = (uint8_t)(game >> 16);
@@ -91,16 +91,18 @@ void sbc_reattach_marker(void)
     saturn_io_write_raw(sync, sizeof(sync));
 }
 
-bool sbc_hello(uint32_t game, const char* title, char name_out[13])
+/* Inlined so sbc_hello's code stays as it was with its constants folded in. */
+static inline __attribute__((always_inline))
+bool hello(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13])
 {
     uint8_t b[40], r[SB_MAX_BODY];
     int n = 0;
     b[n++] = SB_VERSION;
-    b[n++] = (uint8_t)(SB_CAPS >> 24); b[n++] = (uint8_t)(SB_CAPS >> 16);
-    b[n++] = (uint8_t)(SB_CAPS >> 8);  b[n++] = (uint8_t)SB_CAPS;
+    b[n++] = (uint8_t)(caps >> 24); b[n++] = (uint8_t)(caps >> 16);
+    b[n++] = (uint8_t)(caps >> 8);  b[n++] = (uint8_t)caps;
     n += put_game(b + n, game, title);
     name_out[0] = '\0';
-    int got = request(SB_T_HELLO, b, n, SB_T_WELCOME, r, sizeof(r), 4);
+    int got = request(SB_T_HELLO, b, n, SB_T_WELCOME, r, sizeof(r), tries);
     if (got < 6 || r[5] > 12 || got < 6 + r[5]) { if (got >= 0) sbc_error = SB_E_BAD_BODY; return false; }
     memcpy(name_out, r + 6, r[5]);
     name_out[r[5]] = '\0';
@@ -115,6 +117,16 @@ bool sbc_hello(uint32_t game, const char* title, char name_out[13])
     }
     sbc_helper_caps = (uint32_t)r[1] << 24 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 8 | r[4];
     return true;
+}
+
+bool sbc_hello(uint32_t game, const char* title, char name_out[13])
+{
+    return hello(SB_CAPS, 4, game, title, name_out);
+}
+
+bool sbc_hello_as(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13])
+{
+    return hello(caps, tries > 1 ? tries : 1, game, title, name_out);
 }
 
 static bool ok_request(uint8_t type, const uint8_t* body, int n)
@@ -136,6 +148,16 @@ bool sbc_my_game(uint32_t game, const char* title)
 {
     uint8_t b[32];
     return ok_request(SB_T_MY_GAME, b, put_game(b, game, title));
+}
+
+/* A length-prefixed string at p (avail bytes left) into out; "" if it is longer than cap or cut short. */
+static int get_str(char* out, int cap, const uint8_t* p, int avail)
+{
+    int n = avail < 1 ? 0 : p[0];
+    if (n > cap || 1 + n > avail) n = 0;
+    memcpy(out, p + 1, (size_t)n);
+    out[n] = '\0';
+    return 1 + n;
 }
 
 int sbc_poll(sb_state_t* st, sb_start_t* start, uint8_t page, bool touched, uint8_t* next)
@@ -187,6 +209,23 @@ int sbc_poll(sb_state_t* st, sb_start_t* start, uint8_t page, bool touched, uint
     }
     if (page + rows > st->n) st->n = page + rows > SB_MAX_PEERS ? SB_MAX_PEERS : page + rows;
     return 1;
+}
+
+/* sbc_poll returns 0 on a LOAD, which is still in s_dec: sbc_poll's code stays as the switchboard has it. */
+int sbc_poll_menu(sb_state_t* st, sb_start_t* start, sb_load_t* load, uint8_t page, bool touched, uint8_t* next)
+{
+    s_type = 0;
+    int r = sbc_poll(st, start, page, touched, next);
+    int got = sb_body_len(&s_dec);
+    const uint8_t* p = sb_body(&s_dec);
+    if (r || s_type != SB_T_LOAD) return r;
+    if (got < 6) { sbc_error = SB_E_BAD_BODY; return 0; }
+    load->game = get32(p);
+    load->why = p[4];
+    int at = 5 + get_str(load->title, 24, p + 5, got - 5);
+    get_str(load->partner, 12, p + at, got - at);
+    *next = 0;
+    return 3;
 }
 
 static int put_peer_game(uint8_t* b, uint8_t idx, uint32_t game)
@@ -282,7 +321,7 @@ int sbc_pick(uint32_t game)
     uint8_t b[4] = { (uint8_t)(game >> 24), (uint8_t)(game >> 16), (uint8_t)(game >> 8), (uint8_t)game }, r[4];
     int got = request(SB_T_PICK, b, 4, SB_T_OK, r, sizeof(r), 3);
     if (got < 0) return -1;
-    return got >= 2 && r[1] <= 2 ? r[1] : 0;
+    return got >= 2 && r[1] <= 3 ? r[1] : 0;
 }
 
 bool sbc_ask(uint8_t idx)
@@ -300,6 +339,32 @@ bool sbc_online(bool on)
 {
     uint8_t b = on ? 1 : 0;
     return ok_request(SB_T_ONLINE, &b, 1);
+}
+
+bool sbc_my_games(uint8_t gen, int total, const char* (*game_at)(int i, uint32_t* id))
+{
+    uint8_t b[SB_MAX_BODY];
+    int start = 0;
+    do {
+        int n = 5, k = 0;
+        for (; start + k < total; k++) {
+            uint32_t id;
+            const char* title = game_at(start + k, &id);
+            if (n + 5 + (int)strnlen(title, 24) > (int)sizeof(b)) break;
+            n += put_game(b + n, id, title);
+        }
+        b[0] = gen; b[1] = 0; b[2] = (uint8_t)total; b[3] = (uint8_t)start; b[4] = (uint8_t)k;
+        if (!ok_request(SB_T_MY_GAMES, b, n)) return false;
+        start += k;
+    } while (start < total);
+    return true;
+}
+
+bool sbc_loading(uint32_t game, bool failed)
+{
+    uint8_t b[5] = { (uint8_t)(game >> 24), (uint8_t)(game >> 16), (uint8_t)(game >> 8), (uint8_t)game,
+                     failed ? 1 : 0 };
+    return ok_request(SB_T_LOADING, b, 5);
 }
 
 void sbc_bye(uint8_t reason)

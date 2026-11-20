@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break sbhelper.py / sbframe.c one way at a time and check the tests fail each time (about 40 minutes)."""
+"""Break sbhelper.py / sbframe.c / sbc.c one way at a time and check the tests fail each time (about 40 minutes)."""
 
 import os
 import shutil
@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PY = os.path.join(REPO, "helper", "sbhelper.py")
 C = os.path.join(REPO, "sbframe.c")
+SBC = os.path.join(REPO, "sbc.c")
 
 MUTATIONS = [
     (PY, "crc init", "def crc16(data, crc=0xFFFF):", "def crc16(data, crc=0x0000):"),
@@ -225,6 +226,13 @@ MUTATIONS = [
     (C, "C CRC not checked", "if (sb_crc16(d->buf, len) != c) { d->bad++; return false; }", ""),
     (C, "C bad escape accepted", "if (!stuffed(b)) { cut(d); return false; }", ""),
     (C, "C LEN not range-checked", "if (d->n == 1 && (b < 2 || b > SB_MAX_LEN)) { cut(d); return false; }", ""),
+    (SBC, "sbc HELLO caps fixed", "(uint8_t)(caps >> 8);", "(uint8_t)(SB_CAPS >> 8);"),
+    (SBC, "sbc LOAD not reported", "if (r || s_type != SB_T_LOAD) return r;", "return r;"),
+    (SBC, "sbc LOAD partner misread", "int at = 5 + get_str(", "int at = 6 + get_str("),
+    (SBC, "sbc stale LOAD", "    s_type = 0;\n    int r = sbc_poll", "    int r = sbc_poll"),
+    (SBC, "sbc pick 3 dropped", "r[1] <= 3 ? r[1] : 0", "r[1] <= 2 ? r[1] : 0"),
+    (SBC, "sbc MY_GAMES first page only", "    } while (start < total);", "    } while (0);"),
+    (SBC, "sbc LOADING status dropped", "failed ? 1 : 0 };", "0 };"),
 ]
 
 
@@ -244,8 +252,9 @@ def main():
             with open(dst, "w") as f:
                 f.write(src.replace(old, new))
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-            env["SBHELPER_UNDER_TEST" if path == PY else "SBFRAME_UNDER_TEST"] = dst
-            mods = ["test_sbhelper"] + (["test_lobby", "test_games", "test_links", "test_e2e"] if path == PY else [])
+            env[{PY: "SBHELPER_UNDER_TEST", C: "SBFRAME_UNDER_TEST", SBC: "SBC_UNDER_TEST"}[path]] = dst
+            mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e"], C: ["test_sbhelper"],
+                    SBC: ["test_lobby.MenuClientC"]}[path]
             r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
             ok = r.returncode != 0

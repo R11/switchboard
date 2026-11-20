@@ -8,8 +8,10 @@ import importlib.util
 import ipaddress
 import os
 import random
+import select
 import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 
@@ -637,6 +639,142 @@ class MenuClient(Lobby):
         old.call = old.new_call()
         self.frame(old, sb.T_HELLO, bytes([4]) + struct.pack(">II", 0x3F, GAME_A) + b"\x08DIE HARD")
         self.assertEqual(self.frame(old, 0x12)[0], sb.T_STATE)
+
+
+class CClient:
+    """sbc.c built for the host (csbc_main.c), its UART wired to a Helper's handle(); frames it sent are kept."""
+
+    def __init__(self, exe, helper):
+        self.h, self.sent, self.dec, self.mute = helper, [], sb.Decoder(), False
+        self.to_c, self.c_in = os.pipe()
+        self.c_out, self.from_c = os.pipe()
+        self.p = subprocess.Popen([exe, str(self.to_c), str(self.from_c)], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, pass_fds=(self.to_c, self.from_c))
+        os.close(self.to_c)
+        os.close(self.from_c)
+
+    def __call__(self, line):
+        self.p.stdin.write((line + "\n").encode())
+        self.p.stdin.flush()
+        out = self.p.stdout.fileno()
+        while True:
+            ready = select.select([out, self.c_out], [], [], 10)[0]
+            if not ready:
+                raise AssertionError("no answer to " + line)
+            if self.c_out in ready:
+                for t, seq, body in self.dec.feed(os.read(self.c_out, 4096)):
+                    self.sent.append((t, body))
+                    reply = self.h.handle(self.h.call, t, seq, body)
+                    if reply and not self.mute:
+                        os.write(self.c_in, reply)
+            elif out in ready:
+                return self.p.stdout.readline().decode().strip()
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait()
+        self.p.stdout.close()
+        os.close(self.c_in)
+        os.close(self.c_out)
+
+
+class MenuClientC(Lobby):
+    """MenuClient's exchanges made by sbc.c itself, so a Satiator menu can use it unchanged."""
+    pair, idx = Ask.pair, Ask.idx
+    partners = MenuClient.partners
+
+    @classmethod
+    def setUpClass(cls):
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        cls.bin = tempfile.mkdtemp()
+        cls.exe = os.path.join(cls.bin, "csbc")
+        subprocess.check_call([cc, "-std=c99", "-Wall", "-Werror", "-D_POSIX_C_SOURCE=200809L",
+                               "-I", os.path.join(HERE, "stub"), "-I", REPO, "-o", cls.exe,
+                               os.path.join(HERE, "csbc_main.c"),
+                               os.environ.get("SBC_UNDER_TEST") or os.path.join(REPO, "sbc.c"),
+                               os.path.join(REPO, "sbframe.c")])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.bin)
+
+    def client(self, a, hello="hello 15F 4 0 SATIATOR MENU"):
+        with open(os.path.join(self.dir, "a.txt"), "w") as f:
+            f.write("A\n")
+        ha = sb.Helper(os.path.join(self.dir, "a.txt"), links=a, shelf=sb.GameShelf(folders=[]), clock=self.clock)
+        ha.call = ha.new_call()
+        c = CClient(self.exe, ha)
+        self.addCleanup(c.close)
+        self.assertEqual(c(hello)[:4], "ok A")
+        return ha, c
+
+    def test_a_menu_hello_loads_its_list_and_is_sent_the_partners_pick(self):
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a)
+        self.assertEqual(c.sent[0], (sb.T_HELLO, bytes([5]) + struct.pack(">II", 0x15F, 0) + b"\x0dSATIATOR MENU"))
+        self.assertTrue(int(c("hello 15F 4 0 SATIATOR MENU").split()[2], 16) & 0x80)
+        self.assertEqual(c("mygames 1 %X=DIE_HARD %X=LAST_BRONX 777=ONLY_THE_MENU" % (GAME_A, GAME_B)), "1")
+        self.assertEqual(ha.client_games, {GAME_A: "DIE HARD", GAME_B: "LAST BRONX", 0x777: "ONLY THE MENU"})
+        self.partners(a, b)
+        self.assertEqual(c("poll")[0], "1")
+        b.pick_want(GAME_A)
+        self.advance(1.0)
+        self.assertEqual(c("poll"), "3 %08X 2 DIE HARD|B" % GAME_A)
+        self.assertEqual(c("loading %X 0" % GAME_A), "1")
+        self.assertEqual(c.sent[-1], (0x1A, struct.pack(">IB", GAME_A, 0)))
+        self.assertEqual(c("poll")[0], "1")
+
+    def test_our_own_pick_answers_3_and_the_load_follows(self):
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a)
+        self.partners(a, b)
+        self.assertEqual(c("pick %X" % GAME_A), "3")
+        load = c("poll")
+        self.assertEqual((load[:13], load.split("|")[1]), ("3 %08X 1 " % GAME_A, "B"))
+
+    def test_an_unanswered_poll_after_a_load_is_not_another_load(self):
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a)
+        self.partners(a, b)
+        b.pick_want(GAME_B)
+        self.advance(1.0)
+        self.assertEqual(c("poll")[0], "3")
+        c.mute = True
+        self.assertEqual(c("poll"), "0 256")      # SB_E_NO_ANSWER
+
+    def test_a_menu_that_cannot_load_says_so(self):
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a)
+        self.partners(a, b)
+        b.pick_want(GAME_B)
+        self.advance(1.0)
+        self.assertEqual(c("poll")[0], "3")
+        self.assertEqual(c("loading %X 1" % GAME_B), "1")
+        self.assertEqual((c.sent[-1], a.want), ((0x1A, struct.pack(">IB", GAME_B, 1)), 0))
+
+    def test_a_long_list_goes_in_full_pages_and_an_empty_one_in_one(self):
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a)
+        rows = {0x100 + i: "GAME %02d %s" % (i, "X" * 16) for i in range(11)}
+        self.assertEqual(c("mygames 4 " + " ".join("%X=%s" % (g, t.replace(" ", "_")) for g, t in rows.items())), "1")
+        self.assertEqual(ha.client_games, rows)
+        pages = [body for t, body in c.sent if t == 0x19]
+        self.assertEqual([(p[3], p[4]) for p in pages], [(0, 4), (4, 4), (8, 3)])
+        self.assertTrue(all(len(p) <= 126 for p in pages))
+        self.assertEqual(c("mygames 5"), "1")
+        self.assertEqual((c.sent[-1], ha.client_games), ((0x19, bytes([5, 0, 0, 0, 0])), {}))
+
+    def test_the_switchboards_own_calls_are_unchanged(self):
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a, hello="hello_sb %X DIE HARD" % GAME_A)
+        self.assertEqual(c.sent[0], (sb.T_HELLO, bytes([5]) + struct.pack(">II", 0x5F, GAME_A) + b"\x08DIE HARD"))
+        self.partners(a, b)
+        b.pick_want(GAME_B)
+        self.advance(1.0)
+        self.assertEqual(c("poll_sb")[0], "1")
+        self.assertEqual(c("poll")[0], "1")         # LOAD is never sent without caps 100
 
 
 class GameLists(Lobby):
