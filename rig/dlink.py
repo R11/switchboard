@@ -13,6 +13,7 @@ The helper's peer links and LAN announces stay on 127.0.0.1 unless --real-lan (a
 Control, one JSON object per line on 127.0.0.1:<control>:
   {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
   {"raw":{"eject":true}} {"raw":{"disc":1}} {"raw":{"reset":true}}   disc control, straight to the worker
+  {"raw":{"peek":[["rec","06002F00",128]]}}       work RAM only (and the worker's CPU registers) back in the reply
   {"status":true}                                 DCD and daemon state
 """
 
@@ -242,7 +243,13 @@ class Rig:
                 self.step(1)
             elif "raw" in req:
                 self.say("control %s" % json.dumps(req["raw"]))
-                self.w.ask(dict(req["raw"], frames=0))
+                bad = [p for p in req["raw"].get("peek", []) if not ram_range(int(p[1], 16), int(p[2]))]
+                if bad:     # the worker maps any address into host memory unchecked: the core segfaults
+                    box.update(error="peek outside work RAM: %r" % bad)
+                    done.set()
+                    continue
+                r = self.w.ask(dict(req["raw"], frames=0))
+                box.update(mem=r.get("mem"), registers=r.get("registers"), cpu=r.get("cpu"))
                 done.set()
                 continue
             elif req.get("status"):
@@ -262,6 +269,10 @@ class Rig:
                 continue
             next_t = max(next_t + 1 / FPS, time.time() - 0.1)
             time.sleep(max(0, next_t - time.time()))
+
+
+def ram_range(addr, n):
+    return any(lo <= addr and addr + n <= hi for lo, hi in ((0x00200000, 0x00300000), (0x06000000, 0x06100000)))
 
 
 def printable(data):

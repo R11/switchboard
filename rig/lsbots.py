@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Headless seats for a lockstep bench: each is an sbhelper with its own name and ports and a scripted Saturn that
+sits in the switchboard on GAME, takes the session's START, then plays like the patched game: one up packet per run,
+wait for that run's bundle (repeating the packet as a stall request), with a scripted pad.
+
+  /usr/bin/python3 rig/lsbots.py DIR --session FILE --names BOT2,BOT3 --port 20012 [--matchmaker URL --stun H:P]
+                                 [--real-lan]
+
+Ports are consecutive from --port (TCP and UDP alike). Logs per bot in DIR/<name>/; this process prints each bot's
+runs, stalls and bundle digest every 10 s. Ctrl-C (or SIGTERM) stops the helpers."""
+
+import argparse
+import collections
+import hashlib
+import json
+import os
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "helper", "tests"))
+import test_e2e  # noqa: E402
+
+sb = test_e2e.sb
+DIRS = (0x80, 0x20, 0x40, 0x10)         # right, down, left, up
+
+
+def bot_pad(seat, run):
+    """Walk one way for 64 runs, turn, and drop a bomb (C) for 4 runs in every 128."""
+    b = DIRS[((run >> 6) + seat) & 3]
+    if ((run + seat * 16) & 127) < 4:
+        b |= 0x02
+    return b
+
+
+class Bot:
+    def __init__(self, a, name, port):
+        self.name, self.dir = name, os.path.join(a.dir, name)
+        os.makedirs(self.dir, exist_ok=True)
+        pf = os.path.join(self.dir, "netlink_player.txt")
+        with open(pf, "w") as f:
+            f.write(name + "\n")
+        env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(port), SBHELPER_PLAYER_FILE=pf,
+                   SBHELPER_UDP_PORT=str(port), SBHELPER_STATE_FILE=os.path.join(self.dir, "sbhelper_state.json"),
+                   PYTHONDONTWRITEBYTECODE="1")
+        if not a.real_lan:
+            env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
+        args = ["--session", a.session] + (["--matchmaker", a.matchmaker] if a.matchmaker else []) + \
+            (["--stun", a.stun] if a.stun else [])
+        self.log_path = os.path.join(self.dir, "sbhelper.log")
+        self.p = subprocess.Popen([sys.executable, test_e2e.SUT] + args, env=env, stdout=open(self.log_path, "a"),
+                                  stderr=subprocess.STDOUT)
+        self.port = port
+        self.seat = None
+        self.runs = self.stalls = 0
+        self.digest = hashlib.sha1()
+        self.state = "starting"
+
+    def log(self):
+        with open(self.log_path) as f:
+            return f.read()
+
+    def play(self, game, title):
+        s = test_e2e.LobbySaturn(self, game, title)
+        assert s.my_game(game, title) == sb.T_OK
+        self.state = "in the switchboard"
+        while True:
+            rows, tr = s.state()
+            if rows is None and "start" in tr:
+                b = tr["start"]
+                idx, g, master, seed = struct.unpack(">BIBI", b[:10])
+                if master == sb.LS_MASTER and seed >> 16 == sb.LS_MAGIC:
+                    assert s.ask(sb.T_GO, bytes([idx]) + b[1:5])[0] == sb.T_GO_ACK
+                    break
+            time.sleep(0.3)
+        seats = seed >> 8 & 0xFF
+        sess = json.load(open(self.session_path))
+        self.seat = [x.upper() for x in sess["seats"]].index(self.name)
+        self.state = "playing seat %d of %d" % (self.seat + 1, seats)
+        down = sb.LsDownParser(seats)
+        s.s.settimeout(0.02)
+        have = collections.deque()
+        while True:
+            r = self.runs
+            pad = bot_pad(self.seat, r)
+            s.s.sendall(sb.ls_up(r, pad))
+            next_ask, waited = time.monotonic() + 0.033, False
+            while not have:
+                try:
+                    data = s.s.recv(4096)
+                    if not data:
+                        self.state = "the helper hung up"
+                        return
+                    have.extend(row for _, row in down.feed(data))
+                except socket.timeout:
+                    pass
+                if not have:
+                    waited = True
+                    if time.monotonic() >= next_ask:
+                        next_ask = time.monotonic() + 0.033
+                        s.s.sendall(sb.ls_up(r, pad, sb.LS_STALL))
+            self.digest.update(have.popleft())
+            self.stalls += waited
+            self.runs += 1
+            if self.runs % sb.LS_DIGEST_EVERY == 0:
+                print(time.strftime("%H:%M:%S"), "%s: bundles 0-%d digest %s" % (
+                    self.name, self.runs - 1, self.digest.hexdigest()[:16]), flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("dir")
+    ap.add_argument("--session", required=True)
+    ap.add_argument("--names", required=True)
+    ap.add_argument("--port", type=int, default=20012)
+    ap.add_argument("--title", default="SATURN BOMBERMAN")
+    ap.add_argument("--matchmaker")
+    ap.add_argument("--stun")
+    ap.add_argument("--real-lan", action="store_true")
+    a = ap.parse_args()
+    if not a.real_lan and not (a.matchmaker and a.stun):
+        ap.error("off the real LAN the helpers need --matchmaker and --stun (rig/fakemm.py); or give --real-lan")
+    a.session = os.path.abspath(a.session)
+    game = int(json.load(open(a.session))["game"], 16)
+    bots = []
+    for i, name in enumerate(n.strip().upper() for n in a.names.split(",")):
+        b = Bot(a, name, a.port + i)
+        b.session_path = a.session
+        bots.append(b)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        for b in bots:
+            threading.Thread(target=b.play, args=(game, a.title.encode()), daemon=True).start()
+        while True:
+            time.sleep(10)
+            print(time.strftime("%H:%M:%S"), " | ".join("%s %s run %d stalls %d" % (b.name, b.state, b.runs, b.stalls)
+                                                       for b in bots), flush=True)
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        for b in bots:
+            if b.p.poll() is None:
+                b.p.terminate()
+        for b in bots:
+            try:
+                b.p.wait(5)
+            except subprocess.TimeoutExpired:
+                b.p.kill()
+
+
+if __name__ == "__main__":
+    main()
