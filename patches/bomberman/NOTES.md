@@ -22,15 +22,17 @@ file names it.
   the IP's first-read address and its own `jmp` literal (IP offset 0xE28) go from 0x06010000 to 0x00280000. With a
   modem the LOADER boots XBAND/XBAND.BIN, the switchboard; without one it shows XBAND's "hit any button" screen.
 - Hook code is appended to `XBAND/H2HLIBUS.BIN` (loaded at 0x06002F00, 8850 bytes) at 0x060051A0, inside the
-  file's 5-sector extent (ends 0x06005700; 1311 of 1376 bytes used). Its state (160 bytes) is at 0x06005700, RAM
+  file's 5-sector extent (ends 0x06005700; 1281 of 1376 bytes used). Its state (160 bytes) is at 0x06005700, RAM
   the game never wrote from cold boot to a battle (sampled every 30 fields); the hook clears it on first use.
 - Two 0KRNL.BIN literals (loaded at 0x06006000) point at the hook:
   - 0x06007514, SBL's per-get, called from the vblank-out pad read 0x06007454 (installed as vector 0x41 at
     0x06006486). The hook reads the real pad (this console's), drains the UART into its parser, and reports a
     six-player tap on each port with `seats` pads, no buttons.
   - 0x060070D0, the input task's per-frame step 0x06029364 (raw pad tables to the logical set 0x06006070). The
-    hook calls it, sends this run's pad up, waits for this run's bundle, and writes the bundle's pads into the
-    logical set (active high, pad byte in the high byte).
+    hook calls it, sends this run's pad up, and writes this run's bundle into the logical set (active high, pad
+    byte in the high byte).
+- The wait for a missing bundle happens in the vblank-out pad read, before the field is counted, with every
+  interrupt masked: the console's game is frozen, interrupt work included, so a stall costs no game time.
 - Without a seed at 0x06005FFC (the switchboard's lockstep START leaves `4C53 <seats> 01` there) the hook passes
   the stock per-get through and plays exactly as the stock disc. It clears the seed when it takes it.
 - If the call drops while it waits, it plays on as the stock disc.
@@ -64,8 +66,55 @@ file names it.
   every frame, even playing locally.
 - Boot: the disc's `0` is a NetLink launcher (PlanetWeb strings); the IP's own code is `jmp 0x06010000`.
 
+## Online play (step 2)
+
+Wire format, pacing and session messages: `notes/design.md`, Lockstep sessions. A session is a file for now
+(`sbhelper_session.json` beside the helper's state file): game (the disc's match id), seats by player name, delay.
+
+```sh
+/usr/bin/python3 rig/fakemm.py [--host 10.0.0.22]                         # matchmaker + STUN stand-ins
+/usr/bin/python3 rig/lsbots.py DIR --session S.json --names BOT2,... --port 20012 --matchmaker ... --stun ...
+rig/mac.sh start DISC OUT --ini netlink.ini                                # [helper] args = ... --session S.json
+$RIG/.venv/bin/python rig/bm8.py --from modes [--at-select 'ssh mister "echo press a > /tmp/padfifo"']
+```
+
+With a modem the disc boots the LOADER, the switchboard dials the helper, and when every seat is in the
+switchboard the game starts on all of them. Start reaches GAME MODE / NORMAL-BATTLE-MASTER (take screenshots: the
+number of presses depends on where the intro is), then bm8.py runs the menus as seat 1.
+
+Results (2026-11-20; final disc `Saturn/online/SBBOMB`, match id BEA659FF):
+
+| Bench | What | Measured |
+|---|---|---|
+| (a) Mac Beetle rig + 7 bot seats, delay 6 | setup | players 1-8 MAN; all eight pick at character select; 8-bomber battle |
+| | 600 battle fields | 602 ticks, 602 input steps, 0x06006144 +602, 0 stalls, 0 drops, 10.0 s wall |
+| (b) MiSTer (seat 2) + Mac rig (seat 1, host) + 6 bots, delay 6 | both screens | same menus at every step; both paused by seat 1 at 2:33: pixel-identical (0 of 71680 px) |
+| | consistency | 0 desyncs over frames 0-8602; same bundle digest on every helper (0-8399 269b2838f848aca4) |
+| | MiSTer in battle | 60 frames/s, 0 stalls, 0 drops; Saturn link 299 B/s up, 250 B/s down (MiSTer paces 830 B/s) |
+| | Mac rig in battle | 60 frames/s; 42 stalls in 600 frames, all waiting for the MiSTer's pads (seat 2 completed 4586 of the frames last) |
+
+Referents: ticks are the game's own vblank-out count (0x26006038), input steps the hook's run count, 0x06006144 the
+game's own per-step counter; desyncs compare a 6-bit sum of the RNG state computed on each console; digests are
+SHA-1 over the bundles, computed independently by each helper; the pixel diff is of MiSTer Main's and Beetle's own
+screenshots. Stalls, drops and rx errors are the hook's counts (drops: runs that began 2-8 fields after the last
+one ended; loads are longer and not counted).
+
+Input delay: 6 frames (100 ms). On the Mac rig 4 stalled about 18% of battle runs: the rig steps whole frames and
+injects bytes 8.7 ms into the next one, so a round trip is 3-4 frames; 6 gave none alone and 7% of runs with the
+MiSTer, where the faster console waits for the slower one (frozen, so it costs no game time). The MiSTer's own
+link is faster (its feed ran 5.5 bundles ahead); a session of MiSTers and real Saturns needs its own measurement,
+and a phone line (DreamPi) adds tens of milliseconds each way.
+
+Lost peers: a seat's helper silent 3 s, or a seat that resets out of the game, is played as an idle pad by the
+host (its bomber stands still); the others go on. A seat whose host disappears plays on alone. A console whose
+call drops plays on as the stock disc. A console that hangs with its helper alive holds everyone (helper tests:
+test_lockstep; not run on the bench).
+
 ## Open
 
-- Whether the offline reset runs at boot only or per round, and how many draws the menus make per field.
-- Frame rate with 8: not measured (no game-tick counter identified yet).
-- Real hardware: not run.
+- The bench fixed the delay at 6 for the Mac rig. A MiSTer-only or real-Saturn session should measure its own
+  (the helpers log the lead and who completed each frame last).
+- The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate) is uncalibrated on hardware.
+- Why VDP2's VBLANK flag did not serve as a timer on the MiSTer while waiting with interrupts masked.
+- Whether the offline RNG reset runs at boot only or per round (no desync seen, so not needed yet).
+- Real hardware: not run. Rooms (who sits where, starting without a file) are discussion only.
