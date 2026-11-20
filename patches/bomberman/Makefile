@@ -4,7 +4,7 @@ CC      = $(SATURN_SDK_ROOT)/bin/sh-elf-gcc
 OBJCOPY = $(SATURN_SDK_ROOT)/bin/sh-elf-objcopy
 OBJDUMP = $(SATURN_SDK_ROOT)/bin/sh-elf-objdump
 NM      = $(SATURN_SDK_ROOT)/bin/sh-elf-nm
-CFLAGS  = -m2 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -fno-common
+CFLAGS  = -m2 -Os -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -fno-common
 
 all: build/hook.bin
 
@@ -16,7 +16,7 @@ build/hook.elf: build/hook.o hook.ld
 	$(CC) -m2 -nostdlib -nostartfiles -T hook.ld $< -o $@ -lgcc
 
 build/hook.bin: build/hook.elf
-	$(OBJCOPY) -O binary --set-section-flags .bss=alloc,load,contents $< $@
+	$(OBJCOPY) -O binary -R .bss $< $@
 	$(OBJDUMP) -d $< > build/hook.lst
 	$(NM) -n $< > build/hook.sym
 

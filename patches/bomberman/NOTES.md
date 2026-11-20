@@ -1,4 +1,4 @@
-# Saturn Bomberman (USA): 8 players from one multitap read
+# Saturn Bomberman (USA): 8 players online from the offline multitap battle
 
 Disc: Saturn Bomberman (USA) MK-81070 V1.003 (19970512), the Redump "(1S)" set on the NAS. The `6_NETLINK` copy
 has a modified XBAND/XBAND.BIN; its 0KRNL.BIN is the same file.
@@ -6,19 +6,34 @@ has a modified XBAND/XBAND.BIN; its 0KRNL.BIN is the same file.
 ## Build
 
 ```sh
-./build.sh                                       # build/hook.bin (lobby-saturn-build image)
-/usr/bin/python3 -I mkbomb.py "SRC.cue" OUTDIR   # OUTDIR/BM8.cue, untouched audio tracks linked
-$RIG/.venv/bin/python run8.py OUTDIR/BM8.cue OUT # Beetle: cold boot -> 8-player battle, screenshots
+./build.sh                                                  # build/hook.bin (lobby-saturn-build image)
+/usr/bin/python3 -I mkbomb.py "SRC.cue" OUT                 # OUT/BM8.cue: hook, LOADER, untouched audio tracks
+/usr/bin/python3 -I ../../mkdisc.py OUT/BM8.cue SB --dial '#199#' --wait '#099#'   # the switchboard in XBAND.BIN
+$RIG/.venv/bin/python run8.py OUT/BM8.cue SHOTS             # Beetle, no modem: stock offline play
 ```
+
+mkdisc prints the disc's match id (it follows 0KRNL.BIN's bytes, so every hook build has a new one); a session
+file names it.
 
 ## What the patch does
 
-- Hook code is appended to `XBAND/H2HLIBUS.BIN` (loaded at 0x06002F00, 8850 bytes, ends 0x06005192) at
-  0x060051A0, inside the file's existing 5-sector extent (room for 1390 bytes in all).
-- 0KRNL.BIN (loaded at 0x06006000): the vblank pad read 0x06007454 calls SBL's per-get 0x06098EA4 through the
-  literal at 0x06007514; the literal now points at the hook.
-- The hook calls the real per-get, keeps record 0 (the real pad), fills records 1-7 from the bots and reports a
-  six-player tap on each port (port 1: 6 pads, port 2: 2).
+- `0` (the US disc's NetLink launcher: browser / XBAND / PlanetWeb icons, never reaching XBAND.BIN on the rig)
+  becomes Sega's XBAND LOADER.BIN from the H2H library (md5 24302e3f..., the same file as Die Hard H7's `0`), and
+  the IP's first-read address and its own `jmp` literal (IP offset 0xE28) go from 0x06010000 to 0x00280000. With a
+  modem the LOADER boots XBAND/XBAND.BIN, the switchboard; without one it shows XBAND's "hit any button" screen.
+- Hook code is appended to `XBAND/H2HLIBUS.BIN` (loaded at 0x06002F00, 8850 bytes) at 0x060051A0, inside the
+  file's 5-sector extent (ends 0x06005700; 1311 of 1376 bytes used). Its state (160 bytes) is at 0x06005700, RAM
+  the game never wrote from cold boot to a battle (sampled every 30 fields); the hook clears it on first use.
+- Two 0KRNL.BIN literals (loaded at 0x06006000) point at the hook:
+  - 0x06007514, SBL's per-get, called from the vblank-out pad read 0x06007454 (installed as vector 0x41 at
+    0x06006486). The hook reads the real pad (this console's), drains the UART into its parser, and reports a
+    six-player tap on each port with `seats` pads, no buttons.
+  - 0x060070D0, the input task's per-frame step 0x06029364 (raw pad tables to the logical set 0x06006070). The
+    hook calls it, sends this run's pad up, waits for this run's bundle, and writes the bundle's pads into the
+    logical set (active high, pad byte in the high byte).
+- Without a seed at 0x06005FFC (the switchboard's lockstep START leaves `4C53 <seats> 01` there) the hook passes
+  the stock per-get through and plays exactly as the stock disc. It clears the seed when it takes it.
+- If the call drops while it waits, it plays on as the stock disc.
 
 ## Game facts (stock disc)
 
@@ -34,6 +49,20 @@ $RIG/.venv/bin/python run8.py OUTDIR/BM8.cue OUT # Beetle: cold boot -> 8-player
 - RNG: 55-entry subtractive generator, state 0x060BF4F8, index 0x060BF4F4, reset with the constant 1234 at
   0x0600A018 (entry 0x0600A0B4, referenced from 0x0600AE04, 0x0600BAC0 and the netplay code at 0x060296E4);
   draws via 0x0600A08C/0x0600A0B8/0x0600A0EC/0x0600A10E. No timer or RTC seed found.
+- Interrupts (set at 0x06006474-0x06006492): vblank-in 0x060073F8 counts 0x26006034; vblank-out 0x06007454 is
+  the pad read, counting 0x26006038 after it; 0x4D (SMPC) 0x060074E8.
+- Tasks: a cooperative scheduler (0x06006BE4, 18 slots of 88 bytes at 0x060BC190). A task sleeps n with
+  0x06006D36(n); sleeps count down by the pad read's ticks (0x26006038), never below 1 (ready). The input task
+  (created at 0x060073B8: entry 0x06007014, stack 0x060BD064) calls 0x06029364 once per run, computes edges and
+  sleeps 2, so it runs once per tick when nothing else overruns. 0x26006144 counts its runs and is reset at
+  battle start.
+- Measured offline in Beetle from cold boot (ticks vs input-task runs per field): no runs at all during loads
+  (Bomber Stadium: 341 fields), sporadic runs during the intro movie (the decoder starves the tasks), one run per
+  tick in menus and for 668 fields of an 8-player battle. Loads therefore consume no input frames.
+- H2HLIBUS.BIN (Hudson's library) puts its dispatch table in its first 0x80 bytes and its record (magic DA41A555,
+  default type 0 = local) at +0x80, the reverse of Sega's XBLIBUS.BIN. The game calls through 0x06002F1C-0x06002F7C
+  every frame, even playing locally.
+- Boot: the disc's `0` is a NetLink launcher (PlanetWeb strings); the IP's own code is `jmp 0x06010000`.
 
 ## Open
 

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Build a copy of Saturn Bomberman (USA) with the 8-pad hook.
+"""Build a copy of Saturn Bomberman (USA) with the network pad hook.
 
-  mkbomb.py SRC.cue OUTDIR [--hook build/hook.bin]
+  mkbomb.py SRC.cue OUTDIR [--hook build/hook.bin] [--name BM8] [--loader LOADER.BIN]
 
 Appends build/hook.bin to XBAND/H2HLIBUS.BIN (loaded at 0x06002F00; the hook links at 0x060051A0) inside
-that file's existing sector extent, and points 0KRNL.BIN's literal for SBL's per-get at the hook. New Track 01
-with fresh EDC/ECC, new cue beside the untouched tracks. Never writes to SRC.
+that file's existing sector extent, and points two 0KRNL.BIN literals at it: SBL's per-get in the vblank pad
+read, and the input task's per-frame copy. The root's first file `0` (the US disc's NetLink launcher) becomes the
+XBAND LOADER.BIN of Sega's H2H library, and the IP's first-read address its 0x00280000, as on the other XBAND discs:
+with a modem the LOADER boots XBAND/XBAND.BIN (the switchboard after mkdisc.py), without one the game runs locally.
+New Track 01 with fresh EDC/ECC, new cue beside the untouched tracks. Never writes to SRC.
 """
 
 import argparse
@@ -24,6 +27,22 @@ KRNL_BASE = 0x06006000
 KRNL_MD5 = "1838edbb4add33a42f379a8f5e23e1ff"
 GETPER = 0x06098EA4
 GETPER_LIT = 0x06007514          # literal loaded by the vblank pad read at 0x06007478
+STEP = 0x06029364
+STEP_LIT = 0x060070D0            # literal loaded by the input task at 0x06007024
+LOADER = Path("/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library/LOADER.BIN")
+LOADER_MD5 = "24302e3f9f63a0dcf94ac76704d980e5"
+LOADER_ADDR = 0x00280000
+IP_FIRST_READ = 0xF0
+IP_JUMP_LIT = 0xE28              # the IP's own code is `jmp` to this literal (the launcher's address)
+
+
+def symbols(path):
+    out = {}
+    for line in Path(path).read_text().splitlines():
+        w = line.split()
+        if len(w) == 3:
+            out[w[2]] = int(w[0], 16)
+    return out
 
 
 def rewrite_file(t1, rec, data):
@@ -45,6 +64,7 @@ def main():
     ap.add_argument("outdir")
     ap.add_argument("--hook", default=str(HERE / "build" / "hook.bin"))
     ap.add_argument("--name", default="BM8")
+    ap.add_argument("--loader", default=str(LOADER))
     a = ap.parse_args()
 
     src_cue = Path(a.cue).resolve()
@@ -69,14 +89,32 @@ def main():
         raise SystemExit("EDC/ECC rebuild does not reproduce the original sector; refusing")
 
     hook = Path(a.hook).read_bytes()
+    sym = symbols(Path(a.hook).with_suffix(".sym"))
+    if sym["_hook_getper"] != HOOK_BASE:
+        raise SystemExit("hook_getper is not at %08X" % HOOK_BASE)
     newlib = lib + b"\x00" * (HOOK_BASE - LIB_BASE - len(lib)) + hook
     rewrite_file(t1, lrec, newlib)
 
-    off = GETPER_LIT - KRNL_BASE
-    if struct.unpack(">I", krnl[off:off + 4])[0] != GETPER:
-        raise SystemExit("literal at %08X is not the per-get" % GETPER_LIT)
-    krnl[off:off + 4] = struct.pack(">I", HOOK_BASE)
+    for lit, old, new in ((GETPER_LIT, GETPER, HOOK_BASE), (STEP_LIT, STEP, sym["_hook_step"])):
+        off = lit - KRNL_BASE
+        if struct.unpack(">I", krnl[off:off + 4])[0] != old:
+            raise SystemExit("literal at %08X is not %08X" % (lit, old))
+        krnl[off:off + 4] = struct.pack(">I", new)
     rewrite_file(t1, krec, bytes(krnl))
+
+    loader = Path(a.loader).read_bytes()
+    if hashlib.md5(loader).hexdigest() != LOADER_MD5:
+        raise SystemExit("%s is not the XBAND LOADER.BIN this was tested with" % a.loader)
+    rewrite_file(t1, find(t1, *root, "0"), loader)
+    ip = bytearray(t1.user(0) + t1.user(1))
+    if struct.unpack(">I", ip[IP_FIRST_READ:IP_FIRST_READ + 4])[0] != 0x06010000:
+        raise SystemExit("IP first-read address is not the launcher's 06010000")
+    if struct.unpack(">I", ip[IP_JUMP_LIT:IP_JUMP_LIT + 4])[0] != 0x06010000:
+        raise SystemExit("IP code does not jump through %X" % IP_JUMP_LIT)
+    for off in (IP_FIRST_READ, IP_JUMP_LIT):
+        ip[off:off + 4] = struct.pack(">I", LOADER_ADDR)
+    t1.write_user(0, bytes(ip[:USER]))
+    t1.write_user(1, bytes(ip[USER:]))
 
     out = Path(a.outdir)
     out.mkdir(parents=True, exist_ok=True)
@@ -92,7 +130,8 @@ def main():
     assert check.extent(*find(check, xb[2], xb[3], "H2HLIBUS.BIN")[2:4]) == newlib, "verify failed (lib)"
     assert check.extent(*find(check, bom[2], bom[3], "0KRNL.BIN")[2:4]) == bytes(krnl), "verify failed (krnl)"
     print("H2HLIBUS.BIN %d -> %d bytes, hook %d bytes at %08X" % (len(lib), len(newlib), len(hook), HOOK_BASE))
-    print("0KRNL.BIN    literal %08X: %08X -> %08X" % (GETPER_LIT, GETPER, HOOK_BASE))
+    print("0KRNL.BIN    literals %08X -> %08X, %08X -> %08X" % (GETPER_LIT, HOOK_BASE, STEP_LIT, sym["_hook_step"]))
+    print("0            XBAND LOADER.BIN (%d bytes), IP first read %08X" % (len(loader), LOADER_ADDR))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
     print("track01      md5 %s" % hashlib.md5(t1.data).hexdigest())
 
