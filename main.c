@@ -447,7 +447,7 @@ static void fail(const char* what, const char* why)
 }
 
 static void launch(bool master, const char* number, uint32_t seed, const char* peer_name, bool online,
-                   bool keep_call)
+                   bool keep_call, bool local_game)
 {
     line_t l = { .n = 0 };
     ls(&l, "PEER "); lsn(&l, peer_name, 12); ls(&l, "  SEED "); lx(&l, seed, 8);
@@ -479,6 +479,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
         .redial_cmd = master ? g_redial : 0,
         .init_cmd = g_init,
         .keep_call = keep_call,
+        .local_game = local_game,
     };
     if (online && saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
     (void)smpc_idle();
@@ -530,7 +531,7 @@ static void legacy_session(bool master, const char* number)
     uint32_t seed;
     agree_t a = session(master, number, &seed, peer_name, 0);
     if (a == AGREE_NO_CALL) return;
-    if (a == AGREE_OK) { launch(master, number, seed, peer_name, true, false); return; }
+    if (a == AGREE_OK) { launch(master, number, seed, peer_name, true, false, false); return; }
     if (a == AGREE_CALL_ENDED) fail("NO CALL: ", "NO CARRIER");
     else fail("NO AGREEMENT: ", agree_name(a));
     saturn_io_disconnect();
@@ -571,7 +572,7 @@ static void __attribute__((noreturn)) legacy_menu(void)
         prev = now;
         if (pressed & PAD_A) legacy_session(true, P->dial);
         else if (pressed & PAD_B) legacy_session(false, P->wait);
-        else if (pressed & PAD_START) launch(true, P->dial, 1, "NO CALL", false, false);   /* launch test */
+        else if (pressed & PAD_START) launch(true, P->dial, 1, "NO CALL", false, false, false);   /* launch test */
         else for (int i = 0; i < P->n_direct; i++)
             if (pressed & k_direct_btn[i]) { legacy_session(true, P->direct[i]); break; }
         if (pressed) { prev = 0xFFFF; sput(R_STATUS, C_GREY, "  CHOOSE A ROLE"); }
@@ -1074,7 +1075,7 @@ static void start_game(const char* partner)
     char name[13];
     memcpy(name, partner, 13);
     agree_t a = agree(&master, true, &seed, name, 0);
-    if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, name, true, false);
+    if (a == AGREE_OK) launch(master, master ? P->dial : P->wait, seed, name, true, false, false);
     set_result("COULD NOT START: ", a == AGREE_OK ? "HANDOVER FAILED" : agree_name(a));
 }
 
@@ -1142,7 +1143,12 @@ static void helper_start(const sb_start_t* s)
     const char* why = 0;
     if (s->game != P->match_id) why = "OTHER GAME";
     else if (!sbc_go(s->idx, s->game)) why = sbc_error == SB_E_NO_MATCH ? "IT WAS CANCELLED" : "NO ANSWER";
-    else {
+    else if (s->master == SB_LOCKSTEP) {
+        /* the game feeds every console the helper's pads itself: no peer to agree with, the seed holds the seats */
+        if (saturn_io_get_state() != SATURN_IO_STATE_CONNECTED) saturn_io_online();
+        launch(false, SB_HELPER_CODE, s->seed, s->name, true, true, true);
+        why = "HANDOVER FAILED";
+    } else {
         if (saturn_io_get_state() != SATURN_IO_STATE_CONNECTED) saturn_io_online();
         bool master = s->master != 0;
         uint32_t seed = s->seed;
@@ -1150,7 +1156,7 @@ static void helper_start(const sb_start_t* s)
         memcpy(name, s->name, sizeof(name));
         agree_t a = agree(&master, false, &seed, name, 0);
         /* the game's own redial (carrier loss) must reach the helper, never the matchmaker */
-        if (a == AGREE_OK) launch(master, SB_HELPER_CODE, seed, name, true, true);
+        if (a == AGREE_OK) launch(master, SB_HELPER_CODE, seed, name, true, true, false);
         why = a == AGREE_OK ? "HANDOVER FAILED" : agree_name(a);
     }
     char msg[COLS + 1];
@@ -1201,7 +1207,7 @@ static void connect_to(bool master, const char* number)
     link_close();
     agree_t a = session(master, number, &seed, peer_name_buf, &menu);
     if (a == AGREE_NO_CALL) return;
-    if (a == AGREE_OK && !menu) { launch(master, number, seed, peer_name_buf, true, false); return; }
+    if (a == AGREE_OK && !menu) { launch(master, number, seed, peer_name_buf, true, false, false); return; }
     if (a == AGREE_OK || a == AGREE_OTHER_GAME) {
         nlc_status_t st;
         g_open = true;

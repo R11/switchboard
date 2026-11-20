@@ -92,12 +92,16 @@ void xos_launch(const xos_launch_t* p)
     if (p->redial_cmd) put_str(REDIAL_STR_ADDR, p->redial_cmd);
 
     memcpy((void*)XOS_LIB_ADDR, p->lib, p->lib_size);
-    xos_build_record(p, rec, REDIAL_STR_ADDR, INIT_STR_ADDR);
-    memcpy((void*)XOS_LIB_ADDR, rec, XOS_RECORD_SIZE);
+    if (p->local_game) {
+        U32(XOS_LOCAL_SEED) = p->seed;
+    } else {
+        xos_build_record(p, rec, REDIAL_STR_ADDR, INIT_STR_ADDR);
+        memcpy((void*)XOS_LIB_ADDR, rec, XOS_RECORD_SIZE);
 
-    /* XBAND OS stubs the XOS-simulation entries: 1.. up to the first zero. */
-    volatile uint32_t* tbl = (volatile uint32_t*)(XOS_LIB_ADDR + 0x80);
-    for (uint32_t i = 1; tbl[i] != 0; i++) tbl[i] = tbl[0];
+        /* XBAND OS stubs the XOS-simulation entries: 1.. up to the first zero. */
+        volatile uint32_t* tbl = (volatile uint32_t*)(XOS_LIB_ADDR + 0x80);
+        for (uint32_t i = 1; tbl[i] != 0; i++) tbl[i] = tbl[0];
+    }
 
     SYS_CHGSCUIM(0xFFFFFFFFu, 0xFFFFu);
     BIOS_SLOT_300(0x40, 0); BIOS_SLOT_300(0x41, 0);

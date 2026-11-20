@@ -67,6 +67,9 @@ typedef struct {
     sb_peer_t peer[SB_MAX_PEERS];
 } sb_state_t;
 
+/* START's master byte for a lockstep session: the seed then carries the seats (helper LS_MAGIC). */
+#define SB_LOCKSTEP 2
+
 /* Both players chose: the helper's roles and seed for this game. */
 typedef struct {
     uint8_t  idx, master;

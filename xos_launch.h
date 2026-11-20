@@ -9,6 +9,9 @@
 
 #define XOS_LIB_ADDR    0x06002F00u
 #define XOS_RECORD_SIZE 0x80u
+/* A local-game launch leaves the library untouched (its own default record) and the seed here, for the game's
+ * hook to take (patches/bomberman: RAM the game never writes). */
+#define XOS_LOCAL_SEED  0x06005FFCu
 
 typedef struct {
     const uint8_t* lib;  uint32_t lib_size;   /* GAMEINFO's network library */
@@ -24,6 +27,7 @@ typedef struct {
     const char* redial_cmd;                   /* master: dial command, else NULL */
     const char* init_cmd;                     /* the role's modem init line */
     bool        keep_call;                    /* the game must not hang up on exit (a helper call) */
+    bool        local_game;                   /* no session record: a patched game talks to the helper */
 } xos_launch_t;
 
 /* Builds the 0x80-byte session record into rec (exactly what lands at 0x06002F00). */
