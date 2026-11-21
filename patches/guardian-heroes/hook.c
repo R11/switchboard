@@ -12,10 +12,14 @@ typedef int (*load_fn)(const char *name, void *addr);
 #define SBL_GETPER ((getper_fn)0x060155C2)
 #define PAD_STEP   ((step_fn)0x0600731A)
 #define LOAD_FILE  ((load_fn)0x06009124)
+#define NW_FREAD   ((int (*)(void *, int, void *, int))0x06012B94)    /* GFS_NwFread(handle, sectors, buf, bytes) */
+#define NW_EXEC    ((int (*)(void *))0x06012E02)                      /* GFS_NwExecOne */
+#define NW_STAT    ((void (*)(void *, int *, int *))0x06012D70)       /* GFS_NwGetStat(handle, &mode, &bytes) */
 #define RNG_STATE  (*(volatile unsigned long *)0x0601D6A0)
 #define FLAGS      (*(volatile unsigned char *)0x0601D6B4)     /* bit 7: this field was a dropped frame */
 #define VBLANKS    (*(volatile unsigned long *)0x0601D6B8)     /* the game's timer; mkgh.py removed its vblank-in += 1 */
 #define KEYCFG     ((volatile unsigned char *)0x0601DB2C)      /* 6 players x 8 button mappings, from the save */
+#define PER_WAIT   (*(volatile unsigned char *)0x0602BF35)     /* pad reads the pad step still skips after a PER init */
 #define REC_PTR    (*(per_rec *volatile *)0x0602BE3C)          /* where the pad step reads the records */
 #define PORT_PTR   (*(unsigned char *volatile *)0x0602BE40)
 #define OVL_BASE   ((unsigned long *)0x06060000)
@@ -36,12 +40,14 @@ typedef int (*load_fn)(const char *name, void *addr);
 #define QN      8                   /* bundles held; the helper never sends one QN or more past our run */
 #define PLAYERS 6
 
-/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields first: SH-2 reaches
-   them only at displacements 0-15. */
+/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields within the first 16
+   bytes: SH-2 reaches bytes only at displacements 0-15. */
 static struct {
+    unsigned long run;                                           /* first: rig/gh6.py reads it (and armed) */
     unsigned char seats, armed, st, rem, k, c, extra, gap;     /* seats 0: play as the stock disc */
+    unsigned char framed;                                        /* a main-loop frame completed since the last step */
     unsigned short stalls, drops, rx_bad, local;
-    unsigned long run, rx_next, rtc_seed;
+    unsigned long rx_next, rtc_seed, spurious, sent;             /* sent: runs whose pad has gone up */
     const char *last_ovl;
     unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS];
     per_rec recs[12];
@@ -192,6 +198,22 @@ static void wait_bundle(void)
     }
 }
 
+/* Sends the next run's pad if it has not gone up, then waits for that run's bundle with every interrupt masked. */
+static void next_bundle(void)
+{
+    unsigned long sr;
+
+    if (S.sent == S.run) {
+        send_up(0);
+        S.sent++;
+    }
+    sr = mask_irq();
+    rx();
+    if (S.rx_next <= S.run)
+        wait_bundle();
+    restore_irq(sr);
+}
+
 /* In place of SBL's per-get, from the vblank-out pad read 0x060072F4 (which calls again while it returns non-zero). */
 int hook_getper(per_rec **r, unsigned char **p)
 {
@@ -207,14 +229,24 @@ int hook_getper(per_rec **r, unsigned char **p)
     } else if (!ret && S.armed) {
         S.local = (*r)[0].size ? (unsigned short)~(*r)[0].data & 0xFFF8 : 0;
     }
+    if (!ret && S.armed && PER_WAIT)
+        PER_WAIT++;                         /* the caller takes one off per field; in a session it counts steps */
     if (ret || !*r)
         return ret;
     if (!S.armed) {
         VBLANKS++;
         return ret;
     }
-    if (FLAGS & 0x80)
+    if (FLAGS & 0x80) {
         S.gap++;
+    } else {                                /* this frame's step is done: wait here, before the main loop goes on */
+        next_bundle();
+        if (!S.seats) {
+            S.armed = 0;
+            return ret;
+        }
+        S.framed = 1;                       /* only now: a vblank-in latched during the wait preempts us above */
+    }
     rx();
     *r = S.recs;
     *p = S.ports;
@@ -224,22 +256,21 @@ int hook_getper(per_rec **r, unsigned char **p)
 /* In place of the pad step 0x0600731A, called from the gameplay vblank-in once per game step (never during loads). */
 void hook_step(void)
 {
-    unsigned long sr;
     int i;
 
     if (!S.armed) {
         PAD_STEP();
         return;
     }
+    if (!S.framed) {                        /* a vblank-in latched while a stall had interrupts masked: no game frame */
+        S.spurious++;
+        return;
+    }
+    S.framed = 0;
     if (S.run && S.gap < 9)
         S.drops += S.gap;
     S.gap = 0;
-    send_up(0);
-    sr = mask_irq();
-    rx();
-    if (S.rx_next <= S.run)
-        wait_bundle();
-    restore_irq(sr);
+    next_bundle();                          /* normally already there: the vblank-out before waited for it */
     if (!S.seats) {                         /* the call dropped: the real pads from the next vblank-out on */
         S.armed = 0;
         PAD_STEP();
@@ -253,6 +284,8 @@ void hook_step(void)
     PORT_PTR = S.ports;
     VBLANKS++;
     PAD_STEP();
+    if (PER_WAIT)
+        PER_WAIT--;
     S.run++;
 }
 
@@ -279,11 +312,43 @@ int hook_ovl(const char *name, void *addr)
             while (rd(LSR) & 1)
                 (void)rd(RBR);
             VBLANKS = 0;                    /* bss the game leaves to power-on RAM: here, the switchboard's */
+            S.framed = 1;
             S.armed = 1;
         }
     }
     S.last_ovl = name;
     return LOAD_FILE(name, addr);
+}
+
+/* In place of the GFS_NwFread in the game's background read 0x06009262 (character and stage data in VS, GAME, TVS,
+   ST*): in a session the read completes here, as LOAD_FILE's does, so no console spends game steps waiting on its CD. */
+int hook_nwfread(void *h, int sectors, void *buf, int bytes)
+{
+    int ret = NW_FREAD(h, sectors, buf, bytes), mode, got;
+
+    if (S.armed) {
+        do {
+            NW_EXEC(h);
+            NW_STAT(h, &mode, &got);
+        } while (mode != 0 && !(mode == 1 && got >= bytes));      /* LOAD_FILE's own test */
+    }
+    return ret;
+}
+
+/* In place of the IP's jsr to 0KRNL.BIN's entry: zero the RAM the switchboard and the XBAND boot left, as a cold
+   boot does, since the game reads some RAM it never writes. The stack may be in low RAM (the LOADER's launch). */
+void hook_boot(void)
+{
+    unsigned long *p, *top = (unsigned long *)0x00300000, sp;
+
+    __asm__ volatile("mov r15,%0" : "=r"(sp));
+    if (sp >= 0x00200000 && sp < 0x00300000)
+        top = (unsigned long *)((sp - 0x400) & ~3UL);
+    for (p = (unsigned long *)0x0601D6A4; p < (unsigned long *)0x06100000; p++)
+        *p = 0;
+    for (p = (unsigned long *)0x00200000; p < top; p++)
+        *p = 0;
+    ((void (*)(void))0x06004000)();
 }
 
 /* In place of the boot's srand(RTC day/hour/second) at 0x06004094: every console in a session seeds alike. */

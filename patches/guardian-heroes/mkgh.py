@@ -5,10 +5,11 @@
 
 The layout is Sega's (H2H library XBAND.SCR), as on the XBAND discs the switchboard already runs from:
 root `0` = XBAND LOADER.BIN (the IP's first read, 0x00280000), XBMAP.BIN, FLD_KNL.BIN, GHIP.BIN (the game's own IP
-with the hook in its tail), GHINFO/{GAMEINFO.BIN, XBLIBNET.BIN}, XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT} and the
-the game's files, still in the root (its GFS reads the root); GH/ holds 0KRNL.BIN alone (FLD_KNL
-loads the game directory's first file). mkdisc.py then puts the switchboard in XBAND.BIN.
-New files and the new root go after the last game file; the postgap is rebuilt after them. Never writes to SRC.
+with the hook in its tail and its jsr to 0KRNL.BIN through the hook's RAM clear), GHINFO/{GAMEINFO.BIN, XBLIBNET.BIN},
+XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT} and the game's files, still in the root (its GFS reads the root); GH/ holds
+0KRNL.BIN alone (FLD_KNL loads the game directory's first file). mkdisc.py --mailbox 060033FC then puts the
+switchboard in XBAND.BIN. New files and the new root go after the last game file; the postgap is rebuilt after them.
+Five 0KRNL.BIN literals point at the hook and both vblank-in handlers stop counting 0x0601D6B8. Never writes to SRC.
 """
 
 import argparse
@@ -44,6 +45,7 @@ LITS = (                          # (literal, stock value, hook symbol)
     (0x060043B4, 0x0600731A, "_hook_step"),     # the pad step, from the gameplay vblank-in handler 0x060042DA
     (0x06004110, 0x06012330, "_hook_srand"),    # srand(RTC) at boot, 0x06004094
     (0x0600447C, 0x06009124, "_hook_ovl"),      # file load in the overlay dispatcher 0x0600443C
+    (0x06009384, 0x06012B94, "_hook_nwfread"),  # GFS_NwFread in the background read 0x06009262
 )
 VBL_ADDS = (0x060041AC, 0x060042E0)             # `add #1,r3` on 0x0601D6B8 in both vblank-in handlers: the hook counts
 
@@ -122,6 +124,7 @@ def main():
     if any(ghip[lo:hi]):
         raise SystemExit("IP tail is not empty")
     ghip[HOOK_BASE - IP_BASE:HOOK_BASE - IP_BASE + len(hook)] = hook
+    ghip[IP_JUMP_LIT:IP_JUMP_LIT + 4] = struct.pack(">I", sym["_hook_boot"])     # the AIP's jsr to 0KRNL.BIN
     for off in (IP_FIRST_READ, IP_JUMP_LIT):
         sysip[off:off + 4] = struct.pack(">I", LOADER_ADDR)
     for n in range(IP_SIZE // USER):
@@ -271,7 +274,8 @@ def main():
     assert next(r for r in records(check, gh[2], gh[3]) if r[1] not in (".", ".."))[1] == "0KRNL.BIN"
     assert check.extent(*find(check, gh[2], gh[3], "0KRNL.BIN")[2:4]) == bytes(krnl), "verify failed (krnl)"
     assert check.extent(*find(check, *croot, "GHIP.BIN")[2:4]) == bytes(ghip), "verify failed (GHIP.BIN)"
-    print("GHIP.BIN     hook %d bytes at %08X (bss to %08X), mailbox %08X" % (len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX))
+    print("GHIP.BIN     hook %d bytes at %08X (bss to %08X), mailbox %08X, AIP jsr %08X -> %08X" % (
+        len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX, KRNL_BASE, sym["_hook_boot"]))
     for lit, old, name in LITS:
         print("0KRNL.BIN    literal %08X: %08X -> %08X (%s)" % (lit, old, sym[name], name[1:]))
     print("0KRNL.BIN    add #1 -> add #0 at %s" % " ".join("%08X" % x for x in VBL_ADDS))
