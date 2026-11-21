@@ -371,30 +371,34 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads: host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone) |
 
-### Lockstep sessions (patches/bomberman)
+### Lockstep sessions (patches/bomberman, patches/guardian-heroes)
 
-A game patched to take every player's pad from the helper (Saturn Bomberman's offline 8-player battle) runs as
-a session of up to 8 seats instead of a two-player relay. For now a session comes from a file
-(`sbhelper_session.json` beside the state file, or `--session`): `{"game": "<match id>", "seats": [names], "delay":
-frames}`. The first seat's helper is the host. When every seat is in the switchboard on that disc, the host sends
-LS_START and every helper answers its Saturn's POLL with START (master 2, seed `4C53 <seats> 01`). GO switches
-the local call to the lockstep stream; the switchboard launches the game with no session record (the library
-goes in as on the disc) and leaves the seed at 0x06005FFC for the game's hook.
+A game patched to take every player's pad from the helper (Saturn Bomberman's offline 8-player battle, Guardian
+Heroes' six-player versus and story) runs as a session of up to 8 seats instead of a two-player relay. For now a
+session comes from a file (`sbhelper_session.json` beside the state file, or `--session`): `{"game": "<match id>",
+"seats": [names], "delay": frames, "pad": 1|2}` (`pad`: bytes per pad, default 1). The first seat's helper is the
+host. When every seat is in the switchboard on that disc, the host sends LS_START and every helper answers its
+Saturn's POLL with START (master 2, seed `4C53 <seats> <pad>`, then after the name a session seed that every seat
+derives from the session id). GO switches the local call to the lockstep stream; the switchboard launches the game
+with no session record (the library goes in as on the disc) and leaves both words in the disc's mailbox (the seed at
+0x06005FFC unless the payload names another address, the session seed in the word before) for the game's hook.
 
 ```
- Saturn -> helper, once per game frame (run n): A5 | n & FF | pad | info | chk       pad: R L D U St A C B
+ Saturn -> helper, once per game frame (run n): A5 | n & FF | pad | info | chk       pad: R L D U St A C B (pad 1)
  helper -> Saturn, frame g's bundle:            A5 | g & FF | mask | changed pads | chk
  info: 80 a repeat while waiting for bundle n, 40 aux valid, aux (6 bits) by n % 4: state hash, stalls, drops, rx errors
  chk: c = 5A; for each byte b after A5: c = rol8(c) ^ b
+ pad 2: every pad is two bytes, high first (Guardian Heroes: R L D U St A C B | R X Y Z L 0 0 0, active high)
 ```
 
 The pad sampled at run n is played at run n + delay by every console: the host bundles frame f once every seat's
 pad for f is in (frames below the delay are idle pads), and every seat's helper feeds its Saturn the same bundles
 as deltas on the previous one. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
-several arrive at once) and never more than 7 bundles past its run, so the 16-byte FIFO, read once a field, never
-fills. A repeat for a bundle sent 0.4 s ago resends from there. A seat whose helper is silent 3 s, or that leaves,
-plays on as an idle pad; a seat that loses its host plays on alone; a Saturn that loses its call plays on as the
-stock game. A switchboard HELLO in the stream (reset, disc swap) re-attaches as in relay mode.
+several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles
+past its run, so the 16-byte FIFO, read once a field, never fills. A repeat for a bundle sent 0.4 s ago resends
+from there. A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
+plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
+disc swap) re-attaches as in relay mode.
 
 ### Asking, picking and the match rule (decision 4)
 

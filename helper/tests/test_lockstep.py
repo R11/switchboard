@@ -63,11 +63,42 @@ class Codec(unittest.TestCase):
         self.assertEqual(sb.ls_pad(0xF4), 0x34)
         self.assertEqual(sb.ls_pad(0x84), 0x84)
 
+    def test_two_byte_pads_up_whole_and_never_masked(self):
+        p = sb.LsUpParser(2)
+        stream = b"\xA5\x01" + sb.ls_up(7, 0xF0F8, 0x41, 2) + sb.ls_up(8, 0x1234, 0, 2)[:4] + sb.ls_up(9, 0x8008, 0x80, 2)
+        self.assertEqual(len(sb.ls_up(0, 0, 0, 2)), 6)
+        self.assertEqual(p.feed(stream[:7]) + p.feed(stream[7:]), [(7, 0xF0F8, 0x41), (9, 0x8008, 0x80)])
+        self.assertEqual(sb.ls_pad(0xF0F8, 2), 0xF0F8)
+
+    def test_two_byte_deltas_rebuild_every_bundle_and_six_fit_the_fifo(self):
+        rows = [[0] * 6, [0x8000, 0, 0, 0, 0, 0x0400], [0x8000, 0, 0, 0, 0, 0x0408],
+                [0xFFF8 - i for i in range(6)], [0, 0x1000, 0, 0, 0x0010, 0]]
+        data, prev = b"", bytes(12)
+        for f, r in enumerate(rows):
+            cur = sb.ls_row(r, 2)
+            data += sb.ls_down(f, prev, cur, 2)
+            prev = cur
+        p = sb.LsDownParser(6, 2)
+        got = []
+        for i in range(len(data)):
+            got += p.feed(data[i:i + 1])
+        self.assertEqual(got, [(f, sb.ls_row(r, 2)) for f, r in enumerate(rows)])
+        self.assertEqual(len(sb.ls_down(3, sb.ls_row(rows[2], 2), sb.ls_row(rows[3], 2), 2)), 16)   # the 16-byte FIFO
+        self.assertEqual(len(sb.ls_down(2, sb.ls_row(rows[1], 2), sb.ls_row(rows[2], 2), 2)), 6)    # one byte changed
+
 
 class Relay(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
         self.r = sb.LsRelay(3, 2, self.clock)
+
+    def test_two_byte_rows(self):
+        r = sb.LsRelay(2, 1, self.clock, 2)
+        r.emit()
+        r.put(1, 1, 0xF0F8)
+        r.put(0, 1, 0x0401)
+        self.assertEqual(r.emit(), [1])
+        self.assertEqual(r.bundles[1], bytes([0x04, 0x01, 0xF0, 0xF8]))
 
     def test_bundles_in_order_only_when_every_seat_is_in(self):
         self.assertEqual(self.r.emit(), [0, 1])         # frames below the delay are idle pads
@@ -181,6 +212,19 @@ class Feed(unittest.TestCase):
             self.feed(f, r, 9)
         self.assertEqual(f.run, 999)
 
+    def test_two_byte_pads_every_one_changing_still_go_one_bundle_per_packet(self):
+        f = sb.LsFeed(0, 6, 2, Clock(), 2)
+        for fr in range(8):
+            f.add(fr, sb.ls_row([(fr * 6 + i + 1) * 8 for i in range(6)], 2))     # 16-byte bundles
+        got = sb.LsDownParser(6, 2)
+        n = 0
+        for r in range(4):
+            self.assertEqual(f.feed(sb.ls_up(r, 0x0400, 0, 2)), [(r + 2, 0x0400)])
+            data = f.out()
+            self.assertLessEqual(len(data), sb.LS_BURST_MAX)
+            n += len(got.feed(data))
+            self.assertGreaterEqual(n, r + 1)
+
     def test_aux_counters_unwrap_and_hashes_pass_on(self):
         f = sb.LsFeed(0, 1, 4)
         self.feed(f, 0, 0, sb.LS_VALID | 17)
@@ -189,10 +233,10 @@ class Feed(unittest.TestCase):
         self.assertEqual((f.hashes, f.aux["stalls"]), ([(0, 17)], 6))
 
 
-def session_file(d, seats, delay=3, game=BOMBERMAN):
+def session_file(d, seats, delay=3, game=BOMBERMAN, pad=None):
     path = os.path.join(d, "session.json")
     with open(path, "w") as f:
-        json.dump({"game": "%08X" % game, "seats": seats, "delay": delay}, f)
+        json.dump(dict({"game": "%08X" % game, "seats": seats, "delay": delay}, **({"pad": pad} if pad else {})), f)
     return path
 
 
@@ -213,8 +257,9 @@ class LsSaturn(test_e2e.LobbySaturn):
                 idx, game, master, seed = struct.unpack(">BIBI", b[:10])
                 assert master == sb.LS_MASTER and seed >> 16 == sb.LS_MAGIC, b
                 assert self.ask(sb.T_GO, bytes([idx]) + struct.pack(">I", game))[0] == sb.T_GO_ACK
-                self.seats = seed >> 8 & 0xFF
-                self.down = sb.LsDownParser(self.seats)
+                self.seats, self.width = seed >> 8 & 0xFF, seed & 0xFF
+                self.session_seed = struct.unpack(">I", b[22:26])[0] if len(b) >= 26 else None
+                self.down = sb.LsDownParser(self.seats, self.width)
                 self.s.settimeout(0.02)
                 return self.seats
             time.sleep(0.3)
@@ -225,7 +270,7 @@ class LsSaturn(test_e2e.LobbySaturn):
         stalls, end = 0, time.monotonic() + secs
         for _ in range(n):
             r = self.runs
-            self.s.sendall(sb.ls_up(r, pad(r)))
+            self.s.sendall(sb.ls_up(r, pad(r), 0, self.width))
             waited, next_ask = False, time.monotonic() + stall_s
             while len(self.bundles) <= r:
                 try:
@@ -239,7 +284,7 @@ class LsSaturn(test_e2e.LobbySaturn):
                     waited = True
                     if time.monotonic() >= next_ask:
                         next_ask = time.monotonic() + stall_s
-                        self.s.sendall(sb.ls_up(r, pad(r), sb.LS_STALL))
+                        self.s.sendall(sb.ls_up(r, pad(r), sb.LS_STALL, self.width))
                     if time.monotonic() > end:
                         raise AssertionError("run %d: no bundle\n%s" % (r, self.helper.log()[-3000:]))
             stalls += waited
@@ -254,8 +299,8 @@ def pad_of(seat):
 class Session(test_e2e.LobbyE2E):
     distinct = False
 
-    def players(self, names, delay=3):
-        path = session_file(self.dir, names, delay)
+    def players(self, names, delay=3, pad=None):
+        path = session_file(self.dir, names, delay, pad=pad)
         out = []
         for i, nm in enumerate(names):
             h = test_e2e.HelperProc("p%d" % i, self.dir, self.mm, self.stun, nm, ["--session", path] + self.lan,
@@ -304,6 +349,45 @@ class Session(test_e2e.LobbyE2E):
             want = bytes(sb.ls_pad(pad_of(i)(r - 3)) if r >= 3 else 0 for i in range(3))
             self.assertEqual(ref[r], want, "frame %d" % r)
         self.assertIn("we are the host", out[0][0].log())
+
+    def test_two_byte_pads_reach_every_seat_whole_with_one_session_seed(self):
+        names = ["HOST", "SEAT2", "SEAT3", "SEAT4", "SEAT5", "SEAT6"]
+        out = self.players(names, delay=4, pad=2)
+        self.start_all(out)
+        self.assertEqual({s.width for _, s in out}, {2})
+        seeds = {s.session_seed for _, s in out}
+        self.assertEqual(len(seeds), 1)
+        self.assertNotIn(None, seeds)
+
+        def pad16(seat):
+            return lambda r: ((seat * 0x1357 + r * 0x0BB8) & 0xFFF8) | (0x8000 if r % 5 == seat % 5 else 0)
+        self.play(out, 90, [pad16(i) for i in range(6)])
+        ref = out[0][1].bundles[:90]
+        for _, s in out[1:]:
+            self.assertEqual(s.bundles[:90], ref)
+        for r in range(90):
+            self.assertEqual(ref[r], sb.ls_row([pad16(i)(r - 4) if r >= 4 else 0 for i in range(6)], 2), "frame %d" % r)
+        self.assertIn("2-byte pads", out[0][0].log())
+
+    def test_a_seat_whose_session_file_disagrees_on_the_pad_width_is_not_started(self):
+        names = ["HOST", "SEAT2"]
+        out = self.players(names, delay=2, pad=2)
+        h2 = out[1][0]
+        other = os.path.join(self.dir, "other.json")
+        with open(other, "w") as f:
+            json.dump({"game": "%08X" % BOMBERMAN, "seats": names, "delay": 2, "pad": 1}, f)
+        h2.stop(signal.SIGKILL)
+        h2b = test_e2e.HelperProc("p1b", self.dir, self.mm, self.stun, "SEAT2", ["--session", other] + self.lan,
+                                  udp=self.ports[1])
+        self.helpers.append(h2b)
+        s2 = LsSaturn(h2b)
+        self.saturns.append(s2)
+        t = threading.Thread(target=lambda: out[0][1].start(20))
+        t.start()
+        with self.assertRaises(AssertionError):
+            s2.start(6)
+        t.join(25)
+        self.assertIn("does not match our session file", h2b.log())
 
     def test_a_late_seat_stalls_the_others_and_a_lost_one_is_played_idle(self):
         names = ["HOST", "SEAT2", "SEAT3"]

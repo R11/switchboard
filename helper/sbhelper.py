@@ -35,6 +35,7 @@ import sys
 import threading
 import time
 import types
+import zlib
 
 VERSION = 6
 MIN_SATURN_VERSION = 1
@@ -192,9 +193,9 @@ GAMES_ASK_S = 3.0
 GAMES_ROWS = 40             # entries per D_GAMES datagram
 
 # lockstep sessions (patches/bomberman): every console is fed the same pads each frame
-LS_MAGIC = 0x4C53           # START's seed is LS_MAGIC << 16 | seats << 8 | LS_WIRE when master is LS_MASTER
+LS_MAGIC = 0x4C53           # START's seed is LS_MAGIC << 16 | seats << 8 | wire when master is LS_MASTER
 LS_MASTER = 2
-LS_WIRE = 1
+LS_WIDTHS = (1, 2)          # bytes per pad, which is also the wire version in START's seed
 LS_SEATS_MAX = 8
 LS_DELAY = 4                # input delay in frames (a pad sampled at run n is played at run n + delay)
 LS_QUEUE = 8                # bundles the Saturn can hold: never more than LS_QUEUE - 1 sent ahead of its run
@@ -2357,36 +2358,51 @@ def ls_chk(data):
     return c
 
 
-def ls_up(run, pad, info=0):
-    """The Saturn's packet for one run of the game's input step: its pad as sampled then."""
-    body = bytes([run & 0xFF, pad & 0xFF, info & 0xFF])
+def ls_up(run, pad, info=0, width=1):
+    """The Saturn's packet for one run of the game's input step: its pad as sampled then (high byte first)."""
+    body = bytes([run & 0xFF]) + (pad & ((1 << 8 * width) - 1)).to_bytes(width, "big") + bytes([info & 0xFF])
     return bytes([SYNC]) + body + bytes([ls_chk(body)])
 
 
-def ls_down(frame, prev, cur):
-    """A bundle as the hook takes it: frame low byte, a mask of the seats whose pad changed, then those pads."""
+def ls_down(frame, prev, cur, width=1):
+    """A bundle as the hook takes it: frame low byte, a mask of the seats whose pad changed, then those pads.
+    prev and cur are rows: width bytes per seat."""
     mask, pads = 0, bytearray()
-    for i, (a, b) in enumerate(zip(prev, cur)):
+    for i in range(len(cur) // width):
+        a, b = prev[i * width:(i + 1) * width], cur[i * width:(i + 1) * width]
         if a != b:
             mask |= 1 << i
-            pads.append(b)
+            pads += b
     body = bytes([frame & 0xFF, mask]) + bytes(pads)
     return bytes([SYNC]) + body + bytes([ls_chk(body)])
 
 
-def ls_pad(b):
-    """A pad byte the game takes as a pad: all four directions at once is its mark for no pad."""
+def ls_pad(b, width=1):
+    """A pad the game takes as a pad. One byte (Saturn Bomberman): all four directions at once is its mark for no
+    pad. Two bytes (Guardian Heroes): as sent."""
+    if width == 2:
+        return b & 0xFFFF
     return b & 0x3F if b & 0xF0 == 0xF0 else b & 0xFF
 
 
-def ls_start_seed(seats):
-    return LS_MAGIC << 16 | seats << 8 | LS_WIRE
+def ls_row(pads, width):
+    return b"".join(p.to_bytes(width, "big") for p in pads)
+
+
+def ls_start_seed(seats, width=1):
+    return LS_MAGIC << 16 | seats << 8 | width
+
+
+def ls_session_seed(sid):
+    """The game's RNG seed for a session: every seat derives the same one from the session id."""
+    return zlib.crc32(struct.pack(">I", sid)) or 1
 
 
 class LsUpParser:
     """Up packets from the Saturn's byte stream; resyncs on the next A5 after a bad one."""
 
-    def __init__(self):
+    def __init__(self, width=1):
+        self.width = width
         self.buf = bytearray()
         self.bad = 0
 
@@ -2399,11 +2415,12 @@ class LsUpParser:
                 self.buf.clear()
                 return out
             del self.buf[:i]
-            if len(self.buf) < 5:
+            n = 4 + self.width
+            if len(self.buf) < n:
                 return out
-            if ls_chk(self.buf[1:4]) == self.buf[4]:
-                out.append((self.buf[1], self.buf[2], self.buf[3]))
-                del self.buf[:5]
+            if ls_chk(self.buf[1:n - 1]) == self.buf[n - 1]:
+                out.append((self.buf[1], int.from_bytes(self.buf[2:n - 2], "big"), self.buf[n - 2]))
+                del self.buf[:n]
             else:
                 self.bad += 1
                 del self.buf[:1]
@@ -2412,10 +2429,10 @@ class LsUpParser:
 class LsDownParser:
     """The hook's receiver, byte for byte (patches/bomberman/hook.c): bundles in order, deltas on the last one."""
 
-    def __init__(self, seats):
-        self.seats = seats
+    def __init__(self, seats, width=1):
+        self.seats, self.width = seats, width
         self.next = 0
-        self.last = bytes(seats)
+        self.last = bytes(seats * width)
         self.st, self.need, self.body = 0, 0, bytearray()
         self.bad = 0
 
@@ -2435,7 +2452,7 @@ class LsDownParser:
                     self.st = 0
                     continue
                 self.body.append(b)
-                self.need, self.st = bin(b).count("1"), 3 if b else 4
+                self.need, self.st = bin(b).count("1") * self.width, 3 if b else 4
             elif self.st == 3:
                 self.body.append(b)
                 self.need -= 1
@@ -2446,11 +2463,11 @@ class LsDownParser:
                 if ls_chk(self.body) != b:
                     self.bad += 1
                     continue
-                cur, k = bytearray(self.last), 2
+                cur, k, w = bytearray(self.last), 2, self.width
                 for i in range(self.seats):
                     if self.body[1] >> i & 1:
-                        cur[i] = self.body[k]
-                        k += 1
+                        cur[i * w:(i + 1) * w] = self.body[k:k + w]
+                        k += w
                 self.last = bytes(cur)
                 out.append((self.next, self.last))
                 self.next += 1
@@ -2460,8 +2477,8 @@ class LsDownParser:
 class LsRelay:
     """The host's collector: every seat's pad for a frame in, one bundle per frame out, the same for every seat."""
 
-    def __init__(self, seats, delay, clock=time.monotonic):
-        self.seats, self.delay, self.clock = seats, delay, clock
+    def __init__(self, seats, delay, clock=time.monotonic, width=1):
+        self.seats, self.delay, self.clock, self.width = seats, delay, clock, width
         self.pads = {}                  # frame -> [pad or None per seat]
         self.next = 0                   # the next frame to bundle
         self.bundles = collections.OrderedDict()
@@ -2479,7 +2496,7 @@ class LsRelay:
             return
         row = self.pads.setdefault(frame, [None] * self.seats)
         if row[seat] is None:
-            row[seat] = ls_pad(pad)
+            row[seat] = ls_pad(pad, self.width)
             if frame == self.next and not self.missing():
                 self.last[seat] += 1
 
@@ -2495,8 +2512,8 @@ class LsRelay:
         while not self.missing():
             f = self.next
             row = self.pads.pop(f, [None] * self.seats)
-            self.bundles[f] = bytes(0 if f < self.delay or s in self.dead or row[s] is None else row[s]
-                                    for s in range(self.seats))
+            self.bundles[f] = ls_row([0 if f < self.delay or s in self.dead or row[s] is None else row[s]
+                                      for s in range(self.seats)], self.width)
             while len(self.bundles) > LS_KEEP:
                 self.bundles.popitem(last=False)
             self.next += 1
@@ -2530,9 +2547,12 @@ class LsRelay:
 class LsFeed:
     """Our Saturn's side of a session: its up packets in, the bundles out at its own pace."""
 
-    def __init__(self, seat, seats, delay, clock=time.monotonic):
-        self.seat, self.seats, self.delay, self.clock = seat, seats, delay, clock
-        self.parser = LsUpParser()
+    def __init__(self, seat, seats, delay, clock=time.monotonic, width=1):
+        self.seat, self.seats, self.delay, self.clock, self.width = seat, seats, delay, clock, width
+        self.parser = LsUpParser(width)
+        # every packet must earn room for the largest bundle, or a bundle where every pad changed is never sent
+        self.burst = max(LS_BURST, 4 + seats * width)
+        self.burst_max = max(LS_BURST_MAX, self.burst)
         self.run = -1                   # the latest run of the game's input step we have its pad for
         self.pad = 0
         self.bundles = {}
@@ -2563,7 +2583,7 @@ class LsFeed:
         out = []
         for fr8, pad, info in self.parser.feed(data):
             self.packets += 1
-            self.credit = min(self.credit + LS_BURST, LS_BURST_MAX)
+            self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
             if r <= self.run:
                 if (info & LS_STALL and r == self.run and self.sent > r and
@@ -2603,11 +2623,12 @@ class LsFeed:
             del self.bundles[f]
 
     def out(self):
-        """Bytes for the Saturn now: LS_BURST per packet it sent, never more than LS_QUEUE - 1 past its run."""
+        """Bytes for the Saturn now: a budget per packet it sent, never more than LS_QUEUE - 1 past its run."""
         data = b""
+        idle = bytes(self.seats * self.width)
         while self.sent < self.have and self.sent <= self.run + LS_QUEUE - 1:
-            prev = self.bundles.get(self.sent - 1, bytes(self.seats)) if self.sent else bytes(self.seats)
-            pkt = ls_down(self.sent, prev, self.bundles[self.sent])
+            prev = self.bundles.get(self.sent - 1, idle) if self.sent else idle
+            pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
             if len(pkt) > self.credit:
                 break
             data += pkt
@@ -2635,6 +2656,7 @@ class Lockstep:
         self.sid = None
         self.host = False
         self.seat = self.seats = self.delay = 0
+        self.width = 1
         self.game = 0
         self.relay = None
         self.feed = None
@@ -2669,16 +2691,19 @@ class Lockstep:
             with open(self.path) as f:
                 raw = json.load(f)
             seats = [str(s).strip().upper() for s in raw["seats"]]
-            cfg = {"game": int(str(raw["game"]), 16), "seats": seats, "delay": int(raw.get("delay", LS_DELAY))}
+            cfg = {"game": int(str(raw["game"]), 16), "seats": seats, "delay": int(raw.get("delay", LS_DELAY)),
+                   "pad": int(raw.get("pad", 1))}
             if not 1 <= len(seats) <= LS_SEATS_MAX or len(set(seats)) != len(seats) or not 1 <= cfg["delay"] <= 60:
                 raise ValueError("1-8 distinct seats and a delay of 1-60 frames")
+            if cfg["pad"] not in LS_WIDTHS:
+                raise ValueError("pad is the bytes per pad: 1 or 2")
         except (OSError, ValueError, KeyError, TypeError) as e:
             log.warning("lockstep: %s: %s", self.path, e)
             self.cfg = None
             return
         self.cfg = cfg
-        log.info("lockstep: session file %s: game %08X, seats %s, delay %d", self.path, cfg["game"],
-                 " ".join(seats), cfg["delay"])
+        log.info("lockstep: session file %s: game %08X, seats %s, delay %d, %d-byte pads", self.path, cfg["game"],
+                 " ".join(seats), cfg["delay"], cfg["pad"])
 
     def my_seat(self):
         name = self.L.local["name"].upper()
@@ -2696,18 +2721,21 @@ class Lockstep:
                 return p
         return None
 
-    def _begin(self, sid, game, seats, delay, seat, host_hid):
+    def _begin(self, sid, game, seats, delay, seat, host_hid, width=1):
         self._reset()
-        self.sid, self.game, self.seats, self.delay, self.seat = sid, game, seats, delay, seat
+        self.sid, self.game, self.seats, self.delay, self.seat, self.width = sid, game, seats, delay, seat, width
         self.host = seat == 0
         self.host_hid = host_hid
-        self.feed = LsFeed(seat, seats, delay, self.L.clock)
-        self.relay = LsRelay(seats, delay, self.L.clock) if self.host else None
+        self.feed = LsFeed(seat, seats, delay, self.L.clock, width)
+        self.relay = LsRelay(seats, delay, self.L.clock, width) if self.host else None
         nm = ("%d PLAYERS" % seats).encode()
-        self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats)) + nm + bytes(12 - len(nm))
+        # after the name: the session seed, the same on every seat (a switchboard that predates it ignores it)
+        self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
+            bytes(12 - len(nm)) + struct.pack(">I", ls_session_seed(sid))
         self.t0 = self.L.clock()
-        log.info("lockstep %08X: seat %d of %d, delay %d, game %08X; %s; START waits for our Saturn's POLL", sid,
-                 seat + 1, seats, delay, game, "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
+        log.info("lockstep %08X: seat %d of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
+                 "POLL", sid, seat + 1, seats, delay, game, width,
+                 "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
 
     def go(self, game):
         if not self.pending or game != self.game:
@@ -2811,14 +2839,17 @@ class Lockstep:
         if not self.host or len(body) < 18:
             return
         sid, seat, have, first, n = struct.unpack(">IBIIB", body[:14])
-        if sid != self.sid or seat not in self.seat_hid or self.seat_hid[seat] != p.hid or len(body) < 14 + n + 7:
+        if sid != self.sid or seat not in self.seat_hid or self.seat_hid[seat] != p.hid:
             return
         self.acked.add(seat)
         self.relay.heard_from(seat)
         self.have[seat] = max(self.have.get(seat, 0), have)
+        w = self.width
+        if len(body) < 14 + n * w + 7:
+            return
         for i in range(n):
-            self.relay.put(seat, first + i, body[14 + i])
-        off = 14 + n
+            self.relay.put(seat, first + i, int.from_bytes(body[14 + i * w:14 + (i + 1) * w], "big"))
+        off = 14 + n * w
         stalls, drops, rx_bad, nh = struct.unpack(">HHHB", body[off:off + 7])
         self.stats[seat] = {"stalls": stalls, "drops": drops, "rx_bad": rx_bad}
         off += 7
@@ -2843,7 +2874,8 @@ class Lockstep:
         f = self.feed
         hashes = f.hashes[-4:]
         f.hashes = f.hashes[-4:]
-        body = struct.pack(">IBIIB", self.sid, self.seat, f.have, first, len(frames)) + bytes(x[1] for x in frames)
+        body = struct.pack(">IBIIB", self.sid, self.seat, f.have, first, len(frames)) + ls_row([x[1] for x in frames],
+                                                                                              self.width)
         body += struct.pack(">HHHB", f.aux["stalls"] & 0xFFFF, f.aux["drops"] & 0xFFFF, f.aux["rx_bad"] & 0xFFFF,
                             len(hashes)) + b"".join(struct.pack(">IB", fr, h) for fr, h in hashes)
         self.L._send(D_LS_IN, body, p)
@@ -2853,10 +2885,11 @@ class Lockstep:
         if self.host or p.hid != self.host_hid or len(body) < 10:
             return
         sid, first, n, seats = struct.unpack(">IIBB", body[:10])
-        if sid != self.sid or seats != self.seats or len(body) < 10 + n * seats:
+        row = seats * self.width
+        if sid != self.sid or seats != self.seats or len(body) < 10 + n * row:
             return
         for i in range(n):
-            self.feed.add(first + i, body[10 + i * seats:10 + (i + 1) * seats])
+            self.feed.add(first + i, body[10 + i * row:10 + (i + 1) * row])
         self.host_next = max(self.host_next, first + n)
         self.pump()
 
@@ -2866,16 +2899,18 @@ class Lockstep:
             fr = f.have
             if fr >= self.delay and fr not in self.inputs:
                 break
-            row = bytearray(self.seats)
-            row[self.seat] = self.inputs.get(fr, 0) if fr >= self.delay else 0
-            f.add(fr, row)
+            pads = [0] * self.seats
+            pads[self.seat] = self.inputs.get(fr, 0) if fr >= self.delay else 0
+            f.add(fr, ls_row(pads, self.width))
             self.inputs.pop(fr, None)
 
     def _on_start(self, p, body):
         if len(body) < 11 or not self.cfg:
             return
         sid, game, seats, delay, seat = struct.unpack(">IIBBB", body[:11])
-        if p.name.upper() != self.cfg["seats"][0] or seat != self.my_seat() or seats != len(self.cfg["seats"]):
+        width = body[11] if len(body) > 11 else 1
+        if p.name.upper() != self.cfg["seats"][0] or seat != self.my_seat() or seats != len(self.cfg["seats"]) or \
+                width != self.cfg["pad"]:
             log.info("lockstep: START from %s does not match our session file; ignored", p.label())
             return
         if sid != self.sid:
@@ -2883,7 +2918,7 @@ class Lockstep:
                 return              # not ready for it: the host repeats it
             if self.sid is not None:
                 self.end("a new session", tell=False)
-            self._begin(sid, game, seats, delay, seat, p.hid)
+            self._begin(sid, game, seats, delay, seat, p.hid, width)
         self._send_in()
 
     def on_datagram(self, dtype, p, body):
@@ -2925,7 +2960,8 @@ class Lockstep:
             if p is None or p.where != W_SWITCHBOARD or p.game != cfg["game"]:
                 return
             peers[i] = p.hid
-        self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid)
+        self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid,
+                    cfg["pad"])
         self.seat_hid = peers
         self._emit()
 
@@ -2940,11 +2976,11 @@ class Lockstep:
         if self.host:
             if now >= self.next_start:
                 self.next_start = now + LS_START_S
-                body = struct.pack(">IIBBB", self.sid, self.game, self.seats, self.delay, 0)
+                body = struct.pack(">IIBB", self.sid, self.game, self.seats, self.delay)
                 for seat, hid in self.seat_hid.items():
                     p = self.L.peers.get(hid)
                     if seat not in self.acked and p and p.sess:
-                        self.L._send(D_LS_START, body[:-1] + bytes([seat]), p)
+                        self.L._send(D_LS_START, body + bytes([seat, self.width]), p)
             if now >= self.next_send:
                 self.next_send = now + LS_RESEND_S
                 for seat in self.seat_hid:
