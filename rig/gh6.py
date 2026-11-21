@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Drive Guardian Heroes' menus on the Mac rig (dlink.py control port) as seat 1, with lsbots seats and another real
+console joining where every player presses for themselves. Timings are patches/guardian-heroes/NOTES.md's.
+
+  RIG=<kit> $RIG/.venv/bin/python rig/gh6.py versus|story [--port 7788] [--bots 7790] [--other CMD] [--tag t]
+                                                        [--shots 10] [--every 60]
+
+Starts at the title ("PRESS START BUTTON"): before it each console answers its own save prompt and movie (--boot
+does that for the Mac: A at the prompt, Start through the movie, until the hook says it is in lockstep).
+--other: a shell command with {btn} (start, a, right, ...), run where the other real console presses for itself
+(MiSTer: ssh mister "echo 'press {btn}' > /tmp/padfifo", rig/padd.py running). Screenshots land in the rig's sat/
+directory as <tag>-<step>.png."""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import time
+
+HOOK_SYM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "patches", "guardian-heroes", "build",
+                        "hook.sym")
+
+BTN = {"a": 0, "x": 1, "start": 3, "up": 4, "down": 5, "left": 6, "right": 7, "b": 8, "y": 9, "z": 10, "c": 11}
+
+
+class Ctl:
+    def __init__(self, port):
+        self.s = socket.create_connection(("127.0.0.1", port))
+        self.f = self.s.makefile("rw")
+
+    def __call__(self, **req):
+        self.f.write(json.dumps(req) + "\n")
+        self.f.flush()
+        return json.loads(self.f.readline())
+
+
+class Bots:
+    def __init__(self, port):
+        self.f = socket.create_connection(("127.0.0.1", port)).makefile("rw") if port else None
+
+    def __call__(self, line):
+        if self.f:
+            self.f.write(line + "\n")
+            self.f.flush()
+            self.f.readline()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=("versus", "story"))
+    ap.add_argument("--port", type=int, default=7788)
+    ap.add_argument("--bots", type=int, default=7790, help="lsbots control port (0: none)")
+    ap.add_argument("--other", help="shell command template pressing {btn} on the other real console")
+    ap.add_argument("--tag", default="gh")
+    ap.add_argument("--shots", type=int, default=10)
+    ap.add_argument("--every", type=int, default=60)
+    ap.add_argument("--boot", action="store_true", help="from the session's launch: prompt, movie, then the flow")
+    a = ap.parse_args()
+    ctl, bots = Ctl(a.port), Bots(a.bots)
+
+    def armed():
+        s = next(int(w[0], 16) for w in (l.split() for l in open(HOOK_SYM)) if w[2] == "_S")
+        return bytes.fromhex(ctl(raw={"peek": [["s", "%08X" % s, 2]]})["mem"]["s"])
+
+    def press(btn, after, shot=None):
+        ctl(frames=4, buttons=[BTN[b] for b in btn.split("+")])
+        r = ctl(frames=after, **({"shot": "%s-%s.png" % (a.tag, shot)} if shot else {}))
+        if shot:
+            print("shot", r["shot"], flush=True)
+
+    def wait(n, shot=None):
+        r = ctl(frames=n, **({"shot": "%s-%s.png" % (a.tag, shot)} if shot else {}))
+        if shot:
+            print("shot", r["shot"], flush=True)
+
+    def other(btn):
+        if a.other:
+            subprocess.run(a.other.format(btn=btn), shell=True, check=False)
+
+    if a.boot:
+        t0 = time.time()
+        while not armed()[1]:
+            if time.time() - t0 > 300:
+                raise SystemExit("no lockstep after 300 s")
+            ctl(frames=4, buttons=[BTN["a"]])        # the save-device prompt: System Memory
+            ctl(frames=120)
+            ctl(frames=4, buttons=[BTN["start"]])    # the movie
+            ctl(frames=120)
+        wait(240, "title")
+    press("start", 150, "menu")
+    if a.mode == "versus":
+        press("down", 40)
+        press("a", 200)                     # VERSUS MODE
+        press("a", 250, "setup")            # Unlimited Time Battle: the player setup
+        bots("tap start")                   # each pad joins with its own Start
+        other("start")
+        wait(90, "joined")
+        press("start", 60)                  # seat 1 ready
+        bots("tap start")                   # everyone else ready
+        other("start")
+        wait(90, "ready")
+        press("a", 1200, "stage")           # "Are you sure?"
+        press("a", 700, "fight0")           # stage: Arena, then the load
+        bots("auto on")
+        for i in range(a.shots):
+            wait(a.every, "battle%03d" % ((i + 1) * a.every))
+    else:
+        press("a", 600, "select")           # STORY MODE: player select
+        other("start")                      # 2P joins with its own Start
+        wait(60)
+        other("right")
+        wait(40)
+        other("a")
+        wait(40, "picked")
+        press("a", 1200, "story")
+        for _ in range(50):
+            press("c", 30)                  # C advances the dialogue
+        for i in range(a.shots):
+            wait(a.every, "coop%03d" % ((i + 1) * a.every))
+    print("flow done", flush=True)
+
+
+if __name__ == "__main__":
+    main()

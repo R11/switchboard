@@ -4,10 +4,15 @@ sits in the switchboard on GAME, takes the session's START, then plays like the 
 wait for that run's bundle (repeating the packet as a stall request), with a scripted pad.
 
   /usr/bin/python3 rig/lsbots.py DIR --session FILE --names BOT2,BOT3 --port 20012 [--matchmaker URL --stun H:P]
-                                 [--real-lan]
+                                 [--real-lan] [--control 7790]
 
 Ports are consecutive from --port (TCP and UDP alike). Logs per bot in DIR/<name>/; this process prints each bot's
-runs, stalls and bundle digest every 10 s. Ctrl-C (or SIGTERM) stops the helpers."""
+runs, stalls and bundle digest every 10 s. Ctrl-C (or SIGTERM) stops the helpers.
+
+A session with "pad": 2 (Guardian Heroes) plays 16-bit pads: idle until told otherwise on the control port, one line
+per command on 127.0.0.1:<control>: "tap BUTTON [RUNS]" (every bot holds it for RUNS runs, default 6), "auto on" /
+"auto off" (walk and attack). Each bot applies a command at its own next run; every console sees that pad at the
+same frame, as with any pad."""
 
 import argparse
 import collections
@@ -28,6 +33,8 @@ import test_e2e  # noqa: E402
 
 sb = test_e2e.sb
 DIRS = (0x80, 0x20, 0x40, 0x10)         # right, down, left, up
+GH_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400, "c": 0x0200,
+           "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
 
 def bot_pad(seat, run):
@@ -36,6 +43,64 @@ def bot_pad(seat, run):
     if ((run + seat * 16) & 127) < 4:
         b |= 0x02
     return b
+
+
+def gh_auto(seat, run):
+    """Guardian Heroes: walk a square, 32 runs a side, with A, B or C for 3 runs in every 32."""
+    d = (GH_BITS["right"], GH_BITS["down"], GH_BITS["left"], GH_BITS["up"])[((run >> 5) + seat) & 3]
+    if ((run + seat * 11) & 31) < 3:
+        d |= (GH_BITS["a"], GH_BITS["b"], GH_BITS["c"])[((run >> 5) + seat) % 3]
+    return d
+
+
+class Script:
+    """The 16-bit bots' commands (control port), applied by each bot at its own run."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.auto = False
+        self.taps = []                  # (bits, runs, serial)
+        self.serial = 0
+
+    def command(self, line):
+        w = line.split()
+        with self.lock:
+            if w[:1] == ["tap"] and len(w) >= 2 and all(b in GH_BITS for b in w[1].split("+")):
+                bits = 0
+                for b in w[1].split("+"):
+                    bits |= GH_BITS[b]
+                self.serial += 1
+                self.taps.append((bits, int(w[2]) if len(w) > 2 else 6, self.serial))
+                return "ok"
+            if w[:1] == ["auto"] and len(w) == 2:
+                self.auto = w[1] == "on"
+                return "ok"
+        return "? " + line
+
+    def pad(self, bot, seat, run):
+        with self.lock:
+            for bits, runs, serial in self.taps:
+                if serial not in bot.taps_seen:
+                    bot.taps_seen[serial] = run
+            held = 0
+            for bits, runs, serial in self.taps:
+                if bot.taps_seen[serial] <= run < bot.taps_seen[serial] + runs:
+                    held |= bits
+            return held | (gh_auto(seat, run) if self.auto else 0)
+
+
+def control(port, script):
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", port))
+    srv.listen(4)
+    while True:
+        c, _ = srv.accept()
+        f = c.makefile("rw")
+        for line in f:
+            f.write(script.command(line.strip()) + "\n")
+            f.flush()
+        c.close()
 
 
 class Bot:
@@ -60,6 +125,7 @@ class Bot:
         self.runs = self.stalls = 0
         self.digest = hashlib.sha1()
         self.state = "starting"
+        self.taps_seen = {}
 
     def log(self):
         with open(self.log_path) as f:
@@ -78,17 +144,17 @@ class Bot:
                     assert s.ask(sb.T_GO, bytes([idx]) + b[1:5])[0] == sb.T_GO_ACK
                     break
             time.sleep(0.3)
-        seats = seed >> 8 & 0xFF
+        seats, width = seed >> 8 & 0xFF, seed & 0xFF
         sess = json.load(open(self.session_path))
         self.seat = [x.upper() for x in sess["seats"]].index(self.name)
         self.state = "playing seat %d of %d" % (self.seat + 1, seats)
-        down = sb.LsDownParser(seats)
+        down = sb.LsDownParser(seats, width)
         s.s.settimeout(0.02)
         have = collections.deque()
         while True:
             r = self.runs
-            pad = bot_pad(self.seat, r)
-            s.s.sendall(sb.ls_up(r, pad))
+            pad = self.script.pad(self, self.seat, r) if width == 2 else bot_pad(self.seat, r)
+            s.s.sendall(sb.ls_up(r, pad, 0, width))
             next_ask, waited = time.monotonic() + 0.033, False
             while not have:
                 try:
@@ -103,7 +169,7 @@ class Bot:
                     waited = True
                     if time.monotonic() >= next_ask:
                         next_ask = time.monotonic() + 0.033
-                        s.s.sendall(sb.ls_up(r, pad, sb.LS_STALL))
+                        s.s.sendall(sb.ls_up(r, pad, sb.LS_STALL, width))
             self.digest.update(have.popleft())
             self.stalls += waited
             self.runs += 1
@@ -122,15 +188,19 @@ def main():
     ap.add_argument("--matchmaker")
     ap.add_argument("--stun")
     ap.add_argument("--real-lan", action="store_true")
+    ap.add_argument("--control", type=int, default=7790, help="command port for 16-bit bots (pad 2 sessions)")
     a = ap.parse_args()
     if not a.real_lan and not (a.matchmaker and a.stun):
         ap.error("off the real LAN the helpers need --matchmaker and --stun (rig/fakemm.py); or give --real-lan")
     a.session = os.path.abspath(a.session)
     game = int(json.load(open(a.session))["game"], 16)
     bots = []
+    script = Script()
+    threading.Thread(target=control, args=(a.control, script), daemon=True).start()
     for i, name in enumerate(n.strip().upper() for n in a.names.split(",")):
         b = Bot(a, name, a.port + i)
         b.session_path = a.session
+        b.script = script
         bots.append(b)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
