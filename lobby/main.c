@@ -1,0 +1,212 @@
+/* lobby/main.c - SATURN ONLINE, the lobby-only disc: the call to the switchboard helper and the shared
+ * online panel, with no game on the disc. A pick is loaded by the helper (MiSTer) or put in by hand. */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <saturn_io/net.h>
+
+#include "nlc.h"
+#include "panel.h"
+#include "sbc.h"
+#include "screen.h"
+#include "smpcpad.h"
+
+#define TITLE   "SATURN ONLINE"
+#define TVSTAT  (*(volatile uint16_t*)0x25F80004u)
+
+#ifndef LOBBY_VERSION
+#define LOBBY_VERSION "dev"
+#endif
+
+/* ---- the frame clock sbc.c and nlc.c count with ---- */
+
+uint32_t g_frames, g_fps = 60;
+static bool g_last_vb;
+
+void tick_quiet(void)
+{
+    bool vb = (TVSTAT & 0x0008) != 0;
+    if (vb && !g_last_vb) g_frames++;
+    g_last_vb = vb;
+}
+
+void tick(void) { tick_quiet(); }
+
+bool before(uint32_t deadline) { return (int32_t)(g_frames - deadline) < 0; }
+
+static void next_frame(void)
+{
+    uint32_t f = g_frames;
+    while (f == g_frames) tick_quiet();
+}
+
+/* ---- the pad: presses, with the Satiator menu's d-pad repeat ---- */
+
+static int repeat(int* held)
+{
+    int v = (*held)++;
+    if (!v) return 1;
+    v -= 30;
+    if (v < 0) return 0;
+    return (v > 0x20 && !(v & 1)) || !(v & 3);
+}
+
+static unsigned pad_presses(void)
+{
+    static const uint16_t dirs[4] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT };
+    static const unsigned to[4] = { PANEL_UP, PANEL_DOWN, PANEL_LEFT, PANEL_RIGHT };
+    static int held[4];
+    static uint16_t last = 0xFFFF;          /* buttons held at boot are not presses */
+    uint16_t now = 0;
+    if (smpc_idle()) {
+        if (g_pad_busy) (void)pad_collect();
+        pad_begin();
+        if (smpc_idle()) now = pad_collect();
+        else g_pad_busy = false;
+    }
+    unsigned out = 0;
+    for (int i = 0; i < 4; i++) {
+        if (now & dirs[i]) { if (repeat(&held[i])) out |= to[i]; }
+        else held[i] = 0;
+    }
+    uint16_t once = (uint16_t)(now & ~last);
+    last = now;
+    if (once & PAD_A) out |= PANEL_A;
+    if (once & PAD_B) out |= PANEL_B;
+    if (once & PAD_C) out |= PANEL_C;
+    if (once & PAD_START) out |= PANEL_START;
+    if (once & (PAD_X | PAD_Y | PAD_Z | PAD_L | PAD_R)) out |= 0x100;    /* a touch for the idle timer only */
+    return out;
+}
+
+/* ---- the call to the helper ---- */
+
+static panel_t P;
+static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", TITLE " " LOBBY_VERSION, 0, 0 };
+static bool g_open, g_on;
+static int g_misses, g_retries;
+static uint32_t g_retry_at, g_next_poll, g_loading_until;
+
+static void on_frame(const uint8_t* p, uint16_t len, void* user) { (void)p; (void)len; (void)user; }
+
+static void link_close(void)
+{
+    if (g_open) saturn_io_release();
+    g_open = false;
+}
+
+static bool link_init(saturn_io_mode_t mode, const char* number)
+{
+    saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
+    link_close();
+    cfg.profile = SATURN_IO_PROFILE_XBAND;
+    cfg.on_frame = on_frame;
+    cfg.mode = mode;
+    cfg.dial_number = number;
+    cfg.dial_timeout_secs = 30;
+    cfg.advanced.use_irq = false;
+    if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
+    g_open = true;
+    return true;
+}
+
+static void hang_up(void)
+{
+    nlc_escape();
+    (void)nlc_cmd("ATH0", 0, 0);
+    uint32_t end = g_frames + 3u * g_fps;
+    while (before(end) && saturn_io_modem_dcd() == 1) { tick_quiet(); nlc_drain(); }
+}
+
+static void show(void) { panel_draw(&P, &screen_ops); }
+
+static void down(const char* why, bool retry)
+{
+    link_close();
+    g_on = false;
+    panel_busy(&P, 0);
+    panel_set_online(&P, 0, why, 0);
+    g_retry_at = retry && g_retries < 3 ? g_frames + (5u << g_retries++) * g_fps : 0;
+}
+
+static bool hello(int tries)
+{
+    char name[13];
+    if (!sbc_hello_as(SB_CAPS, tries, 0, TITLE, name)) return false;
+    if (!(sbc_helper_caps & SB_CAP_LOBBY)) {
+        sbc_bye(0);
+        hang_up();
+        down("This helper has no lobby", false);
+        return true;
+    }
+    g_on = true;
+    g_misses = g_retries = 0;
+    g_next_poll = g_frames;
+    panel_busy(&P, 0);
+    panel_set_online(&P, 1, 0, name);
+    return true;
+}
+
+/* Re-attaches to a helper call left up (the MiSTer keeps it across a disc change), else dials the helper. */
+static void connect(void)
+{
+    panel_busy(&P, "Calling the helper");
+    show();
+    if (!link_init(SATURN_IO_MODE_ANSWER, 0) || saturn_io_open() != SATURN_IO_OK) {
+        down("The modem did not answer", true);
+        return;
+    }
+    if (saturn_io_modem_dcd() == 1) {
+        for (int i = 0; i < 2; i++) {
+            sbc_reattach_marker();
+            if (hello(2)) return;
+            if (sbc_error == SB_E_CALL_ENDED) break;
+        }
+        if (saturn_io_modem_dcd() == 1) hang_up();
+    }
+    if (!link_init(SATURN_IO_MODE_DIAL, SB_HELPER_CODE) || saturn_io_connect() != SATURN_IO_OK) {
+        down("No helper answered on " SB_HELPER_CODE, true);
+        return;
+    }
+    if (hello(4)) return;
+    if (saturn_io_modem_dcd() == 1) hang_up();
+    down("No helper answered on " SB_HELPER_CODE, true);
+}
+
+static void poll(void)
+{
+    int r = panel_poll(&P);
+    g_next_poll = g_frames + g_fps / 2u;
+    if (r == 0) {
+        if (sbc_error == SB_E_CALL_ENDED || saturn_io_modem_dcd() != 1 || ++g_misses >= 4)
+            down("The call to the helper ended", true);
+        return;
+    }
+    g_misses = 0;
+    if (r == 2) (void)sbc_unready();        /* a START is for a game's disc, never this one */
+}
+
+int main(void)
+{
+    g_fps = (TVSTAT & 0x0001) ? 50 : 60;
+    screen_init();
+    panel_init(&P, &k_host);
+    connect();
+    for (;;) {
+        next_frame();
+        int ev = panel_input(&P, pad_presses());
+        if (ev == PANEL_EV_CALL) { g_retries = 0; connect(); }
+        if (ev == PANEL_EV_POLL && g_on) g_next_poll = g_frames;
+        if (!g_on && g_retry_at && !before(g_retry_at)) { g_retry_at = 0; connect(); }
+        if (g_on && !before(g_next_poll)) poll();
+        if (panel_loading(&P) && !g_loading_until) g_loading_until = g_frames + 20u * g_fps;
+        if (!panel_loading(&P)) g_loading_until = 0;
+        else if (!before(g_loading_until)) {    /* the helper's load_core resets this console; it did not */
+            panel_busy(&P, 0);
+            panel_message(&P, "Online", "The disc did not load. Put it in.");
+        }
+        if (P.dirty) show();
+    }
+}

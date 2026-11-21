@@ -367,6 +367,7 @@ static void test_partner_pick_loads(void)
     fake.st.want = DH;
     CHECK(panel_poll(&P) == 1, "poll");
     CHECK(row_of("Put in DIE HARD ARCADE") == 0, "no loader here: put it in");
+    CHECK(row_of("  DIE HARD ARCADE        picked") >= 0, "the pick is marked within the row");
     fake.st.want_flags = 1;
     CHECK(panel_poll(&P) == 1, "poll");
     CHECK(panel_loading(&P) == DH, "loading flag: the busy box");

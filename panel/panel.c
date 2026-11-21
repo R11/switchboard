@@ -234,8 +234,8 @@ static void game_rows(panel_t* p)
             }
             s = add(p, R_GAME, g->id);
             ps(&s, "  ");
-            psn(&s, panel_title(p, g->id), 24);
-            if (g->id == p->st.want) { pto(&s, 26); ps(&s, " picked"); }
+            psn(&s, panel_title(p, g->id), g->id == p->st.want ? 22 : 24);
+            if (g->id == p->st.want) { pto(&s, 24); ps(&s, " picked"); }
             if (k) grey_last(p);
             shown++;
         }

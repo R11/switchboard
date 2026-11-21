@@ -14,6 +14,7 @@
 
 #include "nlc.h"
 #include "sbc.h"
+#include "smpcpad.h"
 #include "ui.h"
 #include "xos_launch.h"
 
@@ -147,20 +148,11 @@ static void sput(int row, uint16_t color, const char* s)
 
 /* ---- frame clock ---- */
 
-#define SMPC_COMREG 0x2010001Fu
-#define SMPC_SR     0x20100061u
-#define SMPC_SF     0x20100063u
-#define SMPC_IREG(n) (0x20100001u + 2u * (n))
-#define SMPC_OREG(n) (0x20100021u + 2u * (n))
-
 uint32_t g_frames, g_fps = 60;
 static bool g_last_vb;
 
 static uint16_t pad_read(void);
-static void     pad_begin(void);
-static uint16_t pad_collect(void);
 static bool     g_pad_tick;               /* tick() collects presses for pad_pressed() */
-static bool     g_pad_busy;               /* an INTBACK started by tick_quiet() is in flight */
 static uint16_t g_pad_prev = 0xFFFF, g_pad_edges;
 
 static void pad_edges(uint16_t now)
@@ -200,28 +192,7 @@ static void wait_frames(uint32_t n)
     while (before(end)) tick();
 }
 
-/* ---- port 1 digital pad through SMPC INTBACK ---- */
-
-enum { PAD_B = 1, PAD_C = 2, PAD_A = 4, PAD_START = 8,
-       PAD_UP = 16, PAD_DOWN = 32, PAD_LEFT = 64, PAD_RIGHT = 128,
-       PAD_L = 0x800, PAD_Z = 0x1000, PAD_Y = 0x2000, PAD_X = 0x4000, PAD_R = 0x8000 };
-
-static bool smpc_idle(void)
-{
-    for (uint32_t i = 0; i < 200000u; i++)
-        if (!(REG8(SMPC_SF) & 1)) return true;
-    return false;
-}
-
-static void pad_begin(void)
-{
-    REG8(SMPC_SF) = 1;
-    REG8(SMPC_IREG(0)) = 0x00;   /* no SMPC status */
-    REG8(SMPC_IREG(1)) = 0x08;   /* peripheral data, 15-byte mode */
-    REG8(SMPC_IREG(2)) = 0xF0;
-    REG8(SMPC_COMREG) = 0x10;    /* INTBACK */
-    g_pad_busy = true;
-}
+/* ---- the pad (smpcpad.c) ---- */
 
 /* Either port's digital or 3D pad; the bench's virtual pad may sit on port 2. */
 static uint16_t pad_read(void)
@@ -233,22 +204,6 @@ static uint16_t pad_read(void)
     return pad_collect();
 }
 
-static uint16_t pad_collect(void)
-{
-    uint16_t held = 0;
-    g_pad_busy = false;
-    int o = 0;
-    for (int port = 0; port < 2 && o < 30; port++) {
-        uint8_t st = REG8(SMPC_OREG(o++));
-        if ((st & 0xF0) != 0xF0 || (st & 0x0F) == 0) continue;
-        uint8_t id = REG8(SMPC_OREG(o));
-        uint16_t raw = (uint16_t)((REG8(SMPC_OREG(o + 2)) << 8) | REG8(SMPC_OREG(o + 1)));
-        if ((st & 0x0F) == 1 && (id == 0x02 || id == 0x16)) held |= (uint16_t)~raw;
-        o += 1 + (id & 0x0F);
-    }
-    if (REG8(SMPC_SR) & 0x20) REG8(SMPC_IREG(0)) = 0x40;   /* break the rest */
-    return held;
-}
 
 /* ---- peer agreement: role, seed, names (both peers run this) ---- */
 

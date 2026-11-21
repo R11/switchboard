@@ -13,30 +13,55 @@ LIB_ROOT  = $(SATURN_LIBS)/saturn-io
 BASE_ROOT = $(SATURN_LIBS)/saturn-base
 APP_ROOT  = $(SATURN_LIBS)/saturn-app
 VDP2_ROOT = $(SATURN_LIBS)/saturn-vdp2
+VDP1_ROOT = $(SATURN_LIBS)/saturn-vdp1
 BUILDDIR  = build
 NAME      = switchboard
+LOBBY_VERSION ?= dev
 
 CFLAGS = -m2 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections \
 	-Wall -Wextra -Wno-unused-parameter -fno-common \
-	-I$(LIB_ROOT)/include -I$(BASE_ROOT)/include -I$(APP_ROOT)/include -I$(VDP2_ROOT)/include \
+	-I$(LIB_ROOT)/include -I$(BASE_ROOT)/include -I$(APP_ROOT)/include -I$(VDP2_ROOT)/include -I$(VDP1_ROOT)/include -I. -Ipanel \
 	-D__SATURN__ -DSATURN
 
 LDFLAGS = -m2 -nostartfiles -T switchboard.ld -Wl,--gc-sections -Wl,-Map,$(BUILDDIR)/$(NAME).map
 
 OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
-       $(BUILDDIR)/xos_launch.o $(BUILDDIR)/ui.o \
+       $(BUILDDIR)/xos_launch.o $(BUILDDIR)/ui.o $(BUILDDIR)/smpcpad.o \
        $(BUILDDIR)/font_8x8.o $(BUILDDIR)/net.o \
        $(BUILDDIR)/saturn_app_core.o $(BUILDDIR)/keyboard.o $(BUILDDIR)/saturn_vdp2_core.o
 
+# The lobby disc's program (lobby/): the helper call and the shared panel, drawn with saturn-vdp1 text.
+LOBBY_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/lobby/,main.o screen.o) $(BUILDDIR)/panel.o \
+       $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
+       $(addprefix $(BUILDDIR)/vdp1/,saturn_vdp1_core.o saturn_vdp1_hw.o saturn_vdp1_text.o saturn_vdp1_regs.o \
+       font.o font_builtin_8x8.o)
+
 .PHONY: all clean
-all: $(BUILDDIR)/$(NAME).bin $(BUILDDIR)/$(NAME).lst
+all: $(BUILDDIR)/$(NAME).bin $(BUILDDIR)/$(NAME).lst $(BUILDDIR)/lobby.bin
 
 $(BUILDDIR):
 	mkdir -p $(BUILDDIR)
 
 $(BUILDDIR)/crt0.o: crt0.S | $(BUILDDIR)
 	$(CC) -m2 -c $< -o $@
-$(BUILDDIR)/%.o: %.c xos_launch.h nlc.h sbc.h sbframe.h ui.h | $(BUILDDIR)
+$(BUILDDIR)/%.o: %.c xos_launch.h nlc.h sbc.h sbframe.h ui.h smpcpad.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILDDIR)/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILDDIR)/lobby/%.o: lobby/%.c lobby/screen.h panel/panel.h sbc.h nlc.h smpcpad.h | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
+$(BUILDDIR)/vdp1/%.o: $(VDP1_ROOT)/core/%.c | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILDDIR)/vdp1/%.o: $(VDP1_ROOT)/saturn/%.c | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILDDIR)/vdp1/%.o: $(BASE_ROOT)/%.c | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILDDIR)/vdp1/%.o: $(BASE_ROOT)/fonts/%.c | $(BUILDDIR)
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILDDIR)/net.o: $(LIB_ROOT)/src/net.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) -I$(LIB_ROOT)/src -c $< -o $@
@@ -52,6 +77,13 @@ $(BUILDDIR)/saturn_vdp2_core.o: $(VDP2_ROOT)/core/saturn_vdp2_core.c | $(BUILDDI
 
 $(BUILDDIR)/$(NAME).elf: $(OBJS) switchboard.ld
 	$(CC) $(LDFLAGS) $(OBJS) -lc -lgcc -o $@
+
+$(BUILDDIR)/lobby.elf: $(LOBBY_OBJS) lobby/lobby.ld
+	$(CC) -m2 -nostartfiles -T lobby/lobby.ld -Wl,--gc-sections -Wl,-Map,$(BUILDDIR)/lobby.map $(LOBBY_OBJS) -lc -lgcc -o $@
+
+$(BUILDDIR)/lobby.bin: $(BUILDDIR)/lobby.elf
+	$(OBJCOPY) -O binary $< $@
+	$(NM) -n $< | grep -E ' (start|__bss_start|__bss_end)$$'
 
 $(BUILDDIR)/$(NAME).lst: $(BUILDDIR)/$(NAME).elf
 	$(OBJDUMP) -d $< > $@
