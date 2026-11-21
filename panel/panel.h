@@ -1,0 +1,104 @@
+/* panel.h - the online panel: the lobby's players, asks, and the games two players can start.
+ * Portable C on top of sbc.c: the program owns the call and the screen, the panel owns the lobby.
+ * Used by the lobby disc (lobby/) and meant for the Satiator menu's Online panel. */
+
+#ifndef PANEL_H
+#define PANEL_H
+
+#include <stdint.h>
+
+#include "sbc.h"
+
+/* Pressed edges for panel_input. */
+enum { PANEL_UP = 0x01, PANEL_DOWN = 0x02, PANEL_LEFT = 0x04, PANEL_RIGHT = 0x08,
+       PANEL_A = 0x10, PANEL_B = 0x20, PANEL_C = 0x40, PANEL_START = 0x80 };
+
+/* Text colours: list ink, a greyed row, and caption text (on the title bar and the back screen). */
+enum { PANEL_INK = 0, PANEL_GREY = 1, PANEL_CAPTION = 2 };
+
+#define PANEL_ROW_W    31             /* characters in a list row */
+#define PANEL_MAX_ROWS 64
+#define PANEL_LIST_X   32             /* the list's first character; the cursor glyph sits 16 pixels left */
+#define PANEL_LIST_Y   24
+#define PANEL_LIST_ROWS 23            /* 8-pixel rows between the caption and the footer */
+
+typedef struct {
+    uint8_t  kind, grey;
+    uint32_t arg;
+    char     text[PANEL_ROW_W + 1];
+} panel_row_t;
+
+/* The program's screen, in 320x224 pixels. One window per screen; begin..end brackets a whole screen. */
+typedef struct {
+    void* user;
+    void (*begin)(void* u);
+    void (*window)(void* u, int x, int y, int w, int h);       /* filled box with a bevel and a title bar */
+    void (*text)(void* u, int x, int y, int colour, const char* s);
+    /* rows[0..n) at (x, y + 8 i); cursor: the row with the cursor glyph at x - 16, or -1 */
+    void (*list)(void* u, int x, int y, const panel_row_t* rows, int n, int cursor);
+    void (*end)(void* u);
+} panel_draw_t;
+
+/* What only the program knows. Any hook may be NULL. */
+typedef struct {
+    void* user;
+    const char* (*title)(void* u, uint32_t id);       /* its own title for a game, else NULL */
+    const char* (*missing)(void* u, uint32_t id);     /* why it cannot load this game here, else NULL */
+    int         (*rescan)(void* u);                   /* "Look for games again" (0: failed); NULL: no such row */
+    const char* no_games;                             /* the line under an empty game list */
+    const char* footer;                               /* under the window: the program and version */
+    uint8_t     loads_discs;                          /* the program mounts picks itself, on LOAD */
+    uint8_t     can_leave;                            /* a Back row and B close the panel */
+} panel_host_t;
+
+enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY };
+
+/* panel_input's answer: what the program does next. */
+enum { PANEL_EV_NONE = 0,
+       PANEL_EV_LEAVE,        /* Back: close the panel */
+       PANEL_EV_CALL,         /* "Call the helper again" */
+       PANEL_EV_POLL,         /* a request went in: poll now */
+       PANEL_EV_LOADING,      /* the helper is loading panel_loading()'s disc: this console resets */
+       PANEL_EV_ACCEPTED };   /* we accepted an ask: open the panel if it is closed */
+
+typedef struct {
+    const panel_host_t* host;
+
+    int         online;       /* on a lobby helper's call */
+    const char* status;       /* the program's line while not online */
+    char        me[13];
+    sb_state_t  st;
+    sb_games_t  games;
+    int         have_st, have_games;
+    uint8_t     page, touched;
+    sb_start_t  start;        /* panel_poll 2 */
+    sb_load_t   load;         /* panel_poll 3 */
+
+    struct { uint32_t id; char title[25]; } learnt[8];
+    int         n_learnt;
+
+    int         screen, stack[4], depth;
+    panel_row_t row[PANEL_MAX_ROWS];
+    int         n, sel, top;
+    uint8_t     want_kind, peer, ask_peer;
+    uint32_t    want_arg, asked, loading, loaded, put_in;
+    char        caption[40], msg_title[32], msg[100];
+    int         dirty;        /* the screen changed since the last panel_draw */
+} panel_t;
+
+void panel_init(panel_t* p, const panel_host_t* host);
+/* The call: online once a lobby helper (caps SB_CAP_LOBBY) answered HELLO; status says why not. */
+void panel_set_online(panel_t* p, int online, const char* status, const char* my_name);
+/* POLL, every page: 0 failed (sbc_error), 1 STATE, 2 a START in p->start, 3 a LOAD in p->load. Run it
+ * at least every 2 s on the call; it raises an ask over any screen. */
+int  panel_poll(panel_t* p);
+int  panel_input(panel_t* p, unsigned pressed);
+void panel_draw(panel_t* p, const panel_draw_t* d);
+
+void panel_message(panel_t* p, const char* title, const char* msg);   /* any button dismisses it */
+void panel_busy(panel_t* p, const char* caption);                     /* NULL: back to the lobby */
+int  panel_asking(const panel_t* p);         /* the Accept/Decline prompt is up */
+uint32_t panel_loading(const panel_t* p);    /* the disc a helper is loading here (0: none) */
+const char* panel_title(panel_t* p, uint32_t id);
+
+#endif
