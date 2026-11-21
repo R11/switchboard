@@ -10,8 +10,8 @@ Ports are consecutive from --port (TCP and UDP alike). Logs per bot in DIR/<name
 runs, stalls and bundle digest every 10 s. Ctrl-C (or SIGTERM) stops the helpers.
 
 A session with "pad": 2 (Guardian Heroes) plays 16-bit pads: idle until told otherwise on the control port, one line
-per command on 127.0.0.1:<control>: "tap BUTTON [RUNS]" (every bot holds it for RUNS runs, default 6), "auto on" /
-"auto off" (walk and attack). Each bot applies a command at its own next run; every console sees that pad at the
+per command on 127.0.0.1:<control>: "tap BUTTON [RUNS]" (every bot holds it for RUNS runs, default 6), "at RUN BUTTON
+[RUNS]" (from run RUN on), "auto on" / "auto off" (walk and attack). Each bot applies a command at its own next run; every console sees that pad at the
 same frame, as with any pad."""
 
 import argparse
@@ -60,6 +60,7 @@ class Script:
         self.lock = threading.Lock()
         self.auto = False
         self.taps = []                  # (bits, runs, serial)
+        self.at = []                    # (run, bits, runs): the same runs on every bot
         self.serial = 0
 
     def command(self, line):
@@ -72,6 +73,13 @@ class Script:
                 self.serial += 1
                 self.taps.append((bits, int(w[2]) if len(w) > 2 else 6, self.serial))
                 return "ok"
+            if w[:1] == ["at"] and len(w) >= 3 and all(b in GH_BITS for b in w[2].split("+")):
+                bits = 0
+                for b in w[2].split("+"):
+                    bits |= GH_BITS[b]
+                self.serial += 1
+                self.at.append((int(w[1]), bits, int(w[3]) if len(w) > 3 else 6))
+                return "ok"
             if w[:1] == ["auto"] and len(w) == 2:
                 self.auto = w[1] == "on"
                 return "ok"
@@ -83,6 +91,9 @@ class Script:
                 if serial not in bot.taps_seen:
                     bot.taps_seen[serial] = run
             held = 0
+            for at, bits, runs in self.at:
+                if at <= run < at + runs:
+                    held |= bits
             for bits, runs, serial in self.taps:
                 if bot.taps_seen[serial] <= run < bot.taps_seen[serial] + runs:
                     held |= bits
@@ -126,6 +137,7 @@ class Bot:
         self.digest = hashlib.sha1()
         self.state = "starting"
         self.taps_seen = {}
+        self.slow = a.slow / 1000.0
 
     def log(self):
         with open(self.log_path) as f:
@@ -170,6 +182,8 @@ class Bot:
                     if time.monotonic() >= next_ask:
                         next_ask = time.monotonic() + 0.033
                         s.s.sendall(sb.ls_up(r, pad, sb.LS_STALL, width))
+            if self.slow:
+                time.sleep(self.slow)
             self.digest.update(have.popleft())
             self.stalls += waited
             self.runs += 1
@@ -189,6 +203,7 @@ def main():
     ap.add_argument("--stun")
     ap.add_argument("--real-lan", action="store_true")
     ap.add_argument("--control", type=int, default=7790, help="command port for 16-bit bots (pad 2 sessions)")
+    ap.add_argument("--slow", type=float, default=0, help="ms each bot sleeps per run: a slow seat that stalls the rest")
     a = ap.parse_args()
     if not a.real_lan and not (a.matchmaker and a.stun):
         ap.error("off the real LAN the helpers need --matchmaker and --stun (rig/fakemm.py); or give --real-lan")

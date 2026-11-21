@@ -6,7 +6,8 @@ console joining where every player presses for themselves. Timings are patches/g
                                                         [--shots 10] [--every 60]
 
 Starts at the title ("PRESS START BUTTON"): before it each console answers its own save prompt and movie (--boot
-does that for the Mac: A at the prompt, Start through the movie, until the hook says it is in lockstep).
+does that for the Mac: A at the prompt, Start through the movie, until the hook says it is in lockstep). Waits are
+game steps read from the hook (its run count), so a console that stalls waits as long in game terms.
 --other: a shell command with {btn} (start, a, right, ...), run where the other real console presses for itself
 (MiSTer: ssh mister "echo 'press {btn}' > /tmp/padfifo", rig/padd.py running). Screenshots land in the rig's sat/
 directory as <tag>-<step>.png."""
@@ -16,7 +17,6 @@ import json
 import os
 import socket
 import subprocess
-import time
 
 HOOK_SYM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "patches", "guardian-heroes", "build",
                         "hook.sym")
@@ -59,35 +59,37 @@ def main():
     a = ap.parse_args()
     ctl, bots = Ctl(a.port), Bots(a.bots)
 
-    def armed():
+    def state():
+        """(armed, run) from the hook's state: run is the game steps played in lockstep."""
         s = next(int(w[0], 16) for w in (l.split() for l in open(HOOK_SYM)) if w[2] == "_S")
-        return bytes.fromhex(ctl(raw={"peek": [["s", "%08X" % s, 2]]})["mem"]["s"])
-
-    def press(btn, after, shot=None):
-        ctl(frames=4, buttons=[BTN[b] for b in btn.split("+")])
-        r = ctl(frames=after, **({"shot": "%s-%s.png" % (a.tag, shot)} if shot else {}))
-        if shot:
-            print("shot", r["shot"], flush=True)
+        b = bytes.fromhex(ctl(raw={"peek": [["s", "%08X" % s, 6]]})["mem"]["s"])
+        return b[5], int.from_bytes(b[0:4], "big")
 
     def wait(n, shot=None):
-        r = ctl(frames=n, **({"shot": "%s-%s.png" % (a.tag, shot)} if shot else {}))
+        """n game steps (lockstep runs), not emulator frames: a console that stalls has fewer steps per frame."""
+        end = state()[1] + n
+        while state()[1] < end:
+            ctl(frames=min(30, max(1, end - state()[1])))
         if shot:
-            print("shot", r["shot"], flush=True)
+            print("shot", ctl(frames=1, shot="%s-%s.png" % (a.tag, shot))["shot"], flush=True)
+
+    def press(btn, after, shot=None):
+        ctl(frames=8, buttons=[BTN[b] for b in btn.split("+")])     # a frozen (stalled) field samples no pad
+        wait(after, shot)
 
     def other(btn):
         if a.other:
             subprocess.run(a.other.format(btn=btn), shell=True, check=False)
 
     if a.boot:
-        t0 = time.time()
-        while not armed()[1]:
-            if time.time() - t0 > 300:
-                raise SystemExit("no lockstep after 300 s")
-            ctl(frames=4, buttons=[BTN["a"]])        # the save-device prompt: System Memory
+        for btn in ["a", "start"] * 150:            # A: the save-device prompt (System Memory); Start: the movie
+            if state()[0]:
+                break
+            ctl(frames=4, buttons=[BTN[btn]])
             ctl(frames=120)
-            ctl(frames=4, buttons=[BTN["start"]])    # the movie
-            ctl(frames=120)
-        wait(240, "title")
+        else:
+            raise SystemExit("no lockstep")
+    wait(180, "title")                      # every console in lockstep: presses while ours is frozen are lost
     press("start", 150, "menu")
     if a.mode == "versus":
         press("down", 40)
