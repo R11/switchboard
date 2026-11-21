@@ -1,143 +1,305 @@
-/* Guardian Heroes (USA) MK-81035 V1.002: stand-in pads for slots 2-6 of the multitap read (step 1, one console). */
+/* Guardian Heroes (USA) MK-81035 V1.002: online play from the offline six-player multitap read (NOTES.md).
+ * Wire format and pacing: helper/sbhelper.py (ls_up, ls_down, LsDownParser, LsFeed), wire 2 (16-bit pads). */
 
 typedef struct {
     unsigned char id, size;
     unsigned short data;            /* active low, as SBL delivers it */
 } per_rec;
 
-typedef struct {
-    unsigned long step;             /* applied when the step count reaches this */
-    unsigned short pad;             /* active high */
-    unsigned char slot;             /* 0-5, or SLOT_AUTO: pad != 0 turns scripted bots on */
-    unsigned char unused;
-} sched_ev;
-
 typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 typedef void (*step_fn)(void);
 typedef int (*load_fn)(const char *name, void *addr);
 #define SBL_GETPER ((getper_fn)0x060155C2)
 #define PAD_STEP   ((step_fn)0x0600731A)
-#define RNG_STATE  (*(volatile unsigned long *)0x0601D6A0)
 #define LOAD_FILE  ((load_fn)0x06009124)
+#define RNG_STATE  (*(volatile unsigned long *)0x0601D6A0)
+#define FLAGS      (*(volatile unsigned char *)0x0601D6B4)     /* bit 7: this field was a dropped frame */
+#define VBLANKS    (*(volatile unsigned long *)0x0601D6B8)     /* the game's timer; mkgh.py removed its vblank-in += 1 */
+#define KEYCFG     ((volatile unsigned char *)0x0601DB2C)      /* 6 players x 8 button mappings, from the save */
+#define REC_PTR    (*(per_rec *volatile *)0x0602BE3C)          /* where the pad step reads the records */
+#define PORT_PTR   (*(unsigned char *volatile *)0x0602BE40)
 #define OVL_BASE   ((unsigned long *)0x06060000)
-#define OVL_CLEAR  ((unsigned long *)0x060F8000)   /* CHR.BIN data lives above */
-#define DEMO_NAME  ((const char *)0x0601C0B4)      /* "DEMO.BIN" in 0KRNL's overlay table */
+#define OVL_CLEAR  ((unsigned long *)0x060F8000)               /* CHR.BIN data lives above */
+#define DEMO_NAME  ((const char *)0x0601C0B4)                  /* "DEMO.BIN" in 0KRNL's overlay table */
+#define MAILBOX    ((volatile unsigned long *)0x060033F8)      /* [0] session seed, [1] START seed 4C53 <seats> 02 */
 
-#define PAD_RIGHT 0x8000
-#define PAD_LEFT  0x4000
-#define PAD_DOWN  0x2000
-#define PAD_UP    0x1000
-#define PAD_A     0x0400
-#define PAD_C     0x0200
-#define PAD_B     0x0100
+#define UART       ((volatile unsigned char *)0x25895001)      /* 16550, registers 4 bytes apart */
+#define QUIRK      (*(volatile unsigned char *)0x2582503D)
+#define RBR 0
+#define THR 0
+#define LSR 20
+#define MSR 24
 
-#define PLAYERS   6
-#define SCHED_MAX 256
-#define SLOT_AUTO 0xFF
+#define SYNC    0xA5
+#define STALL   0x80
+#define VALID   0x40
+#define QN      8                   /* bundles held; the helper never sends one QN or more past our run */
+#define PLAYERS 6
 
-/* bss lies in the IP tail, which ships as zeros; nothing else clears it. The rig pokes the volatile ones. */
-volatile unsigned char bot_mode;    /* 0 idle, 1 scripted, 2 bot_pad, 3 every slot from sched at steps */
-volatile unsigned long steps;
-volatile unsigned short bot_pad[PLAYERS];
-volatile unsigned short sched_n;
-volatile unsigned long rtc_seed;    /* what the game would have seeded the RNG with */
-volatile unsigned long game_seed = 0x47480001;
-volatile sched_ev sched[SCHED_MAX] __attribute__((section(".sched")));
+/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields first: SH-2 reaches
+   them only at displacements 0-15. */
+static struct {
+    unsigned char seats, armed, st, rem, k, c, extra, gap;     /* seats 0: play as the stock disc */
+    unsigned short stalls, drops, rx_bad, local;
+    unsigned long run, rx_next, rtc_seed;
+    const char *last_ovl;
+    unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS];
+    per_rec recs[12];
+    unsigned char ports[4];
+} S;
 
-static per_rec recs[12];
-static unsigned char ports[4];
-static per_rec real;
-static unsigned short held[PLAYERS];
-static unsigned short sched_i;
-static unsigned char autobots;
-static const char *last_ovl;
-
-static unsigned short bot(int i, unsigned long f)
+static unsigned char rd(int r)
 {
-    static const unsigned short dirs[4] = { PAD_RIGHT, PAD_DOWN, PAD_LEFT, PAD_UP };
-    static const unsigned short acts[3] = { PAD_A, PAD_B, PAD_C };
-    unsigned short b = dirs[((f >> 5) + (unsigned long)i) & 3];
-    if (((f + (unsigned long)i * 11) & 31) < 3)
-        b |= acts[((f >> 5) + (unsigned long)i) % 3];
-    return b;
+    unsigned char v = UART[r];
+    QUIRK = 0;
+    return v;
 }
 
-static unsigned short pad_for(int i)
+static unsigned char chk(unsigned char a, unsigned char b)
 {
-    switch (bot_mode) {
-    case 1: return i ? bot(i, steps) : 0;
-    case 2: return i ? bot_pad[i] : 0;
-    case 3: return held[i] | (i && autobots ? bot(i, steps) : 0);
-    }
-    return 0;
+    return (unsigned char)(((a << 1) | (a >> 7)) ^ b);
 }
 
-static void fill(int step)
+static unsigned long mask_irq(void)
+{
+    unsigned long sr;
+    __asm__ volatile("stc sr,%0" : "=r"(sr));
+    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0) : "memory");
+    return sr;
+}
+
+static void restore_irq(unsigned long sr)
+{
+    __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
+}
+
+/* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. */
+static void rx_byte(unsigned char b)
 {
     int i;
 
-    recs[0].id = real.id;
-    recs[0].size = real.size;
-    recs[0].data = bot_mode == 3 && step ? (unsigned short)~held[0] : real.data;
-    for (i = 1; i < 12; i++) {
-        recs[i].id = real.id;
-        recs[i].size = i < PLAYERS ? real.size : 0;
-        recs[i].data = (unsigned short)~(i < PLAYERS ? pad_for(i) : 0);
+    if (S.st == 0) {
+        S.st = b == SYNC;
+    } else if (S.st == 1) {
+        if (b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
+            S.c = chk(0x5A, b);
+            S.st = 2;
+        } else if (b != SYNC) {
+            S.st = 0;
+        }
+    } else if (S.st == 2) {
+        S.st = 0;
+        if (b & S.extra) {
+            S.rx_bad++;
+            return;
+        }
+        S.rem = b;
+        S.c = chk(S.c, b);
+        for (i = 0; i < PLAYERS; i++)
+            S.cur[i] = S.last[i];
+        S.k = 0;
+        S.st = b ? 3 : 5;
+    } else if (S.st == 3 || S.st == 4) {
+        while (!(S.rem & 1)) {
+            S.rem >>= 1;
+            S.k++;
+        }
+        S.c = chk(S.c, b);
+        if (S.st == 3) {
+            S.cur[S.k] = (unsigned short)(b << 8);
+            S.st = 4;
+        } else {
+            S.cur[S.k++] |= b;
+            S.rem >>= 1;
+            S.st = S.rem ? 3 : 5;
+        }
+    } else {
+        S.st = 0;
+        if (b != S.c) {
+            S.rx_bad++;
+            return;
+        }
+        for (i = 0; i < PLAYERS; i++)
+            S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
+        S.rx_next++;
     }
-    ports[0] = 0x10;                /* a six-player tap on port 1, nothing on port 2 */
-    ports[1] = PLAYERS;
-    ports[2] = 0xF0;
-    ports[3] = 0;
 }
 
-/* In place of SBL's per-get, from the vblank-out pad read 0x060072F4. Readers outside the pad step (movie skip)
-   see the real pad in slot 0. */
+/* Only ever with interrupts masked, or from the vblank interrupts themselves. */
+static void rx(void)
+{
+    int n = 48;
+    unsigned char s;
+    while (n-- && ((s = rd(LSR)) & 1)) {
+        if (s & 2)
+            S.rx_bad++;
+        rx_byte(rd(RBR));
+    }
+}
+
+static void send_up(unsigned char info)
+{
+    unsigned char p[6];
+    unsigned long sr, v;
+    int i;
+
+    switch (S.run & 3) {
+    case 0:
+        v = RNG_STATE ^ VBLANKS;
+        v ^= v >> 16;
+        v ^= v >> 8;
+        v ^= v >> 6;
+        break;
+    case 1: v = S.stalls; break;
+    case 2: v = S.drops; break;
+    default: v = S.rx_bad;
+    }
+    p[0] = SYNC;
+    p[1] = (unsigned char)S.run;
+    p[2] = (unsigned char)(S.local >> 8);
+    p[3] = (unsigned char)S.local;
+    p[4] = info | VALID | (v & 0x3F);
+    p[5] = chk(chk(chk(chk(0x5A, p[1]), p[2]), p[3]), p[4]);
+    sr = mask_irq();
+    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
+        ;
+    for (i = 0; i < 6; i++) {
+        UART[THR] = p[i];
+        QUIRK = 0;
+    }
+    restore_irq(sr);
+}
+
+/* With every interrupt masked: the whole game, its interrupt work included, is frozen while this waits. */
+static void wait_bundle(void)
+{
+    unsigned short spins = 0;
+
+    S.stalls++;
+    send_up(STALL);                         /* earns the helper's budget for this bundle */
+    for (;;) {
+        rx();
+        if (S.rx_next > S.run)
+            return;
+        if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
+            S.seats = 0;
+            return;
+        }
+        if (++spins == 0x2000) {            /* about 30 ms of A-bus polls; nothing else counts while masked */
+            spins = 0;
+            send_up(STALL);
+        }
+    }
+}
+
+/* In place of SBL's per-get, from the vblank-out pad read 0x060072F4 (which calls again while it returns non-zero). */
 int hook_getper(per_rec **r, unsigned char **p)
 {
-    int ret = SBL_GETPER(r, p);
+    per_rec *was = *r;
+    unsigned char *wasp = *p;
+    int ret;
 
-    if (*r) {
-        real.id = (*r)[0].id;
-        real.size = (*r)[0].size;
-        real.data = (*r)[0].data;
-        fill(0);
-        *r = recs;
-        *p = ports;
+    *r = 0;                                 /* SBL only writes the pointers on the calls where it read the ports */
+    ret = SBL_GETPER(r, p);
+    if (!*r) {
+        *r = was;
+        *p = wasp;
+    } else if (!ret && S.armed) {
+        S.local = (*r)[0].size ? (unsigned short)~(*r)[0].data & 0xFFF8 : 0;
     }
+    if (ret || !*r)
+        return ret;
+    if (!S.armed) {
+        VBLANKS++;
+        return ret;
+    }
+    if (FLAGS & 0x80)
+        S.gap++;
+    rx();
+    *r = S.recs;
+    *p = S.ports;
     return ret;
 }
 
-/* In place of the game's pad step 0x0600731A, called from vblank-in once per game frame. */
+/* In place of the pad step 0x0600731A, called from the gameplay vblank-in once per game step (never during loads). */
 void hook_step(void)
 {
-    steps++;
-    while (sched_i < sched_n && sched_i < SCHED_MAX && sched[sched_i].step <= steps) {
-        if (sched[sched_i].slot == SLOT_AUTO)
-            autobots = sched[sched_i].pad != 0;
-        else if (sched[sched_i].slot < PLAYERS)
-            held[sched[sched_i].slot] = sched[sched_i].pad;
-        sched_i++;
+    unsigned long sr;
+    int i;
+
+    if (!S.armed) {
+        PAD_STEP();
+        return;
     }
-    fill(1);
+    if (S.run && S.gap < 9)
+        S.drops += S.gap;
+    S.gap = 0;
+    send_up(0);
+    sr = mask_irq();
+    rx();
+    if (S.rx_next <= S.run)
+        wait_bundle();
+    restore_irq(sr);
+    if (!S.seats) {                         /* the call dropped: the real pads from the next vblank-out on */
+        S.armed = 0;
+        PAD_STEP();
+        return;
+    }
+    for (i = 0; i < S.seats; i++)
+        S.recs[i].data = (unsigned short)~S.q[S.run % QN][i];
+    for (i = 0; i < PLAYERS * 8; i++)
+        KEYCFG[i] = (unsigned char)(i & 7);     /* the game's default mapping on every console */
+    REC_PTR = S.recs;
+    PORT_PTR = S.ports;
+    VBLANKS++;
     PAD_STEP();
+    S.run++;
 }
 
-/* In place of the file load in the overlay dispatcher 0x0600443C. The movie player leaves timing-dependent
-   buffers behind, which later overlays read uninitialised, so the overlay area is cleared after it. */
+/* In place of the file load in the overlay dispatcher 0x0600443C. The movie player leaves timing-dependent buffers
+   behind, which later overlays read uninitialised, so the overlay area is cleared after it. The first overlay after
+   the movie (the title) is where a session's lockstep begins: before it, each console answers its own save prompt
+   and movie with its own pad. */
 int hook_ovl(const char *name, void *addr)
 {
     unsigned long *p;
+    int i;
 
-    if (last_ovl == DEMO_NAME && addr == OVL_BASE)
+    if (S.last_ovl == DEMO_NAME && addr == OVL_BASE) {
         for (p = OVL_BASE; p < OVL_CLEAR; p++)
             *p = 0;
-    last_ovl = name;
+        if (S.seats && !S.armed) {
+            for (i = 0; i < 12; i++)
+                S.recs[i].size = i < S.seats ? 2 : 0;
+            for (i = 0; i < 12; i++)
+                S.recs[i].data = 0xFFFF;
+            S.ports[0] = 0x10;              /* a six-player tap on port 1, nothing on port 2 */
+            S.ports[1] = PLAYERS;
+            S.ports[2] = 0xF0;
+            while (rd(LSR) & 1)
+                (void)rd(RBR);
+            VBLANKS = 0;                    /* bss the game leaves to power-on RAM: here, the switchboard's */
+            S.armed = 1;
+        }
+    }
+    S.last_ovl = name;
     return LOAD_FILE(name, addr);
 }
 
-/* In place of the boot's srand(RTC day/hour/second) at 0x06004094: every console must seed alike. */
+/* In place of the boot's srand(RTC day/hour/second) at 0x06004094: every console in a session seeds alike. */
 void hook_srand(unsigned long seed)
 {
-    rtc_seed = seed;
-    RNG_STATE = game_seed;
+    unsigned long d = MAILBOX[1];
+    int n = (d >> 8) & 0xFF;
+
+    S.rtc_seed = seed;
+    if ((d >> 16) == 0x4C53 && (d & 0xFF) == 2 && n >= 1 && n <= PLAYERS) {
+        S.seats = (unsigned char)n;
+        S.extra = 0xFF;
+        while (n--)
+            S.extra <<= 1;
+        seed = MAILBOX[0];
+    }
+    MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
+    RNG_STATE = seed;
 }
