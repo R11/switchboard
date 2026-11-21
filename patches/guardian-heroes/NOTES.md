@@ -106,6 +106,9 @@ own, both consoles stopped at the same run by the host's hold file (`rig/hold.sh
 | held, story dialogue (2 frames) | 0 of 71680 pixels differ (over 48 levels, after Beetle's 5-pixel border) |
 | held, versus battle (3 frames) | 465, 538, 488 pixels, all inside scaled sprites (HUD portraits) on equal poses, HP and positions |
 | held, co-op "You Lost..." | 1027 pixels, inside the scaled HUD portraits and the scaled "You Lost..." text |
+| long versus (2026-11-21, 6 seats, 38 min) | frames 0-132394, 0 desyncs, no seat given up; digest 0-131999 ebb7273ef438dc4d on all 6 helpers |
+| long versus, end held frame | 460 pixels, inside scaled sprites, as above |
+| long story co-op (2026-11-21) | desync at frame 56748 after a continue; the MiSTer stopped stepping at run 66311 (Open) |
 
 The versus held frames are not pixel-identical. Every differing pixel is inside a VDP1-scaled sprite (the HUD
 portraits are scaled copies of the fighters; the same poses sampled differently), and everything else, HP numbers
@@ -115,8 +118,9 @@ Beetle's VDP1 scaling differing, which no frame with HUD portraits can avoid; no
 Before the hook fixes (commit "the consoles stay in one game state"), every MiSTer + Mac versus diverged at the
 battle start; the cause was steps run twice after a stall (114 on the Mac, 72 on the MiSTer in one run).
 
-Story co-op diverged at 0-43799: both helpers' lobbies hung up their links after 10 minutes with no POLL (fixed in
-the helper since; the fix is tested in test_lobby, not re-run on the bench).
+Story co-op diverged at 0-43799: both helpers' lobbies hung up their links after 10 minutes with no POLL. Fixed in
+the helper (461e614) and re-run: the 38-minute versus kept every lobby link, and with both consoles back in the
+switchboard untouched each showed the other IDLE and left the lobby 10:00 after its Saturn's HELLO.
 
 ## Open
 
@@ -127,6 +131,9 @@ the helper since; the fix is tested in test_lobby, not re-run on the bench).
   holds everyone at the title until it ends.
 - Real Saturn: not run. The SCU latching a vblank-in across a masked wait, VDP1 scaling and CD timing are measured
   only on Beetle and the MiSTer core.
-- The DreamPi's installed helper reads FDP2 payloads only; SBGH is FDP3 (mailbox), so it is not in that helper's
-  game list until the helper is updated.
+- Story co-op after a continue: in a 2-seat session (Mac Han, MiSTer Randy) the state hashes split at frame 56748,
+  between Randy's first continue (seat 2's Start near frame 47800) and his second "You Lost..." (on screen by 60813),
+  with equal bundles (digests equal to 0-65999); both consoles stalled more than usual in the 10 s before. A MiSTer
+  shot near frame 63000 still matched the Mac's 60813 (HP, cursor, continues). At run 66311 the MiSTer froze on
+  "You Lost..." sending nothing (not the hook's wait, which repeats its pad), holding the host. Not localised.
 - Ten-minute idle: a relayed (two-player XBAND) game still drops its other lobby links after ten minutes.
