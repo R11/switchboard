@@ -2234,6 +2234,8 @@ class Links:
             self._end_look()
 
     def _lobby_tick(self, now):
+        if self.ls and self.ls.active:
+            self.last_touch = now           # a lockstep game sends no POLLs: playing it is not being idle
         if not self.lobby_on:
             return
         if self.in_lobby:

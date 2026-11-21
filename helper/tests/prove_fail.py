@@ -242,6 +242,7 @@ MUTATIONS = [
     (PY, "ls: wide pad bytes swapped", "cur[i * w:(i + 1) * w] = self.body[k:k + w]", "cur[i * w:(i + 1) * w] = self.body[k:k + w][::-1]"),
     (PY, "ls: wide up pad read low byte only", "int.from_bytes(self.buf[2:n - 2], \"big\")", "self.buf[n - 3]"),
     (PY, "ls: session seed per helper", "return zlib.crc32(struct.pack(\">I\", sid)) or 1", "return zlib.crc32(os.urandom(4)) or 1"),
+    (PY, "a lockstep game counts as idle", "            self.last_touch = now           # a lockstep game", "            pass  # "),
     (PY, "ls: hold ignored", "        while (self.hold is None or self.next < self.hold) and not self.missing():",
      "        while not self.missing():"),
     (PY, "ls: pad width not checked at START", " or \\\n                width != self.cfg[\"pad\"]:", ":"),
@@ -292,6 +293,8 @@ def main():
                     C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}[path]
             if what.startswith("ls:"):
                 mods = ["test_lockstep"]
+            elif "idle" in what:
+                mods = ["test_lobby"]
             r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
             ok = r.returncode != 0

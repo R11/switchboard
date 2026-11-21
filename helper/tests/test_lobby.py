@@ -413,6 +413,22 @@ class Idle(Lobby):
         a.touch()                                   # any button: back
         self.until(lambda: self.meshed([a, b]), 20, "back after a touch")
 
+    def test_a_lockstep_game_is_not_idle_and_keeps_its_links(self):
+        a, b = self.make("A"), self.make("B")
+        self.until(lambda: self.meshed([a, b]), 20, "linked")
+        a.touch()
+        b.touch()
+        for l, other, seat in ((a, b, 0), (b, a, 1)):
+            l.ls = sb.Lockstep(l)
+            l.ls._begin(0x5151, GAME_A, 2, 6, seat, a.hid, 2)
+            l.ls.seat_hid = {1: b.hid} if seat == 0 else {}
+            self.assertTrue(l.ls.go(GAME_A))
+        self.advance(sb.IDLE_LEAVE_S + 10, dt=1.0)
+        self.assertEqual((self.linked(a), self.linked(b)), (["B"], ["A"]))
+        a.ls.active = b.ls.active = False           # the game is over: ten idle minutes from here
+        self.advance(sb.IDLE_LEAVE_S + 10, dt=1.0)
+        self.assertEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
+
     def test_an_old_saturn_is_never_idle(self):
         a, b = self.make("A"), self.make("B")
         a.touch_counts = b.touch_counts = False
