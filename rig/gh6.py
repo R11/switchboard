@@ -3,20 +3,22 @@
 console joining where every player presses for themselves. Timings are patches/guardian-heroes/NOTES.md's.
 
   RIG=<kit> $RIG/.venv/bin/python rig/gh6.py versus|story [--port 7788] [--bots 7790] [--other CMD] [--tag t]
-                                                        [--shots 10] [--every 60]
+                                                        [--shots 10] [--every 60] [--play SECS]
 
 Starts at the title ("PRESS START BUTTON"): before it each console answers its own save prompt and movie (--boot
 does that for the Mac: A at the prompt, Start through the movie, until the hook says it is in lockstep). Waits are
 game steps read from the hook (its run count), so a console that stalls waits as long in game terms.
 --other: a shell command with {btn} (start, a, right, ...), run where the other real console presses for itself
 (MiSTer: ssh mister "echo 'press {btn}' > /tmp/padfifo", rig/padd.py running). Screenshots land in the rig's sat/
-directory as <tag>-<step>.png."""
+directory as <tag>-<step>.png. --play: after the flow, both real consoles keep walking and attacking for SECS
+(a long-session bench), with a screenshot every --every steps."""
 
 import argparse
 import json
 import os
 import socket
 import subprocess
+import time
 
 HOOK_SYM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "patches", "guardian-heroes", "build",
                         "hook.sym")
@@ -55,6 +57,8 @@ def main():
     ap.add_argument("--tag", default="gh")
     ap.add_argument("--shots", type=int, default=10)
     ap.add_argument("--every", type=int, default=60)
+    ap.add_argument("--play", type=float, default=0, help="seconds of continuous play after the flow")
+    ap.add_argument("--no-flow", action="store_true", help="the session is already in the game: only --play")
     ap.add_argument("--boot", action="store_true", help="from the session's launch: prompt, movie, then the flow")
     a = ap.parse_args()
     ctl, bots = Ctl(a.port), Bots(a.bots)
@@ -89,8 +93,11 @@ def main():
             ctl(frames=120)
         else:
             raise SystemExit("no lockstep")
-    wait(180, "title")                      # every console in lockstep: presses while ours is frozen are lost
-    press("start", 150, "menu")
+    if a.no_flow:
+        a.mode = "play"
+    else:
+        wait(180, "title")                      # every console in lockstep: presses while ours is frozen are lost
+        press("start", 150, "menu")
     if a.mode == "versus":
         press("down", 40)
         press("a", 200)                     # VERSUS MODE
@@ -107,7 +114,7 @@ def main():
         bots("auto on")
         for i in range(a.shots):
             wait(a.every, "battle%03d" % ((i + 1) * a.every))
-    else:
+    elif a.mode == "story":
         press("a", 600, "select")           # STORY MODE: player select
         other("start")                      # 2P joins with its own Start
         wait(60)
@@ -121,6 +128,18 @@ def main():
         for i in range(a.shots):
             wait(a.every, "coop%03d" % ((i + 1) * a.every))
     print("flow done", flush=True)
+    end, k, shot_at = time.monotonic() + a.play, 0, state()[1] + a.every
+    while time.monotonic() < end:
+        d = ("right", "down", "right", "up", "left")[k % 5]
+        other(d)
+        ctl(frames=40, buttons=[BTN[d]])
+        other(("a", "b", "x")[k % 3])
+        press(d + "+" + ("a", "b", "c")[k % 3], 20)
+        k += 1
+        if state()[1] >= shot_at:
+            shot_at = state()[1] + a.every
+            print("shot", ctl(frames=1, shot="%s-play%07d.png" % (a.tag, state()[1]))["shot"], flush=True)
+    print("play done after %d rounds, run %d" % (k, state()[1]), flush=True)
 
 
 if __name__ == "__main__":

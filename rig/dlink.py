@@ -221,13 +221,16 @@ class Rig:
         while True:
             c, _ = srv.accept()
             f = c.makefile("rw")
-            for line in f:
-                done = threading.Event()
-                box = {}
-                self.ctl.put((json.loads(line), done, box))
-                done.wait()
-                f.write(json.dumps(box) + "\n")
-                f.flush()
+            try:
+                for line in f:
+                    done = threading.Event()
+                    box = {}
+                    self.ctl.put((json.loads(line), done, box))
+                    done.wait()
+                    f.write(json.dumps(box) + "\n")
+                    f.flush()
+            except (OSError, ValueError):       # a client killed mid-request must not take the control port with it
+                pass
             c.close()
 
     def run(self, port):
