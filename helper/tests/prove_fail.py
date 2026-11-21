@@ -242,6 +242,8 @@ MUTATIONS = [
     (PY, "ls: wide pad bytes swapped", "cur[i * w:(i + 1) * w] = self.body[k:k + w]", "cur[i * w:(i + 1) * w] = self.body[k:k + w][::-1]"),
     (PY, "ls: wide up pad read low byte only", "int.from_bytes(self.buf[2:n - 2], \"big\")", "self.buf[n - 3]"),
     (PY, "ls: session seed per helper", "return zlib.crc32(struct.pack(\">I\", sid)) or 1", "return zlib.crc32(os.urandom(4)) or 1"),
+    (PY, "ls: hold ignored", "        while (self.hold is None or self.next < self.hold) and not self.missing():",
+     "        while not self.missing():"),
     (PY, "ls: pad width not checked at START", " or \\\n                width != self.cfg[\"pad\"]:", ":"),
     (PY, "ls: lost seat waits forever", "now - self.heard[s] >= LS_LOST_S]", "False]"),
     (PY, "ls: silent seat given up at once", "now - self.heard[s] >= LS_LOST_S]", "now - self.heard[s] >= 0]"),

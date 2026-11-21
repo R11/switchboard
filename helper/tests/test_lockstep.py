@@ -144,6 +144,17 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.r.emit(), [3])
         self.assertEqual(self.r.bundles[3], bytes([1, 1, 0]))
 
+    def test_a_hold_stops_every_seat_at_one_frame_and_lifting_it_goes_on(self):
+        self.r.emit()
+        self.r.hold = 3
+        for f in (2, 3, 4):
+            for s in range(3):
+                self.r.put(s, f, f)
+        self.assertEqual(self.r.emit(), [2])
+        self.assertEqual(self.r.next, 3)
+        self.r.hold = None
+        self.assertEqual(self.r.emit(), [3, 4])
+
     def test_state_hashes_that_differ_count_once(self):
         self.r.put_hash(0, 8, 5)
         self.r.put_hash(1, 8, 5)

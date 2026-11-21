@@ -400,6 +400,9 @@ from there. A seat whose helper is silent 3 s, or that leaves, plays on as an id
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.
 
+For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
+every console stops at the same run (each waits for that bundle) until the file goes.
+
 ### Asking, picking and the match rule (decision 4)
 
 A asks B; B accepts by asking A back (or declines). Then they are partners, and either picks a game

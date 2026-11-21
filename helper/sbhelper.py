@@ -2489,6 +2489,7 @@ class LsRelay:
         self.first_desync = None
         self.late = 0
         self.last = [0] * seats         # frames each seat's pad was the last one in
+        self.hold = None                # bundle nothing from this frame on: every console stops at the same run
 
     def put(self, seat, frame, pad):
         if seat in self.dead or frame < self.next or frame >= self.next + LS_KEEP:
@@ -2509,7 +2510,7 @@ class LsRelay:
     def emit(self):
         """Frames newly bundled, in order."""
         out = []
-        while not self.missing():
+        while (self.hold is None or self.next < self.hold) and not self.missing():
             f = self.next
             row = self.pads.pop(f, [None] * self.seats)
             self.bundles[f] = ls_row([0 if f < self.delay or s in self.dead or row[s] is None else row[s]
@@ -2704,6 +2705,20 @@ class Lockstep:
         self.cfg = cfg
         log.info("lockstep: session file %s: game %08X, seats %s, delay %d, %d-byte pads", self.path, cfg["game"],
                  " ".join(seats), cfg["delay"], cfg["pad"])
+
+    def _read_hold(self):
+        """A file beside the session file, <session>.hold, holding a frame number: the host bundles nothing from it on
+        (a bench freezes every console at one game frame for its screenshots); removing the file goes on."""
+        hold = None
+        try:
+            with open(self.path + ".hold") as f:
+                hold = int(f.read().split()[0])
+        except (OSError, ValueError, IndexError, TypeError):
+            pass
+        if self.relay and hold != self.relay.hold:
+            log.info("lockstep %08X: hold %s (now at frame %d)", self.sid, hold, self.relay.next)
+            self.relay.hold = hold
+            self._emit()
 
     def my_seat(self):
         name = self.L.local["name"].upper()
@@ -2970,6 +2985,7 @@ class Lockstep:
         if now >= self.next_check:
             self.next_check = now + 2.0
             self.reload()
+            self._read_hold()
         self._try_start(now)
         if self.sid is None:
             return
