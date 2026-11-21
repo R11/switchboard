@@ -265,6 +265,7 @@ MUTATIONS = [
     (SBC, "sbc pick 3 dropped", "r[1] <= 3 ? r[1] : 0", "r[1] <= 2 ? r[1] : 0"),
     (SBC, "sbc MY_GAMES first page only", "    } while (start < total);", "    } while (0);"),
     (SBC, "sbc LOADING status dropped", "failed ? 1 : 0 };", "0 };"),
+    (SBC, "sbc START session seed dropped", "start->seed2 = got >= 26 ? get32(r + 22) : 0;", "start->seed2 = 0;"),
 ]
 
 

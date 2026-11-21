@@ -35,7 +35,7 @@ def _rec(name, lba, size, is_dir):
 
 
 def make_disc(folder, stem, match_id=None, title="DIE HARD ARCADE", payload=True, xband_dir=True, bad_size=False,
-              track_mode="MODE1/2352"):
+              track_mode="MODE1/2352", mailbox=None):
     """A Track 01 + cue shaped like mkdisc.py's output: ISO9660 with XBAND/XBAND.BIN = image + FDP2 payload."""
     os.makedirs(folder, exist_ok=True)
     image = b"\x00" * 100 + b"FDP2" + b"\x11" * 300          # the image's own "FDP2" string, as in main.c
@@ -43,8 +43,10 @@ def make_disc(folder, stem, match_id=None, title="DIE HARD ARCADE", payload=True
     pad4 = lambda b: b + b"\0" * (-len(b) % 4)
     blob = pad4(image)
     if payload:
-        blob += struct.pack(PAYLOAD_FMT, b"FDP2", 0x10004, match_id, 7, 0, 0, title.encode()[:31], b"#121#", b"#021#",
-                            b"", b"SATURN-IO", len(lib) + (8 if bad_size else 0), len(ip), len(fld))
+        blob += struct.pack(PAYLOAD_FMT, b"FDP3" if mailbox else b"FDP2", 0x10004, match_id, 7, 0, 0, title.encode()[:31],
+                            b"#121#", b"#021#", b"", b"SATURN-IO", len(lib) + (8 if bad_size else 0), len(ip), len(fld))
+        if mailbox:
+            blob += struct.pack(">I", mailbox)
     blob += pad4(lib) + pad4(ip) + pad4(fld)
     sectors = {}
     data_lba = 20
@@ -79,6 +81,8 @@ class ReadDisc(unittest.TestCase):
     def test_payload_read_past_the_image_string(self):
         cue = make_disc(self.dir, "SBLB", LAST_BRONX, "LAST BRONX USA")
         self.assertEqual(sb.read_disc(cue), (LAST_BRONX, "LAST BRONX USA"))
+        gh = make_disc(os.path.join(self.dir, "gh"), "GH", 0x6EEC79CC, "GUARDIAN HEROES", mailbox=0x060033FC)
+        self.assertEqual(sb.read_disc(gh), (0x6EEC79CC, "GUARDIAN HEROES"))    # FDP3: a mailbox after the sizes
 
     def test_not_a_switchboard_disc(self):
         self.assertIsNone(sb.read_disc(make_disc(os.path.join(self.dir, "a"), "X", payload=False)))

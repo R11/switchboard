@@ -3091,15 +3091,16 @@ def read_disc(cue):
             blob = b"".join(read(fb[1] + k) for k in range((fb[2] + SECTOR_USER - 1) // SECTOR_USER))[:fb[2]]
     except (OSError, struct.error, IndexError):
         return None
-    size = struct.calcsize(PAYLOAD_FMT)
-    at = blob.find(b"FDP2")
-    while at >= 0:
-        if at + size <= len(blob):
-            v = struct.unpack(PAYLOAD_FMT, blob[at:at + size])
-            match_id, lib, ip, fld = v[2], v[-3], v[-2], v[-1]
-            if match_id and at + size + sum(-(-n // 4) * 4 for n in (lib, ip, fld)) == len(blob):
-                return match_id, v[6].split(b"\0", 1)[0].decode("ascii", "replace")
-        at = blob.find(b"FDP2", at + 1)
+    for magic, extra in ((b"FDP2", 0), (b"FDP3", 4)):     # FDP3: a mailbox address follows the sizes
+        size = struct.calcsize(PAYLOAD_FMT)
+        at = blob.find(magic)
+        while at >= 0:
+            if at + size + extra <= len(blob):
+                v = struct.unpack(PAYLOAD_FMT, blob[at:at + size])
+                match_id, lib, ip, fld = v[2], v[-3], v[-2], v[-1]
+                if match_id and at + size + extra + sum(-(-n // 4) * 4 for n in (lib, ip, fld)) == len(blob):
+                    return match_id, v[6].split(b"\0", 1)[0].decode("ascii", "replace")
+            at = blob.find(magic, at + 1)
     return None
 
 

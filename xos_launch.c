@@ -92,9 +92,7 @@ void xos_launch(const xos_launch_t* p)
     if (p->redial_cmd) put_str(REDIAL_STR_ADDR, p->redial_cmd);
 
     memcpy((void*)XOS_LIB_ADDR, p->lib, p->lib_size);
-    if (p->local_game) {
-        U32(XOS_LOCAL_SEED) = p->seed;
-    } else {
+    if (!p->local_game) {
         xos_build_record(p, rec, REDIAL_STR_ADDR, INIT_STR_ADDR);
         memcpy((void*)XOS_LIB_ADDR, rec, XOS_RECORD_SIZE);
 
@@ -109,6 +107,10 @@ void xos_launch(const xos_launch_t* p)
     for (uint32_t n = 4; n <= 31; n++) BIOS_SLOT_310(n, 0);
 
     memcpy((void*)IP_ADDR, p->ip, p->ip_size);
+    if (p->local_game) {                    /* after the IP: a mailbox may sit in its tail */
+        U32(p->mailbox) = p->seed;
+        U32(p->mailbox - 4) = p->session_seed;
+    }
     memcpy((void*)BIOS_IP_COPY, (const void*)IP_ADDR, 0x100);
     memcpy((void*)BIOS_IP_PARAMS, (const void*)(IP_ADDR + 0xE0), 0x20);
     U8(BIOS_BOOT_DIR) = 1;

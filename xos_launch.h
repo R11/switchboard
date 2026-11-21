@@ -9,8 +9,8 @@
 
 #define XOS_LIB_ADDR    0x06002F00u
 #define XOS_RECORD_SIZE 0x80u
-/* A local-game launch leaves the library untouched (its own default record) and the seed here, for the game's
- * hook to take (patches/bomberman: RAM the game never writes). */
+/* A local-game launch leaves the library untouched (its own default record) and the seed in a mailbox for the
+ * game's hook: this address unless the payload names another, the session seed in the word before it. */
 #define XOS_LOCAL_SEED  0x06005FFCu
 
 typedef struct {
@@ -28,6 +28,8 @@ typedef struct {
     const char* init_cmd;                     /* the role's modem init line */
     bool        keep_call;                    /* the game must not hang up on exit (a helper call) */
     bool        local_game;                   /* no session record: a patched game talks to the helper */
+    uint32_t    mailbox;                      /* local_game: seed here, session_seed at mailbox - 4 */
+    uint32_t    session_seed;
 } xos_launch_t;
 
 /* Builds the 0x80-byte session record into rec (exactly what lands at 0x06002F00). */

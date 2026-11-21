@@ -726,6 +726,15 @@ class MenuClientC(Lobby):
         self.assertEqual(c.sent[-1], (0x1A, struct.pack(">IB", GAME_A, 0)))
         self.assertEqual(c("poll")[0], "1")
 
+    def test_a_lockstep_start_carries_the_session_seed_after_the_name(self):
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a, "hello_sb %X GUARDIAN HEROES" % GAME_A)
+        a.ls = sb.Lockstep(a)
+        a.ls._begin(0x1234567, GAME_A, 6, 4, 1, b.hid, 2)
+        self.assertEqual(c("poll_sb"), "2 %08X 2 4C530602 %08X" % (GAME_A, sb.ls_session_seed(0x1234567)))
+        a.ls.pending = a.ls.pending[:22]                     # an older helper: nothing after the name
+        self.assertEqual(c("poll_sb"), "2 %08X 2 4C530602 00000000" % GAME_A)
+
     def test_our_own_pick_answers_3_and_the_load_follows(self):
         a, b = self.pair(GAME_B)
         ha, c = self.client(a)

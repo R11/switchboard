@@ -75,6 +75,7 @@ typedef struct {
     uint8_t  idx, master;
     uint32_t game, seed;
     char     name[13];
+    uint32_t seed2;                  /* lockstep: the session's game seed, after the name (0: an older helper) */
 } sb_start_t;
 
 #define SB_MAX_GAMES 24

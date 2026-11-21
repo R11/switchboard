@@ -1,7 +1,7 @@
 /* Host driver for sbc.c, used by test_lobby.py against a real Helper. Usage: csbc IN_FD OUT_FD
  * (the UART). One command per stdin line, one result line on stdout:
  *   hello CAPS TRIES GAME TITLE | hello_sb GAME TITLE  -> "ok NAME CAPS" or "fail ERR"
- *   poll | poll_sb                                     -> "1 FLAGS N", "2 GAME", "3 GAME WHY TITLE|PARTNER", "0 ERR"
+ *   poll | poll_sb                     -> "1 FLAGS N", "2 GAME MASTER SEED SEED2", "3 GAME WHY TITLE|PARTNER", "0 ERR"
  *   pick GAME                                          -> R
  *   mygames GEN [ID=TITLE ...] (titles use _ for space) -> 1 or 0
  *   loading GAME FAILED                                -> 1 or 0 */
@@ -89,7 +89,8 @@ int main(int argc, char** argv)
             int r = cmd[4] ? sbc_poll(&st, &start, 0, false, &next)
                            : sbc_poll_menu(&st, &start, &load, 0, false, &next);
             if (r == 1) printf("1 %d %d\n", st.flags, st.n);
-            else if (r == 2) printf("2 %08X\n", (unsigned)start.game);
+            else if (r == 2) printf("2 %08X %d %08X %08X\n", (unsigned)start.game, start.master, (unsigned)start.seed,
+                                    (unsigned)start.seed2);
             else if (r == 3) printf("3 %08X %d %s|%s\n", (unsigned)load.game, load.why, load.title, load.partner);
             else printf("0 %d\n", sbc_error);
         } else if (strcmp(cmd, "pick") == 0) {

@@ -171,6 +171,7 @@ int sbc_poll(sb_state_t* st, sb_start_t* start, uint8_t page, bool touched, uint
         start->seed = get32(r + 6);
         memcpy(start->name, r + 10, 12);
         start->name[12] = '\0';
+        start->seed2 = got >= 26 ? get32(r + 22) : 0;
         return 2;
     }
     if (got < 2 || s_type != SB_T_STATE) return 0;

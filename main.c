@@ -25,7 +25,7 @@
 /* ---- payload appended by mkdisc.py (big-endian, layout shared with it) ---- */
 
 typedef struct {
-    char     magic[4];          /* "FDP2" */
+    char     magic[4];          /* "FDP2", or "FDP3": then the mailbox address follows fld_size */
     uint32_t game_id;           /* GAMEINFO's, for the record */
     uint32_t match_id;          /* this disc's identity in SIOF and AT*NLG */
     uint16_t dir_fid;
@@ -42,14 +42,22 @@ typedef struct {
 extern const uint8_t __payload[];
 static const fd_payload_t* P;
 static const uint8_t *g_lib, *g_ip, *g_fld;
+static uint32_t g_mailbox = XOS_LOCAL_SEED;
+static uint32_t g_session_seed;
 
 static uint32_t align4(uint32_t v) { return (v + 3u) & ~3u; }
 
 static bool payload_ok(void)
 {
     P = (const fd_payload_t*)__payload;
-    if (memcmp(P->magic, "FDP2", 4) != 0) return false;
-    g_lib = __payload + sizeof(fd_payload_t);
+    const uint8_t* end = __payload + sizeof(fd_payload_t);
+    if (memcmp(P->magic, "FDP3", 4) == 0) {
+        g_mailbox = (uint32_t)end[0] << 24 | (uint32_t)end[1] << 16 | (uint32_t)end[2] << 8 | end[3];
+        end += 4;
+    } else if (memcmp(P->magic, "FDP2", 4) != 0) {
+        return false;
+    }
+    g_lib = end;
     g_ip  = g_lib + align4(P->lib_size);
     g_fld = g_ip + align4(P->ip_size);
     return P->lib_size >= XOS_RECORD_SIZE && P->ip_size >= 0x200 && P->fld_size > 0;
@@ -480,6 +488,8 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
         .init_cmd = g_init,
         .keep_call = keep_call,
         .local_game = local_game,
+        .mailbox = g_mailbox,
+        .session_seed = g_session_seed,
     };
     if (online && saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
     (void)smpc_idle();
@@ -1146,6 +1156,7 @@ static void helper_start(const sb_start_t* s)
     else if (s->master == SB_LOCKSTEP) {
         /* the game feeds every console the helper's pads itself: no peer to agree with, the seed holds the seats */
         if (saturn_io_get_state() != SATURN_IO_STATE_CONNECTED) saturn_io_online();
+        g_session_seed = s->seed2;
         launch(false, SB_HELPER_CODE, s->seed, s->name, true, true, true);
         why = "HANDOVER FAILED";
     } else {
