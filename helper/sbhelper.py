@@ -54,6 +54,7 @@ CAP_LOBBY = 0x40            # ASK, ANSWER, ONLINE; STATE pages and its trailer
 CAP_MENU = 0x80             # MY_GAMES and LOADING are taken; LOAD goes to a client with CAP_LOADS_DISCS
 CAP_LOADS_DISCS = 0x100     # HELLO only: the client mounts images itself (a Satiator menu)
 CAP_ROOMS = 0x200           # ROOMS?, ROOM?, ROOM_DO and the STATE trailer's room gens; a client: it shows rooms
+CAP_LOBBY_DISC = 0x400      # WELCOME only: PICK of LOBBY_PICK loads the lobby disc here (a MiSTer with one)
 CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS
 
 SYNC = 0xA5
@@ -170,6 +171,7 @@ LOAD_SETTLE_S = 10.0        # a load_core that brings no new MiSTer_cmd by then 
 GAMES_RESCAN_S = 300.0
 GAME_HERE, GAME_THEIRS, GAME_PLAYABLE, GAME_OTHER_VERSION = 0x01, 0x02, 0x04, 0x08
 PICK_PUT_IN, PICK_LOADING, PICK_THIS_DISC, PICK_LOAD_IT = 0, 1, 2, 3     # OK arg to PICK
+LOBBY_PICK = 0xFFFFFFFF     # PICK's game for "back to the lobby disc"
 LOAD_OWN, LOAD_PARTNER = 1, 2   # LOAD: why the client is told to mount a game
 MYG_CLEAR = 0x01                # MY_GAMES flags: forget the client's list
 LD_FAILED = 1                   # LOADING status (0: started)
@@ -178,6 +180,8 @@ SECTOR, SECTOR_USER = 2352, 2048
 PAYLOAD_FMT = ">4sIIHBB32s24s24s96s12sIII"     # mkdisc.py's, appended after the switchboard image
 MISTER_CMD = "/dev/MiSTer_cmd"
 MISTER_RBF = "_Console/SaturnNetLink"
+# Main 260325's core picker opens in the last MGL's folder: /tmp left it on "No files!". A dot-file is not listed.
+MGL_DIR, MGL_NAME = "/media/fat/_Console", ".sbhelper.mgl"
 SATURN_ROOTS = ["/media/fat/games/Saturn", "/media/fat/Saturn", "/media/fat/cifs/games/Saturn",
                 "/media/fat/cifs/Saturn"] + ["/media/usb%d%s/Saturn" % (n, sub) for n in range(6)
                                              for sub in ("/games", "")]
@@ -3877,10 +3881,10 @@ class Rooms:
         nseats, kind, pad, delay = game_seats(r.title)
         plays = [s[0] if s and self._linked(s[0]) and self.has_game(s[0], r.game) else None for s in r.seats]
         players = [h for h in plays if h]
-        if (kind == K_RELAY and len(players) != 2) or not players:
-            return E_NOBODY, 0
         watchers = [h for h in r.members if kind == K_LOCKSTEP and r.seat_of(h) is None and self._linked(h) and
                     self.has_game(h, r.game)]
+        if (kind == K_RELAY and len(players) != 2) or not players or len(set(players) | set(watchers)) < 2:
+            return E_NOBODY, 0      # a host alone waits for someone
         me = self.L.hid
         r.stamp += 1
         r.start = dict(stamp=r.stamp, sid=struct.unpack(">I", os.urandom(4))[0] | 1, game=r.game, kind=kind,
@@ -4294,9 +4298,9 @@ def pick_rows(mine, theirs):
 class Launcher:
     """Loads a disc on a MiSTer: an MGL naming the NetLink core and the cue, then load_core on MiSTer_cmd."""
 
-    def __init__(self, cmd=MISTER_CMD, mgl_dir="/tmp", rbf=MISTER_RBF, clock=time.monotonic):
+    def __init__(self, cmd=MISTER_CMD, mgl_dir=MGL_DIR, rbf=MISTER_RBF, clock=time.monotonic):
         self.cmd, self.mgl_dir, self.rbf, self.clock = cmd, mgl_dir, rbf, clock
-        self.mgl = os.path.join(mgl_dir, "sbhelper.mgl")
+        self.mgl = os.path.join(mgl_dir, MGL_NAME)
         self.sent_ino = self.sent_at = None
 
     def available(self):
@@ -4451,6 +4455,9 @@ class Helper:
         if not (self.lobby_return and game and game == self.game and self.shelf.lobby and self.launcher and
                 self.launcher.available() and (self.in_hello or self.away_since is None)):
             return
+        if self.in_hello and self.saturn_caps & CAP_ROOMS:
+            log.info("game %08X over (%s): its switchboard is the lobby panel; no reload", game, why)
+            return
         path = self.shelf.mgl_path(self.shelf.lobby)
         try:
             self.launcher.write_mgl(path)
@@ -4556,10 +4563,30 @@ class Helper:
             self.launch_waited = True
         self.launch_at = now + LAUNCH_RETRY_S
 
+    def lobby_disc_here(self):
+        return bool(self.shelf.lobby and self.launcher and self.launcher.available())
+
+    def _back_to_lobby(self, seq):
+        if not self.lobby_disc_here():
+            return self._error(seq, E_LAUNCH)
+        path = self.shelf.mgl_path(self.shelf.lobby)
+        try:
+            self.launcher.write_mgl(path)
+        except OSError as e:
+            log.warning("back to the lobby: cannot write %s: %s", self.launcher.mgl, e)
+            return self._error(seq, E_LAUNCH)
+        self.launch_at = self.clock() + LAUNCH_DELAY_S
+        self.launch_until, self.launch_waited, self.launch_lobby = self.launch_at + LAUNCH_WAIT_S, False, self.game or 1
+        self._set_pick(0)
+        log.info("PICK the lobby: loading %s", path)
+        return encode(T_OK, seq, bytes([0, PICK_LOADING]))
+
     def _pick(self, seq, body):
         if len(body) < 4:
             return self._error(seq, E_BAD_BODY)
         game = struct.unpack(">I", body[:4])[0]
+        if game == LOBBY_PICK:
+            return self._back_to_lobby(seq)
         partner = self.links.partner_peer() if self.links else None
         if partner is not None and self.saturn_ver >= LOBBY_SATURN_VERSION:
             rows, _ = self.pick_list()
@@ -4758,6 +4785,8 @@ class Helper:
             caps_out = CAPS if self.links else CAPS & ~(CAP_PEERS | CAP_PLAY)
             if self.launcher and self.launcher.available():
                 caps_out |= CAP_LAUNCH
+            if self.lobby_disc_here():
+                caps_out |= CAP_LOBBY_DISC
             body_out = bytes([VERSION]) + struct.pack(">I", caps_out) + bytes([len(nb)]) + nb + struct.pack(">I", was)
             pend = self._pending()
             if ver >= LOBBY_SATURN_VERSION and pend:
@@ -5884,7 +5913,7 @@ def main(argv=None):
     ap.add_argument("--games", action="append", default=None,
                     help="folder holding switchboard discs (repeatable; default: the Saturn games folders found)")
     ap.add_argument("--mister-cmd", default=MISTER_CMD, help="MiSTer command FIFO; picking a disc loads it if present")
-    ap.add_argument("--mgl-dir", default="/tmp", help="where the MGL for a picked disc is written")
+    ap.add_argument("--mgl-dir", default=MGL_DIR, help="where the MGL for a picked disc is written (as %s)" % MGL_NAME)
     ap.add_argument("--rbf", default=MISTER_RBF, help="core the MGL names")
     ap.add_argument("--session", default=os.environ.get("SBHELPER_SESSION"),
                     help="lockstep test session (JSON: game, seats, delay; default %s beside the state file, read "

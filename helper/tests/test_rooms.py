@@ -357,6 +357,16 @@ class Start(Rooms):
         self.assertEqual(a.rooms.start(), (sb.E_NOBODY, 0))     # alone in a two-player game
         self.assertEqual(b.rooms.start(), (sb.E_NO_ROOM, 0))
 
+    def test_a_host_alone_waits_until_someone_is_in(self):
+        a, b = self.group("A", "B")
+        a.rooms.create()
+        a.rooms.set_game(BM)                                    # lockstep: one player would do, but not alone
+        self.assertEqual(a.rooms.start(), (sb.E_NOBODY, 0))
+        self.until(lambda: self.room_of(b, a) is not None, 5, "B lists A's room")
+        b.rooms.join(self.room_of(b, a).rid, watch=True)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "B watches")
+        self.assertEqual(a.rooms.start(), (0, 1))               # someone's in: A plays, B watches
+
 
 class Saturn(Rooms):
     """The control channel: ROOMS?, ROOM?, ROOM_DO through Helper.handle, peer idx on the wire."""

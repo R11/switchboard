@@ -234,7 +234,7 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 15 | H->S | TITLE | game u32, title len+bytes (a peer's disc you may not own) |
 | 16 | S->H | GAMES? | start u8 |
 | 17 | H->S | GAMES | gen u8, flags u8 (0x40 still reading the folder), total u8, start u8, n u8, n x {game u32, flags u8, title len+bytes}. Entry flags: 01 ours, 02 the partner's, 04 playable by both, 08 other version (same title, another game id). To version 5 with a partner: the pair's list, playable first |
-| 18 | S->H | PICK | game u32 -> OK arg 1 (the helper is loading it: MiSTer), arg 0 (put the disc in), arg 2 (this disc: the start follows), arg 3 (a client with caps 100: load it yourself, LOAD follows); ERROR 12 (MGL not written), 14 (not playable by both: arg is the entry's flags). With a partner it is the pair's pick and the partner's system loads it too |
+| 18 | S->H | PICK | game u32 (FFFFFFFF: the lobby disc, helper caps 400) -> OK arg 1 (the helper is loading it: MiSTer), arg 0 (put the disc in), arg 2 (this disc: the start follows), arg 3 (a client with caps 100: load it yourself, LOAD follows); ERROR 12 (MGL not written), 14 (not playable by both: arg is the entry's flags). With a partner it is the pair's pick and the partner's system loads it too |
 | 19 | S->H | MY_GAMES | the client's own game list, paged: see *Menu clients* |
 | 1A | S->H | LOADING | game u32, status u8: this client is mounting a game (0), or cannot (1) |
 | 20 | S->H | FIND | room u8 x2 (matchmaker id), role u8 (join/wait) or address len+bytes |
@@ -259,7 +259,8 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby, 80 menu clients
 (helper only: takes MY_GAMES and LOADING, sends LOAD), 100 loads discs itself (client only: a Satiator
 menu), 200 rooms (helper: ROOMS?, ROOM?, ROOM_DO and two more STATE trailer bytes; client: its screen shows
-rooms, so an invite reaches it). Row flags for a
+rooms, so an invite reaches it, and it is the lobby panel), 400 lobby disc (helper only: PICK FFFFFFFF loads the
+lobby disc here). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -386,7 +387,11 @@ the online folders, 3 s later (`LOBBY_RETURN_S`), if it has a launcher and found
 relay or lockstep session ends (the switchboard came back with a HELLO from that disc, the partner's helper
 left, or the partner's INFO stops saying it plays with us), but only while this Saturn is on the call in that
 game: a held relay that times out, another disc, or another core is never replaced. A pick replaces a pending
-return, and the same disc's switchboard coming back within the 3 s keeps it. `--lobby-return off` (or
+return, and the same disc's switchboard coming back within the 3 s keeps it, unless that switchboard is the
+lobby panel (HELLO caps 200: a game disc's switchboard is, since the panel look): then nothing reloads, so a reset
+during a game is one restart, into the panel. `Back to lobby` on a game disc's panel is PICK FFFFFFFF. The MGL is
+`/media/fat/_Console/.sbhelper.mgl` (`--mgl-dir`): MiSTer Main 260325 opens its core picker in the last MGL's
+folder, and a dot-file is not listed there. `--lobby-return off` (or
 `SBHELPER_LOBBY_RETURN=off`) turns it off; on the MiSTer that is `args = --lobby-return off` in netlink.ini's
 `[helper]` section.
 

@@ -279,7 +279,7 @@ class Pick(PickBase):
     def test_pick_writes_the_mgl_then_loads_it_after_the_answer(self):
         t, _, body = self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
         self.assertEqual((t, body), (sb.T_OK, b"\x00\x01"))
-        with open(os.path.join(self.mgl_dir, "sbhelper.mgl")) as f:
+        with open(os.path.join(self.mgl_dir, sb.MGL_NAME)) as f:
             mgl = f.read()
         self.assertIn("<rbf>_Console/SaturnNetLink</rbf>", mgl)
         self.assertIn('path="online/SBLB/SBLB.cue"', mgl)
@@ -287,7 +287,7 @@ class Pick(PickBase):
         self.run_for(0.3)
         self.assertEqual(self.cmd_text(), "")
         self.run_for(0.4)
-        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, "sbhelper.mgl"))
+        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, sb.MGL_NAME))
         self.run_for(5)
         self.assertEqual(self.cmd_text().count("load_core"), 1)
         self.assertEqual(self.h.pick, LAST_BRONX)
@@ -357,7 +357,7 @@ class Pick(PickBase):
         self.assertEqual(self.cmd_text().count("load_core"), 1)     # still the old MiSTer_cmd: Main is not back
         self.replace_cmd()
         self.run_for(1)
-        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, "sbhelper.mgl"))
+        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, sb.MGL_NAME))
 
     def test_a_core_that_never_restarts_holds_a_load_only_so_long(self):
         self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))
@@ -552,7 +552,7 @@ class LobbyReturn(PickBase):
         return struct.unpack(">I", body[1:5])[0]
 
     def mgl(self):
-        with open(os.path.join(self.mgl_dir, "sbhelper.mgl")) as f:
+        with open(os.path.join(self.mgl_dir, sb.MGL_NAME)) as f:
             return f.read()
 
     def test_a_game_over_loads_the_lobby_disc_after_its_delay(self):
@@ -561,7 +561,7 @@ class LobbyReturn(PickBase):
         self.run_for(sb.LOBBY_RETURN_S - 0.2)
         self.assertEqual(self.cmd_text(), "")
         self.run_for(0.4)
-        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, "sbhelper.mgl"))
+        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, sb.MGL_NAME))
         self.assertEqual(self.h.launch_lobby, 0)
 
     def test_not_for_another_game_nor_while_away_nor_when_off(self):
@@ -595,6 +595,39 @@ class LobbyReturn(PickBase):
         self.ask(sb.T_HELLO, hello(game=LAST_BRONX, title=b"LAST BRONX"))      # the player loaded another disc
         self.run_for(sb.LOBBY_RETURN_S + 1)
         self.assertEqual(self.cmd_text(), "")
+
+    def panel_hello(self, game=DIE_HARD):
+        return bytes([5]) + struct.pack(">II", 0x5F | sb.CAP_ROOMS, game) + bytes([15]) + b"DIE HARD ARCADE"
+
+    def test_a_reset_into_a_panel_switchboard_is_the_lobby_no_reload(self):
+        self.h._game_over(DIE_HARD, "its partner left")         # the lockstep/relay end, then the OSD reset
+        self.run_for(1.0)
+        self.assertEqual(self.ask(sb.T_HELLO, self.panel_hello())[0], sb.T_WELCOME)
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text(), "")                   # one restart: the reset itself
+        self.h.in_hello = True                                  # a game over raised inside that HELLO
+        self.h._game_over(DIE_HARD, "our Saturn re-attached")
+        self.h.in_hello = False
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text(), "")
+
+    def test_back_to_the_lobby_loads_the_lobby_disc(self):
+        caps = struct.unpack(">I", self.ask(sb.T_HELLO, self.panel_hello())[2][1:5])[0]
+        self.assertTrue(caps & sb.CAP_LOBBY_DISC)
+        self.assertEqual(self.ask(sb.T_PICK, struct.pack(">I", sb.LOBBY_PICK))[::2], (sb.T_OK, bytes([0, 1])))
+        self.assertIn('path="online/SBLOBBY/SBLOBBY.cue"', self.mgl())
+        self.run_for(1.0)
+        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, sb.MGL_NAME))
+        self.assertEqual(self.h.pick, 0)
+        shutil.rmtree(os.path.join(self.root, "online", "SBLOBBY"))
+        self.shelf.scan()
+        caps = struct.unpack(">I", self.ask(sb.T_HELLO, self.panel_hello())[2][1:5])[0]
+        self.assertFalse(caps & sb.CAP_LOBBY_DISC)
+        self.assertEqual(self.ask(sb.T_PICK, struct.pack(">I", sb.LOBBY_PICK))[::2], (sb.T_ERROR, bytes([sb.E_LAUNCH, 0])))
+
+    def test_the_mgl_is_a_hidden_file_in_console(self):
+        self.assertEqual(sb.Launcher().mgl, "/media/fat/_Console/.sbhelper.mgl")
+        self.assertEqual(sb.Launcher(mgl_dir="/tmp").mgl, "/tmp/.sbhelper.mgl")
 
     def test_a_pick_replaces_it(self):
         self.h._game_over(DIE_HARD, "test")
@@ -631,7 +664,7 @@ class FifoPick(PickBase):
         self.run_for(3)
         self.reader = os.open(self.cmd, os.O_RDONLY | os.O_NONBLOCK)
         self.run_for(1)
-        self.assertEqual(self.read(), "load_core %s\n" % os.path.join(self.mgl_dir, "sbhelper.mgl"))
+        self.assertEqual(self.read(), "load_core %s\n" % os.path.join(self.mgl_dir, sb.MGL_NAME))
         self.run_for(2)
         self.assertEqual(self.read(), "")
 

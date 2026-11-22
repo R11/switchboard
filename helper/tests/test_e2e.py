@@ -477,8 +477,8 @@ class Games(E2E):
         b.welcome = b.hello()
         time.sleep(1.0)
         with open(cmd) as f:
-            self.assertEqual(f.read(), "load_core %s\n" % os.path.join(self.dir, "sbhelper.mgl"))
-        with open(os.path.join(self.dir, "sbhelper.mgl")) as f:
+            self.assertEqual(f.read(), "load_core %s\n" % os.path.join(self.dir, sb.MGL_NAME))
+        with open(os.path.join(self.dir, sb.MGL_NAME)) as f:
             self.assertIn('path="%s"' % os.path.join(root, "netlink-tests", "SBLB", "SBLB.cue"), f.read())   # outside /media/fat
 
         a.close()                                           # the core reloads; the call may drop
@@ -567,7 +567,7 @@ class Launch(E2E):
                 if not a.ask(sb.T_GAMES_Q, b"\0")[2][1] & sb.F_GAMES_BUSY:
                     break
                 time.sleep(0.1)
-            line = "load_core %s" % os.path.join(self.dir, "sbhelper.mgl")
+            line = "load_core %s" % os.path.join(self.dir, sb.MGL_NAME)
             self.assertEqual(a.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
             time.sleep(1.0)                                 # the first load_core is in; Main is busy loading
             self.assertEqual(a.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
@@ -711,8 +711,8 @@ class Play(E2E):
         b.reattach()                                    # BOB quits to his switchboard; ALICE is still in the game
         time.sleep(sb.LOBBY_RETURN_S + 1.5)
         for t, h, why in (("b", hb, "re-attach"), ("a", ha, "BOB#\\d+\\([^)]*\\) left the game")):
-            self.assertEqual(read(t), "load_core %s\n" % os.path.join(mgl[t], "sbhelper.mgl"), t)
-            with open(os.path.join(mgl[t], "sbhelper.mgl")) as f:
+            self.assertEqual(read(t), "load_core %s\n" % os.path.join(mgl[t], sb.MGL_NAME), t)
+            with open(os.path.join(mgl[t], sb.MGL_NAME)) as f:
                 self.assertIn('path="%s"' % os.path.join(root, "online", "SBLOBBY", "SBLOBBY.cue"), f.read())
             self.assertRegex(h.log(), r"game A007FED9 over \(%s\): back to the lobby disc" % why)
 
