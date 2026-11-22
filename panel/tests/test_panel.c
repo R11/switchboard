@@ -87,10 +87,10 @@ static int cursor_to(const char* text)
     int r = row_of(text);
     CHECK(r >= 0, "no row '%s'", text);
     if (r < 0) { dump(); return 0; }
-    for (int n = 0; P.sel - P.top > r && n < PANEL_MAX_ROWS; n++) press(PANEL_UP), draw(), r = row_of(text);
-    for (int n = 0; P.sel - P.top < r && n < PANEL_MAX_ROWS; n++) press(PANEL_DOWN), draw(), r = row_of(text);
-    CHECK(P.sel - P.top == r, "the cursor cannot reach '%s'", text);
-    return P.sel - P.top == r;
+    for (int n = 0; shot.cursor > r && n < PANEL_MAX_ROWS; n++) press(PANEL_UP), r = row_of(text);
+    for (int n = 0; shot.cursor < r && n < PANEL_MAX_ROWS; n++) press(PANEL_DOWN), r = row_of(text);
+    CHECK(shot.cursor == r, "the cursor cannot reach '%s'", text);
+    return shot.cursor == r;
 }
 
 /* moves the cursor to the row with this text and presses A */
@@ -601,7 +601,15 @@ static void test_rooms_host(void)
 
     fake_member(1, 1, 0, "MAC");
     CHECK(panel_poll(&P) == 1, "poll");
-    CHECK(row_of("You are the host") == 0 && !shot.rows[row_of("Start the game")].grey, "someone's in: Start");
+    CHECK(row_of("You are the host") == 0 && shot.rows[row_of("Start the game")].grey, "no game yet: Start is greyed");
+    CHECK(!strstr(shot.text[1], "START"), "and the footer has no START: '%s'", shot.text[1]);
+    fake.log[0] = '\0';
+    press(PANEL_START);
+    CHECK(!strstr(fake.log, "do 11"), "no START without a game: %s", fake.log);
+    fake.room.game = fake.rooms.room[0].game = DH;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!shot.rows[row_of("Start the game")].grey, "someone's in and a game: Start");
     fake.room_ret = -1;
     fake.room_error = SB_E_NO_GAME;
     choose("Start the game");
@@ -1006,17 +1014,17 @@ static void test_game_disc_host(void)
     panel_set_online(&P, 1, 0, "R11");
     lobby_of_four();
     CHECK(panel_poll(&P) == 1, "poll");
-    CHECK(row_of("Back to lobby") < 0, "no lobby disc on this helper: no row");
+    CHECK(row_of("Load the lobby disc") < 0, "no lobby disc on this helper: no row");
     CHECK(choose("Change your name") == PANEL_EV_RENAME, "rename is the program's");
     sbc_helper_caps |= SB_CAP_LOBBY_DISC;
     CHECK(panel_poll(&P) == 1, "poll");
     fake.pick_ret = -1;
     fake.log[0] = '\0';
-    choose("Back to lobby");
+    choose("Load the lobby disc");
     CHECK(strstr(fake.log, "pick FFFFFFFF;") != 0 && P.screen == PANEL_S_MESSAGE, "refused: said: %s", fake.log);
     press(PANEL_A);
     fake.pick_ret = 1;
-    CHECK(choose("Back to lobby") == PANEL_EV_LOADING && panel_loading(&P) == SB_PICK_LOBBY, "the helper loads it");
+    CHECK(choose("Load the lobby disc") == PANEL_EV_LOADING && panel_loading(&P) == SB_PICK_LOBBY, "the helper loads it");
     draw();
     CHECK(!strcmp(shot.text[0], "Loading the lobby"), "busy '%s'", shot.text[0]);
 }
@@ -1115,7 +1123,8 @@ static void test_status_stays_in_view(void)
     press(PANEL_LEFT);
     press(PANEL_LEFT);
     draw();
-    CHECK(!strncmp(shot.rows[shot.cursor].text, " P1", 3) && P.top == 0, "on P1, the status on screen (top %d)", P.top);
+    CHECK(!strncmp(shot.rows[shot.cursor].text, " P1", 3) && !strncmp(shot.rows[0].text, "Starting", 8) && P.top <= 1,
+          "on P1, the status on screen (top %d): '%s'", P.top, shot.rows[0].text);
 }
 
 static void test_reset_hints(void)
@@ -1299,6 +1308,125 @@ static void test_round4_cursors_and_words(void)
     expect_rows(off, 2);
 }
 
+
+static void idle_bm_room(int hosting)
+{
+    bm_start(SB_PH_IDLE, hosting);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    fake.room.row[0].flags = SB_M_HOST;
+    fake.room.row[1].flags = fake.room.row[2].flags = 0;
+    fake.room.used = 8;
+    fake.st.want = 0;
+}
+
+static const char* at_cursor(void) { draw(); return shot.cursor >= 0 ? shot.rows[shot.cursor].text : "(none)"; }
+
+static void test_round5_cursors_and_rows(void)
+{
+    start("round 5: after a swap the host's cursor is on the player it moved");
+    idle_bm_room(1);
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    choose(" P3  PEER");
+    fake.log[0] = '\0';
+    choose("Move to P2 (swap with MAC)");
+    CHECK(strstr(fake.log, "do 8 1 2;") != 0, "SEAT P2 for PEER: %s", fake.log);
+    CHECK(panel_poll(&P) == 1, "poll before the helper moved them");
+    CHECK(!strcmp(at_cursor(), " P3  PEER"), "on PEER still: '%s'", at_cursor());
+    fake.room.row[1].seat = 2;                           /* the helper's swap: MAC to P3, PEER to P2 */
+    fake.room.row[2].seat = 1;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!strcmp(at_cursor(), " P2  PEER"), "on PEER in P2, not on MAC: '%s'", at_cursor());
+    fake.room.row[1].seat = 1;                           /* the next change follows nobody */
+    fake.room.row[2].seat = 2;
+    fake_rooms_changed();
+    press(PANEL_DOWN);
+    press(PANEL_UP);
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!strcmp(at_cursor(), " P2  MAC"), "a press ends the follow: the row stays: '%s'", at_cursor());
+
+    start("round 5: a guest moved by the host keeps its cursor on its own row");
+    idle_bm_room(0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    cursor_to(" P2  R11");
+    fake.room.row[1].seat = 4;                           /* we (idx 0) go to P5 */
+    fake.room.my_seat = 4;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!strcmp(at_cursor(), " P5  R11"), "followed us: '%s'", at_cursor());
+    cursor_to(" P3  PEER");
+    fake.room.row[2].seat = 6;                           /* someone else moves: the cursor stays on P3's row */
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!strncmp(at_cursor(), " P5", 3) || !strncmp(at_cursor(), " + ", 3) || !strncmp(at_cursor(), " P7", 3),
+          "a guest's cursor stays near where it was, not on P1: '%s'", at_cursor());
+    CHECK(strncmp(at_cursor(), " P1", 3), "not P1: '%s'", at_cursor());
+
+    start("round 5: a guest who takes a seat with one press: the cursor goes with them");
+    idle_bm_room(0);
+    fake.room.n = 1;
+    fake_member(0, SB_SEAT_NONE, SB_M_DETACHED, "R11");
+    fake_member(2, 2, 0, "PEER");
+    fake.room.my_seat = SB_SEAT_NONE;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    choose(" + Take a seat (6 open)");
+    fake.room.row[1].seat = 1;
+    fake.room.row[1].flags = 0;
+    fake.room.my_seat = 1;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!strcmp(at_cursor(), " P2  R11"), "on our new seat, not P1 or PEER: '%s'", at_cursor());
+
+    start("round 5: the host's Start greys out under the cursor: a harmless row, not the game or Leave");
+    host_room();
+    fake.room.game = fake.rooms.room[0].game = DH;
+    fake_member(1, 1, 0, "MAC");
+    fake_member(2, 2, 0, "PEER");
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    cursor_to("Start the game");
+    fake.room.n = 1;                                     /* both leave: alone, Start is a grey line, Leave slides up */
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!strncmp(at_cursor(), " P1", 3), "on our own seat: '%s'", at_cursor());
+
+    start("round 5: a host alone with a game picked still cannot start");
+    host_room();
+    fake.room.game = fake.rooms.room[0].game = DH;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("Start the game") >= 0 && shot.rows[row_of("Start the game")].grey, "alone: greyed");
+    CHECK(!strstr(shot.text[1], "START"), "no START hint alone: '%s'", shot.text[1]);
+
+    start("round 5: a long room keeps its status line on screen however far down the cursor goes");
+    idle_bm_room(1);
+    fake.room.used = 8;
+    for (int i = 3; i < 9; i++) {
+        char nm[8];
+        snprintf(nm, sizeof(nm), "BOT%d", i);
+        fake_member((uint8_t)i, (uint8_t)i, 0, nm);
+    }
+    fake_member(20, SB_SEAT_INVITED, 0, "INV1");
+    fake_member(21, SB_SEAT_INVITED, 0, "INV2");
+    fake_member(22, SB_SEAT_INVITED, 0, "INV3");
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    choose(" + Show every seat");
+    for (int n = 0; n < PANEL_MAX_ROWS && strcmp(at_cursor(), "Back"); n++) press(PANEL_DOWN);
+    draw();
+    CHECK(P.n > PANEL_LIST_ROWS && P.top > 0, "the room is longer than the screen (%d rows, top %d)", P.n, P.top);
+    CHECK(!strcmp(shot.rows[0].text, "You are the host") && !strcmp(shot.rows[shot.cursor].text, "Back"),
+          "the status line stays at the top: '%s', cursor '%s'", shot.rows[0].text, shot.rows[shot.cursor].text);
+    CHECK(shot.n_rows == PANEL_LIST_ROWS, "a full screen (%d rows)", shot.n_rows);
+    press(PANEL_DOWN);                                   /* wraps to the first stop */
+    draw();
+    CHECK(P.top <= 1 && !strcmp(shot.rows[0].text, "You are the host"), "wrapped: the status once (top %d)", P.top);
+    CHECK(shot.n_rows < 2 || strcmp(shot.rows[1].text, "You are the host"), "not twice");
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -1330,6 +1458,7 @@ int main(void)
     test_status_stays_in_view();
     test_leave_and_name();
     test_round4_cursors_and_words();
+    test_round5_cursors_and_rows();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
