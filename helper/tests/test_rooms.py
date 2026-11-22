@@ -119,6 +119,19 @@ class Basics(Rooms):
         self.assertEqual((b.want, c.want), (BM, 0))
 
 
+    def test_the_saturns_room_gen_moves_on_at_every_change(self):
+        a, = self.group("A")
+        a.rooms.create()
+        for k in range(1, 400):                         # a hash of the page repeated across one of these
+            gens = a.rooms.gens()
+            a.set_local(name="P%d" % (k * 7919 % 100000))
+            self.assertNotEqual(a.rooms.gens()[1], gens[1], "rename %d" % k)
+        self.assertEqual(a.rooms.room_body(0)[0], a.rooms.gens()[1])     # the page carries the gen STATE named
+        gens = a.rooms.gens()
+        a.rooms.leave()
+        self.assertNotEqual(a.rooms.gens(), gens)
+
+
 class Private(Rooms):
     def test_private_rooms_need_an_invite_and_accept_joins(self):
         a, b, c = self.group("A", "B", "C")

@@ -242,7 +242,7 @@ ROOM_MEMBERS = 16
 ROOM_SEATS_MAX = 12         # every room: two six-player multitaps; seats past the game's count sit out
 ROOM_OVER_S = 2.0           # a room's lockstep host seen out of its session this long: the game is over
 ROOM_NOTE_S = 10.0
-NEWS_S = 30.0               # what just happened in our room ("R11 left - BOT6 is host now") shows this long
+NEWS_S = 15.0               # what just happened in our room ("R11 left - BOT6 is host now") shows this long
 NEWS_MAX = 40
 ROOM_PAGE = 6               # ROOM rows per frame
 K_RELAY, K_LOCKSTEP = 1, 2
@@ -2046,9 +2046,16 @@ class Links:
         """HELLO to recent peers we hold no link to (a restart on either side), as the matchmaker's answer would."""
         if self.full():
             return
-        for hid, r in self.recent.items():
+        held = {p.addr: p for p in self.peers.values() if p.state == "linked"}
+        for hid, r in list(self.recent.items()):
             p = self.peers.get(hid)
             if (p is not None and p.state == "linked") or not self._is_recent(hid):
+                continue
+            addr = p.addr if p is not None else r["addr"]
+            if addr in held:
+                log.info("recent peer %s forgotten: %s holds its address %s:%d now", hid.hex()[:8],
+                         held[addr].label(), addr[0], addr[1])
+                self._forget_recent(hid)
                 continue
             if now < self.relink_next.get(hid, 0):
                 continue
@@ -2057,7 +2064,7 @@ class Links:
             h = self.hs.get(hid)
             if h is None or h.key != r["token"]:
                 h = self.hs[hid] = Handshake(r["token"])
-            self._hello(p.addr if p is not None else r["addr"], h.n, key=h.key)
+            self._hello(addr, h.n, key=h.key)
 
     def _deregister(self, room, ip):
         try:
@@ -3427,6 +3434,7 @@ class Rooms:
         self.mate = None                # the other seat of a relay game this room started
         self.cur = None                 # (rid, stamp, game, sid): the start we are in, until it ends here
         self.next_send = 0.0
+        self.gen = Generations()
         self.on_start = lambda game: None
         self.on_unstart = lambda game: None
         self.title_of = lambda game: ""
@@ -3493,7 +3501,10 @@ class Rooms:
         return self.L.hid in r.invites and r.rid not in self.declined and r.rid != self.mine
 
     def in_room(self, hid):
-        return any(hid in r.members for r in self.rooms.values() if not r.closed)
+        return self.room_of(hid) is not None
+
+    def room_of(self, hid):
+        return next((r for r in self.rooms.values() if not r.closed and hid in r.members), None)
 
     # -- the host's side --
 
@@ -4375,7 +4386,7 @@ class Rooms:
                 break
             out += row
             n += 1
-        return bytes([zlib_gen(rows), min(len(rows), 255), start, n]) + out
+        return bytes([self.gen("rooms", rows), min(len(rows), 255), start, n]) + out
 
     def room_rows(self):
         r = self.room()
@@ -4422,11 +4433,11 @@ class Rooms:
         rows = self.room_rows()
         page = rows[start:start + ROOM_PAGE]
         head, tail = self.room_head(), self.room_tail()
-        return bytes([zlib_gen((head, rows, tail))]) + head + bytes([min(len(rows), 255), start, len(page)]) + \
+        return bytes([self.gen("room", (head, rows, tail))]) + head + bytes([min(len(rows), 255), start, len(page)]) + \
             b"".join(page) + tail
 
     def gens(self):
-        return zlib_gen(self.rooms_rows()), zlib_gen((self.room_head(), self.room_rows(), self.room_tail()))
+        return self.gen("rooms", self.rooms_rows()), self.gen("room", (self.room_head(), self.room_rows(), self.room_tail()))
 
 
 def parse_ports(text):
@@ -4438,10 +4449,23 @@ def parse_ports(text):
     return tuple(p for p in out if 0 < p < 65536)
 
 
-def zlib_gen(rows, salt=0):
-    """A one-byte generation for a GAMES list: the Saturn asks again when it changes."""
-    import zlib
-    return zlib.crc32(repr((salt, rows)).encode()) & 0xFF
+class Generations:
+    """One-byte generations the Saturn compares with the list it holds: each moves on whenever its content changes,
+    so two different contents never share one across a change (a hash of the content did, 1 in 256)."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def __call__(self, key, content):
+        old = self.seen.get(key)
+        if old is None:
+            gen = random.randrange(1, 256)
+        elif old[0] != content:
+            gen = old[1] % 255 + 1
+        else:
+            return old[1]
+        self.seen[key] = (content, gen)
+        return gen
 
 
 def parse_address(raw, default_port=DEFAULT_UDP_PORT):
@@ -4808,6 +4832,7 @@ class Helper:
         self.loading_until = None
         self.away_since = self.clock()
         self.list_key, self.list_gen = None, random.randrange(256)
+        self.list_gens = Generations()
         if links:
             links.on_want = self._partner_pick
             links.rooms.on_start = lambda game: self._partner_pick(game, "the room's start")
@@ -4927,7 +4952,7 @@ class Helper:
         playable first."""
         if self.links and self.links.rooms.room() is not None:
             rows = self.room_rows()
-            return rows, zlib_gen(rows, 0x100)
+            return rows, self.list_gens("pick", (0x100, rows))
         p = self.links.partner_peer() if self.links else None
         listing, plain = self.mine()
         if p is None:
@@ -4936,7 +4961,7 @@ class Helper:
             mine = None if plain else dict(listing)
             theirs = None if p.lflags & L_PLAIN or p.members is None else (p.games if p.games is not None else {})
             rows = pick_rows(mine, theirs)
-        return rows, zlib_gen(rows, p.idx if p else 0)
+        return rows, self.list_gens("pick", (p.idx if p else 0, rows))
 
     def _set_pick(self, game):
         self.pick = game
@@ -5545,6 +5570,8 @@ class Companion:
             fl &= ~M_OLD                # a game's own switchboard never shows rooms
         if r.phase == PH_PLAYING and r.seat_of(h) is None and status.startswith("Playing"):
             status = "Watching " + r.title
+        if status == "In lobby":
+            status = "In the room"     # on the menu, here
         out = dict(self._who(h, r), status=status, tags=[t for bit, t in MEMBER_FLAGS if fl & bit])
         if h in r.requests:
             out["wants"] = r.requests[h] + 1
@@ -5610,14 +5637,23 @@ class Companion:
         L, R, me = self.L, self.L.rooms, self.L.hid
         mine = R.room()
         can_invite = mine is None or mine.host == me
-        players = [dict(self._who(me), status=self._mine(), room=mine is not None, invite=False)]
+
+        def where(h, status):
+            r = R.room_of(h)
+            if r is None or status != "In lobby":
+                return status
+            return "In your room" if r.host == me else "In %s's room" % R.name_of(r.host, r)
+        players = [dict(self._who(me), status=where(me, self._mine()), room=mine is not None, invite=False)]
+        others = []
         for p in L.listed():
             if p.state == "gone":
                 continue
-            players.append(dict(self._who(p.hid), status=self._where(*L._row_where(p, True, True)),
-                                room=R.in_room(p.hid),
-                                invite=can_invite and p.state == "linked" and not (
-                                    mine and (p.hid in mine.members or p.hid in mine.invites))))
+            status = self._where(*L._row_where(p, True, True))
+            others.append(dict(self._who(p.hid), status=where(p.hid, status), room=R.in_room(p.hid),
+                               free=status == "In lobby" and not R.in_room(p.hid),
+                               invite=can_invite and p.state == "linked" and not (
+                                   mine and (p.hid in mine.members or p.hid in mine.invites))))
+        players += sorted(others, key=lambda x: not x.pop("free"))     # free players first
         rooms = []
         for r in R.listed():
             if r.rid == R.mine:
@@ -5625,6 +5661,7 @@ class Companion:
             rooms.append({"id": "%08x" % r.rid, "host": self._who(r.host, r), "title": r.title,
                           "private": r.private, "playing": r.playing, "seats": len(r.seats), "taken": r.taken(),
                           "members": len(r.members), "invited": R.invited(r),
+                          "who": [R.name_of(h, r) for h in r.members],
                           "can_join": not r.playing and (not r.private or R.invited(r))})
         health, age = self._health()
         code, until = R.note
@@ -5634,7 +5671,8 @@ class Companion:
         else:
             where = ("Not in the lobby", "Looking for players", "In the lobby", "Left the lobby (idle)", "Offline",
                      "Lobby full", "Left the lobby (Saturn off)")[L.lobby_state()]
-        st = {"me": dict(self._who(me), status=self._mine()), "lobby": L.lobby_state(), "players": players,
+        st = {"me": dict(self._who(me), status=players[0]["status"]), "lobby": L.lobby_state(), "players": players,
+              "mister": bool(self.H.launcher and self.H.launcher.available()),
               "where": where, "news": R.news_now()[1] or None,
               "rooms": rooms, "room": self._room(mine) if mine else None, "health": health,
               "note": WEB_ERRORS.get(code, "Refused (error %d)." % code) if code and L.clock() < until else None}
@@ -6007,6 +6045,9 @@ function btn(label, body, cls) {
   return `<button class="${cls || ""}" data-act='${esc(JSON.stringify(body))}'>${esc(label)}</button>`;
 }
 
+function backHint() {
+  return S.mister ? "To come back to this room: OSD > Reset on the MiSTer." : "To come back to this room: press Reset on the Saturn (on a MiSTer: OSD > Reset).";
+}
 function tags(x) {
   return x.tags.map((t) => chip(t, t === "HOST" || t === "READY" ? "acc" : "warn")).join("");
 }
@@ -6046,13 +6087,13 @@ function renderRoom(r) {
   h += `</div></div></div>`;
   if (r.phase === "loading" || r.phase === "waiting") {
     const n = r.not_loaded.length, secs = r.secs === null ? "" : ` (${r.secs} s)`;
-    h += `<div class="hint"><span>Starting <b>${esc(r.title)}</b>${n ? `: waiting for ${n} to load: ${esc(r.not_loaded.join(", "))}` : ": everyone is in"}${secs}. Reset a console to come back to this room.</span></div>`;
+    h += `<div class="hint"><span>Starting <b>${esc(r.title)}</b>${n ? `: waiting for ${n} to load: ${esc(r.not_loaded.join(", "))}` : ": everyone is in"}${secs}. ${backHint()}</span></div>`;
     if (host) h += `<div class="bar">` + (r.phase === "waiting" ? btn("Start without them", {op: "decide", what: "go"}, "go") + btn("Wait", {op: "decide", what: "wait"}) : "") + btn("Cancel the start", {op: "decide", what: "cancel"}, "no") + `</div>`;
   }
   if (r.phase === "playing") {
     const away = r.seats.filter((s) => s.id && /^Playing/.test(s.status || "")).map((s) => s.name).filter((n) => n !== S.me.name);
     const meIn = /^Playing/.test(S.me.status || "");
-    h += `<div class="hint"><span>Playing <b>${esc(r.title)}</b>.${!meIn && away.length ? " Waiting for " + esc(away.join(", ")) + " to come back" + (r.secs != null ? ` (${r.secs} s)` : "") + "." : " Reset a console to come back to this room."}</span></div>`;
+    h += `<div class="hint"><span>Playing <b>${esc(r.title)}</b>.${!meIn && away.length ? " Waiting for " + esc(away.join(", ")) + " to come back" + (r.secs != null ? ` (${r.secs} s)` : "") + "." : " " + backHint()}</span></div>`;
     if (host) h += `<div class="bar">` + confirmBtn("End game - back to room", "End " + (r.title || "the game") + " for everyone and go back to the room?", {op: "end"}, "go") + `</div>`;
   }
   h += `<div class="row"><div class="main"><div class="sub">Game</div><div class="name">${esc(r.title || "No game picked yet")}</div></div>`;
@@ -6097,7 +6138,7 @@ function renderRoom(r) {
   }
   if (r.invited.length) h += `<div class="sub" style="margin-top:8px">Invited: ${r.invited.map((x) => esc(x.name)).join(", ")}</div>`;
   if (host && !r.playing) {
-    h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}) + `</div>`;
+    h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}) + `<span class="sub">${r.private ? "Private: only players you invite can join." : "Public: anyone in the lobby can join."}</span></div>`;
     h += `<div class="bar">` + btn(r.title ? "Start " + r.title : "Start", {op: "start"}, "go") + `</div>`;
   }
   h += `<div class="bar">` + (host && r.seats.concat(r.watching).filter((x) => x.id).length > 1 ?
@@ -6113,17 +6154,17 @@ function renderHealth(x, live) {
     h += `<details><summary>Details</summary><table><tr><th>Sent</th><th>Received</th><th>Lost payloads</th><th>Heard</th></tr><tr><td>${x.sent} B</td><td>${x.received} B</td><td>${x.lost}</td><td>${live.age == null ? "-" : live.age + " s ago"}</td></tr></table></details>`;
     return h + `</section>`;
   }
-  h += `<div class="sub">${esc(x.title)}: ${x.seats} seats, input delay ${x.delay} frames, host ${esc(x.host)}${x.you_host ? " (you)" : ""}. You: ${x.you.seat ? "P" + x.you.seat : "watching"}; your Saturn's stalls ${x.you.stalls}, drops ${x.you.drops}.</div>`;
+  h += `<div class="sub">${esc(x.title)}: ${x.seats} seats, input delay ${x.delay} frames, host ${esc(x.host)}${x.you_host ? " (you)" : ""}. You: ${x.you.seat ? "P" + x.you.seat : "watching"}.</div>`;
   const rep = x.report;
   if (!rep) return h + `<div class="empty">No report from the host yet.</div></section>`;
   const tot = rep.rows.reduce((a, r) => a + (r.held || 0), 0) || 1;
   h += `<div class="sub" style="margin:6px 0">Frame ${rep.frame}, ${rep.fps == null ? "?" : rep.fps} frames/s. ${rep.waits_on ? "The host waits most on <b>" + esc(rep.waits_on) + "</b>." : ""} Report ${live.age == null ? "" : live.age + " s old"}.</div>`;
-  h += `<details><summary>Details</summary><table><tr><th>Seat</th><th>Player</th><th>Waited on</th><th>Late</th><th>Stalls</th></tr>`;
+  h += `<details><summary>Details</summary><table><tr><th>Seat</th><th>Player</th><th>Waited on</th><th>Late</th></tr>`;
   for (const r of rep.rows) {
     const share = Math.round(100 * (r.held || 0) / tot);
-    h += `<tr class="${r.gone ? "off" : ""}"><td>P${r.seat}</td><td>${r.name ? esc(r.name) + (r.gone ? " (gone)" : "") : "empty"}</td><td><div class="meter"><i style="width:${share}%"></i></div>${share}%</td><td>${r.late == null ? "?" : r.late + " ms"}</td><td>${r.stalls == null ? "?" : r.stalls}</td></tr>`;
+    h += `<tr class="${r.gone ? "off" : ""}"><td>P${r.seat}</td><td>${r.name ? esc(r.name) + (r.gone ? " (gone)" : "") : "empty"}</td><td><div class="meter"><i style="width:${share}%"></i></div>${share}%</td><td>${r.late == null ? "?" : r.late + " ms"}</td></tr>`;
   }
-  h += `</table><div class="sub" style="margin-top:6px">"Waited on": the share of frames the host held for that seat's pad last. "Late": how long after a frame's first pad that seat's pad came in, on the host's clock. Stalls: frames that Saturn paused for its input.</div></details>`;
+  h += `</table><div class="sub" style="margin-top:6px">"Waited on": the share of frames the host held for that seat's pad last. "Late": how long after a frame's first pad that seat's pad came in, on the host's clock.</div></details>`;
   return h + `</section>`;
 }
 
@@ -6140,18 +6181,23 @@ function render(live) {
   }
   if (st.room) h += renderRoom(st.room);
   h += renderHealth(st.health, live);
+  if (st.lobby === 4) {
+    $("app").innerHTML = h + `<section><div class="empty">You are offline. Choose Go online on your Saturn to see the players and rooms.</div></section>`;
+    $("cost").textContent = "";
+    return;
+  }
   h += `<section><h2>Rooms (${st.rooms.length})</h2>`;
   if (!st.rooms.length) h += `<div class="empty">No other rooms.</div>`;
   for (const r of st.rooms) {
-    h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">${esc(r.title || "no game yet")} &middot; ${r.taken}/${r.seats} seats &middot; ${r.members} in it ${r.private ? chip("PRIVATE") : ""}${r.playing ? chip("PLAYING", "ok") : ""}</div></div><div class="btns">`;
+    h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">${esc(r.title || "no game yet")} &middot; ${r.taken}/${r.seats} seats ${r.private ? chip("PRIVATE") : ""}${r.playing ? chip("PLAYING", "ok") : ""}</div><div class="sub">${esc(r.who.join(", "))}</div></div><div class="btns">`;
     if (r.can_join) h += btn("Join", {op: "join", room: r.id}, "pri") + btn("Watch", {op: "join", room: r.id, watch: true});
     h += `</div></div>`;
   }
-  if (!st.room) h += `<div class="bar">${btn("Create a room", {op: "create"}, "pri")}${btn("Private room", {op: "create", private: true})}</div>`;
+  if (!st.room) h += `<div class="bar">${btn("Create a room", {op: "create"}, "pri")}${btn("Private room", {op: "create", private: true})}<span class="sub">A private room: only players you invite can join.</span></div>`;
   const others = st.players.length - 1;
   h += `</section><section><h2>Players here: ${others ? "you + " + others : "just you"}</h2>`;
   for (const p of st.players) {
-    h += `<div class="row"><div class="main"><div class="name">${esc(p.name)}${p.me ? " (you)" : ""}</div><div class="sub">${statusChip(p.status)}${p.room ? chip("IN A ROOM") : ""}</div></div><div class="btns">${p.invite ? btn("Invite", {op: "invite", player: p.id}) : ""}</div></div>`;
+    h += `<div class="row"><div class="main"><div class="name">${esc(p.name)}${p.me ? " (you)" : ""}</div><div class="sub">${statusChip(p.status)}</div></div><div class="btns">${p.invite ? btn("Invite", {op: "invite", player: p.id}) : ""}</div></div>`;
   }
   h += `</section>`;
   $("app").innerHTML = h;
@@ -6363,6 +6409,7 @@ class Server:
         for key, mask in self.sel.select(timeout):
             if key.data and key.data[0] == "web":
                 self.web.on_event(key, mask)
+
             elif key.fileobj is self.lsock:
                 self._accept()
             elif self.conn and key.fileobj is self.conn["sock"]:

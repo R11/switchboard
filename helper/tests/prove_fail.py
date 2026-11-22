@@ -331,6 +331,9 @@ MUTATIONS = [
     (PY, "rooms: a decline keeps the invite", "            if p.hid in r.invites:\n                r.invites.remove(p.hid)",
      "            if False:\n                r.invites.remove(p.hid)"),
     (PY, "rooms: no room gens in STATE", "            body += bytes(self.rooms.gens())", "            pass"),
+    (PY, "round 4: a gen is a hash of its content", "        old = self.seen.get(key)\n        if old is None:",
+     "        import zlib\n        return zlib.crc32(repr(content).encode()) & 0xFF\n        old = self.seen.get(key)\n        if old is None:"),
+    (PY, "round 4: a recent peer's address held by another is still called", "            if addr in held:", "            if False:"),
     (PY, "rooms: ROOM_DO seat reads the wrong peer", "h = hid_of(b & 0xFF)", "h = hid_of(a)"),
     (PY, "rooms: a start loads nothing", "        self.on_start(st[\"game\"])", "        pass"),
     (PY, "rooms: leaving the lobby keeps the room", "        self.rooms.leave_all(why)\n        n = 0", "        n = 0"),
@@ -436,7 +439,7 @@ def main():
                 f.write(src.replace(old, new))
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             env[{PY: "SBHELPER_UNDER_TEST", C: "SBFRAME_UNDER_TEST", SBC: "SBC_UNDER_TEST"}[path]] = dst
-            mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e", "test_lockstep"],
+            mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e", "test_lockstep", "test_rooms"],
                     C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}[path]
             if what.startswith("ls:"):
                 mods = ["test_lockstep"]

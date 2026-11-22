@@ -612,6 +612,21 @@ class Restart(LinkTest):
         self.assertEqual(rows(c)[1]["DAVE"][1], sb.W_LOST)
         self.assertEqual(rows(d2)[1], {})
 
+    def test_a_new_identity_at_a_known_address_is_never_called_with_the_old_one(self):
+        c, d = self.make_s("CAROL", "c"), self.make_s("DAVE", "d")
+        self.link(c, d)
+        port = d.port
+        d.close()
+        self.all.remove(d)
+        os.remove(os.path.join(self.dir, "d.json"))
+        self.advance(sb.LOSS_S + sb.LOST_KEEP_S + 2, c)  # C forgets the link, not the recent peer
+        d2 = self.make_s("DAVE", "d", port)              # a fresh helper state at the same address
+        self.link(c, d2)
+        self.assertIn(d2.hid, c.peers)
+        self.advance(sb.RELINK_SLOW_S * 3)
+        self.assertEqual(d2.stats["refused"], 0)         # C's relinks to the old DAVE reached the new one
+        self.assertNotIn(d.hid, c.recent)
+
     def idx(self, l, name):
         return rows(l)[1][name][0]
 
