@@ -71,6 +71,24 @@ def make_disc(folder, stem, match_id=None, title="DIE HARD ARCADE", payload=True
     return os.path.join(folder, stem + ".cue")
 
 
+def make_lobby_disc(folder, stem="SBLOBBY", product=b"SB-LOBBY  "):
+    """A Track 01 + cue shaped like lobby/mkdisc.py's: IP.BIN with the lobby product number, an ISO with no XBAND."""
+    os.makedirs(folder, exist_ok=True)
+    ip = bytearray(2048)
+    ip[0:16], ip[0x20:0x2A], ip[0x60:0x6D] = b"SEGA SEGASATURN ", product, b"SATURN ONLINE"
+    pvd = bytearray(2048)
+    pvd[0], pvd[1:6], pvd[6] = 1, b"CD001", 1
+    pvd[156:156 + 34] = _rec("\0", 18, 2048, True)
+    sectors = {0: bytes(ip), 16: bytes(pvd), 18: _rec("\0", 18, 2048, True) + _rec("\1", 18, 2048, True) +
+               _rec("0.BIN;1", 20, 100, False)}
+    with open(os.path.join(folder, stem + ".bin"), "wb") as f:
+        for lba in range(22):
+            f.write(b"\0" * 16 + sectors.get(lba, b"").ljust(2048, b"\0") + b"\0" * 288)
+    with open(os.path.join(folder, stem + ".cue"), "w") as f:
+        f.write('FILE "%s.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n' % stem)
+    return os.path.join(folder, stem + ".cue")
+
+
 class ReadDisc(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -123,6 +141,18 @@ class Shelf(unittest.TestCase):
         self.assertEqual(shelf.mgl_path(shelf.find(DIE_HARD)["cue"]), "ONLINE/SBDH/SBDH.cue")
         self.assertIsNone(shelf.find(0x0BADF00D))
         self.assertIsNone(shelf.find(0x0BADF00E))
+
+    def test_the_lobby_disc_is_found_and_not_listed(self):
+        make_disc(os.path.join(self.root, "online", "SBDH"), "SBDH", DIE_HARD)
+        make_lobby_disc(os.path.join(self.root, "online", "SBOTHER"), "SBOTHER", product=b"T-99901G  ")
+        cue = make_lobby_disc(os.path.join(self.root, "online", "SBLOBBY"))
+        shelf = sb.GameShelf(roots=[self.root])
+        shelf.scan()
+        self.assertEqual(shelf.listing(), [(DIE_HARD, "DIE HARD ARCADE")])
+        self.assertEqual(shelf.lobby, cue)
+        self.assertEqual(shelf.mgl_path(shelf.lobby), "online/SBLOBBY/SBLOBBY.cue")
+        shelf.scan()                                    # from the scan cache
+        self.assertEqual(shelf.lobby, cue)
 
     def test_no_online_folder_is_a_plain_saturn(self):
         make_disc(os.path.join(self.root, "SBLB"), "SBLB", LAST_BRONX)
@@ -501,6 +531,77 @@ class MenuClient(PickBase):
         self.assertEqual(self.ask(POLL)[0], sb.T_STATE)
         self.run_for(1)
         self.assertIn("load_core", self.cmd_text())
+
+
+class LobbyReturn(PickBase):
+    """A game over on a MiSTer loads the lobby disc, only for the game this Saturn is on, while it is on the call."""
+
+    def setUp(self):
+        super().setUp()
+        make_lobby_disc(os.path.join(self.root, "online", "SBLOBBY"))
+        self.shelf.scan()
+        self.helper(sb.Launcher(self.cmd, self.mgl_dir, clock=self.clock))
+
+    def helper(self, launcher, lobby_return=True):
+        self.h = sb.Helper(os.path.join(self.dir, "p.txt"), shelf=self.shelf, launcher=launcher, clock=self.clock,
+                           lobby_return=lobby_return)
+        self.call = self.h.new_call()
+        t, _, body = self.ask(sb.T_HELLO, hello())
+        self.assertEqual(t, sb.T_WELCOME)
+        self.h.set_presence(True)
+        return struct.unpack(">I", body[1:5])[0]
+
+    def mgl(self):
+        with open(os.path.join(self.mgl_dir, "sbhelper.mgl")) as f:
+            return f.read()
+
+    def test_a_game_over_loads_the_lobby_disc_after_its_delay(self):
+        self.h._game_over(DIE_HARD, "test")
+        self.assertIn('path="online/SBLOBBY/SBLOBBY.cue"', self.mgl())
+        self.run_for(sb.LOBBY_RETURN_S - 0.2)
+        self.assertEqual(self.cmd_text(), "")
+        self.run_for(0.4)
+        self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, "sbhelper.mgl"))
+        self.assertEqual(self.h.launch_lobby, 0)
+
+    def test_not_for_another_game_nor_while_away_nor_when_off(self):
+        self.h._game_over(LAST_BRONX, "another disc's game")
+        self.h.set_presence(False)
+        self.h._game_over(DIE_HARD, "the Saturn is not on the call")
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text(), "")
+        self.helper(sb.Launcher(self.cmd, self.mgl_dir, clock=self.clock), lobby_return=False)
+        self.h._game_over(DIE_HARD, "lobby return off")
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text(), "")
+
+    def test_no_lobby_disc_no_launcher(self):
+        shutil.rmtree(os.path.join(self.root, "online", "SBLOBBY"))
+        self.shelf.scan()
+        self.h._game_over(DIE_HARD, "no lobby disc")
+        self.helper(sb.Launcher(os.path.join(self.dir, "absent"), self.mgl_dir, clock=self.clock))
+        self.h._game_over(DIE_HARD, "no MiSTer")
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text(), "")
+
+    def test_the_same_disc_coming_back_keeps_it_another_disc_cancels_it(self):
+        self.h._game_over(DIE_HARD, "its partner left")
+        self.run_for(1.0)
+        self.ask(sb.T_HELLO, hello())                    # the game dropped to its switchboard first
+        self.run_for(sb.LOBBY_RETURN_S + 0.5)
+        self.assertEqual(self.cmd_text().count("load_core"), 1)
+        open(self.cmd, "w").close()
+        self.h._game_over(DIE_HARD, "again")
+        self.ask(sb.T_HELLO, hello(game=LAST_BRONX, title=b"LAST BRONX"))      # the player loaded another disc
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text(), "")
+
+    def test_a_pick_replaces_it(self):
+        self.h._game_over(DIE_HARD, "test")
+        self.assertEqual(self.ask(sb.T_PICK, struct.pack(">I", LAST_BRONX))[::2], (sb.T_OK, b"\x00\x01"))
+        self.assertIn('path="online/SBLB/SBLB.cue"', self.mgl())
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text().count("load_core"), 1)
 
 
 @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")

@@ -24,6 +24,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -680,6 +681,38 @@ class Play(E2E):
         self.assertEqual(len(self.mm.log), self.mm_after_link)     # no matchmaker after the first contact
         self.assertEqual(ha.log().count("linked to "), 1)
         print("\nrelay totals A %s B %s" % (ha.relay_totals(), hb.relay_totals()))
+
+    def test_a_game_over_takes_both_misters_back_to_the_lobby_disc(self):
+        import test_games
+        root = os.path.join(self.dir, "Saturn")
+        test_games.make_disc(os.path.join(root, "online", "SBDH"), "SBDH", DIE_HARD)
+        test_games.make_lobby_disc(os.path.join(root, "online", "SBLOBBY"))
+        cmd, mgl = {}, {}
+        for tag in "ab":
+            mgl[tag] = os.path.join(self.dir, "mgl-" + tag)
+            os.mkdir(mgl[tag])
+            cmd[tag] = os.path.join(mgl[tag], "MiSTer_cmd")
+            open(cmd[tag], "w").close()
+        args = lambda t: ["--games", root, "--mister-cmd", cmd[t], "--mgl-dir", mgl[t]]
+        ha, a = self.player("a", "ALICE", args=args("a"))
+        hb, b = self.player("b", "BOB", args=args("b"))
+        a.find(sb.ROLE_WAIT)
+        time.sleep(1.0)
+        b.find(sb.ROLE_JOIN)
+        a.until(lambda f, r: r.get("BOB", (0, 0))[1] == sb.W_SWITCHBOARD, 10, "A sees BOB")
+        b.until(lambda f, r: r.get("ALICE", (0, 0))[1] == sb.W_SWITCHBOARD, 5, "B sees ALICE")
+        self.start_both(a, b)
+        self.relay_round(a, b, 1)
+        read = lambda t: Path(cmd[t]).read_text()
+        time.sleep(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual((read("a"), read("b")), ("", ""))         # nothing while the game runs
+        b.reattach()                                    # BOB quits to his switchboard; ALICE is still in the game
+        time.sleep(sb.LOBBY_RETURN_S + 1.5)
+        for t, h, why in (("b", hb, "re-attach"), ("a", ha, "BOB#\\d+\\([^)]*\\) left the game")):
+            self.assertEqual(read(t), "load_core %s\n" % os.path.join(mgl[t], "sbhelper.mgl"), t)
+            with open(os.path.join(mgl[t], "sbhelper.mgl")) as f:
+                self.assertIn('path="%s"' % os.path.join(root, "online", "SBLOBBY", "SBLOBBY.cue"), f.read())
+            self.assertRegex(h.log(), r"game A007FED9 over \(%s\): back to the lobby disc" % why)
 
     def test_game_bytes_after_a_silence_still_reach_the_peer(self):
         ha, a, hb, b = self.linked()

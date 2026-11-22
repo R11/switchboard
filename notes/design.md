@@ -348,6 +348,42 @@ reading its reply: the UART FIFO overruns in about 5 ms (`satiator-menu.md` 4).
   ... START / GO on both, as in section 5
 ```
 
+### The online panel and the lobby disc
+
+`panel/` is the lobby screen every Saturn client shares: the Satiator menu's Online panel lifted out of its
+picklist loops (satiator-menu f2035d5, `online/panel.c`), so the lobby disc and the menu look and behave the
+same. It is a state machine on top of `sbc.c`:
+
+- `panel_poll()` is one POLL over every STATE page (touched bit once), GAMES when the gen changes, TITLE? for
+  peers' unknown games. Its return is the program's to act on: 0 the call failed, 2 a START, 3 a LOAD.
+- `panel_input()` takes pressed edges and runs the requests (ASK, ANSWER, UNREADY, ONLINE, PICK); it answers
+  with what the program does next: close, call again, poll now, loading (the console is about to be reset), or
+  "accepted" (a menu opens the panel if it was closed).
+- `panel_draw()` lays the screen out in pixels through `panel_draw_t` (window, text with a colour, a list with
+  the cursor and greyed rows) at the satiator own-libs build's coordinates. `panel_host_t` carries what only the
+  program knows: its own titles, why it cannot load a game, a rescan, the footer, and whether it mounts picks
+  itself (a LOAD client) or not.
+- An ask pops up over any screen once, until it is withdrawn or asked again. A greyed game is refused with its
+  reason and never sent as PICK. PICK 1 shows "Loading", 0 "Put in", 3 waits for the LOAD.
+
+Rooms (step B) add a row kind (a room) and a screen (the room's seats); the lobby list, prompt and game list
+stay as they are.
+
+The lobby disc (`lobby/`, NAS `Saturn/online/SBLOBBY`) is that panel on a disc of its own: HELLO version 5, caps
+`5F` (no 100), game 0, title `SATURN ONLINE`, so peers list it IN MENU and its helper uses its own game folders.
+It has no game: on a MiSTer the helper loads the pick (and the partner's pick) and the console is reset into
+it; elsewhere the panel says "Put in <game>" and the disc's own switchboard picks up the pending start. Its
+IP.BIN product number `SB-LOBBY` is how a helper recognises it in an online folder.
+
+**Back to the lobby (MiSTer).** When a game this Saturn was playing ends, the helper loads the lobby disc from
+the online folders, 3 s later (`LOBBY_RETURN_S`), if it has a launcher and found the disc. A game ends when the
+relay or lockstep session ends (the switchboard came back with a HELLO from that disc, the partner's helper
+left, or the partner's INFO stops saying it plays with us), but only while this Saturn is on the call in that
+game: a held relay that times out, another disc, or another core is never replaced. A pick replaces a pending
+return, and the same disc's switchboard coming back within the 3 s keeps it. `--lobby-return off` (or
+`SBHELPER_LOBBY_RETURN=off`) turns it off; on the MiSTer that is `args = --lobby-return off` in netlink.ini's
+`[helper]` section.
+
 ### Helper <-> helper datagrams
 
 The prefix is `SBL2` plus a type byte and the sender's helper id, so stock peers and version 3 helpers
@@ -552,6 +588,7 @@ DreamPi (`rig/stockpair.sh`), unchanged from today.
 | 5 | introductions (played-with only), tokens; game redial into helper | third player (real Saturn + DreamPi, or a scripted helper with a fake Saturn): C matches A, B sees C | B's helper log shows zero matchmaker requests and a direct link to C; B's screen lists C |
 | 6 | retire AT*NL v2 | the switchboard never sends AT*NL; old discs fall back cleanly | daemon log has no `*NL` lines across a phase-4 session; stock regression unchanged |
 | 7 | the lobby (plan of 2026-11-18, step 1): always findable in room -1, mesh introductions, household election, ask/accept, `online` folder lists, one pick starts both, idle/off/loading timers | MiSTer + Mac rig + headless players on the live matchmaker, all on one LAN (one household) | screenshots of the lobby, the ask prompt, OFF during a reset, both in the same game scene; helper logs (matchmaker requests, relay totals) |
+| 8 | the shared panel (`panel/`), the lobby disc, back to the lobby (plan step A) | lobby disc on the MiSTer + the Satiator menu (own-libs build) in the Mac rig + a headless player, live matchmaker | side-by-side shots of the two panels; the ask on the lobby disc; both consoles in the same Die Hard scene; the MiSTer helper log's load_core of the lobby disc after the Mac left the game |
 
 ## 8. Open questions for the user
 

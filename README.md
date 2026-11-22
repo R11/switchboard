@@ -19,6 +19,17 @@ The screens are built as saturn-app `lobby_scene_t` scenes with saturn-app's key
 
 `build/switchboard.bin` is the image without its payload. It shows "NO PAYLOAD" if booted as is.
 
+## The lobby disc and the shared panel
+
+`panel/` is the online panel (players, asks, the pair's games) as a portable module on `sbc.c`, drawn through a
+small interface; the Satiator menu's Online panel is its origin and is meant to adopt it. `lobby/` builds
+SATURN ONLINE, a disc with no game that runs the panel full screen (VDP1 text from saturn-libs, the Satiator
+menu's window and cursor). `./build.sh` also writes `build/SBLOBBY/SBLOBBY.cue` + `.bin`; put that folder in
+an `online` folder (NAS `Saturn/online/SBLOBBY`). On a MiSTer the helper then loads it again when a game ends
+(`--lobby-return off` to stop that). `panel/tests/run.sh` runs the panel's host tests, `panel/tests/prove_fail.py`
+checks that they catch broken panels. `rig/lobbydisc.py` drives the bench: the lobby disc on the MiSTer against
+the Satiator menu in the Mac rig. See notes/design.md, *The online panel and the lobby disc*.
+
 ## Make a disc
 
 ```sh

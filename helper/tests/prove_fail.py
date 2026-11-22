@@ -268,6 +268,15 @@ MUTATIONS = [
     (SBC, "sbc pick 3 dropped", "r[1] <= 3 ? r[1] : 0", "r[1] <= 2 ? r[1] : 0"),
     (SBC, "sbc MY_GAMES first page only", "    } while (start < total);", "    } while (0);"),
     (SBC, "sbc LOADING status dropped", "failed ? 1 : 0 };", "0 };"),
+    (PY, "lobby return: a partner leaving is no game over",
+     '                self.on_game_over(pt.game, "%s left the game" % p.label())', "                pass"),
+    (PY, "lobby return: a relay ending is no game over", "            self.on_game_over(pt.game, why)\n        return pt.game",
+     "            pass\n        return pt.game"),
+    (PY, "lobby return: the lobby disc is not found", "if lob and lobby is None:", "if False:"),
+    (PY, "lobby return: for any game", "game and game == self.game and self.shelf.lobby", "game and self.shelf.lobby"),
+    (PY, "lobby return: while away", "(self.in_hello or self.away_since is None)", "True"),
+    (PY, "lobby return: off is ignored", "if not (self.lobby_return and game", "if not (True and game"),
+    (PY, "lobby return: the same disc coming back cancels it", "if returning and not self.launch_lobby:", "if False:"),
     (SBC, "sbc START session seed dropped", "start->seed2 = got >= 26 ? get32(r + 22) : 0;", "start->seed2 = 0;"),
 ]
 
@@ -295,6 +304,8 @@ def main():
                 mods = ["test_lockstep"]
             elif "idle" in what:
                 mods = ["test_lobby"]
+            elif what.startswith("lobby return"):
+                mods = ["test_games", "test_e2e.Play.test_a_game_over_takes_both_misters_back_to_the_lobby_disc"]
             r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
             ok = r.returncode != 0

@@ -155,6 +155,8 @@ TITLE_MAX = 24
 PICK_S = 120.0              # a pick is shown to peers this long unless our new disc says HELLO first
 LAUNCH_DELAY_S = 0.5        # the Saturn reads PICK's answer before its core reloads
 LAUNCH_RETRY_S = 0.5
+LOBBY_RETURN_S = 3.0        # a game over (MiSTer): the lobby disc loads after this, past the game's own last words
+LOBBY_PRODUCT = b"SB-LOBBY"  # the lobby disc's IP.BIN product number (lobby/mkdisc.py)
 LAUNCH_WAIT_S = 15.0        # MiSTer_cmd has no reader while Main restarts for a core: ENXIO is retried this long
 LOAD_SETTLE_S = 10.0        # a load_core that brings no new MiSTer_cmd by then is taken as failed
 GAMES_RESCAN_S = 300.0
@@ -506,6 +508,7 @@ class Patch:
         self.drops = self.peer_drops = self.resumes = 0
         self.lost_drop = False          # we dropped our call because the link went silent: the peer did too
         self.peer_joined = False        # its INFO has said it plays this game with us
+        self.peer_left = False          # ... and then that it does not
 
     def summary(self):
         return "sent %d B, received %d B, %d payloads lost, %d B after it ended, %d B dropped" % (
@@ -640,6 +643,7 @@ class Links:
         self.want_pick = False          # want came from a pick (the partner loads it), not an old Saturn's READY
         self.want_launch = False        # this helper is loading the wanted disc
         self.on_want = lambda game: None    # the partner picked a game: the Helper loads it if it can
+        self.on_game_over = lambda game, why: None      # a game our Saturn was playing ended
         self.games_source = lambda: (0, [], True)   # (gen, [(id, title)], plain)
         self.ls = None                  # Lockstep, when a session file is given
 
@@ -1578,6 +1582,9 @@ class Links:
                     self.mark_played(p)
             elif pt.peer_joined and pt.held_since is not None:
                 self._end_held("it left the game")
+            elif pt.peer_joined and pt.active and not pt.peer_left:
+                pt.peer_left = True
+                self.on_game_over(pt.game, "%s left the game" % p.label())
         if pt and not pt.active and pt.hid == p.hid and not self._they_ready(p):
             self.end_patch("it is no longer ready")
         self._adopt_want(p)
@@ -1826,6 +1833,7 @@ class Links:
         if pt.active:
             self.local["partner"] = NO_HID
             self._info_all()
+            self.on_game_over(pt.game, why)
         return pt.game
 
     def hold_patch(self, why, tell=True, hang_up=False, lost=False):
@@ -2767,6 +2775,8 @@ class Lockstep:
         if self.sid is None:
             return
         log.info("lockstep %08X ended (%s): %s", self.sid, why, self.summary())
+        if self.active:
+            self.L.on_game_over(self.game, why)
         if tell:
             body = struct.pack(">IB", self.sid, 0)
             for hid in ([self.host_hid] if not self.host else list(self.seat_hid.values())):
@@ -3122,6 +3132,18 @@ def read_disc(cue):
     return None
 
 
+def is_lobby_disc(cue):
+    """The lobby disc (lobby/mkdisc.py): its IP.BIN's product number."""
+    bin_path = _cue_track1(cue)
+    try:
+        with open(bin_path, "rb") as f:
+            f.seek(16)
+            ip = f.read(0x30)
+    except (OSError, TypeError):
+        return False
+    return ip[:16] == b"SEGA SEGASATURN " and ip[0x20:0x20 + len(LOBBY_PRODUCT)] == LOBBY_PRODUCT
+
+
 class GameShelf:
     """The switchboard discs in the `online` folder of each Saturn games location (or the folders given), read in
     the background and kept by match id."""
@@ -3132,6 +3154,7 @@ class GameShelf:
         self.online_dirs = []
         self.clock, self.depth, self.cache = clock, depth, cache
         self.games = []                 # [{"id", "title", "cue", "mtime"}] in title order
+        self.lobby = None               # the lobby disc's cue, if one is in an online folder
         self.gen = 0
         self.busy = False
         self.scanned = None
@@ -3172,7 +3195,7 @@ class GameShelf:
                     yield os.path.join(d, f)
 
     def scan(self):
-        found, seen = {}, {}
+        found, seen, lobby = {}, {}, None
         if self.folders is None:
             self.online_dirs = self._find_online()
         for top in self.searched():
@@ -3186,14 +3209,19 @@ class GameShelf:
                     continue
                 key = (st.st_size, st.st_mtime)
                 old = self._seen.get(cue)
-                got = old[2] if old and old[:2] == key else read_disc(cue)
-                seen[cue] = key + (got,)
+                got, lob = old[2:] if old and old[:2] == key else (read_disc(cue), None)
+                if lob is None:
+                    lob = not got and is_lobby_disc(cue)
+                seen[cue] = key + (got, lob)
+                if lob and lobby is None:
+                    lobby = cue
                 if got and (got[0] not in found or st.st_mtime > found[got[0]]["mtime"]):
                     found[got[0]] = {"id": got[0], "title": SHORT_TITLES.get(got[0]) or got[1].upper()[:TITLE_MAX] or
                                      "GAME %08X" % got[0], "cue": cue, "mtime": st.st_mtime}
         games = sorted(found.values(), key=lambda g: (g["title"], g["id"]))
         with self.lock:
             self._seen = seen
+            self.lobby = lobby
             if [(g["id"], g["title"], g["cue"]) for g in games] != [(g["id"], g["title"], g["cue"]) for g in self.games]:
                 self.games = games
                 self.gen = (self.gen + 1) & 0xFF
@@ -3207,7 +3235,8 @@ class GameShelf:
                 log.warning("games cache %s: %s", self.cache, e)
         log.info("games: %d switchboard disc%s in %s%s", len(games), "" if len(games) == 1 else "s",
                  ", ".join(self.searched()) or "(no games folder)",
-                 "".join("\n  %08X %s: %s" % (g["id"], g["title"], g["cue"]) for g in games))
+                 "".join("\n  %08X %s: %s" % (g["id"], g["title"], g["cue"]) for g in games) +
+                 ("\n  the lobby disc: %s" % lobby if lobby else ""))
         return games
 
     def scan_async(self):
@@ -3366,8 +3395,11 @@ class Helper:
     KNOWN = (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE, T_TITLE_Q, T_FIND, T_CANCEL_FIND, T_DROP, T_READY, T_UNREADY, T_GO,
              T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE, T_MY_GAMES, T_LOADING)
 
-    def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None):
+    def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None, lobby_return=True):
         self.player = PlayerFile(player_file)
+        self.lobby_return = lobby_return
+        self.launch_lobby = 0           # the game whose end the pending load_core (the lobby disc's) follows
+        self.in_hello = False
         self.links = links
         self.shelf = shelf or GameShelf(folders=[])
         self.launcher = launcher
@@ -3387,6 +3419,7 @@ class Helper:
         self.list_key, self.list_gen = None, random.randrange(256)
         if links:
             links.on_want = self._partner_pick
+            links.on_game_over = self._game_over
             links.games_source = self.games_source
             links.set_local(name=self.player.load())
 
@@ -3432,6 +3465,7 @@ class Helper:
             except OSError as e:
                 log.warning("partner's pick %08X: cannot write %s: %s", game, self.launcher.mgl, e)
                 return
+            self.launch_lobby = 0
             self.launch_at = self.clock() + LAUNCH_DELAY_S
             self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
             self.links.want_launch = True
@@ -3439,6 +3473,22 @@ class Helper:
         else:
             log.info("partner's pick %08X: %s", game,
                      "not in our online folder" if not g else "the player swaps the disc")
+
+    def _game_over(self, game, why):
+        """The game our Saturn was in ended (its switchboard came back, or the others left): on a MiSTer, load the
+        lobby disc. Only while this Saturn is on the call in that game, so another core or disc is never replaced."""
+        if not (self.lobby_return and game and game == self.game and self.shelf.lobby and self.launcher and
+                self.launcher.available() and (self.in_hello or self.away_since is None)):
+            return
+        path = self.shelf.mgl_path(self.shelf.lobby)
+        try:
+            self.launcher.write_mgl(path)
+        except OSError as e:
+            log.warning("game over: cannot write %s: %s", self.launcher.mgl, e)
+            return
+        self.launch_at = self.clock() + LOBBY_RETURN_S
+        self.launch_until, self.launch_waited, self.launch_lobby = self.launch_at + LAUNCH_WAIT_S, False, game
+        log.info("game %08X over (%s): back to the lobby disc %s in %.0f s", game, why, path, LOBBY_RETURN_S)
 
     def pick_list(self):
         """(rows, gen) for GAMES to a lobby Saturn: with a partner, the pair's list, playable first."""
@@ -3489,7 +3539,9 @@ class Helper:
                 self.launcher.load()
                 log.info("load_core %s sent to %s", self.launcher.mgl, self.launcher.cmd)
                 self.launch_at = None
-                if self.links:
+                if self.launch_lobby:
+                    self.launch_lobby = 0
+                elif self.links:
                     self.links.loading = True
                     self.links._info_all()
                 return
@@ -3529,7 +3581,7 @@ class Helper:
             self._set_pick(0)
             return self._ok(seq)
         if self.saturn_caps & CAP_LOADS_DISCS:
-            self.launch_at = None
+            self.launch_at, self.launch_lobby = None, 0
             self.load = (game, LOAD_OWN)
             self._set_pick(game)
             log.info("PICK %08X: our Saturn loads it", game)
@@ -3543,6 +3595,7 @@ class Helper:
             except OSError as e:
                 log.warning("PICK %08X: cannot write %s: %s", game, self.launcher.mgl, e)
                 return self._error(seq, E_LAUNCH)
+            self.launch_lobby = 0
             self.launch_at = self.clock() + LAUNCH_DELAY_S
             self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
             if self.links and self.links.want == game:
@@ -3682,7 +3735,9 @@ class Helper:
             self.saturn_ver, self.saturn_caps = ver, caps
             was = call.pop("relay_game", 0)
             name = self.player.load()
+            returning = self.launch_lobby if self.launch_at is not None else 0
             self.launch_at = self.load = self.loading_until = None
+            self.launch_lobby, self.in_hello = 0, True
             self._set_pick(0)
             self.shelf.refresh()
             if self.links:
@@ -3696,6 +3751,9 @@ class Helper:
                 L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
                 L.set_local(name=name, where=W_SWITCHBOARD, partner=NO_HID)
                 L.set_present(True)
+            if returning and not self.launch_lobby:
+                self._game_over(returning, "its switchboard came back")
+            self.in_hello = False
             log.info("HELLO ver %d caps %08X game %08X %r; name %r%s", ver, caps, self.game, self.title, name,
                      "; back from %08X" % was if was else "")
             nb = name.encode("ascii")
@@ -4059,6 +4117,8 @@ def main(argv=None):
     ap.add_argument("--session", default=os.environ.get("SBHELPER_SESSION"),
                     help="lockstep test session (JSON: game, seats, delay; default %s beside the state file, read "
                          "when present)" % LS_SESSION_FILE)
+    ap.add_argument("--lobby-return", choices=("on", "off"), default=os.environ.get("SBHELPER_LOBBY_RETURN", "on"),
+                    help="after a game (MiSTer), load the lobby disc from the online folders")
     ap.add_argument("--log-level", default="info")
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stdout, level=a.log_level.upper(),
@@ -4080,7 +4140,7 @@ def main(argv=None):
         links.lan_addr = a.lan_addr
         links.ls = Lockstep(links, a.session or os.path.join(os.path.dirname(os.path.abspath(state)),
                                                              LS_SESSION_FILE))
-        srv = Server(Helper(a.player_file, links, shelf, launcher), a.host, a.port)
+        srv = Server(Helper(a.player_file, links, shelf, launcher, lobby_return=a.lobby_return == "on"), a.host, a.port)
     except OSError as e:
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
         return 1
