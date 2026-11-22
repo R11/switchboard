@@ -24,12 +24,23 @@
 
 uint32_t g_frames, g_fps = 60;
 static bool g_last_vb;
+static uint16_t g_held, g_prev = 0xFFFF, g_edges;     /* buttons held at boot are not presses */
 
+/* Also samples the pad (INTBACK at the frame edge, collected later): sbc.c waits on the helper in here, and a
+ * press made while it waits must not be lost. */
 void tick_quiet(void)
 {
     bool vb = (TVSTAT & 0x0008) != 0;
-    if (vb && !g_last_vb) g_frames++;
+    if (vb && !g_last_vb) {
+        g_frames++;
+        if (!g_pad_busy && !(*(volatile uint8_t*)SMPC_SF & 1)) pad_begin();
+    }
     g_last_vb = vb;
+    if (g_pad_busy && !(*(volatile uint8_t*)SMPC_SF & 1)) {
+        uint16_t now = pad_collect();
+        g_edges |= (uint16_t)(now & ~g_prev);
+        g_prev = g_held = now;
+    }
 }
 
 void tick(void) { tick_quiet(); }
@@ -58,21 +69,14 @@ static unsigned pad_presses(void)
     static const uint16_t dirs[4] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT };
     static const unsigned to[4] = { PANEL_UP, PANEL_DOWN, PANEL_LEFT, PANEL_RIGHT };
     static int held[4];
-    static uint16_t last = 0xFFFF;          /* buttons held at boot are not presses */
-    uint16_t now = 0;
-    if (smpc_idle()) {
-        if (g_pad_busy) (void)pad_collect();
-        pad_begin();
-        if (smpc_idle()) now = pad_collect();
-        else g_pad_busy = false;
-    }
+    uint16_t once = g_edges;
+    g_edges = 0;
     unsigned out = 0;
     for (int i = 0; i < 4; i++) {
-        if (now & dirs[i]) { if (repeat(&held[i])) out |= to[i]; }
+        if (once & dirs[i]) { held[i] = 1; out |= to[i]; }
+        else if (g_held & dirs[i]) { if (repeat(&held[i])) out |= to[i]; }
         else held[i] = 0;
     }
-    uint16_t once = (uint16_t)(now & ~last);
-    last = now;
     if (once & PAD_A) out |= PANEL_A;
     if (once & PAD_B) out |= PANEL_B;
     if (once & PAD_C) out |= PANEL_C;

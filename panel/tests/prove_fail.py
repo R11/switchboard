@@ -24,6 +24,8 @@ MUTANTS = [
     ("asks pop up only on the lobby screen", "if ((p->asked & bit) || !can_prompt(p)) continue;",
      "if ((p->asked & bit) || p->screen != PANEL_S_LOBBY) continue;"),
     ("the cursor forgets its row", "p->row[i].arg == p->want_arg ||", "0 ||"),
+    ("the cursor on a heading jumps to the first heading", "p->sel < 0 && p->want_kind != R_INFO; i++)",
+     "p->sel < 0; i++)"),
     ("rooms: players in a room are listed with the rest", "if (!listed(q) || in_a_room(p, q->idx)) continue;",
      "if (!listed(q)) continue;"),
     ("rooms: an invite pops up on every poll", "p->invited |= bit;", ""),

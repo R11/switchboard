@@ -562,12 +562,15 @@ static void build(panel_t* p)
     case PANEL_S_LOBBY:
         caption(p, "Online - ", p->me[0] ? p->me : "no name");
         lobby_rows(p);
-        p->sel = -1;
-        for (int i = 0; i < p->n && p->sel < 0; i++)
-            if (p->row[i].kind == p->want_kind &&
-                (p->row[i].arg == p->want_arg || (p->want_kind == R_GAME && !p->want_arg)))
-                p->sel = i;
-        if (p->sel < 0) p->sel = 0;
+        {
+            int was = p->sel;       /* a heading (R_INFO) names no row: the cursor keeps its place there */
+            p->sel = -1;
+            for (int i = 0; i < p->n && p->sel < 0 && p->want_kind != R_INFO; i++)
+                if (p->row[i].kind == p->want_kind &&
+                    (p->row[i].arg == p->want_arg || (p->want_kind == R_GAME && !p->want_arg)))
+                    p->sel = i;
+            if (p->sel < 0) p->sel = p->want_kind == R_INFO ? was : 0;
+        }
         break;
     case PANEL_S_PLAYER: {
         const sb_peer_t* q = find_peer(p, p->peer);

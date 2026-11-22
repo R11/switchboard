@@ -661,6 +661,19 @@ static void test_room_invite_from_the_player(void)
     CHECK(panel_loading(&P) == DH, "the room's start: the helper loads it here");
 }
 
+static void test_cursor_on_a_heading(void)
+{
+    start("the cursor on a heading stays there across polls (it names no row)");
+    lobby_of_four();
+    CHECK(panel_poll(&P) == 1, "poll");
+    press(PANEL_UP);                                /* from the first game onto "Your online games" */
+    CHECK(P.sel == row_of("Your online games"), "on the heading");
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(P.sel == row_of("Your online games"), "still on it after a rebuild, got %d", P.sel);
+    press(PANEL_UP);
+    CHECK(panel_poll(&P) == 1 && P.sel == row_of(" SATIATOR IN MENU"), "and moves on from it");
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -673,6 +686,7 @@ int main(void)
     test_partner_pick_loads();
     test_offline();
     test_scroll();
+    test_cursor_on_a_heading();
     test_rooms_lobby_and_join();
     test_rooms_host();
     test_room_invite_prompt();
