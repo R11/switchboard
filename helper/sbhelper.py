@@ -243,7 +243,7 @@ ROOM_NOTE_S = 10.0
 ROOM_PAGE = 6               # ROOM rows per frame
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
-ROOM_GAMES = (("BOMBERMAN", 12, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6))
+ROOM_GAMES = (("BOMBERMAN", 8, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6))
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_LOADING, M_LOADED = 0x40, 0x80   # in the room's start: not on the game's disc yet / there
@@ -2566,6 +2566,7 @@ class LsRelay:
         self.hold = None                # bundle nothing from this frame on: every console stops at the same run
         self.first_t = {}               # frame -> when its first pad came in
         self.late_sum, self.late_n, self.last_mark = [0.0] * seats, [0] * seats, [0] * seats
+        self.lined_up = False           # every seat has reached its first run: bundle 0 goes out
 
     def put(self, seat, frame, pad):
         if seat in self.dead or frame < self.next or frame >= self.next + LS_KEEP:
@@ -2585,7 +2586,14 @@ class LsRelay:
 
     def missing(self):
         if self.next < self.delay:
-            return []
+            if self.lined_up:
+                return []
+            # a console that boots faster must not run into the intro movie alone: it would wait for the others
+            # there, frozen, and a MiSTer does not come back from that
+            row = self.pads.get(self.delay, [None] * self.seats)
+            gone = [s for s in range(self.seats) if row[s] is None and s not in self.dead]
+            self.lined_up = not gone
+            return gone
         row = self.pads.get(self.next, [None] * self.seats)
         return [s for s in range(self.seats) if row[s] is None and s not in self.dead]
 

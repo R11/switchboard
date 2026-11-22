@@ -123,7 +123,7 @@ class Host(Page):
         self.assertTrue(self.get(wb)["room"]["playing"])
         self.assertEqual(self.do(wa, op="start"), (200, {"ok": True, "arg": 3}))     # again: harmless
         room = self.get(wb)["room"]
-        self.assertEqual((room["phase"], sorted(room["not_loaded"]), room["used"]), ("loading", ["A", "B", "C"], 12))
+        self.assertEqual((room["phase"], sorted(room["not_loaded"]), room["used"]), ("loading", ["A", "B", "C"], 8))
         self.assertLessEqual(room["secs"], sb.START_LOAD_S)
         self.assertEqual(self.do(wb, op="decide", what="cancel")[0], 403)                 # the host's call
         self.assertEqual(self.do(wa, op="decide", what="maybe")[0], 400)

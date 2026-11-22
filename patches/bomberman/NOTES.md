@@ -36,6 +36,7 @@ file names it.
 - Without a seed at 0x06005FFC (the switchboard's lockstep START leaves `4C53 <seats> 01` there) the hook passes
   the stock per-get through and plays exactly as the stock disc. It clears the seed when it takes it.
 - If the call drops while it waits, it plays on as the stock disc.
+- For 30 fields after a stall the pad read sets 0x2600603C again (see the intro movie below).
 
 ## Game facts (stock disc)
 
@@ -52,7 +53,10 @@ file names it.
   0x0600A018 (entry 0x0600A0B4, referenced from 0x0600AE04, 0x0600BAC0 and the netplay code at 0x060296E4);
   draws via 0x0600A08C/0x0600A0B8/0x0600A0EC/0x0600A10E. No timer or RTC seed found.
 - Interrupts (set at 0x06006474-0x06006492): vblank-in 0x060073F8 counts 0x26006034; vblank-out 0x06007454 is
-  the pad read, counting 0x26006038 after it; 0x4D (SMPC) 0x060074E8.
+  the pad read, counting 0x26006038 after it; 0x4D (VDP1 sprite draw end) 0x060074E8 sets 0x2600603C to 1.
+- The intro movie (0x0600B4A0) clears 0x2600603C, sleeps one tick and spins at 0x0600B5D2 until the next draw end.
+  A console that stalls there (it waits for another console's pads) has had that draw end delivered while it
+  waited, and spins forever: the input step count stops, vblank counts go on, no stall packets leave.
 - Tasks: a cooperative scheduler (0x06006BE4, 18 slots of 88 bytes at 0x060BC190). A task sleeps n with
   0x06006D36(n); sleeps count down by the pad read's ticks (0x26006038), never below 1 (ready). The input task
   (created at 0x060073B8: entry 0x06007014, stack 0x060BD064) calls 0x06029364 once per run, computes edges and
@@ -117,4 +121,7 @@ test_lockstep; not run on the bench).
 - The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate) is uncalibrated on hardware.
 - Why VDP2's VBLANK flag did not serve as a timer on the MiSTer while waiting with interrupts masked.
 - Whether the offline RNG reset runs at boot only or per round (no desync seen, so not needed yet).
-- Real hardware: not run. Rooms (who sits where, starting without a file) are discussion only.
+- Real hardware: not run.
+- 12 pads (two full taps): a build with 12-byte queues and a second mask byte crashed into the BIOS's fatal
+  exception loop (0x0600094E) when Start was pressed at the title, in a 3-seat session in Beetle; the 8-pad build
+  with the same switchboard did not. Not found why. The helper's wire takes 12 seats; rooms give Bomberman 8.

@@ -128,9 +128,23 @@ class Relay(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
         self.r = sb.LsRelay(3, 2, self.clock)
+        self.r.lined_up = True          # these start with every seat past its first run
+
+    def test_the_first_bundles_wait_until_every_seat_reached_its_first_run(self):
+        r = sb.LsRelay(3, 2, self.clock)
+        r.put(0, 2, 0x80)                               # seat 1's run 0: the fast console
+        self.assertEqual(r.emit(), [])                  # not into the game alone
+        self.assertEqual(r.missing(), [1, 2])
+        r.put(1, 2, 0)
+        r.dead.add(2)                                   # a seat given up does not hold it
+        self.assertEqual(r.emit(), [0, 1, 2])
+        r.dead.discard(2)
+        r.put(2, 3, 0)                                  # from here on: the usual rule
+        self.assertEqual(r.emit(), [])
 
     def test_two_byte_rows(self):
         r = sb.LsRelay(2, 1, self.clock, 2)
+        r.lined_up = True
         r.emit()
         r.put(1, 1, 0xF0F8)
         r.put(0, 1, 0x0401)

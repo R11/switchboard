@@ -438,7 +438,7 @@ class StartFlow(Rooms):
         self.assertEqual(a.rooms.room().phase, sb.PH_WAITING)   # not quietly started without C
         self.assertIsNone(a.ls.sid)
         self.until(lambda: b.rooms.room().phase == sb.PH_WAITING, 5, "B sees the host deciding")
-        self.assertEqual(a.rooms.room_tail(), bytes([sb.PH_WAITING, 12]))
+        self.assertEqual(a.rooms.room_tail(), bytes([sb.PH_WAITING, 8]))     # Bomberman: P9-P12 sit out
         self.assertEqual(a.rooms.decide(sb.DEC_WAIT), (0, 1))  # wait: loading again, a new minute
         self.assertEqual(a.rooms.room().phase, sb.PH_LOADING)
         self.advance(10, dt=1.0)

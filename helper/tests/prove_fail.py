@@ -368,6 +368,8 @@ MUTATIONS = [
      "                pass"),
     (PY, "rooms: no countdown", "            body += bytes([0xFF if secs is None else min(secs, 0xFE)])",
      "            body += bytes([0xFF])"),
+    (PY, "ls: a fast console runs into the game alone", "            self.lined_up = not gone\n            return gone",
+     "            self.lined_up = True\n            return []"),
     (PY, "ls: twelve seats in one mask byte", "([mask >> 8] if seats > 8 else [])", "([mask >> 8] if seats > 16 else [])"),
     (PY, "lobby return: a room start for this disc reloads the lobby",
      "                self.launch_at, self.launch_lobby = None, 0     # the start is for this disc", 
