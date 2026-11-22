@@ -79,6 +79,13 @@ void screen_init(void)
     VDP2_REG(0x000) = 0x8000;                            /* TVMD: display on, 320x224 */
 }
 
+void screen_off(void)
+{
+    VDP1_PTMR = 0;
+    *(volatile uint16_t*)VDP1_VRAM = 0x8000;
+    for (uint32_t i = 0xF0; i <= 0xF6; i += 2) VDP2_REG(i) = 0;
+}
+
 static void d_begin(void* u)
 {
     (void)u;

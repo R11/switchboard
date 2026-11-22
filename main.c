@@ -12,7 +12,9 @@
 #include <saturn_app/scene.h>
 #include <saturn_app/widgets/keyboard.h>
 
+#include "lobby/screen.h"
 #include "nlc.h"
+#include "panel.h"
 #include "sbc.h"
 #include "smpcpad.h"
 #include "ui.h"
@@ -80,6 +82,8 @@ static uint16_t      g_color[ROWS];
 static lobby_scene_t g_scene;
 static bool          g_scene_own;     /* a screen fills g_scene itself; g_text is not shown */
 static bool          g_dirty = true;
+static bool          g_panel;         /* the shared online panel owns the screen (VDP1): VDP2 text is not drawn */
+static uint16_t      g_n_shown = 0xFFFF;
 
 static void text_init(void)
 {
@@ -114,15 +118,25 @@ static void text_to_scene(void)
 static void present(void)
 {
     static lobby_text_t shown[LOBBY_SCENE_MAX_TEXTS];
-    static uint16_t     n_shown = 0xFFFF;
-    if (!g_dirty) return;
+    if (!g_dirty || g_panel) return;
     g_dirty = false;
     if (!g_scene_own) text_to_scene();
     size_t bytes = g_scene.n_texts * sizeof(lobby_text_t);
-    if (g_scene.n_texts == n_shown && memcmp(shown, g_scene.texts, bytes) == 0) return;
+    if (g_scene.n_texts == g_n_shown && memcmp(shown, g_scene.texts, bytes) == 0) return;
     memcpy(shown, g_scene.texts, bytes);
-    n_shown = g_scene.n_texts;
+    g_n_shown = g_scene.n_texts;
     ui_lower(&g_scene);
+}
+
+/* From the panel's VDP1 screen back to VDP2 text (the keyboard, the menus without a lobby helper). */
+static void text_again(void)
+{
+    screen_off();
+    g_panel = false;
+    ui_init();
+    g_n_shown = 0xFFFF;
+    g_dirty = true;
+    present();
 }
 
 typedef struct { char b[COLS]; int n; } line_t;
@@ -447,6 +461,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
         .session_seed = g_session_seed,
     };
     if (online && saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
+    if (g_panel) screen_off();
     (void)smpc_idle();
     if (g_pad_busy) (void)pad_collect();     /* sends the INTBACK break if one is owed */
     xos_launch(&lp);
@@ -663,7 +678,7 @@ static const char* my_title(void)
 static bool helper_hello(void)
 {
     char name[13];
-    if (!sbc_hello(P->match_id, my_title(), name)) return false;
+    if (!sbc_hello_as(SB_CAPS | PANEL_CAPS, 4, P->match_id, my_title(), name)) return false;
     memcpy(g_me, name, sizeof(name));
     if (!sbc_my_game(P->match_id, my_title())) set_result("THE HELPER DID NOT TAKE THE GAME", 0);
     g_helper = true;
@@ -2115,6 +2130,163 @@ static void __attribute__((noreturn)) helper_ui(void)
     }
 }
 
+/* ---- the shared online panel (panel/), drawn as the lobby disc draws it: a lobby helper's screen ---- */
+
+static panel_t PN;
+static char    g_pn_footer[40];
+
+static const char* pn_title(void* u, uint32_t id) { (void)u; return id == P->match_id ? my_title() : 0; }
+
+static panel_host_t g_pn_host = { 0, pn_title, 0, 0, " None in the online folder", g_pn_footer, 0, 0, 1, 1 };
+
+static void pn_show(void) { panel_draw(&PN, &screen_ops); }
+
+static void pn_online(void)
+{
+    if (g_helper) panel_set_online(&PN, 1, 0, g_me);
+    else panel_set_online(&PN, 0, "The call to the helper ended", 0);
+}
+
+static int pn_repeat(int* held)
+{
+    int v = (*held)++;
+    if (!v) return 1;
+    v -= 30;
+    if (v < 0) return 0;
+    return (v > 0x20 && !(v & 1)) || !(v & 3);
+}
+
+/* Presses latched by tick_quiet, with the Satiator menu's d-pad repeat. */
+static unsigned pn_presses(void)
+{
+    static const uint16_t dirs[4] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT };
+    static const unsigned to[4] = { PANEL_UP, PANEL_DOWN, PANEL_LEFT, PANEL_RIGHT };
+    static int held[4];
+    uint16_t once = g_pad_edges, now = g_pad_prev == 0xFFFF ? 0 : g_pad_prev;
+    unsigned out = 0;
+    g_pad_edges = 0;
+    for (int i = 0; i < 4; i++) {
+        if (once & dirs[i]) { held[i] = 1; out |= to[i]; }
+        else if (now & dirs[i]) { if (pn_repeat(&held[i])) out |= to[i]; }
+        else held[i] = 0;
+    }
+    if (once & PAD_A) out |= PANEL_A;
+    if (once & PAD_B) out |= PANEL_B;
+    if (once & PAD_C) out |= PANEL_C;
+    if (once & PAD_START) out |= PANEL_START;
+    if (once & (PAD_X | PAD_Y | PAD_Z | PAD_L | PAD_R)) out |= 0x100;    /* a touch for the idle timer only */
+    return out;
+}
+
+static bool pn_rename(bool can_back)
+{
+    text_again();
+    bool ok = rename_screen(can_back);
+    g_panel = true;
+    screen_init();
+    pn_online();
+    return ok;
+}
+
+static void pn_caption(char out[40], const char* a, uint32_t game, const char* b, const char* c)
+{
+    line_t l = { .n = 0 };
+    ls(&l, a); ltitle(&l, game); if (b) ls(&l, b); if (c) ls(&l, c);
+    if (l.n > 36) l.n = 36;
+    memcpy(out, l.b, (size_t)l.n);
+    out[l.n] = '\0';
+}
+
+/* A START for this disc: helper_start returns only if the game did not start. */
+static void pn_start(const sb_start_t* s)
+{
+    char cap[40];
+    pn_caption(cap, "Starting ", s->game, " with ", s->name[0] ? s->name : "PLAYER");
+    panel_busy(&PN, cap);
+    pn_show();
+    helper_start(s);
+    panel_busy(&PN, 0);
+    pn_online();
+    if (g_helper) panel_message(&PN, "Online", g_result);
+}
+
+static void __attribute__((noreturn)) panel_ui(void)
+{
+    uint32_t next_poll = g_frames, retry_at = 0, loading_until = 0, pending_until = 0;
+    int misses = 0, backoff = 0;
+    char pending_name[13];
+
+    g_keepalive = h_keepalive;
+    if (!g_me[0]) (void)pn_rename(false);
+    pn_online();
+    if (sbc_pending_game == P->match_id) {     /* both picked this game: no menu, straight to the start */
+        char cap[40];
+        memcpy(pending_name, sbc_pending_name, sizeof(pending_name));
+        pn_caption(cap, "Starting ", P->match_id, " with ", pending_name);
+        panel_busy(&PN, cap);
+        pending_until = g_frames + 90u * g_fps;
+    }
+    for (;;) {
+        uint32_t f = g_frames;
+        while (f == g_frames) tick_quiet();
+        unsigned in = pn_presses();
+        if (pending_until) {
+            if (in & PANEL_B) {
+                (void)sbc_unready();
+                pending_until = 0;
+                panel_busy(&PN, 0);
+            } else if (!before(pending_until)) {
+                char msg[40];
+                line_t l = { .n = 0 };
+                ls(&l, pending_name); ls(&l, " did not arrive.");
+                memcpy(msg, l.b, (size_t)l.n);
+                msg[l.n] = '\0';
+                pending_until = 0;
+                panel_busy(&PN, 0);
+                panel_message(&PN, "Online", msg);
+            }
+            in = 0;
+        }
+        int ev = panel_input(&PN, in);
+        if (ev == PANEL_EV_RENAME) (void)pn_rename(true);
+        if (ev == PANEL_EV_CALL) { backoff = 0; retry_at = g_frames; }
+        if (ev == PANEL_EV_POLL) next_poll = g_frames;
+        if (!g_helper && retry_at && !before(retry_at)) {
+            panel_busy(&PN, "Calling the helper");
+            pn_show();
+            helper_redial();
+            panel_busy(&PN, 0);
+            pn_online();
+            retry_at = g_helper || backoff >= 3 ? 0 : g_frames + (5u << backoff++) * g_fps;
+            next_poll = g_frames;
+        }
+        if (g_helper && !before(next_poll)) {
+            int r = panel_poll(&PN);
+            next_poll = g_frames + g_fps / 2u;
+            if (r == 0) {
+                if (sbc_error == SB_E_CALL_ENDED || saturn_io_modem_dcd() != 1 || ++misses >= 4) {
+                    g_helper = false;
+                    link_close();
+                    pn_online();
+                    backoff = 0;
+                    retry_at = g_frames + 5u * g_fps;
+                }
+            } else {
+                misses = 0;
+            }
+            if (r == 2 && PN.start.game == P->match_id) { pending_until = 0; pn_start(&PN.start); }
+            else if (r == 2) (void)sbc_unready();
+        }
+        if (panel_loading(&PN) && !loading_until) loading_until = g_frames + 20u * g_fps;
+        if (!panel_loading(&PN)) loading_until = 0;
+        else if (!before(loading_until)) {    /* the helper's load_core resets this console; it did not */
+            panel_busy(&PN, 0);
+            panel_message(&PN, "Online", "The disc did not load. Put it in.");
+        }
+        if (PN.dirty) pn_show();
+    }
+}
+
 /* Contract flows A1 and B: true if the daemon speaks AT*NL v2. *held: a held call is up. */
 static bool probe(bool* held)
 {
@@ -2147,21 +2319,35 @@ int main(void)
 {
     bool held;
 
-    text_init();
     g_fps = (TVSTAT & 0x0001) ? 50 : 60;
     if (!payload_ok()) {
+        text_init();
         sput(R_TITLE, C_RED, "SWITCHBOARD: NO PAYLOAD (RUN MKDISC.PY)");
         for (;;) tick();
     }
+    for (int r = 0; r < ROWS; r++) { memset(g_text[r], ' ', COLS); g_color[r] = C_WHITE; }
     sput(0, C_CYAN, "SWITCHBOARD");
     sput(H_STATUS, C_YELLOW, "  CHECKING THE MODEM");
-    present();
+    {
+        line_t l = { .n = 0 };
+        ls(&l, "SATURN ONLINE  "); ls(&l, my_title());
+        if (l.n > 36) l.n = 36;
+        memcpy(g_pn_footer, l.b, (size_t)l.n);
+    }
+    g_panel = true;                         /* a lobby helper's screen from the first frame: one look everywhere */
+    screen_init();
+    panel_init(&PN, &g_pn_host);
+    panel_busy(&PN, "Calling the helper");
+    pn_show();
     if (helper_boot()) {
         r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
         g_pad_tick = true;
+        if (lobby() && helper_peers()) panel_ui();
+        text_again();
         if (helper_peers()) helper_ui();
         switchboard();
     }
+    text_again();
     if (!probe(&held)) legacy_menu();
 
     r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;

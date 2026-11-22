@@ -45,7 +45,7 @@ static void d_end(void* u) { (void)u; }
 
 static const panel_draw_t screen = { 0, d_begin, d_window, d_text, d_list, d_end };
 
-static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0 };
+static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0 };
 static panel_t P;
 
 static int fails, checks;
@@ -99,6 +99,7 @@ static void start(const char* name)
     fake_reset();
     host.loads_discs = 0;
     host.can_leave = 0;
+    host.back_to_lobby = host.can_rename = 0;
     panel_init(&P, &host);
     panel_set_online(&P, 1, 0, "R11");
 }
@@ -745,6 +746,29 @@ static void test_solo_pick_opens_a_room(void)
     CHECK(choose(" GUARDIAN HEROES") == PANEL_EV_LOADING, "loads");
 }
 
+static void test_game_disc_host(void)
+{
+    start("a game disc's panel: Back to lobby (when the helper has the lobby disc) and Change your name");
+    host.back_to_lobby = host.can_rename = 1;
+    panel_init(&P, &host);
+    panel_set_online(&P, 1, 0, "R11");
+    lobby_of_four();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("Back to lobby") < 0, "no lobby disc on this helper: no row");
+    CHECK(choose("Change your name") == PANEL_EV_RENAME, "rename is the program's");
+    sbc_helper_caps |= SB_CAP_LOBBY_DISC;
+    CHECK(panel_poll(&P) == 1, "poll");
+    fake.pick_ret = -1;
+    fake.log[0] = '\0';
+    choose("Back to lobby");
+    CHECK(strstr(fake.log, "pick FFFFFFFF;") != 0 && P.screen == PANEL_S_MESSAGE, "refused: said: %s", fake.log);
+    press(PANEL_A);
+    fake.pick_ret = 1;
+    CHECK(choose("Back to lobby") == PANEL_EV_LOADING && panel_loading(&P) == SB_PICK_LOBBY, "the helper loads it");
+    draw();
+    CHECK(!strcmp(shot.text[0], "Loading the lobby"), "busy '%s'", shot.text[0]);
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -759,6 +783,7 @@ int main(void)
     test_scroll();
     test_cursor_skips_headings();
     test_solo_pick_opens_a_room();
+    test_game_disc_host();
     test_rooms_lobby_and_join();
     test_rooms_host();
     test_room_invite_prompt();

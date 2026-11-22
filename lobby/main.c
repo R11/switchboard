@@ -88,7 +88,7 @@ static unsigned pad_presses(void)
 /* ---- the call to the helper ---- */
 
 static panel_t P;
-static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", TITLE " " LOBBY_VERSION, 0, 0 };
+static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", TITLE " " LOBBY_VERSION, 0, 0, 0, 0 };
 static bool g_open, g_on;
 static int g_misses, g_retries;
 static uint32_t g_retry_at, g_next_poll, g_loading_until;

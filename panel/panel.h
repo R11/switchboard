@@ -49,6 +49,8 @@ typedef struct {
     const char* footer;                               /* under the window: the program and version */
     uint8_t     loads_discs;                          /* the program mounts picks itself, on LOAD */
     uint8_t     can_leave;                            /* a Back row and B close the panel */
+    uint8_t     back_to_lobby;                        /* a game disc: "Back to lobby" when the helper has the disc */
+    uint8_t     can_rename;                           /* "Change your name": PANEL_EV_RENAME */
 } panel_host_t;
 
 enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY,
@@ -66,7 +68,8 @@ enum { PANEL_EV_NONE = 0,
        PANEL_EV_CALL,         /* "Call the helper again" */
        PANEL_EV_POLL,         /* a request went in: poll now */
        PANEL_EV_LOADING,      /* the helper is loading panel_loading()'s disc: this console resets */
-       PANEL_EV_ACCEPTED };   /* we accepted an ask: open the panel if it is closed */
+       PANEL_EV_ACCEPTED,     /* we accepted an ask: open the panel if it is closed */
+       PANEL_EV_RENAME };     /* "Change your name": the program asks for one, then panel_set_online */
 
 typedef struct {
     const panel_host_t* host;

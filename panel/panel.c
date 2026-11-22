@@ -22,6 +22,7 @@ static void pnum(pb_t* s, unsigned v)
 }
 
 enum { R_INFO, R_PEER, R_GAME, R_ONLINE, R_RESCAN, R_CALL, R_LEAVE, R_ACCEPT, R_DECLINE, R_ASK, R_UNASK, R_BACK,
+       R_LOBBY, R_RENAME,
        R_ROOM, R_CREATE, R_RGAME, R_RPRIV, R_SEAT, R_MEMBER, R_START, R_RINVITE, R_WATCH, R_RLEAVE, R_JOIN, R_JWATCH,
        R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE };
 
@@ -349,6 +350,8 @@ static void lobby_rows(panel_t* p)
     if (p->rooms_on) room_list_rows(p);
     if (!my_room(p)) game_rows(p);
     line(p, R_ONLINE, 0, p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT ? "Go online" : "Go offline");
+    if (p->host->can_rename) line(p, R_RENAME, 0, "Change your name");
+    if (p->host->back_to_lobby && (sbc_helper_caps & SB_CAP_LOBBY_DISC)) line(p, R_LOBBY, 0, "Back to lobby");
     if (p->host->rescan) line(p, R_RESCAN, 0, "Look for games again");
     if (p->host->can_leave) line(p, R_LEAVE, 0, "Back");
 }
@@ -702,7 +705,7 @@ static void loading(panel_t* p, uint32_t id)
     pb_t s;
     pb(&s, cap, sizeof(cap));
     ps(&s, "Loading ");
-    ps(&s, panel_title(p, id));
+    ps(&s, id == SB_PICK_LOBBY ? "the lobby" : panel_title(p, id));
     p->loading = id;
     p->put_in = 0;
     panel_busy(p, cap);
@@ -1052,6 +1055,15 @@ static int select_row(panel_t* p, const panel_row_t* r)
         return PANEL_EV_CALL;
     case R_LEAVE:
         return PANEL_EV_LEAVE;
+    case R_RENAME:
+        return PANEL_EV_RENAME;
+    case R_LOBBY:
+        if (sbc_pick(SB_PICK_LOBBY) != 1) {
+            panel_message(p, "Online", "The helper could not load the lobby.");
+            return PANEL_EV_POLL;
+        }
+        loading(p, SB_PICK_LOBBY);
+        return PANEL_EV_LOADING;
     case R_ACCEPT:
     case R_DECLINE: {
         int yes = r->kind == R_ACCEPT, was = p->screen;

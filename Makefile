@@ -25,16 +25,19 @@ CFLAGS = -m2 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-
 
 LDFLAGS = -m2 -nostartfiles -T switchboard.ld -Wl,--gc-sections -Wl,-Map,$(BUILDDIR)/$(NAME).map
 
+# The VDP1 text that draws the shared panel (the lobby disc's screen, lobby/screen.c).
+VDP1_OBJS = $(addprefix $(BUILDDIR)/vdp1/,saturn_vdp1_core.o saturn_vdp1_hw.o saturn_vdp1_text.o saturn_vdp1_regs.o \
+       font.o font_builtin_8x8.o)
+
 OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
        $(BUILDDIR)/xos_launch.o $(BUILDDIR)/ui.o $(BUILDDIR)/smpcpad.o \
        $(BUILDDIR)/font_8x8.o $(BUILDDIR)/net.o \
-       $(BUILDDIR)/saturn_app_core.o $(BUILDDIR)/keyboard.o $(BUILDDIR)/saturn_vdp2_core.o
+       $(BUILDDIR)/saturn_app_core.o $(BUILDDIR)/keyboard.o $(BUILDDIR)/saturn_vdp2_core.o \
+       $(BUILDDIR)/panel.o $(BUILDDIR)/lobby/screen.o $(VDP1_OBJS)
 
 # The lobby disc's program (lobby/): the helper call and the shared panel, drawn with saturn-vdp1 text.
 LOBBY_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/lobby/,main.o screen.o) $(BUILDDIR)/panel.o \
-       $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
-       $(addprefix $(BUILDDIR)/vdp1/,saturn_vdp1_core.o saturn_vdp1_hw.o saturn_vdp1_text.o saturn_vdp1_regs.o \
-       font.o font_builtin_8x8.o)
+       $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o $(VDP1_OBJS)
 
 .PHONY: all clean
 all: $(BUILDDIR)/$(NAME).bin $(BUILDDIR)/$(NAME).lst $(BUILDDIR)/lobby.bin
@@ -44,7 +47,7 @@ $(BUILDDIR):
 
 $(BUILDDIR)/crt0.o: crt0.S | $(BUILDDIR)
 	$(CC) -m2 -c $< -o $@
-$(BUILDDIR)/%.o: %.c xos_launch.h nlc.h sbc.h sbframe.h ui.h smpcpad.h | $(BUILDDIR)
+$(BUILDDIR)/%.o: %.c xos_launch.h nlc.h sbc.h sbframe.h ui.h smpcpad.h panel/panel.h lobby/screen.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILDDIR)/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
