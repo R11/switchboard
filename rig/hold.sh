@@ -3,7 +3,7 @@
 #   rig/hold.sh SESSION.json OUT AHEAD TAG      (host = the Mac rig's helper; OUT: its dlink --out directory)
 # AHEAD (frames past the Mac's run) must cover the 2 s the host takes to read SESSION.json.hold.
 HERE="$(cd "$(dirname "$0")" && pwd)"
-RIG="${RIG:-/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/receive-calls/netlink/beetle-modem}"
+RIG="${RIG:-$(/usr/bin/python3 "$(dirname "$0")/kit.py")}"
 PY="$RIG/.venv/bin/python"
 SESSION=$1; OUT=$2; AHEAD=$3; TAG=$4
 S=$(awk '$3=="_S"{print $1}' "$HERE/../patches/guardian-heroes/build/hook.sym")

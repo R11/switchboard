@@ -3,7 +3,7 @@
 # Usage: macone.sh CUE ROLE BTN TAG
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG="${LOG:-$HERE/../out/run}"; mkdir -p "$LOG"
-RIG="${RIG:-/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/receive-calls/netlink/beetle-modem}"
+RIG="${RIG:-$(/usr/bin/python3 "$(dirname "$0")/kit.py")}"
 cd "$RIG"
 pkill -f fdbridge.py; sleep 1; pkill -f 'worker.py'; sleep 1
 (nohup .venv/bin/python "$HERE/fdbridge.py" "$1" --role "$2" --control 7788 > "$LOG/$4-$2.out" 2>&1 &)

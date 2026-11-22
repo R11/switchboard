@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Mac side for the menu bench: dlink.py (Beetle + daemon copy).  mac.sh start DISC OUT [dlink args] | ctl JSON | stop
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RIG="${RIG:-/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/receive-calls/netlink/beetle-modem}"
+RIG="${RIG:-$(/usr/bin/python3 "$(dirname "$0")/kit.py")}"
 export RIG NLB="${NLB:-/tmp/fdm/nlb/netlink/bridge}" PYTHONDONTWRITEBYTECODE=1
 case "$1" in
   start) pkill -f rig/dlink.py; sleep 1; pkill -f worker_probe.py; sleep 1; mkdir -p "$3"

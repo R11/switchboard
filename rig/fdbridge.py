@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bridge.py from the beetle-modem rig plus {"peek":[[name,hexaddr,n]]} and register status."""
-import os, sys, time, queue, json
-RIG = os.environ.get("RIG", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/receive-calls/netlink/beetle-modem")
+import os, subprocess, sys, time, queue, json
+RIG = os.environ.get("RIG") or subprocess.check_output(["/usr/bin/python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit.py")], text=True).strip()
 sys.path.insert(0, RIG)
 import bridge  # noqa: E402
 

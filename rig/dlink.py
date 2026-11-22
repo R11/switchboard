@@ -35,11 +35,11 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-RIG = Path(os.environ.get("RIG", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/"
-                                 "receive-calls/netlink/beetle-modem"))
+sys.path.insert(0, str(HERE))
+from kit import kit  # noqa: E402
+RIG = kit()
 NLB = Path(os.environ["NLB"])
-PROBE = Path(os.environ.get("PROBE", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/scripts/"
-                                     "link-probe/worker_probe.py"))
+PROBE = Path(os.environ.get("PROBE", str(HERE / "beetle_probe.py")))      # worker_probe.py with no cartridge
 sys.path.insert(0, str(NLB))
 
 FPS = 59.94

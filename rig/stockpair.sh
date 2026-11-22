@@ -2,7 +2,7 @@
 # Stock H7 Wait (7788) vs stock H7 Dial (7789) over upstream netlink.py on localhost.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG="${LOG:-$HERE/../out/run}"; mkdir -p "$LOG"
-RIG="${RIG:-/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/receive-calls/netlink/beetle-modem}"
+RIG="${RIG:-$(/usr/bin/python3 "$(dirname "$0")/kit.py")}"
 cd "$RIG"
 WCUE="${WCUE:-local/diehard-h7/Die Hard XBAND H7.cue}"; DCUE="${DCUE:-local/diehard-h7/Die Hard XBAND H7.cue}"
 (nohup .venv/bin/python "$HERE/fdbridge.py" "$WCUE" --role wait --control 7788 > "$LOG/wait.out" 2>&1 &)

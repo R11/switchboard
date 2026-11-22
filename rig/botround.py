@@ -10,6 +10,7 @@ follows the current mode.
   /usr/bin/python3 rig/botround.py start [--dir /tmp/botround] [--host R11] [--names BOT2,...] [--port 20013]
   /usr/bin/python3 rig/botround.py ctl [BOT3] idle|select|walk|play|lobby|leave|join [HOST]
   /usr/bin/python3 rig/botround.py ctl status|stop|follow HOST|auto on|off
+  /usr/bin/python3 rig/botround.py ctl [BOT3] pause [RUN] | resume       stop sending pads from RUN (a slow console)
   /usr/bin/python3 rig/botround.py ctl HOST reset|start|leave     (selftest's host stand-in only)
   /usr/bin/python3 rig/botround.py stop
   /usr/bin/python3 rig/botround.py selftest       a Mac-only round: fakemm, a host stand-in, the bots, every behaviour
@@ -40,9 +41,9 @@ from fakemister import FakeMister  # noqa: E402
 from lsbots import bot_pad  # noqa: E402
 
 sb = test_e2e.sb
-BOMBERMAN = 0x31D46A28          # SBBOMB with the 12-seat hook (patches/bomberman)
+BOMBERMAN = 0x3EE2DC1B          # SBBOMB (patches/bomberman)
 CTL_PORT = 7791
-LOST_S = 30
+LOST_S = 120                    # an intro movie on the slowest console holds every seat this long
 BOOT_S = 2.0                    # a reset: the disc's switchboard calls the helper again after this
 PAD_C = 0x02
 MODES = ("idle", "select", "play", "walk")
@@ -128,6 +129,7 @@ class Bot:
         self.mode, self.mode_ser = "idle", 0
         self.started = False            # host stand-in: its first start is pressed (later ones on "HOST start")
         self.press_start = self.reset = False
+        self.pause_at = None            # pause RUN: from that run the console sends nothing (a slow console)
         self.join_at = 0.0
 
     def log(self):
@@ -322,6 +324,9 @@ class Bot:
         try:
             while not self.rnd.stopping.is_set():
                 r = self.runs
+                while self.pause_at is not None and r >= self.pause_at and not self.rnd.stopping.is_set():
+                    self.state = "paused at run %d" % r
+                    time.sleep(0.05)
                 if self.host_standin:   # a console's pace: 60 runs a second
                     time.sleep(max(0.0, t0 + r / 60.0 - time.monotonic()))
                 pad = self.pad(r)
@@ -400,6 +405,12 @@ def control(rnd, bots, port):
         elif words[:1] == ["status"]:
             reply = dict(mode=rnd.mode, host=rnd.host, auto=rnd.auto, up_s=int(time.time() - t0),
                          stops_in_s=int(rnd.deadline - time.monotonic()), bots=[b.status() for b in bots])
+        elif words[:1] == ["pause"]:
+            for b in targets:
+                b.pause_at = int(words[1]) if len(words) > 1 else 0
+        elif words[:1] == ["resume"]:
+            for b in targets:
+                b.pause_at = None
         elif words[:1] in (["join"], ["leave"], ["lobby"]):
             for b in targets:
                 b.command(words)
