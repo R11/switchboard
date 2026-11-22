@@ -11,7 +11,7 @@
 int sbc_error;
 uint32_t sbc_helper_caps, sbc_patch_was, sbc_pending_game;
 char     sbc_pending_name[13];
-uint8_t  sbc_rooms_gen, sbc_room_gen;
+uint8_t  sbc_rooms_gen, sbc_room_gen, sbc_room_secs = 0xFF;
 
 static uint8_t      s_seq, s_type;
 static sb_decoder_t s_dec;
@@ -223,6 +223,7 @@ int sbc_poll_menu(sb_state_t* st, sb_start_t* start, sb_load_t* load, uint8_t pa
     if (r == 1 && s_type == SB_T_STATE && got >= 2 && got >= 2 + 20 * p[1] + 12) {
         sbc_rooms_gen = p[2 + 20 * p[1] + 10];
         sbc_room_gen = p[2 + 20 * p[1] + 11];
+        sbc_room_secs = got >= 2 + 20 * p[1] + 13 ? p[2 + 20 * p[1] + 12] : 0xFF;
     }
     if (r || s_type != SB_T_LOAD) return r;
     if (got < 6) { sbc_error = SB_E_BAD_BODY; return 0; }
@@ -429,6 +430,7 @@ bool sbc_room(sb_room_t* out)
         out->my_seat = r[8];
         out->host = r[9];
         out->note = r[10];
+        if (start == 0) { out->phase = (r[2] & SB_RF_PLAYING) ? SB_PH_PLAYING : SB_PH_IDLE; out->used = r[7]; }
         int off = 14;
         for (int i = 0; i < r[13]; i++) {
             if (off + 5 > got || r[off + 4] > 12 || off + 5 + r[off + 4] > got) return false;
@@ -442,6 +444,7 @@ bool sbc_room(sb_room_t* out)
             }
             off += 5 + r[off + 4];
         }
+        if (off + 2 <= got) { out->phase = r[off]; out->used = r[off + 1] ? r[off + 1] : out->seats; }
         start += r[13];
         if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;
     }

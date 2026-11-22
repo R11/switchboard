@@ -24,7 +24,7 @@ static void pnum(pb_t* s, unsigned v)
 enum { R_INFO, R_PEER, R_GAME, R_ONLINE, R_RESCAN, R_CALL, R_LEAVE, R_ACCEPT, R_DECLINE, R_ASK, R_UNASK, R_BACK,
        R_LOBBY, R_RENAME,
        R_ROOM, R_CREATE, R_RGAME, R_RPRIV, R_SEAT, R_MEMBER, R_START, R_RINVITE, R_WATCH, R_RLEAVE, R_JOIN, R_JWATCH,
-       R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE };
+       R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE, R_DGO, R_DWAIT, R_DCANCEL };
 
 static const char* pname(const sb_peer_t* p) { return p->name[0] ? p->name : "PLAYER"; }
 static int listed(const sb_peer_t* p) { return p->idx && p->where != SB_W_GONE; }
@@ -51,6 +51,10 @@ static const sb_peer_t* partner(const panel_t* p) { return p->have_st && p->st.p
 
 static int my_room(const panel_t* p) { return p->rooms_on && p->have_room && p->room.handle; }
 static int i_host(const panel_t* p) { return my_room(p) && (p->room.flags & SB_RF_HOST); }
+static int starting(const panel_t* p)
+{
+    return my_room(p) && (p->room.phase == SB_PH_LOADING || p->room.phase == SB_PH_WAITING);
+}
 
 static const sb_room_entry_t* room_entry(const panel_t* p, uint8_t handle)
 {
@@ -379,7 +383,9 @@ static const char* member_mark(const sb_member_t* m, char* buf, int size)
 {
     pb_t s;
     pb(&s, buf, size);
-    if (m->flags & SB_M_HOST) ps(&s, "HOST");
+    if (m->flags & SB_M_LOADING) ps(&s, "LOADING");
+    else if (m->flags & SB_M_LOADED) ps(&s, "READY");
+    else if (m->flags & SB_M_HOST) ps(&s, "HOST");
     else if (m->flags & SB_M_NO_GAME) ps(&s, "NO GAME");
     else if (m->flags & SB_M_LOST) ps(&s, "LOST");
     else if ((m->flags & SB_M_WANTS) && m->req != SB_SEAT_NONE) { ps(&s, "WANTS P"); pnum(&s, m->req + 1u); }
@@ -397,6 +403,72 @@ static void member_row(panel_t* p, int kind, uint32_t arg, const char* lead, con
     if (m->flags & SB_M_NO_GAME) grey_last(p);
 }
 
+/* A seat past the game's count: whoever is in it stays in the room and is not in the game. */
+static void sit_out_row(panel_t* p, uint32_t arg, const char* lead, const sb_member_t* m)
+{
+    pb_t s = add(p, R_SEAT, arg);
+    ps(&s, lead);
+    psn(&s, m ? mname(p, m) : "-", PANEL_ROW_W - 9 - s.n);
+    pto(&s, PANEL_ROW_W - 8);
+    ps(&s, "SITS OUT");
+    grey_last(p);
+}
+
+/* "lead" then the names of the consoles in the start that have not loaded, cut with "..." to one row. */
+static int not_loaded(panel_t* p, const char* lead)
+{
+    pb_t s;
+    int n = 0, cut = 0;
+    if (lead) { s = add(p, R_INFO, 0); ps(&s, lead); }
+    for (int i = 0; i < p->room.n; i++) {
+        const sb_member_t* m = &p->room.row[i];
+        if (m->seat == SB_SEAT_INVITED || !(m->flags & SB_M_LOADING)) continue;
+        if (lead && !cut) {
+            const char* nm = mname(p, m);
+            if (s.n + (n ? 2 : 0) + (int)strlen(nm) > PANEL_ROW_W - 4) { ps(&s, " ..."); cut = 1; }
+            else { if (n) ps(&s, ", "); ps(&s, nm); }
+        }
+        n++;
+    }
+    return n;
+}
+
+/* Our room's start while consoles load, and the host's choices when some did not. */
+static void start_rows(panel_t* p, int host)
+{
+    const sb_room_t* r = &p->room;
+    int n = not_loaded(p, 0);
+    pb_t s = add(p, R_INFO, 0);
+    if (r->phase == SB_PH_WAITING) {
+        if (host) { pnum(&s, (unsigned)n); ps(&s, n == 1 ? " player did not load" : " players did not load"); }
+        else ps(&s, "Waiting for the host");
+    } else {
+        ps(&s, "Starting ");
+        ps(&s, panel_title(p, r->game));
+    }
+    s = add(p, R_INFO, 0);
+    if (!n) ps(&s, "Everyone is in");
+    else if (r->phase == SB_PH_LOADING) {
+        ps(&s, "Waiting for ");
+        pnum(&s, (unsigned)n);
+        ps(&s, " to load");
+    } else ps(&s, host ? "Wait, or start without them?" : "Some players did not load");
+    if (sbc_room_secs != 0xFF && n) { ps(&s, "  "); pnum(&s, sbc_room_secs); ps(&s, " s"); }
+    if (n) not_loaded(p, " ");
+    if (!p->host->loads_discs && p->st.want == r->game && !(p->st.want_flags & 1) &&
+        !(p->host->title && p->host->title(p->host->user, r->game))) {
+        s = add(p, R_INFO, 0);
+        ps(&s, "Put in ");
+        ps(&s, panel_title(p, r->game));
+    }
+    if (!host) return;
+    if (r->phase == SB_PH_WAITING) {
+        line(p, R_DWAIT, 0, "Wait for them");
+        line(p, R_DGO, 0, "Start without them");
+    }
+    line(p, R_DCANCEL, 0, "Cancel the start");
+}
+
 static void want_text(panel_t* p, pb_t* s)
 {
     ps(s, p->host->loads_discs ? "Starting " : (p->st.want_flags & 1) ? "Loading " : "Put in ");
@@ -407,20 +479,24 @@ static void room_rows(panel_t* p)
 {
     const sb_room_t* r = &p->room;
     int host = i_host(p);
-    pb_t s = add(p, R_INFO, 0);
-    if (!my_room(p)) { ps(&s, "Not in a room"); line(p, R_BACK, 0, "Back"); return; }
+    pb_t s;
+    if (!my_room(p)) { line(p, R_INFO, 0, "Not in a room"); line(p, R_BACK, 0, "Back"); return; }
     int taken = 0, watching = 0, invited = 0;
     for (int i = 0; i < r->n; i++) {
         taken += r->row[i].seat < r->seats;
         watching += r->row[i].seat == SB_SEAT_NONE;
         invited += r->row[i].seat == SB_SEAT_INVITED;
     }
-    int alone = taken + watching < 2;
-    if (p->st.want) want_text(p, &s);
-    else if (r->flags & SB_RF_PLAYING) ps(&s, "Playing");
-    else if (host && alone) ps(&s, "Waiting for players");
-    else if (host) ps(&s, "You are the host");
-    else { ps(&s, "Host: "); ps(&s, host_name(p)); }
+    int alone = taken + watching < 2, used = r->used ? r->used : r->seats;
+    if (starting(p)) start_rows(p, host);
+    else {
+        s = add(p, R_INFO, 0);
+        if (r->phase == SB_PH_PLAYING || (r->flags & SB_RF_PLAYING)) ps(&s, "Playing");
+        else if (p->st.want) want_text(p, &s);
+        else if (host && alone) ps(&s, "Waiting for players");
+        else if (host) ps(&s, "You are the host");
+        else { ps(&s, "Host: "); ps(&s, host_name(p)); }
+    }
     s = add(p, host ? R_RGAME : R_INFO, 0);
     ps(&s, "Game: ");
     ps(&s, r->game ? panel_title(p, r->game) : "none yet");
@@ -438,8 +514,9 @@ static void room_rows(panel_t* p)
         pb(&l, lead, sizeof(lead));
         ps(&l, " P");
         pnum(&l, (unsigned)i + 1);
-        pto(&l, 4);
-        member_row(p, R_SEAT, (uint32_t)i, lead, seated(p, i));
+        pto(&l, r->seats > 9 ? 5 : 4);
+        if (i >= used) sit_out_row(p, (uint32_t)i, lead, seated(p, i));
+        else member_row(p, R_SEAT, (uint32_t)i, lead, seated(p, i));
     }
     if (watching) {
         s = add(p, R_INFO, 0);
@@ -454,8 +531,11 @@ static void room_rows(panel_t* p)
             if (r->row[i].seat == SB_SEAT_INVITED) { member_row(p, R_INFO, 0, "    ", &r->row[i]); grey_last(p); }
     }
     if (host) {
-        line(p, alone ? R_INFO : R_START, 0, "Start the game");
-        if (alone) grey_last(p);
+        if (!starting(p)) {
+            int playing = r->phase == SB_PH_PLAYING || (r->flags & SB_RF_PLAYING);
+            line(p, alone || playing ? R_INFO : R_START, 0, "Start the game");
+            if (alone || playing) grey_last(p);
+        }
         line(p, R_RINVITE, 0, "Invite a player");
     } else if (r->my_seat != SB_SEAT_NONE) {
         line(p, R_WATCH, 0, "Watch only");
@@ -620,6 +700,18 @@ static void build(panel_t* p)
             caption(p, m ? mname(p, m) : "PLAYER", t);
             line(p, R_GIVE, p->prompt_arg, "Give it");
             line(p, R_IGNORE, p->prompt_arg, "Ignore");
+        } else if (p->prompt == PANEL_P_STUCK) {
+            int n = not_loaded(p, 0);
+            char t[24];
+            pb_t s;
+            pb(&s, t, sizeof(t));
+            pnum(&s, (unsigned)n);
+            ps(&s, n == 1 ? " player" : " players");
+            caption(p, t, " did not load");
+            not_loaded(p, "");
+            line(p, R_DWAIT, 0, "Wait for them");
+            line(p, R_DGO, 0, "Start without them");
+            line(p, R_DCANCEL, 0, "Cancel the start");
         } else {
             const sb_peer_t* q = find_peer(p, p->ask_peer);
             caption(p, q ? pname(q) : "PLAYER", " wants to play");
@@ -752,6 +844,7 @@ static int prompt_stands(const panel_t* p)
         const sb_member_t* m = member(p, p->prompt_arg);
         return p->online && i_host(p) && m && (m->flags & SB_M_WANTS);
     }
+    if (p->prompt == PANEL_P_STUCK) return p->online && i_host(p) && p->room.phase == SB_PH_WAITING;
     return ask_stands(p, p->ask_peer);
 }
 
@@ -784,6 +877,11 @@ static void raise_asks(panel_t* p)
         if ((p->invited & bit) || !can_prompt(p)) continue;
         p->invited |= bit;
         prompt(p, PANEL_P_INVITE, e->handle);
+    }
+    if (i_host(p) && p->room.phase == SB_PH_WAITING) {
+        if (!p->stuck_asked && can_prompt(p)) { p->stuck_asked = 1; prompt(p, PANEL_P_STUCK, 0); }
+    } else {
+        p->stuck_asked = 0;
     }
     for (int i = 0; i_host(p) && i < p->room.n; i++) {
         const sb_member_t* m = &p->room.row[i];
@@ -821,6 +919,7 @@ static void poll_rooms(panel_t* p)
         p->opening = 0;
         panel_message(p, "Online", p->room.note == SB_E_PRIVATE ? "That room is by invite only." :
                                    p->room.note == SB_E_PLAYING ? "That room is playing. Join after the game." :
+                                   p->room.note == SB_E_STARTING ? "That room is starting a game. Join after it." :
                                    p->room.note == SB_E_FULL ? "That room is full." : "The host did not take it.");
     }
     if (!p->room.handle && room_screen(p->screen)) {
@@ -927,6 +1026,7 @@ static int room_do(panel_t* p, uint8_t op, uint8_t a, uint32_t b)
                                sbc_error == SB_E_NO_GAME ? "Pick the room's game first." :
                                sbc_error == SB_E_NOBODY ? "Not enough players have that game." :
                                sbc_error == SB_E_PLAYING ? "Not while the room is playing." :
+                               sbc_error == SB_E_STARTING ? "The game is starting. Cancel the start first." :
                                sbc_error == SB_E_PRIVATE ? "That room is by invite only." :
                                sbc_error == SB_E_SEAT ? "That seat is taken." : "The helper did not take it.");
     return -1;
@@ -1030,6 +1130,12 @@ static int room_select(panel_t* p, const panel_row_t* r)
         if (was == PANEL_S_MEMBER || was == PANEL_S_ASK) back(p);
         (void)room_do(p, SB_RO_GRANT, (uint8_t)r->arg, r->kind == R_GIVE);
         return PANEL_EV_POLL;
+    case R_DGO:
+    case R_DWAIT:
+    case R_DCANCEL:
+        if (was == PANEL_S_ASK) back(p);
+        (void)room_do(p, SB_RO_DECIDE, r->kind == R_DGO ? SB_DEC_GO : r->kind == R_DWAIT ? SB_DEC_WAIT : SB_DEC_CANCEL, 0);
+        return PANEL_EV_POLL;
     }
     return PANEL_EV_NONE;
 }
@@ -1111,7 +1217,10 @@ int panel_input(panel_t* p, unsigned pressed)
     }
     if (pressed & PANEL_B) {
         if (p->screen == PANEL_S_ASK) {
-            panel_row_t r = p->row[p->n > 1 ? 1 : 0];    /* B declines, as the menu's picklist does */
+            int k = p->n > 1 ? 1 : 0;                     /* B declines, as the menu's picklist does */
+            if (p->prompt == PANEL_P_STUCK)
+                for (k = 0; k < p->n - 1 && p->row[k].kind != R_DWAIT; k++) {}
+            panel_row_t r = p->row[k];
             return select_row(p, &r);
         }
         if (p->screen != PANEL_S_LOBBY) { back(p); return PANEL_EV_NONE; }

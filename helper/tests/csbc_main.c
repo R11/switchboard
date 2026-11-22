@@ -116,6 +116,10 @@ int main(int argc, char** argv)
             printf("%d\n", sbc_loading((uint32_t)a, b != 0));
         } else if (strcmp(cmd, "gens") == 0) {
             printf("%d %d\n", sbc_rooms_gen, sbc_room_gen);
+        } else if (strcmp(cmd, "start") == 0) {
+            static sb_room_t r;
+            if (!sbc_room(&r)) { printf("fail %d\n", sbc_error); continue; }
+            printf("%d %d %d\n", r.phase, r.used, sbc_room_secs);
         } else if (strcmp(cmd, "do") == 0) {
             sscanf(rest, "%lu %lu %lx", &a, &b, &c);
             printf("%d\n", sbc_room_do((uint8_t)a, (uint8_t)b, (uint32_t)c));

@@ -9,7 +9,7 @@ fake_t   fake;
 int      sbc_error;
 uint32_t sbc_helper_caps = SB_CAPS | SB_CAP_MENU, sbc_patch_was, sbc_pending_game;
 char     sbc_pending_name[13];
-uint8_t  sbc_rooms_gen, sbc_room_gen;
+uint8_t  sbc_rooms_gen, sbc_room_gen, sbc_room_secs = 0xFF;
 
 static void logf_(const char* s)
 {
@@ -24,6 +24,7 @@ void fake_reset(void)
     fake.room.my_seat = SB_SEAT_NONE;
     sbc_helper_caps = SB_CAPS | SB_CAP_MENU;
     sbc_rooms_gen = sbc_room_gen = 0;
+    sbc_room_secs = 0xFF;
 }
 
 void fake_rooms_on(void) { sbc_helper_caps |= SB_CAP_ROOMS; }

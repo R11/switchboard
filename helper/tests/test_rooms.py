@@ -734,7 +734,26 @@ class RoomsC(Rooms):
         self.assertEqual(rows[13], "0 255 0 255 B")                   # us, watching: the seats are full
         self.assertEqual(rows[14], "255 254 0 255 PLAYER")             # invites carry no name: a peer we are not linked to
         self.assertEqual(c("do %d 0 0" % sb.RO_START), "-1")         # not the host
+
         self.assertIn((sb.T_ROOM_DO, bytes([sb.RO_START, 0, 0, 0, 0, 0])), c.sent)
+
+    def test_the_saturn_reads_the_starts_phase_seats_and_countdown(self):
+        a, b = self.group("A", "B")
+        hb, c = self.client(b)
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertTrue(c("do %d 1 0" % sb.RO_JOIN).startswith("0"))
+        self.advance(1.0)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("start"), "0 2 255")                       # idle; Die Hard uses two of the twelve
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        self.assertEqual(c("poll")[0], "1")
+        phase, used, secs = map(int, c("start").split())
+        self.assertEqual((phase, used), (sb.PH_LOADING, 2))
+        self.assertTrue(0 < secs <= sb.START_LOAD_S, secs)
 
 
 class E2E(test_e2e.LobbyE2E):

@@ -34,7 +34,7 @@ enum { SB_E_NONE = 0, SB_E_VERSION = 1, SB_E_BAD_NAME = 2, SB_E_NEED_HELLO = 3, 
        SB_E_STORE = 5, SB_E_NO_PEER = 6, SB_E_NO_LINKS = 7, SB_E_FULL = 8, SB_E_OTHER_GAME = 9, SB_E_BUSY = 10,
        SB_E_NO_MATCH = 11, SB_E_LAUNCH = 12, SB_E_NOT_PARTNER = 13, SB_E_NOT_PLAYABLE = 14,
        SB_E_NOT_HOST = 15, SB_E_NO_ROOM = 16, SB_E_PRIVATE = 17, SB_E_PLAYING = 18, SB_E_NO_GAME = 19,
-       SB_E_NOBODY = 20, SB_E_SEAT = 21,
+       SB_E_NOBODY = 20, SB_E_SEAT = 21, SB_E_STARTING = 22,
        SB_E_NO_ANSWER = 0x100, SB_E_CALL_ENDED = 0x101 };
 
 /* STATE flags: a find in progress, and how the last one ended. */
@@ -108,12 +108,16 @@ typedef struct {
 enum { SB_RF_PRIVATE = 0x01, SB_RF_PLAYING = 0x02, SB_RF_MINE = 0x04, SB_RF_HOST = 0x08, SB_RF_INVITED = 0x10 };
 /* Member flags (ROOM rows). */
 enum { SB_M_NO_GAME = 0x01, SB_M_HOST = 0x02, SB_M_WANTS = 0x04, SB_M_DETACHED = 0x08, SB_M_LOST = 0x10,
-       SB_M_OLD = 0x20 };
+       SB_M_OLD = 0x20, SB_M_LOADING = 0x40, SB_M_LOADED = 0x80 };
+/* Our room's start (ROOM's page trailer). */
+enum { SB_PH_IDLE = 0, SB_PH_LOADING = 1, SB_PH_WAITING = 2, SB_PH_PLAYING = 3 };
 #define SB_SEAT_NONE    0xFF          /* watching (or: no seat) */
 #define SB_SEAT_INVITED 0xFE          /* a ROOM row for an invite not yet answered */
 /* ROOM_DO ops: a and b as in notes/design.md; peer idx 0 is this console. */
 enum { SB_RO_CREATE = 1, SB_RO_JOIN = 2, SB_RO_LEAVE = 3, SB_RO_INVITE = 4, SB_RO_ANSWER = 5, SB_RO_GAME = 6,
-       SB_RO_PRIVATE = 7, SB_RO_SEAT = 8, SB_RO_REQUEST = 9, SB_RO_GRANT = 10, SB_RO_START = 11 };
+       SB_RO_PRIVATE = 7, SB_RO_SEAT = 8, SB_RO_REQUEST = 9, SB_RO_GRANT = 10, SB_RO_START = 11, SB_RO_DECIDE = 12 };
+/* SB_RO_DECIDE's a, while the start waits for consoles that did not load. */
+enum { SB_DEC_GO = 1, SB_DEC_WAIT = 2, SB_DEC_CANCEL = 3 };
 
 #define SB_MAX_ROOMS 8
 #define SB_ROOM_IDX  16
@@ -139,6 +143,7 @@ typedef struct {
 
 typedef struct {
     uint8_t     gen, handle, flags, seats, my_seat, host, note;   /* handle 0: not in a room; note: a refusal */
+    uint8_t     phase, used;          /* the start (SB_PH_*); the seats the game uses (the rest sit out) */
     uint32_t    game;
     int         n;
     sb_member_t row[SB_ROOM_ROWS];    /* seated in seat order, then watching, then invited */
@@ -196,6 +201,7 @@ bool sbc_my_games(uint8_t gen, int total, const char* (*game_at)(int i, uint32_t
 bool sbc_loading(uint32_t game, bool failed);  /* mounting `game` now, or it cannot be loaded */
 /* The rooms gens of the last STATE sbc_poll_menu read (a rooms helper; 0 otherwise): re-read when they change. */
 extern uint8_t sbc_rooms_gen, sbc_room_gen;
+extern uint8_t sbc_room_secs;         /* seconds our room's start has left (STATE), 0xFF: none */
 bool sbc_rooms(sb_rooms_t* out);              /* every page of ROOMS */
 bool sbc_room(sb_room_t* out);                /* our room, every page */
 int  sbc_room_do(uint8_t op, uint8_t a, uint32_t b);     /* -1: refused (sbc_error); else OK's arg */

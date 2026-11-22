@@ -57,7 +57,7 @@ enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY
        PANEL_S_ROOM, PANEL_S_RJOIN, PANEL_S_RGAMES, PANEL_S_MEMBER, PANEL_S_INVITE };
 
 /* What the Accept/Decline prompt (PANEL_S_ASK) answers. */
-enum { PANEL_P_ASK, PANEL_P_INVITE, PANEL_P_REQUEST };
+enum { PANEL_P_ASK, PANEL_P_INVITE, PANEL_P_REQUEST, PANEL_P_STUCK };
 
 /* A program whose panel shows rooms adds this to its HELLO caps (the helper also learns it from ROOMS?). */
 #define PANEL_CAPS SB_CAP_ROOMS
@@ -93,6 +93,7 @@ typedef struct {
     int         have_rooms, have_room;
     uint8_t     sel_room, sel_member, prompt, prompt_arg, opening;
     uint32_t    invited, requested;   /* prompts raised once: by room handle, by member idx */
+    uint8_t     stuck_asked;          /* the host was asked about consoles that did not load, this time */
 
     int         screen, stack[4], depth;
     panel_row_t row[PANEL_MAX_ROWS];
