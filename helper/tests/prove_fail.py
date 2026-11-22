@@ -283,6 +283,8 @@ MUTATIONS = [
     (PY, "lobby return: the lobby cap is not offered", "                caps_out |= CAP_LOBBY_DISC\n", "                pass\n"),
     (PY, "lobby return: the MGL is listed in the core picker", 'MGL_DIR, MGL_NAME = "/media/fat/_Console", ".sbhelper.mgl"',
      'MGL_DIR, MGL_NAME = "/tmp", "sbhelper.mgl"'),
+    (PY, "rooms: a panel switchboard keeps its room playing", "game == st[\"game\"] and\n                                                 not self.rooms_client(h)):",
+     "game == st[\"game\"]):"),
     (PY, "rooms: a host alone starts", "or not players or len(set(players) | set(watchers)) < 2:", "or not players:"),
     (SBC, "sbc START session seed dropped", "start->seed2 = got >= 26 ? get32(r + 22) : 0;", "start->seed2 = 0;"),
     (SBC, "sbc room: first ROOM page only", "if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;",

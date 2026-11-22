@@ -2218,6 +2218,7 @@ static void __attribute__((noreturn)) panel_ui(void)
 
     g_keepalive = h_keepalive;
     if (!g_me[0]) (void)pn_rename(false);
+    panel_busy(&PN, 0);
     pn_online();
     if (sbc_pending_game == P->match_id) {     /* both picked this game: no menu, straight to the start */
         char cap[40];

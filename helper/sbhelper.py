@@ -3459,7 +3459,9 @@ class Rooms:
                 if p is None or p.state != "linked":
                     continue
                 where, game, loading = p.where, p.game, bool(p.lflags & L_LOADING)
-            if where == W_PLAYING or loading or (where == W_SWITCHBOARD and game == st["game"]):
+            # a game disc's switchboard that is the lobby panel is back in the lobby, not in the game
+            if where == W_PLAYING or loading or (where == W_SWITCHBOARD and game == st["game"] and
+                                                 not self.rooms_client(h)):
                 return True
         return False
 

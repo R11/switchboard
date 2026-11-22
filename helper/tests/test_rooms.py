@@ -349,6 +349,26 @@ class Start(Rooms):
         self.advance(1.0)
         self.assertEqual(b.rooms.done[a.rooms.mine], 2)
 
+    def test_a_game_discs_panel_is_back_in_the_lobby_an_old_switchboard_is_still_in_the_game(self):
+        a, b = self.group("A", "B")
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        for l in (a, b):                                    # both reset into DH's switchboard
+            l.rooms_client = False
+            l.set_local(where=sb.W_SWITCHBOARD, game=DH, title="DIE HARD ARCADE")
+            l._info_all()
+        self.advance(sb.ROOM_GRACE_S + 3, dt=0.5)
+        self.assertTrue(a.rooms.room().playing)             # an old switchboard: still the game's
+        for l in (a, b):                                    # the panel switchboard: the lobby
+            l.rooms_client = True
+            l._info_all()
+        self.advance(5, dt=0.5)
+        self.assertFalse(a.rooms.room().playing)
+
     def test_start_needs_a_game_and_a_relay_game_two_players(self):
         a, b = self.group("A", "B")
         a.rooms.create()
