@@ -226,6 +226,7 @@ LS_REPORT_S = 10.0
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
+LS_SYNC = {1: 0xFF, 2: 0xFFFF}  # a pad no D-pad can press: the console waits at one of its game's sync points
 LS_SESSION_FILE = "sbhelper_session.json"
 START_LOAD_S = 60.0         # a room's host is asked what to do about the consoles not loaded by then
 START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelled
@@ -2446,10 +2447,10 @@ def ls_down(frame, prev, cur, width=1):
 
 def ls_pad(b, width=1):
     """A pad the game takes as a pad. One byte (Saturn Bomberman): all four directions at once is its mark for no
-    pad. Two bytes (Guardian Heroes): as sent."""
+    pad, except LS_SYNC itself. Two bytes (Guardian Heroes): as sent."""
     if width == 2:
         return b & 0xFFFF
-    return b & 0x3F if b & 0xF0 == 0xF0 else b & 0xFF
+    return b & 0x3F if b & 0xF0 == 0xF0 and b != LS_SYNC[1] else b & 0xFF
 
 
 def ls_row(pads, width):
@@ -2559,6 +2560,7 @@ class LsRelay:
         self.dead = set()
         self.heard = [clock()] * seats  # when each seat's helper last spoke on the session
         self.hashes = {}                # frame -> {seat: hash}
+        self.consoles = set()           # seats a game console plays: they send state hashes
         self.desync = 0
         self.first_desync = None
         self.late = 0
@@ -2604,8 +2606,11 @@ class LsRelay:
             f = self.next
             row = self.pads.pop(f, [None] * self.seats)
             self.first_t.pop(f, None)
-            self.bundles[f] = ls_row([0 if f < self.delay or s in self.dead or row[s] is None else row[s]
-                                      for s in range(self.seats)], self.width)
+            pads = [0 if f < self.delay or s in self.dead or row[s] is None else row[s] for s in range(self.seats)]
+            if any(pads[s] == LS_SYNC[self.width] for s in self.consoles):
+                # a console waits at a sync point: every seat with no console (empty, or a bench player) is there too
+                pads = [pads[s] if s in self.consoles else LS_SYNC[self.width] for s in range(self.seats)]
+            self.bundles[f] = ls_row(pads, self.width)
             while len(self.bundles) > LS_KEEP:
                 self.bundles.popitem(last=False)
             self.next += 1
@@ -2631,6 +2636,8 @@ class LsRelay:
         return gone
 
     def put_hash(self, seat, frame, h):
+        if isinstance(seat, int):
+            self.consoles.add(seat)
         if frame < self.next - LS_KEEP:
             return
         row = self.hashes.setdefault(frame, {})

@@ -4,7 +4,7 @@ CC      = $(SATURN_SDK_ROOT)/bin/sh-elf-gcc
 OBJCOPY = $(SATURN_SDK_ROOT)/bin/sh-elf-objcopy
 OBJDUMP = $(SATURN_SDK_ROOT)/bin/sh-elf-objdump
 NM      = $(SATURN_SDK_ROOT)/bin/sh-elf-nm
-CFLAGS  = -m2 -Os -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -fno-common
+CFLAGS  = $(if $(DIAG),-DDIAG) -m2 -Os -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -fno-common
 
 all: build/hook.bin
 

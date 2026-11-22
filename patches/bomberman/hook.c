@@ -12,10 +12,32 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 
 #define SEED       (*(volatile unsigned long *)0x06005FFC)   /* START's seed, left by the switchboard (XOS_LOCAL_SEED) */
 #define LOGICAL    ((volatile unsigned short *)0x26006070)   /* 12 pads, active high */
-#define TICKS      (*(volatile unsigned long *)0x26006038)   /* the vblank pad read's count */
+#define TICKS      (*(volatile unsigned long *)0x26006038)   /* the vblank pad read's count, the scheduler's clock */
+#define LAST_TICK  (*(volatile unsigned long *)0x260BD050)   /* TICKS when the scheduler last counted sleeps down */
+#define TASKS      ((volatile unsigned char *)0x260BC190)    /* 18 slots of 88 bytes: sleep count at +0, stack at +20 */
+#define VBIN       (*(volatile unsigned long *)0x26006034)   /* the vblank-in count, many game timers' clock */
+#define INPUT_SP   0x060BD064       /* the input task's stack: finds its slot */
+
 #define RNG        ((const unsigned long *)0x060BF4F4)       /* index, then 55 words */
-#define DRAW_END   (*(volatile unsigned long *)0x2600603C)   /* set by the VDP1 draw-end interrupt (0x4D) */
-#define KICK       30               /* fields after a stall that set DRAW_END again */
+/* Code a session changes (row 0) and restores (row 1): waits on the clock or the CD drive would split the consoles. */
+#define NPATCH     6
+static const unsigned short *const patch_at[NPATCH] = {
+    (const unsigned short *)0x0600B494,     /* the movie player: rts */
+    (const unsigned short *)0x0600B496,     /* mov #0,r0 */
+    (const unsigned short *)0x06052058,     /* the CD-DA start's poll of the drive: mov #0,r0 (not playing) */
+    (const unsigned short *)0x06009F02,     /* the wait for a stream: mov.l @(4,pc),r0 */
+    (const unsigned short *)0x06009F04,     /* jmp @r0 */
+    (const unsigned short *)0x06009F06,     /* nop, then the literal (STREAM_LIT) */
+};
+static const unsigned short patch_val[][NPATCH] = {
+    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009 },
+    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10 },
+};
+#define STREAM_LIT  (*(volatile unsigned long *)0x06009F08)
+#define STREAM_OLD  0xA0020009      /* bra, nop */
+#define STREAM_BUSY ((int (*)(void))0x06009EDA)
+#define SLEEP       ((void (*)(int))0x06006D36)
+#define BARRIER     0xFF            /* a pad no D-pad can press (helper LS_SYNC) */
 
 #define UART       ((volatile unsigned char *)0x25895001)    /* 16550, registers 4 bytes apart */
 #define QUIRK      (*(volatile unsigned char *)0x2582503D)
@@ -34,22 +56,22 @@ static unsigned char started __attribute__((section(".data")));
 
 /* Byte fields first: SH-2 reaches them only at displacements 0-15. */
 static struct {
-    unsigned char seats, local, st, rem, k, c, extra, kick;   /* seats 0: play as the stock disc */
+    unsigned char seats, local, st, rem, k, c, extra, sync;   /* seats 0: play as the stock disc */
     unsigned short stalls, drops, rx_bad;
-    unsigned long run, rx_next, tick_prev;
+    unsigned long run, rx_next, vbin_off;
     unsigned char q[QN][8], last[8], cur[8];
     per_rec recs[12];
     unsigned char ports[4];
 } S;
 
-static unsigned char rd(int r)
+static unsigned char __attribute__((noinline)) rd(int r)
 {
     unsigned char v = UART[r];
     QUIRK = 0;
     return v;
 }
 
-static unsigned char chk(unsigned char a, unsigned char b)
+static unsigned char __attribute__((noinline)) chk(unsigned char a, unsigned char b)
 {
     return (unsigned char)(((a << 1) | (a >> 7)) ^ b);
 }
@@ -67,6 +89,22 @@ static void restore_irq(unsigned long sr)
     __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
 }
 
+#ifdef DIAG
+/* Bench only: a stall held past about 2 s sends DUMP 4 times, then work RAM high (1 MB) up, raw. */
+#define DUMP 0xD6
+static void __attribute__((noinline)) dump(void)
+{
+    const volatile unsigned char *p = (const volatile unsigned char *)0x26000000 - 4;
+
+    do {
+        while (!(rd(LSR) & 0x20))
+            ;
+        UART[THR] = (unsigned long)p < 0x26000000 ? DUMP : *p;
+        QUIRK = 0;
+    } while ((unsigned long)++p < 0x26100000);
+}
+#endif
+
 static void rx_byte(unsigned char b)
 {
     int i;
@@ -83,7 +121,9 @@ static void rx_byte(unsigned char b)
     } else if (S.st == 2) {
         S.st = 0;
         if (b & S.extra) {
+#ifndef DIAG
             S.rx_bad++;
+#endif
             return;
         }
         S.rem = b;
@@ -105,7 +145,9 @@ static void rx_byte(unsigned char b)
     } else {
         S.st = 0;
         if (b != S.c) {
+#ifndef DIAG
             S.rx_bad++;
+#endif
             return;
         }
         for (i = 0; i < 8; i++)
@@ -120,8 +162,10 @@ static void rx(void)
     int n = 48;
     unsigned char s;
     while (n-- && ((s = rd(LSR)) & 1)) {
+#ifndef DIAG
         if (s & 2)
             S.rx_bad++;
+#endif
         rx_byte(rd(RBR));
     }
 }
@@ -158,6 +202,17 @@ static void send_up(unsigned char info)
     restore_irq(sr);
 }
 
+static void hook_streamwait(void);
+
+static void patch(int stock)
+{
+    int i;
+
+    STREAM_LIT = stock ? STREAM_OLD : (unsigned long)hook_streamwait;
+    for (i = 0; i < NPATCH; i++)
+        *(volatile unsigned short *)patch_at[i] = patch_val[stock][i];
+}
+
 static void start(void)
 {
     unsigned long seed = SEED;
@@ -170,13 +225,13 @@ static void start(void)
     if ((seed >> 16) != 0x4C53 || (seed & 0xFF) != 1 || n < 1 || n > 8)
         return;
     S.seats = (unsigned char)n;
+    S.vbin_off = VBIN - TICKS;
+    patch(0);
     S.extra = 0xFF;
-    for (i = 0; i < 12; i++) {
-        if (i < n) {
-            S.extra <<= 1;
-            S.recs[i].size = 2;
-            S.recs[i].data = 0xFFFF;
-        }
+    for (i = 0; i < n; i++) {
+        S.extra <<= 1;
+        S.recs[i].size = 2;
+        S.recs[i].data = 0xFFFF;
     }
     S.ports[0] = S.ports[2] = 0x10;
     S.ports[1] = n < 6 ? n : 6;
@@ -189,23 +244,47 @@ static void start(void)
 static void wait_bundle(void)
 {
     unsigned short spins = 0;
+#ifdef DIAG
+    unsigned char held = 0;
+#endif
 
     S.stalls++;
-    S.kick = KICK;
     send_up(STALL);                         /* earns the helper's budget for this bundle */
     for (;;) {
         rx();
         if (S.rx_next > S.run)
             return;
+#ifndef DIAG
         if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
             S.seats = 0;
+            patch(1);
             return;
         }
+#endif
         if (++spins == 0x2000) {            /* about 30 ms of A-bus polls; nothing else counts while masked */
             spins = 0;
             send_up(STALL);
+#ifdef DIAG
+            if (++held == 64)
+                dump();
+#endif
         }
     }
+}
+
+/* A tick only while the input task sleeps and the scheduler has counted the last one: the game's clocks then count
+ * input steps, not fields a console spent still working. */
+static int tick_wanted(void)
+{
+    volatile unsigned char *t = TASKS;
+    int i;
+
+    if (TICKS != LAST_TICK || S.sync)
+        return 0;
+    for (i = 0; i < 18; i++, t += 88)
+        if (*(volatile unsigned long *)(t + 20) == INPUT_SP)
+            return *(volatile unsigned long *)t > 1;
+    return 1;
 }
 
 /* Called in place of SBL's per-get from the game's vblank-out pad read (0x06007454). */
@@ -216,20 +295,23 @@ int hook_getper(per_rec **r, unsigned char **p)
 
     if (!started)
         start();
-    if (!S.seats || !*r)
+    if (!S.seats)
         return ret;
-    b = (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;
-    S.local = (b & 0xF0) == 0xF0 ? b & 0x3F : b;
+    if (!tick_wanted()) {
+        S.drops++;
+        TICKS--;                            /* counted when we return */
+    }
+    VBIN = TICKS + S.vbin_off;
     rx();
     if (S.rx_next <= S.run) {               /* before this field is counted: a stall costs no game time */
         unsigned long sr = mask_irq();
         wait_bundle();
         restore_irq(sr);
     }
-    if (S.kick) {                           /* the intro movie clears the flag, then waits for a draw end a stall */
-        S.kick--;                           /* already let through: it would wait forever */
-        DRAW_END = 1;
-    }
+    b = *r && (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;     /* no read this field: the game */
+    S.local = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                         /* still gets every pad */
+    if (S.sync)
+        S.local = BARRIER;
     *r = S.recs;
     *p = S.ports;
     return ret;
@@ -240,12 +322,11 @@ void hook_step(void)
 {
     unsigned long sr;
     int i;
+    unsigned char b;
 
     GAME_STEP();
     if (!S.seats)
         return;
-    if (S.run && TICKS - S.tick_prev - 2 < 7)
-        S.drops++;
     send_up(0);
     sr = mask_irq();
     rx();
@@ -254,8 +335,46 @@ void hook_step(void)
     restore_irq(sr);
     if (!S.seats)
         return;
-    for (i = 0; i < S.seats; i++)
-        LOGICAL[i] = (unsigned short)(S.q[S.run % QN][i] << 8);
+    for (i = 0; i < S.seats; i++) {
+        b = S.q[S.run % QN][i];
+        LOGICAL[i] = b == BARRIER ? 0 : (unsigned short)(b << 8);
+    }
     S.run++;
-    S.tick_prev = TICKS;
+}
+
+/* Every console leaves at the same run, however long its own wait took; the clock counts the runs spent here. */
+static void barrier(void)
+{
+    unsigned long sr, k = S.run;
+    int i, all;
+
+    S.sync = 1;
+    do {
+        S.local = BARRIER;
+        send_up(0);
+        sr = mask_irq();
+        rx();
+        if (S.rx_next <= S.run)
+            wait_bundle();
+        restore_irq(sr);
+        if (!S.seats)
+            break;
+        for (all = 1, i = 0; i < S.seats; i++)
+            all &= S.q[S.run % QN][i] == BARRIER;
+        S.run++;
+    } while (!all);
+    S.sync = 0;
+    sr = mask_irq();
+    TICKS += S.run - k;
+    VBIN = TICKS + S.vbin_off;
+    restore_irq(sr);
+}
+
+/* In place of the game's wait for a CD stream to be ready. */
+static void hook_streamwait(void)
+{
+    while (STREAM_BUSY())
+        SLEEP(2);
+    if (S.seats)
+        barrier();
 }

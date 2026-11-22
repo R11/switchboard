@@ -21,13 +21,15 @@ file names it.
   becomes Sega's XBAND LOADER.BIN from the H2H library (md5 24302e3f..., the same file as Die Hard H7's `0`), and
   the IP's first-read address and its own `jmp` literal (IP offset 0xE28) go from 0x06010000 to 0x00280000. With a
   modem the LOADER boots XBAND/XBAND.BIN, the switchboard; without one it shows XBAND's "hit any button" screen.
-- Hook code is appended to `XBAND/H2HLIBUS.BIN` (loaded at 0x06002F00, 8850 bytes) at 0x060051A0, inside the
-  file's 5-sector extent (ends 0x06005700; 1281 of 1376 bytes used). Its state (160 bytes) is at 0x06005700, RAM
-  the game never wrote from cold boot to a battle (sampled every 30 fields); the hook clears it on first use.
+- Hook code is appended to `XBAND/H2HLIBUS.BIN` (loaded at 0x06002F00, 8850 bytes) at 0x06005194, and the file
+  moves to the extent of `XBAND/THEME00/XBANDSET.BMP` (36 sectors; an XBAND OS screen the switchboard never shows),
+  since its own 5 sectors end at 0x06005700. The switchboard copies the whole file to 0x06002F00, so the hook may
+  reach 0x06005E00, where its state (`S`) sits: RAM the game never wrote from cold boot through battles (RAM dumps of
+  both consoles, 0x060057A0-0x06005FF7 all zero); the seed is at 0x06005FF8-0x06005FFF.
 - Two 0KRNL.BIN literals (loaded at 0x06006000) point at the hook:
   - 0x06007514, SBL's per-get, called from the vblank-out pad read 0x06007454 (installed as vector 0x41 at
     0x06006486). The hook reads the real pad (this console's), drains the UART into its parser, and reports a
-    six-player tap on each port with `seats` pads, no buttons.
+    six-player tap on each port with `seats` pads, no buttons (every field, even one where SBL read nothing).
   - 0x060070D0, the input task's per-frame step 0x06029364 (raw pad tables to the logical set 0x06006070). The
     hook calls it, sends this run's pad up, and writes this run's bundle into the logical set (active high, pad
     byte in the high byte).
@@ -35,8 +37,27 @@ file names it.
   interrupt masked: the console's game is frozen, interrupt work included, so a stall costs no game time.
 - Without a seed at 0x06005FFC (the switchboard's lockstep START leaves `4C53 <seats> 01` there) the hook passes
   the stock per-get through and plays exactly as the stock disc. It clears the seed when it takes it.
-- If the call drops while it waits, it plays on as the stock disc.
-- For 30 fields after a stall the pad read sets 0x2600603C again (see the intro movie below).
+- If the call drops while it waits, it plays on as the stock disc (and puts back the code below).
+
+## One game on every console
+
+Lockstep gives every console the same pads at the same input step; the game must then do the same with them. The
+stock game also runs on the clock and on the CD drive, which differ between consoles (a MiSTer and Beetle split at
+frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, localised each case). In a session:
+
+- Movies are skipped: the player 0x0600B494 returns at once. A movie's length in input steps depends on the console;
+  a console that waited for another's pads inside one also hung (the draw-end loop at 0x0600B5D2), so the round-1
+  draw-end re-set is gone.
+- The title's CD-DA start polls the drive (0x06051FBC, sleep 2 per poll, up to 1800) and sleeps 150 or 30 ticks by
+  what the drive said; the poll is replaced by "not playing" (0x06052058).
+- The game's clocks count input steps: the scheduler counts sleeps down by 0x26006038 deltas, and many timers test
+  bits of 0x26006038 and 0x26006034. A field passes for the game only while its input task sleeps and the scheduler
+  has counted the last tick; any other field (a slow frame, a load) is held back, and 0x26006034 follows 0x26006038.
+- Sync points: the wait for a CD stream (0x06009F02, called at every round start and scene start; a sleep-2 poll of
+  the AIF stream) ends in a barrier. The console sends pad 0xFF and plays no step until a bundle has 0xFF in every
+  seat; the host puts 0xFF in every seat without a console (empty, or a bench player) while any console waits. Every
+  console leaves at the same run, and the clock is advanced by the runs it spent waiting. The game's own network
+  mode syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
 
 ## Game facts (stock disc)
 
@@ -54,11 +75,11 @@ file names it.
   draws via 0x0600A08C/0x0600A0B8/0x0600A0EC/0x0600A10E. No timer or RTC seed found.
 - Interrupts (set at 0x06006474-0x06006492): vblank-in 0x060073F8 counts 0x26006034; vblank-out 0x06007454 is
   the pad read, counting 0x26006038 after it; 0x4D (VDP1 sprite draw end) 0x060074E8 sets 0x2600603C to 1.
-- The intro movie (0x0600B4A0) clears 0x2600603C, sleeps one tick and spins at 0x0600B5D2 until the next draw end.
-  A console that stalls there (it waits for another console's pads) has had that draw end delivered while it
-  waited, and spins forever: the input step count stops, vblank counts go on, no stall packets leave.
-- Tasks: a cooperative scheduler (0x06006BE4, 18 slots of 88 bytes at 0x060BC190). A task sleeps n with
-  0x06006D36(n); sleeps count down by the pad read's ticks (0x26006038), never below 1 (ready). The input task
+- The movie player (entry 0x0600B494; four callers: boot, title attract, story, ending) clears 0x2600603C, sleeps
+  one tick and spins at 0x0600B5D2 until the next draw end.
+- Tasks: a cooperative scheduler (0x06006BE4, 18 slots of 88 bytes at 0x060BC190: sleep count at +0, stack at
+  +20, state at +80). A task sleeps n with 0x06006D36(n); at each pass over the slots 0x06006B9C counts sleeps down
+  by the change in 0x26006038 since 0x060BD050, never below 1 (ready). The main loop (stack 0x060BBB24) sleeps 1. The input task
   (created at 0x060073B8: entry 0x06007014, stack 0x060BD064) calls 0x06029364 once per run, computes edges and
   sleeps 2, so it runs once per tick when nothing else overruns. 0x26006144 counts its runs and is reset at
   battle start.
@@ -125,3 +146,9 @@ test_lockstep; not run on the bench).
 - 12 pads (two full taps): a build with 12-byte queues and a second mask byte crashed into the BIOS's fatal
   exception loop (0x0600094E) when Start was pressed at the title, in a 3-seat session in Beetle; the 8-pad build
   with the same switchboard did not. Not found why. The helper's wire takes 12 seats; rooms give Bomberman 8.
+- Other real-time waits not yet behind a sync point: 0x06009EDA (stream busy) polled directly at 0x06056830,
+  0x0605689A, 0x0608C018, 0x06090068; the ending's CD status poll (0x0606492C). Story mode (Normal Game) split once
+  at a stage start before the sync point existed; it has not been run since.
+- Instruments: `DIAG=1 ./build.sh` builds a hook that, held at one run for about 2 s, sends the console's work RAM
+  high up the call; rig/sbdiag.py (in place of the helper) logs every state hash, holds the session at the first
+  desync and writes those dumps.

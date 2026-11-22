@@ -3,8 +3,9 @@
 
   mkbomb.py SRC.cue OUTDIR [--hook build/hook.bin] [--name BM8] [--loader LOADER.BIN]
 
-Appends build/hook.bin to XBAND/H2HLIBUS.BIN (loaded at 0x06002F00; the hook links at 0x060051A0) inside
-that file's existing sector extent, and points two 0KRNL.BIN literals at it: SBL's per-get in the vblank pad
+Appends build/hook.bin to XBAND/H2HLIBUS.BIN (loaded at 0x06002F00; the hook links at 0x06005194) and moves the
+file to the extent of XBAND/THEME00/XBANDSET.BMP (an XBAND OS screen the switchboard never shows: H2HLIBUS's own
+5 sectors end at 0x06005700), and points two 0KRNL.BIN literals at it: SBL's per-get in the vblank pad
 read, and the input task's per-frame copy. The root's first file `0` (the US disc's NetLink launcher) becomes the
 XBAND LOADER.BIN of Sega's H2H library, and the IP's first-read address its 0x00280000, as on the other XBAND discs:
 with a modem the LOADER boots XBAND/XBAND.BIN (the switchboard after mkdisc.py), without one the game runs locally.
@@ -22,7 +23,9 @@ sys.path.insert(0, str(HERE.parent.parent))
 from mkdisc import SECTOR, USER, Track, find, link_or_copy, mode1_sector, parse_cue  # noqa: E402
 
 LIB_BASE = 0x06002F00
-HOOK_BASE = 0x060051A0
+HOOK_BASE = 0x06005194
+LIB_END = 0x06005E00             # hook.ld's .bss; the switchboard's seed sits at 0x06005FFC
+LIB_HOME = ("THEME00", "XBANDSET.BMP")
 KRNL_BASE = 0x06006000
 KRNL_MD5 = "1838edbb4add33a42f379a8f5e23e1ff"
 GETPER = 0x06098EA4
@@ -93,7 +96,17 @@ def main():
     if sym["_hook_getper"] != HOOK_BASE:
         raise SystemExit("hook_getper is not at %08X" % HOOK_BASE)
     newlib = lib + b"\x00" * (HOOK_BASE - LIB_BASE - len(lib)) + hook
-    rewrite_file(t1, lrec, newlib)
+    if LIB_BASE + len(newlib) > LIB_END:
+        raise SystemExit("hook too big: ends at %08X, past %08X" % (LIB_BASE + len(newlib), LIB_END))
+    th = find(t1, xb[2], xb[3], LIB_HOME[0])
+    home = find(t1, th[2], th[3], LIB_HOME[1])
+    sec = bytearray(t1.user(lrec[5]))
+    sec[lrec[6] + 2:lrec[6] + 10] = struct.pack("<I", home[2]) + struct.pack(">I", home[2])
+    t1.write_user(lrec[5], bytes(sec))
+    lrec = find(t1, xb[2], xb[3], "H2HLIBUS.BIN")
+    if lrec[2] != home[2]:
+        raise SystemExit("H2HLIBUS.BIN did not move")
+    rewrite_file(t1, (None, None, home[2], home[3]) + tuple(lrec[4:]), newlib)
 
     for lit, old, new in ((GETPER_LIT, GETPER, HOOK_BASE), (STEP_LIT, STEP, sym["_hook_step"])):
         off = lit - KRNL_BASE

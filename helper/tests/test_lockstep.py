@@ -195,6 +195,21 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.r.emit(), [3])
         self.assertEqual(self.r.bundles[3], bytes([1, 1, 0]))
 
+    def test_a_seat_with_no_console_joins_a_sync_point_and_only_then(self):
+        r = sb.LsRelay(4, 2, self.clock)
+        r.lined_up = True
+        r.emit()
+        r.dead.add(3)                                   # seat 4: nobody; seat 3: a bench player (no state hashes)
+        for s in (0, 1):
+            r.put_hash(s, 0, 7)
+        sync = sb.LS_SYNC[1]
+        for f, pads in ((2, (sync, 0x10, 0x20)), (3, (sync, sync, 0x20)), (4, (0x01, 0x02, 0x20))):
+            for s, p in enumerate(pads):
+                r.put(s, f, p)
+        self.assertEqual(r.emit(), [2, 3, 4])
+        self.assertEqual([r.bundles[f] for f in (2, 3, 4)],
+                         [bytes([0xFF, 0x10, 0xFF, 0xFF]), bytes([0xFF, 0xFF, 0xFF, 0xFF]), bytes([1, 2, 0x20, 0])])
+
     def test_a_hold_stops_every_seat_at_one_frame_and_lifting_it_goes_on(self):
         self.r.emit()
         self.r.hold = 3
