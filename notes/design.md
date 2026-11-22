@@ -249,11 +249,17 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 36 | S->H | ANSWER | peer u8, yes u8: accept (as ASK) or decline their ask |
 | 37 | S->H | ONLINE | on u8: leave the lobby (0) or rejoin it (1) |
 | 38 | H->S | LOAD | game u32, why u8, title len+bytes, partner name len+bytes: mount this game now; answers a POLL |
-| 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable) |
+| 40 | S->H | ROOMS? | start u8: see *Rooms* |
+| 41 | H->S | ROOMS | gen u8, total u8, start u8, n u8, n x room entry |
+| 42 | S->H | ROOM? | start u8 |
+| 43 | H->S | ROOM | gen u8, head (10 bytes), total u8, start u8, n u8, n x member row (6 a frame) |
+| 44 | S->H | ROOM_DO | op u8, a u8, b u32 -> OK arg or ERROR |
+| 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable; rooms: 15 not the host, 16 no room, 17 private, 18 playing, 19 no game, 20 nobody can play it, 21 seat taken or out of range) |
 
 Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby, 80 menu clients
 (helper only: takes MY_GAMES and LOADING, sends LOAD), 100 loads discs itself (client only: a Satiator
-menu). Row flags for a
+menu), 200 rooms (helper: ROOMS?, ROOM?, ROOM_DO and two more STATE trailer bytes; client: its screen shows
+rooms, so an invite reaches it). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -366,8 +372,8 @@ same. It is a state machine on top of `sbc.c`:
 - An ask pops up over any screen once, until it is withdrawn or asked again. A greyed game is refused with its
   reason and never sent as PICK. PICK 1 shows "Loading", 0 "Put in", 3 waits for the LOAD.
 
-Rooms (step B) add a row kind (a room) and a screen (the room's seats); the lobby list, prompt and game list
-stay as they are.
+With a rooms helper the lobby lists the players not in a room, then the rooms, then Create a room and (out of a
+room) the games; a room has its own screen, and invites and seat requests pop up like an ask (*Rooms*).
 
 The lobby disc (`lobby/`, NAS `Saturn/online/SBLOBBY`) is that panel on a disc of its own: HELLO version 5, caps
 `5F` (no 100), game 0, title `SATURN ONLINE`, so peers list it IN MENU and its helper uses its own game folders.
@@ -384,6 +390,69 @@ return, and the same disc's switchboard coming back within the 3 s keeps it. `--
 `SBHELPER_LOBBY_RETURN=off`) turns it off; on the MiSTer that is `args = --lobby-return off` in netlink.ini's
 `[helper]` section.
 
+### Rooms (plan step B)
+
+A room has a host, a game picked in the room, and seats. It lives in the host's helper, which sends it to every
+linked peer (D_ROOM, on each change and every 2 s); members send their own actions to the host (D_ROOM_REQ) and
+the host answers a refusal with D_ROOM_NO. Every console therefore lists every room, and a room outlives any
+member's disc changes.
+
+```
+ member's Saturn     member's helper            host's helper                 every linked helper
+  ROOM_DO join   ->   D_ROOM_REQ JOIN    ---->   checks: private? playing?
+                                                 adds it, first open seat
+                      room (mine = rid)  <----   D_ROOM ver+1  ------------->  lists it (players, seats)
+  ROOM? (gen)    ->   ROOM rows
+                                     host: ROOM_DO start
+                      want=G, load G <----   D_ROOM start {stamp, plays, watchers} ---> each included one loads G
+```
+
+- **Seats.** The game sets the count: a title containing BOMBERMAN 8 (lockstep, 1-byte pads), GUARDIAN HEROES 6
+  (lockstep, 2-byte pads), any other game 2 (the XBAND relay); a room with no game yet has 8. A seat is
+  (helper id, pad on that console): one console is one seat for now, and the pad byte is where multitap seats go.
+  Joining takes the first open seat; members past the count wait and take a seat when one opens, unless they chose
+  to watch (detach). Seats a game does not use sit out as idle pads.
+- **Who may do what** (the same rules for the browser companion, which calls the same `Rooms` methods): the host
+  moves anyone (swapping with whoever is in the seat) or makes them watch, sets the game and public/private,
+  invites, answers seat requests, and starts. Anyone else can watch, take an open seat, ask the host for a seat
+  (shown on the host's screen and as a prompt; Give it or Ignore), and leave. Seats change only between games.
+- **Public and private.** A public room takes anyone; a private one only the invited, who get Accept/Decline. The
+  old one-to-one "play with me" is Invite to play: a private room with one invite. A player whose screen shows no
+  rooms (a game disc's switchboard, an older menu: INFO lobby flag 40 clear) is asked to play the old way instead
+  (OK arg 1).
+- **The host leaving.** It hands the room to the next member in join order. A host that goes silent (no D_ROOM for
+  10 s, or its link lost) is replaced the same way by the first remaining member still linked, which bumps the
+  version so the rest take its copy.
+- **A game someone does not have.** ROOM_DO game answers with the count of members without it (they are flagged
+  NO GAME) and the panel warns the host; at the start they are left out.
+- **Start.** Only between games: a playing room refuses joins and seat changes until no console it started is
+  playing or on that game's disc (and at least 60 s have passed). The start names the seats that play (a seat
+  whose console lacks the game, or is not linked, plays as an idle pad), the watchers (lockstep games only: a relay
+  game has two ends) and the lockstep host (the room's host if it is in the game). Every included helper sets the
+  pending start (want = G, 5 minutes) and loads G as for a partner's pick: load_core on a MiSTer, LOAD to a menu
+  client, "Put in G" elsewhere. Then the disc's switchboard finds the pending start in WELCOME as before:
+  - relay (2 seats): each helper's partner is the other seat while the start is pending, and the READY/GO latch
+    of section 4 runs unchanged;
+  - lockstep: the session comes from the room instead of the session file. The lockstep host starts it once every
+    included console is in that game's switchboard, or after 60 s without the missing ones (their seats idle).
+- **Watchers** run the game in the session but send no pads: LS_START and LS_IN carry seat FF, the host sends them
+  the bundles from what they hold and never waits for them, so a slow or stalled watcher stalls nobody.
+
+Room entry (ROOMS): `handle u8, flags u8, game u32, seats u8, taken u8, members u8, host idx u8, k u8, k x member
+idx, host name len+bytes`. Handles are this helper's small numbers for rooms; idx 0 is us, FF a member we hold no
+link to. Flags 01 private, 02 playing, 04 ours, 08 we host it, 10 it invited us.
+
+ROOM head: `handle u8 (0: not in a room), flags u8, game u32, seats u8, my seat u8 (FF watching), host idx u8,
+note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat order, then watchers, then invites:
+`idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`. Member
+flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms.
+
+ROOM_DO ops (a, b): 1 create (a: private), 2 join (a: handle, b: 1 to watch), 3 leave, 4 invite (a: peer idx),
+5 answer an invite (a: handle, b: yes), 6 game (b: id; OK arg: members without it), 7 private (a), 8 seat (a: seat
+or FF to watch, b: peer idx), 9 request (a: seat, FF to withdraw), 10 grant (a: peer idx, b: yes), 11 start (OK
+arg: players). A resend with the same seq gets the first answer again. STATE to a lobby Saturn gains two trailer
+bytes after games gen: rooms gen and our room's gen; re-read ROOMS? / ROOM? when either changes.
+
 ### Helper <-> helper datagrams
 
 The prefix is `SBL2` plus a type byte and the sender's helper id, so stock peers and version 3 helpers
@@ -393,7 +462,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | Datagram | Body |
 |---|---|
 | HELLO | ver, flags (reply, first contact, LAN announce), LAN target port, my external port, my nonce, your nonce (echo), DH share if first contact, 16-byte HMAC under the token |
-| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32; then (version 6) lobby flags u8 (in the lobby, Saturn present, idle, loading, plain Saturn, full), seconds away u16 (FFFF never present), STUN ip 4, asked helper id 8, picked game u32, pick stamp u32, games gen u8, n u8, n x linked helper id 8. Older helpers ignore the tail |
+| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32; then (version 6) lobby flags u8 (in the lobby, Saturn present, idle, loading, plain Saturn, full; version 7: 40 its screen shows rooms), seconds away u16 (FFFF never present), STUN ip 4, asked helper id 8, picked game u32, pick stamp u32, games gen u8, n u8, n x linked helper id 8. Older helpers ignore the tail |
 | INTRO | salt, token (encrypted), ip, port, name of a helper to link to; from any lobby (version 6) helper, or as before from a played-with peer or the helper a find just reached |
 | DECLINE | (empty): we declined your ask |
 | GAMES? | gen u8: send me your online folder's list |
@@ -402,16 +471,19 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
-| LS_START (11) | session u32, game u32, seats u8, delay u8, your seat u8 (0-based): host to each seat, every 0.5 s until it answers |
-| LS_IN (12) | session u32, seat u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}: seat to host on every new pad and every 50 ms |
+| LS_START (11) | session u32, game u32, seats u8, delay u8, your seat u8 (0-based; FF a watcher), pad u8: host to each seat and watcher, every 0.5 s until it answers |
+| LS_IN (12) | session u32, seat u8 (FF: a watcher, n 0), have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads: host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone) |
+| ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8: the host to every linked version 7 helper |
+| ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
+| ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
 
 ### Lockstep sessions (patches/bomberman, patches/guardian-heroes)
 
 A game patched to take every player's pad from the helper (Saturn Bomberman's offline 8-player battle, Guardian
-Heroes' six-player versus and story) runs as a session of up to 8 seats instead of a two-player relay. For now a
-session comes from a file (`sbhelper_session.json` beside the state file, or `--session`): `{"game": "<match id>",
+Heroes' six-player versus and story) runs as a session of up to 8 seats instead of a two-player relay. A room's
+start makes one (*Rooms*); benches can still give a session as a file (`sbhelper_session.json` beside the state file, or `--session`): `{"game": "<match id>",
 "seats": [names], "delay": frames, "pad": 1|2}` (`pad`: bytes per pad, default 1). The first seat's helper is the
 host. When every seat is in the switchboard on that disc, the host sends LS_START and every helper answers its
 Saturn's POLL with START (master 2, seed `4C53 <seats> <pad>`, then after the name a session seed that every seat
@@ -589,6 +661,7 @@ DreamPi (`rig/stockpair.sh`), unchanged from today.
 | 6 | retire AT*NL v2 | the switchboard never sends AT*NL; old discs fall back cleanly | daemon log has no `*NL` lines across a phase-4 session; stock regression unchanged |
 | 7 | the lobby (plan of 2026-11-18, step 1): always findable in room -1, mesh introductions, household election, ask/accept, `online` folder lists, one pick starts both, idle/off/loading timers | MiSTer + Mac rig + headless players on the live matchmaker, all on one LAN (one household) | screenshots of the lobby, the ask prompt, OFF during a reset, both in the same game scene; helper logs (matchmaker requests, relay totals) |
 | 8 | the shared panel (`panel/`), the lobby disc, back to the lobby (plan step A) | lobby disc on the MiSTer + the Satiator menu (own-libs build) in the Mac rig + a headless player, live matchmaker | side-by-side shots of the two panels; the ask on the lobby disc; both consoles in the same Die Hard scene; the MiSTer helper log's load_core of the lobby disc after the Mac left the game |
+| 9 | rooms in the helper, `sbc.c` and the panel (plan step B) | lobby disc on the MiSTer + the Satiator menu in the Mac rig + headless players | the room list on both screens, a public join, a private invite accepted, a host seat swap, a watcher, Bomberman (8 seats) and Die Hard (2) started from the room with no press on the consoles |
 
 ## 8. Open questions for the user
 

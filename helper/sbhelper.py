@@ -232,7 +232,7 @@ ROOM_NOTE_S = 10.0
 ROOM_PAGE = 6               # ROOM rows per frame
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
-ROOM_GAMES = (("BOMBERMAN", 8, K_LOCKSTEP, 1, LS_DELAY), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6))
+ROOM_GAMES = (("BOMBERMAN", 8, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6))
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 SEAT_NONE, SEAT_INVITED = 0xFF, 0xFE

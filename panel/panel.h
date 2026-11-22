@@ -1,4 +1,4 @@
-/* panel.h - the online panel: the lobby's players, asks, and the games two players can start.
+/* panel.h - the online panel: the lobby's players and rooms, asks and invites, and the games to start.
  * Portable C on top of sbc.c: the program owns the call and the screen, the panel owns the lobby.
  * Used by the lobby disc (lobby/) and meant for the Satiator menu's Online panel. */
 
@@ -51,7 +51,14 @@ typedef struct {
     uint8_t     can_leave;                            /* a Back row and B close the panel */
 } panel_host_t;
 
-enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY };
+enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY,
+       PANEL_S_ROOM, PANEL_S_RJOIN, PANEL_S_RGAMES, PANEL_S_MEMBER, PANEL_S_INVITE };
+
+/* What the Accept/Decline prompt (PANEL_S_ASK) answers. */
+enum { PANEL_P_ASK, PANEL_P_INVITE, PANEL_P_REQUEST };
+
+/* A program whose panel shows rooms adds this to its HELLO caps (the helper also learns it from ROOMS?). */
+#define PANEL_CAPS SB_CAP_ROOMS
 
 /* panel_input's answer: what the program does next. */
 enum { PANEL_EV_NONE = 0,
@@ -76,6 +83,13 @@ typedef struct {
 
     struct { uint32_t id; char title[25]; } learnt[8];
     int         n_learnt;
+
+    int         rooms_on;     /* the helper has rooms (SB_CAP_ROOMS) */
+    sb_rooms_t  rooms;
+    sb_room_t   room;         /* ours; room.handle 0: not in one */
+    int         have_rooms, have_room;
+    uint8_t     sel_room, sel_member, prompt, prompt_arg, opening;
+    uint32_t    invited, requested;   /* prompts raised once: by room handle, by member idx */
 
     int         screen, stack[4], depth;
     panel_row_t row[PANEL_MAX_ROWS];

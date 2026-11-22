@@ -278,6 +278,11 @@ MUTATIONS = [
     (PY, "lobby return: off is ignored", "if not (self.lobby_return and game", "if not (True and game"),
     (PY, "lobby return: the same disc coming back cancels it", "if returning and not self.launch_lobby:", "if False:"),
     (SBC, "sbc START session seed dropped", "start->seed2 = got >= 26 ? get32(r + 22) : 0;", "start->seed2 = 0;"),
+    (SBC, "sbc room: first ROOM page only", "if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;",
+     "return true;"),
+    (SBC, "sbc room: rows misread", "m->seat = r[off + 1];", "m->seat = r[off];"),
+    (SBC, "sbc room: the host idx misread", "e->host = r[off + 9];", "e->host = r[off + 8];"),
+    (SBC, "sbc room: gens not read", "sbc_room_gen = p[2 + 20 * p[1] + 11];", "sbc_room_gen = 0;"),
     (PY, "rooms: a resent ROOM_DO runs twice", "            if last and last[:2] == (seq, body):", "            if False:"),
     (PY, "rooms: a private room lets anyone in", "            if r.private and p.hid not in r.invites:", "            if False:"),
     (PY, "rooms: not first come, first seated", "free = next((i for i, s in enumerate(r.seats) if s is None), None)",
@@ -338,6 +343,8 @@ def main():
                 mods = ["test_lockstep"]
             elif what.startswith("rooms:"):
                 mods = ["test_rooms"]
+            elif what.startswith("sbc room"):
+                mods = ["test_rooms.RoomsC"]
             elif "idle" in what:
                 mods = ["test_lobby"]
             elif what.startswith("lobby return"):

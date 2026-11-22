@@ -19,6 +19,7 @@ sb = test_lobby.sb
 DH = 0xA007FED9
 BM = 0xAEE297A9
 LB = 0x299ABC16
+BM_DELAY = sb.game_seats("SATURN BOMBERMAN")[3]
 
 
 def lists(l, games):
@@ -326,8 +327,8 @@ class Start(Rooms):
         n = min(len(v) for v in frames.values())
         for name in "BCD":
             self.assertEqual(frames[name][:n], frames["A"][:n], name)
-        for f in range(sb.LS_DELAY, n):
-            want = [sb.ls_pad(pad_of(s)(f - sb.LS_DELAY)) for s in range(3)] + [0] * 5
+        for f in range(BM_DELAY, n):
+            want = [sb.ls_pad(pad_of(s)(f - BM_DELAY)) for s in range(3)] + [0] * 5
             self.assertEqual(list(frames["A"][f]), want, "frame %d" % f)
         self.assertEqual((a.want, d.want), (0, 0))              # the start is used up
         self.assertTrue(a.rooms.room().playing)
@@ -441,6 +442,69 @@ class Saturn(Rooms):
         self.assertIn(b"\x01A", body)                           # the partner's name: the other seat
 
 
+class RoomsC(Rooms):
+    """sbc.c's room calls (csbc_main.c) against a real Helper: every page, and the STATE gens."""
+    @classmethod
+    def setUpClass(cls):
+        test_lobby.MenuClientC.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        test_lobby.MenuClientC.tearDownClass.__func__(cls)
+
+    def client(self, l):
+        pf = os.path.join(self.dir, l.name + ".txt")
+        with open(pf, "w") as f:
+            f.write(l.name + "\n")
+        h = sb.Helper(pf, links=l, shelf=sb.GameShelf(folders=[]), clock=self.clock)
+        h.client_games = {DH: "DIE HARD ARCADE", BM: "SATURN BOMBERMAN"}
+        h.call = h.new_call()
+        c = test_lobby.CClient(self.exe, h)
+        self.addCleanup(c.close)
+        self.assertEqual(c("hello 25F 4 0 SATURN ONLINE")[:4], "ok " + l.name[0])
+        return h, c
+
+    def test_rooms_and_a_long_room_come_in_every_page(self):
+        a, b = self.group("A", "B")
+        hb, c = self.client(b)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("gens"), "%d %d" % b.rooms.gens())
+        self.assertEqual(c("rooms"), "0")
+        self.assertTrue(b.rooms_client)
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        r = a.rooms.room()
+        for i in range(11):                     # members only the host knows: no peer idx (FF) on B's side
+            h = bytes([0xEE, i]) + bytes(6)
+            r.members.append(h)
+            r.names[h] = "M%02d" % i
+            r.mflags[h] = 0
+        a.rooms._fill(r)
+        r.invites = [bytes([0xDD, 1]) + bytes(6)]
+        r.names[r.invites[0]] = "ASKED"
+        a.rooms.tick = lambda now: None         # the host would drop members it has no link to
+        a.rooms._changed(r)
+        self.advance(1.0)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("gens"), "%d %d" % b.rooms.gens())
+        a_idx = b.peers[a.hid].idx
+        self.assertEqual(c("rooms"), "1|1 0 %08X 8 8 12 %d %d A" % (BM, a_idx, a_idx))
+        self.assertTrue(c("do %d 1 0" % sb.RO_JOIN).startswith("0"))
+        self.advance(1.0)
+        self.assertEqual(c("poll")[0], "1")
+        rows = c("room").split("|")
+        head = rows[0].split()
+        self.assertEqual(head, ["1", str(sb.RF_MINE), "%08X" % BM, "8", str(sb.SEAT_NONE), str(a_idx), "0", "14"])
+        self.assertEqual(rows[1], "%d 0 %d 255 A" % (a_idx, sb.M_HOST))
+        unknown = sb.M_NO_GAME | sb.M_LOST | sb.M_OLD      # a helper we know nothing of
+        self.assertEqual(rows[8], "255 7 %d 255 M06" % unknown)
+        self.assertEqual(rows[12], "255 255 %d 255 M10" % unknown)
+        self.assertEqual(rows[13], "0 255 0 255 B")                   # us, watching: the seats are full
+        self.assertEqual(rows[14], "255 254 0 255 PLAYER")             # invites carry no name: a peer we are not linked to
+        self.assertEqual(c("do %d 0 0" % sb.RO_START), "-1")         # not the host
+        self.assertIn((sb.T_ROOM_DO, bytes([sb.RO_START, 0, 0, 0, 0, 0])), c.sent)
+
+
 class E2E(test_e2e.LobbyE2E):
     """Real helpers on loopback: a public room driven by four scripted Saturns over the control channel."""
 
@@ -540,8 +604,8 @@ class E2E(test_e2e.LobbyE2E):
         for x in ls[1:]:
             n = min(len(x.bundles), 60)
             self.assertEqual(x.bundles[:n], ls[0].bundles[:n])
-        for r in range(sb.LS_DELAY, 60):
-            want = bytes([sb.ls_pad(pad_of(i)(r - sb.LS_DELAY)) for i in range(3)] + [0] * 5)
+        for r in range(BM_DELAY, 60):
+            want = bytes([sb.ls_pad(pad_of(i)(r - BM_DELAY)) for i in range(3)] + [0] * 5)
             self.assertEqual(ls[0].bundles[r], want, "frame %d" % r)
         self.assertIn("room session", hs[0].log())
 

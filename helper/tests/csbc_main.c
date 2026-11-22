@@ -4,7 +4,10 @@
  *   poll | poll_sb                     -> "1 FLAGS N", "2 GAME MASTER SEED SEED2", "3 GAME WHY TITLE|PARTNER", "0 ERR"
  *   pick GAME                                          -> R
  *   mygames GEN [ID=TITLE ...] (titles use _ for space) -> 1 or 0
- *   loading GAME FAILED                                -> 1 or 0 */
+ *   loading GAME FAILED                                -> 1 or 0
+ *   gens  -> "ROOMS_GEN ROOM_GEN" (of the last poll) | do OP A B -> R
+ *   rooms -> "N|handle flags game seats taken members host idx,idx name|..." or "fail ERR"
+ *   room  -> "handle flags game seats my_seat host note N|idx seat flags req name|..." or "fail ERR" */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,6 +114,31 @@ int main(int argc, char** argv)
         } else if (strcmp(cmd, "loading") == 0) {
             sscanf(rest, "%lx %lu", &a, &b);
             printf("%d\n", sbc_loading((uint32_t)a, b != 0));
+        } else if (strcmp(cmd, "gens") == 0) {
+            printf("%d %d\n", sbc_rooms_gen, sbc_room_gen);
+        } else if (strcmp(cmd, "do") == 0) {
+            sscanf(rest, "%lu %lu %lx", &a, &b, &c);
+            printf("%d\n", sbc_room_do((uint8_t)a, (uint8_t)b, (uint32_t)c));
+        } else if (strcmp(cmd, "rooms") == 0) {
+            static sb_rooms_t rs;
+            if (!sbc_rooms(&rs)) { printf("fail %d\n", sbc_error); continue; }
+            printf("%d", rs.n);
+            for (int i = 0; i < rs.n; i++) {
+                const sb_room_entry_t* e = &rs.room[i];
+                printf("|%d %d %08X %d %d %d %d ", e->handle, e->flags, (unsigned)e->game, e->seats, e->taken,
+                       e->members, e->host);
+                for (int k = 0; k < e->n_idx; k++) printf("%s%d", k ? "," : "", e->idx[k]);
+                printf(" %s", e->host_name);
+            }
+            printf("\n");
+        } else if (strcmp(cmd, "room") == 0) {
+            static sb_room_t r;
+            if (!sbc_room(&r)) { printf("fail %d\n", sbc_error); continue; }
+            printf("%d %d %08X %d %d %d %d %d", r.handle, r.flags, (unsigned)r.game, r.seats, r.my_seat, r.host, r.note,
+                   r.n);
+            for (int i = 0; i < r.n; i++)
+                printf("|%d %d %d %d %s", r.row[i].idx, r.row[i].seat, r.row[i].flags, r.row[i].req, r.row[i].name);
+            printf("\n");
         } else {
             printf("? %s\n", cmd);
         }

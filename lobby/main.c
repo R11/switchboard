@@ -134,7 +134,7 @@ static void down(const char* why, bool retry)
 static bool hello(int tries)
 {
     char name[13];
-    if (!sbc_hello_as(SB_CAPS, tries, 0, TITLE, name)) return false;
+    if (!sbc_hello_as(SB_CAPS | PANEL_CAPS, tries, 0, TITLE, name)) return false;
     if (!(sbc_helper_caps & SB_CAP_LOBBY)) {
         sbc_bye(0);
         hang_up();

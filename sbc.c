@@ -11,6 +11,7 @@
 int sbc_error;
 uint32_t sbc_helper_caps, sbc_patch_was, sbc_pending_game;
 char     sbc_pending_name[13];
+uint8_t  sbc_rooms_gen, sbc_room_gen;
 
 static uint8_t      s_seq, s_type;
 static sb_decoder_t s_dec;
@@ -219,6 +220,10 @@ int sbc_poll_menu(sb_state_t* st, sb_start_t* start, sb_load_t* load, uint8_t pa
     int r = sbc_poll(st, start, page, touched, next);
     int got = sb_body_len(&s_dec);
     const uint8_t* p = sb_body(&s_dec);
+    if (r == 1 && s_type == SB_T_STATE && got >= 2 && got >= 2 + 20 * p[1] + 12) {
+        sbc_rooms_gen = p[2 + 20 * p[1] + 10];
+        sbc_room_gen = p[2 + 20 * p[1] + 11];
+    }
     if (r || s_type != SB_T_LOAD) return r;
     if (got < 6) { sbc_error = SB_E_BAD_BODY; return 0; }
     load->game = get32(p);
@@ -371,4 +376,82 @@ bool sbc_loading(uint32_t game, bool failed)
 void sbc_bye(uint8_t reason)
 {
     (void)ok_request(SB_T_BYE, &reason, 1);
+}
+
+bool sbc_rooms(sb_rooms_t* out)
+{
+    uint8_t r[SB_MAX_BODY];
+    out->n = 0;
+    for (int start = 0; start < 255;) {
+        uint8_t b = (uint8_t)start;
+        int got = request(SB_T_ROOMS_Q, &b, 1, SB_T_ROOMS, r, sizeof(r), 2);
+        if (got < 4 || r[2] != start) return false;
+        out->gen = r[0];
+        int off = 4;
+        for (int i = 0; i < r[3]; i++) {
+            if (off + 11 > got || off + 11 + r[off + 10] + 1 > got) return false;
+            int k = r[off + 10], at = off + 11 + k;
+            if (r[at] > 12 || at + 1 + r[at] > got) return false;
+            if (out->n < SB_MAX_ROOMS) {
+                sb_room_entry_t* e = &out->room[out->n++];
+                e->handle = r[off];
+                e->flags = r[off + 1];
+                e->game = get32(r + off + 2);
+                e->seats = r[off + 6];
+                e->taken = r[off + 7];
+                e->members = r[off + 8];
+                e->host = r[off + 9];
+                e->n_idx = (uint8_t)(k < SB_ROOM_IDX ? k : SB_ROOM_IDX);
+                memcpy(e->idx, r + off + 11, e->n_idx);
+                get_str(e->host_name, 12, r + at, got - at);
+            }
+            off = at + 1 + r[at];
+        }
+        start += r[3];
+        if (r[3] == 0 || start >= r[1] || out->n >= SB_MAX_ROOMS) return true;
+    }
+    return true;
+}
+
+bool sbc_room(sb_room_t* out)
+{
+    uint8_t r[SB_MAX_BODY];
+    out->n = 0;
+    for (int start = 0; start < 255;) {
+        uint8_t b = (uint8_t)start;
+        int got = request(SB_T_ROOM_Q, &b, 1, SB_T_ROOM, r, sizeof(r), 2);
+        if (got < 14 || r[12] != start) return false;
+        out->gen = r[0];
+        out->handle = r[1];
+        out->flags = r[2];
+        out->game = get32(r + 3);
+        out->seats = r[7];
+        out->my_seat = r[8];
+        out->host = r[9];
+        out->note = r[10];
+        int off = 14;
+        for (int i = 0; i < r[13]; i++) {
+            if (off + 5 > got || r[off + 4] > 12 || off + 5 + r[off + 4] > got) return false;
+            if (out->n < SB_ROOM_ROWS) {
+                sb_member_t* m = &out->row[out->n++];
+                m->idx = r[off];
+                m->seat = r[off + 1];
+                m->flags = r[off + 2];
+                m->req = r[off + 3];
+                get_str(m->name, 12, r + off + 4, got - off - 4);
+            }
+            off += 5 + r[off + 4];
+        }
+        start += r[13];
+        if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;
+    }
+    return true;
+}
+
+int sbc_room_do(uint8_t op, uint8_t a, uint32_t b)
+{
+    uint8_t q[6] = { op, a, (uint8_t)(b >> 24), (uint8_t)(b >> 16), (uint8_t)(b >> 8), (uint8_t)b }, r[4];
+    int got = request(SB_T_ROOM_DO, q, 6, SB_T_OK, r, sizeof(r), 3);
+    if (got < 0) return -1;
+    return got >= 2 ? r[1] : 0;
 }

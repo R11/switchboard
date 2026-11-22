@@ -16,6 +16,7 @@
 #define SB_CAP_LOBBY   0x00000040u    /* ASK/ANSWER/ONLINE; STATE pages with a trailer */
 #define SB_CAP_MENU    0x00000080u    /* helper: takes MY_GAMES and LOADING, sends LOAD */
 #define SB_CAP_LOADS_DISCS 0x00000100u /* client: mounts images itself (a Satiator menu); never in SB_CAPS */
+#define SB_CAP_ROOMS   0x00000200u    /* helper: ROOMS?, ROOM?, ROOM_DO; client: it shows rooms (never in SB_CAPS) */
 #define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY)
 
 enum { SB_T_HELLO = 0x01, SB_T_WELCOME = 0x02, SB_T_BYE = 0x03, SB_T_SET_NAME = 0x10, SB_T_MY_GAME = 0x11,
@@ -23,12 +24,15 @@ enum { SB_T_HELLO = 0x01, SB_T_WELCOME = 0x02, SB_T_BYE = 0x03, SB_T_SET_NAME = 
        SB_T_GAMES = 0x17, SB_T_PICK = 0x18, SB_T_MY_GAMES = 0x19, SB_T_LOADING = 0x1A, SB_T_FIND = 0x20,
        SB_T_CANCEL_FIND = 0x21, SB_T_DROP = 0x22, SB_T_READY = 0x30, SB_T_UNREADY = 0x31, SB_T_START = 0x32,
        SB_T_GO = 0x33, SB_T_GO_ACK = 0x34, SB_T_ASK = 0x35, SB_T_ANSWER = 0x36, SB_T_ONLINE = 0x37,
-       SB_T_LOAD = 0x38,
+       SB_T_LOAD = 0x38, SB_T_ROOMS_Q = 0x40, SB_T_ROOMS = 0x41, SB_T_ROOM_Q = 0x42, SB_T_ROOM = 0x43,
+       SB_T_ROOM_DO = 0x44,
        SB_T_OK = 0x7E, SB_T_ERROR = 0x7F };
 
 enum { SB_E_NONE = 0, SB_E_VERSION = 1, SB_E_BAD_NAME = 2, SB_E_NEED_HELLO = 3, SB_E_BAD_BODY = 4,
        SB_E_STORE = 5, SB_E_NO_PEER = 6, SB_E_NO_LINKS = 7, SB_E_FULL = 8, SB_E_OTHER_GAME = 9, SB_E_BUSY = 10,
        SB_E_NO_MATCH = 11, SB_E_LAUNCH = 12, SB_E_NOT_PARTNER = 13, SB_E_NOT_PLAYABLE = 14,
+       SB_E_NOT_HOST = 15, SB_E_NO_ROOM = 16, SB_E_PRIVATE = 17, SB_E_PLAYING = 18, SB_E_NO_GAME = 19,
+       SB_E_NOBODY = 20, SB_E_SEAT = 21,
        SB_E_NO_ANSWER = 0x100, SB_E_CALL_ENDED = 0x101 };
 
 /* STATE flags: a find in progress, and how the last one ended. */
@@ -96,6 +100,48 @@ typedef struct {
     sb_game_t game[SB_MAX_GAMES];
 } sb_games_t;
 
+/* ---- rooms (helpers with SB_CAP_ROOMS) ---- */
+
+/* Room flags (ROOMS entries and ROOM's head). */
+enum { SB_RF_PRIVATE = 0x01, SB_RF_PLAYING = 0x02, SB_RF_MINE = 0x04, SB_RF_HOST = 0x08, SB_RF_INVITED = 0x10 };
+/* Member flags (ROOM rows). */
+enum { SB_M_NO_GAME = 0x01, SB_M_HOST = 0x02, SB_M_WANTS = 0x04, SB_M_DETACHED = 0x08, SB_M_LOST = 0x10,
+       SB_M_OLD = 0x20 };
+#define SB_SEAT_NONE    0xFF          /* watching (or: no seat) */
+#define SB_SEAT_INVITED 0xFE          /* a ROOM row for an invite not yet answered */
+/* ROOM_DO ops: a and b as in notes/design.md; peer idx 0 is this console. */
+enum { SB_RO_CREATE = 1, SB_RO_JOIN = 2, SB_RO_LEAVE = 3, SB_RO_INVITE = 4, SB_RO_ANSWER = 5, SB_RO_GAME = 6,
+       SB_RO_PRIVATE = 7, SB_RO_SEAT = 8, SB_RO_REQUEST = 9, SB_RO_GRANT = 10, SB_RO_START = 11 };
+
+#define SB_MAX_ROOMS 8
+#define SB_ROOM_IDX  16
+#define SB_ROOM_ROWS 24
+
+typedef struct {
+    uint8_t  handle, flags, seats, taken, members, host, n_idx;   /* host: its peer idx, 0 = us */
+    uint32_t game;
+    uint8_t  idx[SB_ROOM_IDX];                                     /* the members' peer idx (0 = us) */
+    char     host_name[13];
+} sb_room_entry_t;
+
+typedef struct {
+    uint8_t         gen;
+    int             n;
+    sb_room_entry_t room[SB_MAX_ROOMS];
+} sb_rooms_t;
+
+typedef struct {
+    uint8_t idx, seat, flags, req;    /* seat: 0-based, SB_SEAT_NONE watching, SB_SEAT_INVITED; req: seat asked for */
+    char    name[13];
+} sb_member_t;
+
+typedef struct {
+    uint8_t     gen, handle, flags, seats, my_seat, host, note;   /* handle 0: not in a room; note: a refusal */
+    uint32_t    game;
+    int         n;
+    sb_member_t row[SB_ROOM_ROWS];    /* seated in seat order, then watching, then invited */
+} sb_room_t;
+
 /* LOAD (menu clients): mount `game` now; why 1: our own pick, 2: the partner's. */
 typedef struct {
     uint32_t game;
@@ -146,6 +192,11 @@ bool sbc_online(bool on);
 /* Helpers with SB_CAP_MENU only. MY_GAMES: every page of the list; game_at(i, &id) returns entry i's title. */
 bool sbc_my_games(uint8_t gen, int total, const char* (*game_at)(int i, uint32_t* id));
 bool sbc_loading(uint32_t game, bool failed);  /* mounting `game` now, or it cannot be loaded */
+/* The rooms gens of the last STATE sbc_poll_menu read (a rooms helper; 0 otherwise): re-read when they change. */
+extern uint8_t sbc_rooms_gen, sbc_room_gen;
+bool sbc_rooms(sb_rooms_t* out);              /* every page of ROOMS */
+bool sbc_room(sb_room_t* out);                /* our room, every page */
+int  sbc_room_do(uint8_t op, uint8_t a, uint32_t b);     /* -1: refused (sbc_error); else OK's arg */
 /* GO -> GO_ACK: after true, the call is relayed raw to the peer. */
 bool sbc_go(uint8_t idx, uint32_t game);
 
