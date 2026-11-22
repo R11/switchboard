@@ -4,7 +4,7 @@ emulated modem, a real sbhelper on the real LAN and room -1), with no cartridge 
 goes to a fake MiSTer_cmd (rig/fakemister.py): the disc it names is swapped in and the Saturn reset, as a MiSTer reloads.
 Its name and identity (state dir) are kept across runs, so peers see the same player come back.
 
-  /usr/bin/python3 rig/macemu.py start [--dir /tmp/macemu] [--online DIR] [--name MACEMU]
+  /usr/bin/python3 rig/macemu.py start [--dir /tmp/macemu] [--online DIR] [--name MACEMU] [--helper rig/sbdiag.py]
   /usr/bin/python3 rig/macemu.py ctl idle|select|walk|play         pad modes, as rig/botround.py's
   /usr/bin/python3 rig/macemu.py ctl tap A [DOWN ...]              short presses: A B C X Y Z L R START UP DOWN LEFT RIGHT
   /usr/bin/python3 rig/macemu.py ctl hold A+C 60                   hold buttons N frames
@@ -78,9 +78,9 @@ def start(a):
     (M / "discs.json").write_text(json.dumps([str(d) for d in ds]))
     ini = out / "mac-netlink.ini"
     ini.write_text("[helper]\ncode = 7926\nport = 20011\npath = %s\nargs = --state-file %s --player-file %s "
-                   "--udp-port 20012 --games %s --mister-cmd %s --mgl-dir %s --web-port 7927\n"
-                   % (SWB / "helper/sbhelper.py", state / "sbhelper_state.json", player, a.online, M / "MiSTer_cmd",
-                      M / "mgl"))
+                   "--udp-port 20012 --games %s --mister-cmd %s --mgl-dir %s --web-port 7927 %s\n"
+                   % (os.path.abspath(a.helper) if a.helper else SWB / "helper/sbhelper.py", state / "sbhelper_state.json",
+                      player, a.online, M / "MiSTer_cmd", M / "mgl", a.helper_args))
     q = subprocess.Popen(["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "serve", "--dir", str(M)],
                          stdout=open(out / "pad.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(2)
@@ -284,6 +284,8 @@ def main():
     ap.add_argument("--dir", default=os.environ.get("MACEMU_DIR", "/tmp/macemu"))
     ap.add_argument("--online", default=None, help="disc folders (default: DIR/online)")
     ap.add_argument("--name", default="MACEMU")
+    ap.add_argument("--helper", help="the helper to run (default helper/sbhelper.py; rig/sbdiag.py for instruments)")
+    ap.add_argument("--helper-args", default="", help="more helper arguments, e.g. --session /tmp/x.json")
     a = ap.parse_args()
     a.dir = os.path.abspath(a.dir)
     a.online = os.path.abspath(a.online or os.path.join(a.dir, "online"))

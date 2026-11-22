@@ -40,7 +40,8 @@ follow R11 into its rooms (`ctl status`, `ctl [BOT3] idle|select|walk|play|leave
 `selftest` runs a Mac-only round). `rig/macemu.py start` is a player in Beetle on the Mac: the lobby disc from an online
 folder (`--online`, default /tmp/macemu/online: SBLOBBY plus the game discs), no cartridge (`rig/beetle_probe.py`), paced
 at 59.94 frames/s, its helper's loads followed by a disc swap and reset, and a live pad (`ctl tap A`, `ctl play`, `ctl shot`,
-`ctl peek ADDR N`); its companion page is on port 7927. `rig/kit.py` prints the Beetle kit the rig uses (RIG, else
+`ctl peek ADDR N`); its companion page is on port 7927; `--helper rig/sbdiag.py` runs it with the lockstep instruments
+(state hashes logged, a hold at the first desync, RAM dumps from a `DIAG=1` Bomberman hook build). `rig/kit.py` prints the Beetle kit the rig uses (RIG, else
 Saturn_NetLink main's netlink/beetle-modem once it has a built core, local/bios and a .venv, else the receive-calls worktree).
 
 ## Make a disc
