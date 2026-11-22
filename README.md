@@ -34,6 +34,15 @@ Rooms (a host, a game picked in the room, seats, invites, watchers; notes/design
 show in the panel when the helper has cap 0x200. `rig/roombots.py` runs headless room players (they join, watch, and
 play a lockstep start like `rig/lsbots.py`); `rig/roombench.py` steps the MiSTer and Mac panels by screenshot.
 
+Players for a bench run beside a real console: `rig/botround.py start --host R11` runs headless bots that each load
+discs through their own fake MiSTer_cmd (`rig/fakemister.py`), so they follow the room exactly as a MiSTer does, and
+follow R11 into its rooms (`ctl status`, `ctl [BOT3] idle|select|walk|play|leave|join|lobby|pause RUN|resume`;
+`selftest` runs a Mac-only round). `rig/macemu.py start` is a player in Beetle on the Mac: the lobby disc from an online
+folder (`--online`, default /tmp/macemu/online: SBLOBBY plus the game discs), no cartridge (`rig/beetle_probe.py`), paced
+at 59.94 frames/s, its helper's loads followed by a disc swap and reset, and a live pad (`ctl tap A`, `ctl play`, `ctl shot`,
+`ctl peek ADDR N`); its companion page is on port 7927. `rig/kit.py` prints the Beetle kit the rig uses (RIG, else
+Saturn_NetLink main's netlink/beetle-modem once it has a built core, local/bios and a .venv, else the receive-calls worktree).
+
 ## Make a disc
 
 ```sh
