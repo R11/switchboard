@@ -34,6 +34,7 @@ static int s_nrows, s_list_x, s_list_y, s_cursor;
 static const uint8_t k_cursor_bits[8] = { 0x80, 0xE0, 0xF8, 0xFE, 0xF8, 0xE0, 0x80, 0x00 };
 static const saturn_font_desc_t k_cursor_font = { "cursor", k_cursor_bits, 8, 8, 8, 0x10, 1, 1 };
 static int s_cursor_font;
+static saturn_font_desc_t s_font;     /* Spleen 5x8 in 6-pixel steps: its 1-pixel strokes want the air on a TV */
 
 static uint16_t colour(int c)
 {
@@ -72,7 +73,9 @@ void screen_init(void)
     saturn_vdp1_register_regs_pal();
     saturn_vdp1_init(320, 224);
     saturn_vdp1_text_reset();
-    saturn_vdp1_font_add(&saturn_font_default);
+    s_font = saturn_font_spleen_5x8;
+    s_font.advance_x = 6;
+    saturn_vdp1_font_add(&s_font);
     s_cursor_font = saturn_vdp1_font_add(&k_cursor_font);
     saturn_vdp1_begin_frame();
     saturn_vdp1_end_frame();
