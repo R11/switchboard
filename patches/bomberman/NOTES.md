@@ -54,10 +54,12 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   bits of 0x26006038 and 0x26006034. A field passes for the game only while its input task sleeps and the scheduler
   has counted the last tick; any other field (a slow frame, a load) is held back, and 0x26006034 follows 0x26006038.
 - Sync points: the wait for a CD stream (0x06009F02, called at every round start and scene start; a sleep-2 poll of
-  the AIF stream) ends in a barrier. The console sends pad 0xFF and plays no step until a bundle has 0xFF in every
-  seat; the host puts 0xFF in every seat without a console (empty, or a bench player) while any console waits. Every
-  console leaves at the same run, and the clock is advanced by the runs it spent waiting. The game's own network
-  mode syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
+  the AIF stream) ends on a bundle, not on the drive. The game plays on as stock while it waits (the poll's task sleeps
+  2, every other task runs), and once this console's stream is ready it sends pad 0xFF; the wait ends at the first
+  bundle with 0xFF in every seat (the host puts 0xFF in every seat without a console, empty or a bench player, while
+  any console sends it). Every console therefore plays the same runs with the same pads through the wait, however long
+  its own drive took. A seat that has said ready reads as no buttons until the wait ends. The game's own network mode
+  syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
 - The title waits for START and START goes straight to Battle: the title's countdown to the attract demo
   (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at 0x06052F54) becomes a nop, and the two menus after it return
   without asking: GAME MODE / OPTION (0x06031D9E called at 0x06053078) returns 1, NORMAL / BATTLE / MASTER (called at

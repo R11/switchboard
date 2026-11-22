@@ -60,7 +60,8 @@ static unsigned char started __attribute__((section(".data")));
 
 /* Byte fields first: SH-2 reaches them only at displacements 0-15. */
 static struct {
-    unsigned char seats, local, st, rem, k, c, extra, sync, absent;   /* seats 0: play as the stock disc */
+    unsigned char seats, local, st, rem, k, c, extra, absent;   /* seats 0: play as the stock disc */
+    unsigned char wait, ready, go;  /* in a stream wait; our stream is ready; every seat said ready */
     unsigned char now;              /* this field's pad; local also keeps presses since the last send */
     unsigned short stalls, drops, rx_bad;
     unsigned long run, rx_next, vbin_off;
@@ -284,7 +285,7 @@ static int tick_wanted(void)
     volatile unsigned char *t = TASKS;
     int i;
 
-    if (TICKS != LAST_TICK || S.sync)
+    if (TICKS != LAST_TICK)
         return 0;
     for (i = 0; i < 18; i++, t += 88)
         if (*(volatile unsigned long *)(t + 20) == INPUT_SP)
@@ -318,8 +319,6 @@ int hook_getper(per_rec **r, unsigned char **p)
     S.local |= S.now;
     if ((S.local & 0xF0) == 0xF0)
         S.local &= 0x3F;
-    if (S.sync)
-        S.local = BARRIER;
     *r = S.recs;
     *p = S.ports;
     return ret;
@@ -329,12 +328,14 @@ int hook_getper(per_rec **r, unsigned char **p)
 void hook_step(void)
 {
     unsigned long sr;
-    int i;
+    int i, all;
     unsigned char b;
 
     GAME_STEP();
     if (!S.seats)
         return;
+    if (S.ready)
+        S.local = BARRIER;
     send_up(0);
     S.local = S.now;
     sr = mask_irq();
@@ -344,7 +345,7 @@ void hook_step(void)
     restore_irq(sr);
     if (!S.seats)
         return;
-    for (i = 0; i < S.seats; i++) {
+    for (all = 1, i = 0; i < S.seats; i++) {
         b = S.q[S.run % QN][i];
         if (!S.run && b == ABSENT) {        /* an empty tap port for the whole session */
             S.absent |= 1 << i;
@@ -354,44 +355,26 @@ void hook_step(void)
         }
         if (!(S.absent >> i & 1))
             LOGICAL[i] = b == BARRIER ? 0 : (unsigned short)(b << 8);
+        all &= b == BARRIER;
+    }
+    if (S.wait && all) {
+        S.go = 1;
+        S.ready = 0;
     }
     S.run++;
 }
 
-/* Every console leaves at the same run, however long its own wait took; the clock counts the runs spent here. */
-static void barrier(void)
-{
-    unsigned long sr, k = S.run;
-    int i, all;
-
-    S.sync = 1;
-    do {
-        S.local = BARRIER;
-        send_up(0);
-        sr = mask_irq();
-        rx();
-        if (S.rx_next <= S.run)
-            wait_bundle();
-        restore_irq(sr);
-        if (!S.seats)
-            break;
-        for (all = 1, i = 0; i < S.seats; i++)
-            all &= S.q[S.run % QN][i] == BARRIER;
-        S.run++;
-    } while (!all);
-    S.sync = 0;
-    S.local = S.now;
-    sr = mask_irq();
-    TICKS += S.run - k;
-    VBIN = TICKS + S.vbin_off;
-    restore_irq(sr);
-}
-
-/* In place of the game's wait for a CD stream to be ready. */
+/* In place of the game's wait for a CD stream to be ready. Every console plays the same runs meanwhile and leaves at
+ * the first bundle in which every seat said ready, however long its own drive took. */
 static void hook_streamwait(void)
 {
-    while (STREAM_BUSY())
+    S.wait = 1;
+    while (S.seats && !S.go) {
+        if (!S.ready && !STREAM_BUSY())
+            S.ready = 1;
         SLEEP(2);
-    if (S.seats)
-        barrier();
+    }
+    S.wait = S.ready = S.go = 0;
+    while (STREAM_BUSY())                   /* a dropped call: the stock wait */
+        SLEEP(2);
 }
