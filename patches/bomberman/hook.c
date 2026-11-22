@@ -20,7 +20,7 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 
 #define RNG        ((const unsigned long *)0x060BF4F4)       /* index, then 55 words */
 /* Code a session changes (row 0) and restores (row 1): waits on the clock or the CD drive would split the consoles. */
-#define NPATCH     6
+#define NPATCH     9
 static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x0600B494,     /* the movie player: rts */
     (const unsigned short *)0x0600B496,     /* mov #0,r0 */
@@ -28,10 +28,13 @@ static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x06009F02,     /* the wait for a stream: mov.l @(4,pc),r0 */
     (const unsigned short *)0x06009F04,     /* jmp @r0 */
     (const unsigned short *)0x06009F06,     /* nop, then the literal (STREAM_LIT) */
+    (const unsigned short *)0x06052EB6,     /* the title's countdown to the attract demo: nop */
+    (const unsigned short *)0x06053078,     /* GAME MODE / OPTION: mov #1,r0 (GAME MODE) */
+    (const unsigned short *)0x0605324A,     /* NORMAL / BATTLE / MASTER: mov #2,r0 (BATTLE) */
 };
 static const unsigned short patch_val[][NPATCH] = {
-    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009 },
-    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10 },
+    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0xE001, 0xE002 },
+    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x420B, 0x420B },
 };
 #define STREAM_LIT  (*(volatile unsigned long *)0x06009F08)
 #define STREAM_OLD  0xA0020009      /* bra, nop */
@@ -58,6 +61,7 @@ static unsigned char started __attribute__((section(".data")));
 /* Byte fields first: SH-2 reaches them only at displacements 0-15. */
 static struct {
     unsigned char seats, local, st, rem, k, c, extra, sync, absent;   /* seats 0: play as the stock disc */
+    unsigned char now;              /* this field's pad; local also keeps presses since the last send */
     unsigned short stalls, drops, rx_bad;
     unsigned long run, rx_next, vbin_off;
     unsigned char q[QN][8], last[8], cur[8];
@@ -310,7 +314,10 @@ int hook_getper(per_rec **r, unsigned char **p)
         restore_irq(sr);
     }
     b = *r && (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;     /* no read this field: the game */
-    S.local = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                         /* still gets every pad */
+    S.now = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                           /* still gets every pad */
+    S.local |= S.now;
+    if ((S.local & 0xF0) == 0xF0)
+        S.local &= 0x3F;
     if (S.sync)
         S.local = BARRIER;
     *r = S.recs;
@@ -329,6 +336,7 @@ void hook_step(void)
     if (!S.seats)
         return;
     send_up(0);
+    S.local = S.now;
     sr = mask_irq();
     rx();
     if (S.rx_next <= S.run)
@@ -372,6 +380,7 @@ static void barrier(void)
         S.run++;
     } while (!all);
     S.sync = 0;
+    S.local = S.now;
     sr = mask_irq();
     TICKS += S.run - k;
     VBIN = TICKS + S.vbin_off;

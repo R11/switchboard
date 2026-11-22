@@ -58,6 +58,13 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   seat; the host puts 0xFF in every seat without a console (empty, or a bench player) while any console waits. Every
   console leaves at the same run, and the clock is advanced by the runs it spent waiting. The game's own network
   mode syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
+- The title waits for START and START goes straight to Battle: the title's countdown to the attract demo
+  (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at 0x06052F54) becomes a nop, and the two menus after it return
+  without asking: GAME MODE / OPTION (0x06031D9E called at 0x06053078) returns 1, NORMAL / BATTLE / MASTER (called at
+  0x0605324A) returns 2. Quit in Battle goes back to the title as on the stock disc. Story and Master mode are not
+  reachable online.
+- A press shorter than an input step still counts: the pad sent up is every button held in any field since the last
+  send, not the last field's.
 - A seat with nobody in it at the start (a gap between players, or a console the host started without) is pad 0xFE
   from the first bundle: the hook reports that tap port empty, and the game makes it a COM (or OFF), so character
   select never waits for it. Seats keep their numbers: room P3 is the game's player 3.
@@ -71,6 +78,9 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   copied to the logical set 0x06006070 / 0x06006088 / 0x06006094 (count) / 0x06006096, OR of all at 0x060060AE.
 - Players in the setup screen: MAN for every connected pad, OFF for the rest. Stage Normal allows 8, Wide 10.
 - Title and setup menus answer pad 1 only; in character select each player picks with their own pad.
+- Title loop (0x06052E9A): polls the edges at 0x260060B0 every 2 ticks; any button reloads the countdown, START
+  (0x0800) leaves; at 0 the attract demo runs. The next scene is the function pointer at 0x060C0FE8 (0x06052FFA: GAME
+  MODE / OPTION; then 0x060531D0: NORMAL / BATTLE / MASTER, its cursor kept at 0x060C1048).
 - Pad bits used: D-pad, A/C confirm, B cancel, Start pause, C drops a bomb (A did not, in the first battle
   test). The game keeps a full 16-bit word per pad; the buttons it reads in play fit in a byte.
 - RNG: 55-entry subtractive generator, state 0x060BF4F8, index 0x060BF4F4, reset with the constant 1234 at

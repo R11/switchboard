@@ -41,7 +41,7 @@ from fakemister import FakeMister  # noqa: E402
 from lsbots import bot_pad  # noqa: E402
 
 sb = test_e2e.sb
-BOMBERMAN = 0xE12B39FA          # SBBOMB (patches/bomberman)
+BOMBERMAN = 0x8F6B3231          # SBBOMB (patches/bomberman)
 CTL_PORT = 7791
 LOST_S = 120                    # an intro movie on the slowest console holds every seat this long
 BOOT_S = 2.0                    # a reset: the disc's switchboard calls the helper again after this
