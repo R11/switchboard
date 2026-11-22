@@ -99,6 +99,7 @@ D_HELLO, D_INFO, D_INTRO, D_GO, D_BYE, D_DATA, D_HANGUP = 1, 2, 3, 4, 5, 6, 7
 D_DECLINE, D_GAMES_Q, D_GAMES = 8, 9, 10
 D_LS_START, D_LS_IN, D_LS_BUNDLE, D_LS_END = 11, 12, 13, 14
 D_ROOM, D_ROOM_REQ, D_ROOM_NO = 15, 16, 17
+D_LS_HEALTH = 18            # the lockstep host to its seats: who it waits on (the browser companion shows it)
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
@@ -221,6 +222,8 @@ LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
 LS_SESSION_FILE = "sbhelper_session.json"
 LS_GATHER_S = 60.0          # a room's lockstep host starts without the consoles not in that game's switchboard by then
+LS_HEALTH_S = 2.0
+LS_UNKNOWN = 0xFFFF
 
 # rooms (notes/design.md, Rooms): the host's helper holds the room and sends it to every linked peer
 ROOM_S = 2.0
@@ -1320,7 +1323,7 @@ class Links:
             self._on_games_q(p, body)
         elif dtype == D_GAMES:
             self._on_games(p, body)
-        elif D_LS_START <= dtype <= D_LS_END and self.ls:
+        elif (D_LS_START <= dtype <= D_LS_END or dtype == D_LS_HEALTH) and self.ls:
             self.ls.on_datagram(dtype, p, body)
         elif dtype == D_ROOM:
             self.rooms._on_room(p, body)
@@ -2541,14 +2544,22 @@ class LsRelay:
         self.late = 0
         self.last = [0] * seats         # frames each seat's pad was the last one in
         self.hold = None                # bundle nothing from this frame on: every console stops at the same run
+        self.first_t = {}               # frame -> when its first pad came in
+        self.late_sum, self.late_n, self.last_mark = [0.0] * seats, [0] * seats, [0] * seats
 
     def put(self, seat, frame, pad):
         if seat in self.dead or frame < self.next or frame >= self.next + LS_KEEP:
             self.late += frame < self.next
             return
-        row = self.pads.setdefault(frame, [None] * self.seats)
+        row = self.pads.get(frame)
+        now = self.clock()
+        if row is None:
+            row = self.pads[frame] = [None] * self.seats
+            self.first_t[frame] = now
         if row[seat] is None:
             row[seat] = ls_pad(pad, self.width)
+            self.late_sum[seat] += now - self.first_t[frame]
+            self.late_n[seat] += 1
             if frame == self.next and not self.missing():
                 self.last[seat] += 1
 
@@ -2564,6 +2575,7 @@ class LsRelay:
         while (self.hold is None or self.next < self.hold) and not self.missing():
             f = self.next
             row = self.pads.pop(f, [None] * self.seats)
+            self.first_t.pop(f, None)
             self.bundles[f] = ls_row([0 if f < self.delay or s in self.dead or row[s] is None else row[s]
                                       for s in range(self.seats)], self.width)
             while len(self.bundles) > LS_KEEP:
@@ -2574,6 +2586,14 @@ class LsRelay:
 
     def heard_from(self, seat):
         self.heard[seat] = self.clock()
+
+    def window(self):
+        """Per seat since the last call: (mean ms its pads came after the first pad of the same frame, or None; frames
+        the host held for it at the head, its pad the last one in)."""
+        out = [(self.late_sum[s] * 1000.0 / self.late_n[s] if self.late_n[s] else None, self.last[s] - self.last_mark[s])
+               for s in range(self.seats)]
+        self.late_sum, self.late_n, self.last_mark = [0.0] * self.seats, [0] * self.seats, list(self.last)
+        return out
 
     def check_lost(self, own):
         """Seats newly given up on: their helper has been silent LS_LOST_S (a loading console's helper is not)."""
@@ -2726,6 +2746,8 @@ class Lockstep:
         self.next_send = self.next_start = self.next_report = 0.0
         self.t0 = 0.0
         self.mark = None
+        self.health = None              # the host's last report: dict(t, frame, fps, rows)
+        self.next_health, self.health_mark = 0.0, None
 
     def reload(self):
         if not self.path:
@@ -3041,6 +3063,8 @@ class Lockstep:
             self._on_in(p, body)
         elif dtype == D_LS_BUNDLE:
             self._on_bundle(p, body)
+        elif dtype == D_LS_HEALTH:
+            self._on_health(p, body)
         elif dtype == D_LS_END and len(body) >= 4 and struct.unpack(">I", body[:4])[0] == self.sid:
             if self.host:
                 seat = self.recv.get(p.hid)
@@ -3051,6 +3075,43 @@ class Lockstep:
                     self._emit()
             elif p.hid == self.host_hid and not self.solo:
                 self._go_solo("the host ended the session")
+
+    def _report_health(self, now):
+        """Host: each seat's lateness and holds over the last window, and its Saturn's own counts, to every seat."""
+        r = self.relay
+        self.next_health = now + LS_HEALTH_S
+        t0, f0 = self.health_mark or (self.t0, 0)
+        fps = (r.next - f0) / max(now - t0, 1e-6)
+        self.health_mark = (now, r.next)
+        rows = []
+        for s, (late, held) in enumerate(r.window()):
+            st = self.stats.get(s)
+            rows.append(dict(late=late, held=held, gone=s in r.dead,
+                             stalls=st["stalls"] if st else None, drops=st["drops"] if st else None,
+                             rx_bad=st["rx_bad"] if st else None))
+        self.health = dict(t=now, frame=r.next, fps=fps, rows=rows)
+        u = lambda v: LS_UNKNOWN if v is None else min(int(round(v)), LS_UNKNOWN - 1)
+        body = struct.pack(">IIHBB", self.sid, r.next, u(fps * 10), self.delay, len(rows)) + b"".join(
+            struct.pack(">HHHHHB", u(x["late"]), u(x["held"]), u(x["stalls"]), u(x["drops"]), u(x["rx_bad"]),
+                        int(x["gone"])) for x in rows)
+        for hid in self.recv:
+            p = self.L.peers.get(hid)
+            if p and p.sess:
+                self.L._send(D_LS_HEALTH, body, p)
+
+    def _on_health(self, p, body):
+        if self.host or p.hid != self.host_hid or len(body) < 12:
+            return
+        sid, frame, fps10, _, n = struct.unpack(">IIHBB", body[:12])
+        if sid != self.sid or len(body) < 12 + 11 * n:
+            return
+        k = lambda v: None if v == LS_UNKNOWN else v
+        rows = []
+        for i in range(n):
+            late, held, stalls, drops, rx_bad, fl = struct.unpack(">HHHHHB", body[12 + 11 * i:23 + 11 * i])
+            rows.append(dict(late=k(late), held=k(held), gone=bool(fl & 1), stalls=k(stalls), drops=k(drops),
+                             rx_bad=k(rx_bad)))
+        self.health = dict(t=self.L.clock(), frame=frame, fps=None if fps10 == LS_UNKNOWN else fps10 / 10.0, rows=rows)
 
     def _go_solo(self, why):
         log.info("lockstep %08X: %s; our Saturn plays on with its own pad alone", self.sid, why)
@@ -3137,6 +3198,8 @@ class Lockstep:
                 log.info("lockstep %08X: seat %d's helper silent %.0f s at frame %d; it plays on as an idle pad",
                          self.sid, seat + 1, LS_LOST_S, self.relay.next)
             self._emit()
+            if now >= self.next_health:
+                self._report_health(now)
         else:
             if not self.solo and now >= self.next_send:
                 self._send_in()
