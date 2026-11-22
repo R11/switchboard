@@ -5,12 +5,13 @@ the first public Bomberman room hosted by HOST, go into the game when it starts 
 pad that follows the current mode.
 
   /usr/bin/python3 rig/botround.py start [--dir /tmp/botround] [--host R11] [--names BOT2,...] [--port 20013]
-  /usr/bin/python3 rig/botround.py ctl idle|select|play|status|stop|lobby|join [HOST]|leave|auto on|off
+  /usr/bin/python3 rig/botround.py ctl [BOT3] idle|select|walk|play|status|stop|lobby|join [HOST]|leave|auto on|off
   /usr/bin/python3 rig/botround.py stop
   /usr/bin/python3 rig/botround.py selftest       a Mac-only round: fakemm, a host stand-in, the bots, every mode
 
 Modes: idle (all pads released), select (C, the confirm button, three times a second apart, then nothing), play
-(walk and drop bombs: rig/lsbots.bot_pad). lobby: bots in a game hang up and go back to the lobby screen; they also do
+(walk and drop bombs: rig/lsbots.bot_pad), walk (the same walking, never C). A bot's name before the
+mode sets just that bot; a bare mode sets every bot. lobby: bots in a game hang up and go back to the lobby screen; they also do
 that by themselves after LOST_S without a bundle. The process stops itself after --hours (default 2)."""
 
 import argparse
@@ -35,7 +36,7 @@ BOMBERMAN = 0xBEA659FF
 CTL_PORT = 7791
 LOST_S = 120
 PAD_C = 0x02
-MODES = ("idle", "select", "play")
+MODES = ("idle", "select", "play", "walk")
 
 
 def say(msg):
@@ -70,7 +71,7 @@ class Round:
 
     def __init__(self, a, names):
         self.lock = threading.Lock()
-        self.mode, self.mode_serial = "idle", 0
+        self.mode = "idle"
         self.host, self.auto, self.game = a.host, True, a.game
         self.names = set(names)
         self.stopping = threading.Event()
@@ -99,6 +100,7 @@ class Bot:
         self.runs = self.stalls = self.sessions = 0
         self.last_bundle = None
         self.go_lobby = False
+        self.mode, self.mode_ser = "idle", 0
         self.started = False
         self.played = None              # (room, game) of our last session: not gone into again
 
@@ -106,12 +108,15 @@ class Bot:
         with open(self.log_path) as f:
             return f.read()
 
+    def set_mode(self, mode):
+        self.mode, self.mode_ser = mode, self.mode_ser + 1
+
     def command(self, words):
         self.cmds.append(words)
 
     def status(self):
         age = None if self.last_bundle is None else round(time.monotonic() - self.last_bundle, 1)
-        return dict(name=self.name, state=self.state, room=self.room_host, handle=self.handle,
+        return dict(name=self.name, mode=self.mode, state=self.state, room=self.room_host, handle=self.handle,
                     seat=None if self.seat is None else self.seat + 1, frame=self.runs, stalls=self.stalls,
                     last_bundle_s=age, sessions=self.sessions, helper_alive=self.p.poll() is None)
 
@@ -212,13 +217,15 @@ class Bot:
 
     def pad(self, r):
         rnd = self.rnd
-        if self.mode_serial != rnd.mode_serial:
-            self.mode_serial, self.mode_from = rnd.mode_serial, r
-            self.modes.write("%d %s\n" % (r, rnd.mode))
+        mode, ser = self.mode, self.mode_ser
+        if self.mode_serial != ser:
+            self.mode_serial, self.mode_from = ser, r
+            self.modes.write("%d %s\n" % (r, mode))
             self.modes.flush()
-        if rnd.mode == "play" and not self.host_standin:
-            return bot_pad(self.seat or 0, r)
-        if rnd.mode == "select" and not self.host_standin:
+        if mode in ("play", "walk") and not self.host_standin:
+            p = bot_pad(self.seat or 0, r)
+            return p & ~PAD_C if mode == "walk" else p
+        if mode == "select" and not self.host_standin:
             t = r - self.mode_from - 6 * (self.seat or 0)
             return PAD_C if 0 <= t < 180 and t % 60 < 6 else 0
         return 0
@@ -287,8 +294,16 @@ def control(rnd, bots, port):
         reply = {"ok": True}
         if w and w[0] in MODES:
             with rnd.lock:
-                rnd.mode, rnd.mode_serial = w[0], rnd.mode_serial + 1
+                rnd.mode = w[0]
+                for b in bots:
+                    b.set_mode(w[0])
             say("mode %s" % w[0])
+        elif len(w) == 2 and w[1] in MODES and any(b.name == w[0].upper() for b in bots):
+            with rnd.lock:
+                for b in bots:
+                    if b.name == w[0].upper():
+                        b.set_mode(w[1])
+            say("%s mode %s" % (w[0].upper(), w[1]))
         elif w[:1] == ["status"]:
             reply = dict(mode=rnd.mode, host=rnd.host, auto=rnd.auto, up_s=int(time.time() - t0),
                          stops_in_s=int(rnd.deadline - time.monotonic()), bots=[b.status() for b in bots])
@@ -371,8 +386,8 @@ def show(st):
     lines = ["mode %s, host %s, auto-join %s, up %d s, stops in %d s" % (
         st["mode"], st["host"], "on" if st["auto"] else "off", st["up_s"], st["stops_in_s"])]
     for b in st["bots"]:
-        lines.append("  %-6s %-24s room %-6s seat %-4s frame %-6d stalls %-5d last bundle %s s%s" % (
-            b["name"], b["state"][:24], b["room"] or "-", "P%d" % b["seat"] if b["seat"] else "-", b["frame"],
+        lines.append("  %-6s %-6s %-24s room %-6s seat %-4s frame %-6d stalls %-5d last bundle %s s%s" % (
+            b["name"], b.get("mode", "-"), b["state"][:24], b["room"] or "-", "P%d" % b["seat"] if b["seat"] else "-", b["frame"],
             b["stalls"], "-" if b["last_bundle_s"] is None else b["last_bundle_s"],
             "" if b["helper_alive"] else "  HELPER DEAD"))
     return "\n".join(lines)
@@ -460,14 +475,21 @@ def selftest(a):
         check("seats 1-%d, the host in seat 1" % (nbots + 1),
               sorted(b["seat"] or 0 for b in s["bots"]) == list(range(1, nbots + 2)) and s["bots"][0]["seat"] == 1)
         marks = {}
-        for mode, secs in (("idle", 6), ("select", 6), ("play", 8), ("idle", 4)):
+        t_run = 0
+        solo = a.names.split(",")[1 if nbots > 1 else 0].strip().upper()
+        for mode, secs in (("idle", 6), ("select", 6), ("play", 8), ("walk", 8), (solo + " play", 8), ("idle", 4)):
             ctl(port, mode)
             time.sleep(secs)
-            marks[mode] = marks.get(mode, ()) + (min(b["frame"] for b in ctl(port, "status")["bots"]),)
+            t_run += secs
+            if " " in mode:
+                cur = ctl(port, "status")
+                check("status shows modes: %s play, the rest walk" % solo,
+                      {b["name"]: b["mode"] for b in cur["bots"]} ==
+                      {b["name"]: "play" if b["name"] == solo else "walk" for b in cur["bots"]})
         s = ctl(port, "status")
         print(show(s))
-        check("frames advance at a console's pace: %d in %.0f s" % (min(b["frame"] for b in s["bots"]), 24),
-              1200 < min(b["frame"] for b in s["bots"]) < 1700)
+        check("frames advance at a console's pace: %d in %.0f s" % (min(b["frame"] for b in s["bots"]), t_run),
+              t_run * 50 < min(b["frame"] for b in s["bots"]) < t_run * 70)
         seats = {b["name"]: b["seat"] - 1 for b in s["bots"]}
         ctl(port, "lobby")
         time.sleep(3)
@@ -481,6 +503,7 @@ def selftest(a):
         check("every console took the same %d bundles" % n, all(r[:n] == ref for r in rows.values()))
         ok = True
         seen = {m: set() for m in MODES}
+        per_bot = {}
         for name, seat in seats.items():
             pads = open(os.path.join(d, name, "pads.bin"), "rb").read()
             modes = [l.split() for l in open(os.path.join(d, name, "modes.txt"))]
@@ -490,11 +513,20 @@ def selftest(a):
                 at = [m for r, m in modes if int(r) <= f - delay]
                 if name != "HOST" and at:
                     seen[at[-1]].add(ref[f][seat])
+                    last = [(int(r), m) for r, m in modes if m != "idle"][-1]
+                    nxt = [int(r) for r, m in modes if int(r) > last[0]]
+                    if last[0] <= f - delay and (not nxt or f - delay < nxt[0]):
+                        per_bot.setdefault(name, set()).add(ref[f][seat])
         check("each seat's byte in the bundles is its pad from %d frames before" % delay, ok)
         check("idle: bots' pads all released (%s)" % sorted(seen["idle"]), seen["idle"] == {0})
         check("select: only C, and released (%s)" % sorted(seen["select"]), seen["select"] == {0, PAD_C})
         check("play: walking and bombs (%d distinct bytes)" % len(seen["play"]),
               any(v & 0xF0 for v in seen["play"]) and any(v & PAD_C for v in seen["play"]))
+        check("walk: directions, never C (%d distinct bytes)" % len(seen["walk"]),
+              any(v & 0xF0 for v in seen["walk"]) and not any(v & PAD_C for v in seen["walk"]))
+        check("per-bot: %s bombs, the others' last mode (walk) has no C" % solo,
+              bool(per_bot.get(solo)) and any(v & PAD_C for v in per_bot[solo]) and
+              not any(v & PAD_C for n_, vs in per_bot.items() if n_ != solo for v in vs))
         check("host's seat stays released", {r[0] for r in ref} == {0})
         s = wait(lambda s: all(b["state"] in ("lobby",) or "room" in b["state"] for b in s["bots"]), 30)
         check("ctl lobby: every bot back on the lobby screen", all(not b["state"].startswith("playing")
