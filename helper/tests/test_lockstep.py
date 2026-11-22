@@ -210,6 +210,21 @@ class Relay(unittest.TestCase):
         self.assertEqual([r.bundles[f] for f in (2, 3, 4)],
                          [bytes([0xFF, 0x10, 0xFF, 0xFF]), bytes([0xFF, 0xFF, 0xFF, 0xFF]), bytes([1, 2, 0x20, 0])])
 
+    def test_a_seat_empty_at_the_start_is_an_unplugged_pad_from_the_first_bundle(self):
+        r = sb.LsRelay(3, 2, self.clock)
+        r.dead.add(1)
+        r.absent.add(1)
+        r.put(0, 2, 0x10)
+        r.put(2, 2, 0x20)
+        r.put_hash(0, 0, 1)
+        r.put_hash(2, 0, 1)
+        r.put(0, 3, sb.LS_SYNC[1])
+        r.put(2, 3, sb.LS_SYNC[1])
+        self.assertEqual(r.emit(), [0, 1, 2, 3])
+        self.assertEqual([r.bundles[f] for f in range(4)],
+                         [bytes([0, 0xFE, 0])] * 2 + [bytes([0x10, 0xFE, 0x20]), bytes([0xFF, 0xFF, 0xFF])])
+        self.assertEqual(sb.ls_pad(0xFE), 0x3E)                 # a pad never sends it
+
     def test_a_hold_stops_every_seat_at_one_frame_and_lifting_it_goes_on(self):
         self.r.emit()
         self.r.hold = 3

@@ -446,10 +446,25 @@ class StartFlow(Rooms):
         self.assertEqual(a.rooms.decide(sb.DEC_GO), (0, 1))    # start without C
         self.advance(2.0)
         self.assertTrue(a.ls.pending and b.ls.pending)
-        self.assertEqual(a.ls.relay.dead, {2})                  # C's seat plays as an idle pad
+        self.assertEqual(a.ls.relay.dead, {2})                  # C's pad is not plugged in: no idle bomber
+        self.assertEqual(a.ls.relay.absent, {2})
         self.assertTrue(a.ls.go(BM) and b.ls.go(BM))
         self.advance(1.0)
         self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+
+    def test_an_empty_seat_between_players_is_an_unplugged_pad(self):
+        a, b = self.bm_room("A", "B")
+        self.assertEqual(a.rooms.seat(b.hid, 2), (0, 0))       # B in P3: P2 has nobody
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.assertEqual(a.rooms.room().start["plays"], [a.hid, None, b.hid])
+        self.on_disc(a, b)
+        self.advance(2.0)
+        self.assertTrue(a.ls.pending and b.ls.pending)
+        self.assertEqual((a.ls.relay.dead, a.ls.relay.absent), ({1}, {1}))
+        self.assertTrue(a.ls.go(BM) and b.ls.go(BM))
+        a.ls.relay.lined_up = True
+        a.ls.relay.emit()
+        self.assertEqual(a.ls.relay.bundles[0], bytes([0, sb.LS_ABSENT[1], 0]))
 
     def test_cancel_ends_the_start_everywhere_and_a_late_console_gets_no_start(self):
         a, b, c = self.bm_room("A", "B", "C")

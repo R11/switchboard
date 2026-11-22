@@ -58,6 +58,9 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   seat; the host puts 0xFF in every seat without a console (empty, or a bench player) while any console waits. Every
   console leaves at the same run, and the clock is advanced by the runs it spent waiting. The game's own network
   mode syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
+- A seat with nobody in it at the start (a gap between players, or a console the host started without) is pad 0xFE
+  from the first bundle: the hook reports that tap port empty, and the game makes it a COM (or OFF), so character
+  select never waits for it. Seats keep their numbers: room P3 is the game's player 3.
 
 ## Game facts (stock disc)
 

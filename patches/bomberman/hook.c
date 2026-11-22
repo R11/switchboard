@@ -37,7 +37,8 @@ static const unsigned short patch_val[][NPATCH] = {
 #define STREAM_OLD  0xA0020009      /* bra, nop */
 #define STREAM_BUSY ((int (*)(void))0x06009EDA)
 #define SLEEP       ((void (*)(int))0x06006D36)
-#define BARRIER     0xFF            /* a pad no D-pad can press (helper LS_SYNC) */
+#define BARRIER     0xFF            /* pads no D-pad can press (helper LS_SYNC, LS_ABSENT) */
+#define ABSENT      0xFE
 
 #define UART       ((volatile unsigned char *)0x25895001)    /* 16550, registers 4 bytes apart */
 #define QUIRK      (*(volatile unsigned char *)0x2582503D)
@@ -56,7 +57,7 @@ static unsigned char started __attribute__((section(".data")));
 
 /* Byte fields first: SH-2 reaches them only at displacements 0-15. */
 static struct {
-    unsigned char seats, local, st, rem, k, c, extra, sync;   /* seats 0: play as the stock disc */
+    unsigned char seats, local, st, rem, k, c, extra, sync, absent;   /* seats 0: play as the stock disc */
     unsigned short stalls, drops, rx_bad;
     unsigned long run, rx_next, vbin_off;
     unsigned char q[QN][8], last[8], cur[8];
@@ -337,7 +338,14 @@ void hook_step(void)
         return;
     for (i = 0; i < S.seats; i++) {
         b = S.q[S.run % QN][i];
-        LOGICAL[i] = b == BARRIER ? 0 : (unsigned short)(b << 8);
+        if (!S.run && b == ABSENT) {        /* an empty tap port for the whole session */
+            S.absent |= 1 << i;
+            S.recs[i].id = 0xFF;
+            S.recs[i].size = 0;
+            S.recs[i].data = 0;
+        }
+        if (!(S.absent >> i & 1))
+            LOGICAL[i] = b == BARRIER ? 0 : (unsigned short)(b << 8);
     }
     S.run++;
 }
