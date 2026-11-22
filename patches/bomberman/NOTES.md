@@ -65,6 +65,16 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   without asking: GAME MODE / OPTION (0x06031D9E called at 0x06053078) returns 1, NORMAL / BATTLE / MASTER (called at
   0x0605324A) returns 2. Quit in Battle goes back to the title as on the stock disc. Story and Master mode are not
   reachable online.
+- A START P1 presses while the title's logo flies in counts. The game's main loop calls 0x06053C60 (literal
+  0x060522E4) and then the title's dispatcher (0x06052A7A), which plays the logo animation, a fade and a 120-tick sleep
+  before the title loop starts; the animation reads START only to skip itself, so the press was gone when the loop
+  polled. The hook latches P1's START edge from the bundles, clears the latch at that 0x06053C60 call, and the loop's
+  edge read (`mov.w @r4,r4` at 0x06052E9C,
+  through the pointer literal 0x06052F78) becomes a call that adds the latched START. The helper shows "Waiting for P1
+  to press START" on the page until P1's first START is in a bundle.
+- While it sends nothing else (a load), the hook sends an old run (its run - 2) every 8 fields. The helper plays no
+  pad from it; it only tells a reset console (silent) from a loading one. A helper that has seen one and then hears
+  nothing for 1.5 s leaves the session, and the host plays that seat as an idle pad at once.
 - A press shorter than an input step still counts: the pad sent up is every button held in any field since the last
   send, not the last field's.
 - A seat with nobody in it at the start (a gap between players, or a console the host started without) is pad 0xFE

@@ -20,7 +20,7 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 
 #define RNG        ((const unsigned long *)0x060BF4F4)       /* index, then 55 words */
 /* Code a session changes (row 0) and restores (row 1): waits on the clock or the CD drive would split the consoles. */
-#define NPATCH     9
+#define NPATCH     13
 static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x0600B494,     /* the movie player: rts */
     (const unsigned short *)0x0600B496,     /* mov #0,r0 */
@@ -31,11 +31,21 @@ static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x06052EB6,     /* the title's countdown to the attract demo: nop */
     (const unsigned short *)0x06053078,     /* GAME MODE / OPTION: mov #1,r0 (GAME MODE) */
     (const unsigned short *)0x0605324A,     /* NORMAL / BATTLE / MASTER: mov #2,r0 (BATTLE) */
+    (const unsigned short *)0x060522E4,     /* the call before the title's logo fly-in (literal): hook_title */
+    (const unsigned short *)0x060522E6,
+    (const unsigned short *)0x06052F78,     /* the title loop's edge pointer literal: hook_title_stub */
+    (const unsigned short *)0x06052F7A,
 };
 static const unsigned short patch_val[][NPATCH] = {
-    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0xE001, 0xE002 },
-    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x420B, 0x420B },
+    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0xE001, 0xE002, 0, 0, 0, 0 },
+    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x420B, 0x420B, 0x0605, 0x3C60, 0x2600, 0x60B0 },
 };
+/* The title loop reads its edges through the pointer at 0x06052F78: in a session, jsr to it instead (r4 = edges). */
+#define TITLE_READ  ((volatile unsigned short *)0x06052E9C)
+static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0x644D } };    /* jsr @r4; nop */
+#define FLYIN       ((void (*)(void))0x06053C60)
+#define P1_EDGES    (*(volatile unsigned short *)0x260060B0)
+#define START_BIT   0x08
 #define STREAM_LIT  (*(volatile unsigned long *)0x06009F08)
 #define STREAM_OLD  0xA0020009      /* bra, nop */
 #define STREAM_BUSY ((int (*)(void))0x06009EDA)
@@ -62,6 +72,7 @@ static unsigned char started __attribute__((section(".data")));
 static struct {
     unsigned char seats, local, st, rem, k, c, extra, absent;   /* seats 0: play as the stock disc */
     unsigned char wait, ready, go;  /* in a stream wait; our stream is ready; every seat said ready */
+    unsigned char latch, p1, quiet; /* P1's START not yet seen by the title; P1's last pad; fields since we sent */
     unsigned char now;              /* this field's pad; local also keeps presses since the last send */
     unsigned short stalls, drops, rx_bad;
     unsigned long run, rx_next, vbin_off;
@@ -176,10 +187,31 @@ static void rx(void)
     }
 }
 
-static void send_up(unsigned char info)
+static void send_pkt(unsigned char run, unsigned char pad, unsigned char info)
 {
     unsigned char p[5];
-    unsigned long sr, v;
+    unsigned long sr;
+    int i;
+
+    p[0] = SYNC;
+    p[1] = run;
+    p[2] = pad;
+    p[3] = info;
+    p[4] = chk(chk(chk(0x5A, p[1]), p[2]), p[3]);
+    sr = mask_irq();
+    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
+        ;
+    for (i = 0; i < 5; i++) {
+        UART[THR] = p[i];
+        QUIRK = 0;
+    }
+    restore_irq(sr);
+    S.quiet = 0;
+}
+
+static void send_up(unsigned char info)
+{
+    unsigned long v;
     int i;
 
     switch (S.run & 3) {
@@ -193,30 +225,29 @@ static void send_up(unsigned char info)
     case 2: v = S.drops; break;
     default: v = S.rx_bad;
     }
-    p[0] = SYNC;
-    p[1] = (unsigned char)S.run;
-    p[2] = S.local;
-    p[3] = info | VALID | (v & 0x3F);
-    p[4] = chk(chk(chk(0x5A, p[1]), p[2]), p[3]);
-    sr = mask_irq();
-    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
-        ;
-    for (i = 0; i < 5; i++) {
-        UART[THR] = p[i];
-        QUIRK = 0;
-    }
-    restore_irq(sr);
+    send_pkt((unsigned char)S.run, S.local, info | VALID | (v & 0x3F));
 }
 
 static void hook_streamwait(void);
+void hook_title(void);
+void hook_title_stub(void);
 
 static void patch(int stock)
 {
     int i;
+    unsigned long t = (unsigned long)hook_title, e = (unsigned long)hook_title_stub;
 
     STREAM_LIT = stock ? STREAM_OLD : (unsigned long)hook_streamwait;
     for (i = 0; i < NPATCH; i++)
         *(volatile unsigned short *)patch_at[i] = patch_val[stock][i];
+    if (!stock) {
+        *(volatile unsigned short *)patch_at[9] = t >> 16;
+        *(volatile unsigned short *)patch_at[10] = t;
+        *(volatile unsigned short *)patch_at[11] = e >> 16;
+        *(volatile unsigned short *)patch_at[12] = e;
+    }
+    TITLE_READ[0] = title_read[stock][0];
+    TITLE_READ[1] = title_read[stock][1];
 }
 
 static void start(void)
@@ -314,6 +345,8 @@ int hook_getper(per_rec **r, unsigned char **p)
         wait_bundle();
         restore_irq(sr);
     }
+    if (++S.quiet >= 8 && S.run >= 2)        /* alive while it loads: an old run, which the helper ignores */
+        send_pkt((unsigned char)(S.run - 2), 0, 0);
     b = *r && (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;     /* no read this field: the game */
     S.now = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                           /* still gets every pad */
     S.local |= S.now;
@@ -345,6 +378,12 @@ void hook_step(void)
     restore_irq(sr);
     if (!S.seats)
         return;
+    b = S.q[S.run % QN][0];
+    if (b != BARRIER && b != ABSENT) {
+        if (b & ~S.p1 & START_BIT)
+            S.latch = 1;
+        S.p1 = b;
+    }
     for (all = 1, i = 0; i < S.seats; i++) {
         b = S.q[S.run % QN][i];
         if (!S.run && b == ABSENT) {        /* an empty tap port for the whole session */
@@ -378,3 +417,37 @@ static void hook_streamwait(void)
     while (STREAM_BUSY())                   /* a dropped call: the stock wait */
         SLEEP(2);
 }
+
+/* In place of the call just before the title and its logo fly-in (which reads START only to skip itself): the title
+ * counts P1's STARTs from here. */
+void hook_title(void)
+{
+    S.latch = 0;
+    FLYIN();
+}
+
+/* The title loop's edges, plus a START P1 pressed since hook_title. */
+unsigned long hook_title_poll(void)
+{
+    unsigned long e = P1_EDGES;
+
+    if (S.latch) {
+        S.latch = 0;
+        e |= START_BIT << 8;
+    }
+    return e;
+}
+
+/* Called by the title loop with jsr @r4 in place of mov.w @r4,r4: the edges come back in r4. */
+__asm__(".text\n"
+        ".global _hook_title_stub\n"
+        "_hook_title_stub:\n"
+        "  sts.l pr,@-r15\n"
+        "  mov.l 1f,r0\n"
+        "  jsr @r0\n"
+        "  nop\n"
+        "  lds.l @r15+,pr\n"
+        "  rts\n"
+        "  mov r0,r4\n"
+        "  .align 2\n"
+        "1: .long _hook_title_poll\n");
