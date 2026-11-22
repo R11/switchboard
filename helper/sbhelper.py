@@ -217,6 +217,9 @@ LS_QUEUE = 8                # bundles the Saturn can hold: never more than LS_QU
 LS_BURST = 12               # bytes earned per packet from the Saturn (one run): its 16-byte FIFO is read each field
 LS_BURST_MAX = 24           # packets that arrive together have each let the Saturn read its FIFO
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
+LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few fields, silent this long: it was reset
+LS_START_BIT = 0x08         # START in a 1-byte pad (the game's high byte, active high)
+TITLE_START = ("BOMBERMAN",)    # games whose title waits for P1's START (patches/bomberman)
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
 LS_RESEND_S = 0.05
 LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for was lost, not in flight
@@ -2687,6 +2690,10 @@ class LsFeed:
         self.hashes = []                # (frame, hash) not yet passed on
         self.digest = hashlib.sha1()
         self.digests = []               # (frames, hex) at each LS_DIGEST_EVERY
+        self.last_rx = clock()
+        self.keepalive = False          # its hook sends an old run when it has sent nothing for a few fields
+        self.max_quiet = 0.0            # the longest silence from our Saturn since its first keepalive
+        self.p1_start = None            # the first frame P1's pad holds START (width 1)
 
     def _unwrap(self, fr8):
         base = self.run + 1
@@ -2700,11 +2707,17 @@ class LsFeed:
     def feed(self, data):
         """[(frame, pad)]: the pads this data made known, each for the frame it is played in."""
         self.up_bytes += len(data)
+        now = self.clock()
+        if self.keepalive:
+            self.max_quiet = max(self.max_quiet, now - self.last_rx)
+        self.last_rx = now
         out = []
         for fr8, pad, info in self.parser.feed(data):
             self.packets += 1
             self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
+            if r < self.run:
+                self.keepalive = True
             if r <= self.run:
                 if (info & LS_STALL and r == self.run and self.sent > r and
                         self.clock() - self.sent_at.get(r, 0.0) >= LS_NAK_S):
@@ -2735,7 +2748,11 @@ class LsFeed:
         if frame >= self.have:
             self.bundles[frame] = bytes(row)
         while self.have in self.bundles:
-            self.digest.update(self.bundles[self.have])
+            b = self.bundles[self.have]
+            if self.p1_start is None and self.width == 1 and self.have >= self.delay and b and \
+                    b[0] not in (LS_SYNC[1], LS_ABSENT[1]) and b[0] & LS_START_BIT:
+                self.p1_start = self.have
+            self.digest.update(b)
             self.have += 1
             if self.have % LS_DIGEST_EVERY == 0:
                 self.digests.append((self.have, self.digest.hexdigest()[:16]))
@@ -2906,12 +2923,14 @@ class Lockstep:
         self.L.set_local(where=W_PLAYING, partner=self.host_hid if not self.host else self.L.hid)
         return True
 
-    def end(self, why, tell=True):
+    def end(self, why, tell=True, over=True):
         if self.sid is None:
             return
         sid = self.sid
         log.info("lockstep %08X ended (%s): %s", self.sid, why, self.summary())
-        if self.active:
+        if self.feed and self.feed.keepalive:
+            log.info("lockstep %08X: our Saturn's longest silence %.2f s", self.sid, self.feed.max_quiet)
+        if self.active and over:
             self.L.on_game_over(self.game, why)
         if self.rcfg and self.rcfg["sid"] == self.sid:
             self.rcfg = None
@@ -2924,6 +2943,45 @@ class Lockstep:
                         self.L._send(D_LS_END, body, p)
         self._reset()
         self.L.rooms.on_session_end(sid, why)
+
+    def _p1_name(self):
+        c = self.rcfg if self.rcfg and self.rcfg["sid"] == self.sid else None
+        h = c["plays"][0] if c and c["plays"] else None
+        return self.L.rooms.name_of(h) if h else (self.cfg["seats"][0] if self.cfg and not c else "")
+
+    def title_prompt(self):
+        """What our player waits for at a game's title, or None: P1's START (TITLE_START games, before P1 pressed it)."""
+        f = self.feed
+        if self.sid is None or not self.active or f is None or f.p1_start is not None or self.width != 1:
+            return None
+        title = (self.L.title_for(self.game) or "").upper()
+        if not any(k in title for k in TITLE_START):
+            return None
+        name = self._p1_name()
+        if not name:
+            return None
+        if self.seat == 0:
+            return "Press START on your Saturn to begin"
+        return "Waiting for %s to press START" % name
+
+    def seat_left(self, seat, why):
+        """Host: a seat's console left the game; the rest play on with an idle pad there."""
+        c = self.rcfg if self.rcfg and self.rcfg["sid"] == self.sid else None
+        h = c["plays"][seat] if c and seat < len(c["plays"]) else None
+        name = self.L.rooms.name_of(h) if h else self.cfg["seats"][seat] if self.cfg and not c and \
+            seat < len(self.cfg["seats"]) else "P%d" % (seat + 1)
+        log.info("lockstep %08X: seat %d (%s): %s at frame %d; it plays on as an idle pad", self.sid, seat + 1, name, why,
+                 self.relay.next)
+        self.L.rooms.game_news("%s left - playing on as an idle pad" % name, "%s left: an idle pad now" % name)
+
+    def seat_gone(self, seat):
+        """Whether a seat of our session has been given up on (it plays as an idle pad): the host's own count, else its
+        last report."""
+        r = self.relay
+        if r is None:
+            rows = self.health["rows"] if self.health else []
+            return seat < len(rows) and rows[seat]["gone"]
+        return seat in r.dead and seat not in r.absent
 
     def summary(self):
         f = self.feed
@@ -3120,8 +3178,7 @@ class Lockstep:
                 seat = self.recv.get(p.hid)
                 if seat is not None and seat not in self.relay.dead:
                     self.relay.dead.add(seat)
-                    log.info("lockstep %08X: seat %d (%s) left; it plays on as an idle pad", self.sid, seat + 1,
-                             p.label())
+                    self.seat_left(seat, "left (%s)" % p.label())
                     self._emit()
             elif p.hid == self.host_hid and not self.solo:
                 if self.rcfg is not None and self.rcfg["sid"] == self.sid:
@@ -3253,12 +3310,18 @@ class Lockstep:
                 for hid in self.recv:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for seat in self.relay.check_lost(self.seat):
-                log.info("lockstep %08X: seat %d's helper silent %.0f s at frame %d; it plays on as an idle pad",
-                         self.sid, seat + 1, LS_LOST_S, self.relay.next)
+                self.seat_left(seat, "its helper silent %.0f s" % LS_LOST_S)
             self._emit()
             if now >= self.next_health:
                 self._report_health(now)
         else:
+            f = self.feed
+            if self.active and not self.solo and f.keepalive and now - f.last_rx >= LS_QUIET_S:
+                log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); we leave the game", self.sid,
+                         now - f.last_rx, f.run)
+                self.end("our Saturn went quiet", over=False)
+                self.L.set_local(where=W_AWAY, partner=NO_HID)
+                return
             if not self.solo and now >= self.next_send:
                 self._send_in()
             host = self.L.peers.get(self.host_hid)
@@ -3430,7 +3493,7 @@ class Rooms:
         self.done = {}                  # rid -> the start stamp we acted on
         self.declined = set()           # rids whose invite we declined (until the host invites again)
         self.note = (0, 0.0)            # (code, until): the last refusal a host sent us
-        self.news = (0, "", 0.0)        # (seq, text, until): what just happened in our room, for our player
+        self.news = (0, "", 0.0, "")    # (seq, text, until, short): what just happened in our room, for our player
         self.mate = None                # the other seat of a relay game this room started
         self.cur = None                 # (rid, stamp, game, sid): the start we are in, until it ends here
         self.next_send = 0.0
@@ -3554,10 +3617,10 @@ class Rooms:
             moves.append((h, seat))
         return moves
 
-    def _tell(self, text):
-        """News for our own player (the Saturn's room screen and the page)."""
+    def _tell(self, text, short=None):
+        """News for our own player: text on the page, short (if given) on the Saturn's room screen."""
         seq = self.news[0] % 255 + 1
-        self.news = (seq, text[:NEWS_MAX], self.L.clock() + NEWS_S)
+        self.news = (seq, text, self.L.clock() + NEWS_S, short or text)
         log.info("news: %s", text)
 
     def _say(self, r, text, me_too=True):
@@ -3566,9 +3629,17 @@ class Rooms:
         if me_too:
             self._tell(text)
 
-    def news_now(self):
-        seq, text, until = self.news
-        return (seq, text) if seq and self.L.clock() < until else (0, "")
+    def game_news(self, text, short):
+        """News from our game: to the whole room when we host it (short, as the wire carries), else to our player."""
+        r = self.room()
+        if r is not None and r.host == self.L.hid:
+            self._say(r, short, me_too=False)
+            self._changed(r)
+        self._tell(text, short)
+
+    def news_now(self, short=False):
+        seq, text, until, brief = self.news
+        return (seq, brief if short else text) if seq and self.L.clock() < until else (0, "")
 
     def _flags(self, r):
         now = self.L.clock()
@@ -3836,11 +3907,14 @@ class Rooms:
                 return self._no(p, rid, op, self._busy(r))
             if len(r.members) >= ROOM_MEMBERS:
                 return self._no(p, rid, op, E_FULL)
+            invited = p.hid in r.invites
             self._add(r, p.hid, watch=bool(a))
-            self._changed(r, "%s joined" % p.label())
+            self._say(r, "%s %s" % (self.name_of(p.hid, r), "accepted the invite" if invited else "joined the room"))
+            self._changed(r, "%s joined%s" % (p.label(), " (invited)" if invited else ""))
         elif op == RQ_DECLINE:
             if p.hid in r.invites:
                 r.invites.remove(p.hid)
+                self._tell("%s declined the invite" % self.name_of(p.hid, r))
                 self._changed(r, "%s declined the invite" % p.label())
         elif not member:
             if op != RQ_LEAVE:
@@ -4423,7 +4497,7 @@ class Rooms:
         """After the rows: the start's phase, the seats the game uses, and the news (an older Saturn stops before
         them)."""
         r = self.room()
-        seq, text = self.news_now()
+        seq, text = self.news_now(short=True)
         news = bytes([seq]) + _pack_str(text, NEWS_MAX)
         if r is None:
             return bytes([PH_IDLE, 0]) + news
@@ -4814,6 +4888,7 @@ class Helper:
         self.player = PlayerFile(player_file)
         self.lobby_return = lobby_return
         self.launch_lobby = 0           # the game whose end the pending load_core (the lobby disc's) follows
+        self.lobby_loading = False      # that load_core went out: the lobby disc is coming (until its HELLO)
         self.in_hello = False
         self.links = links
         self.shelf = shelf or GameShelf(folders=[])
@@ -4985,6 +5060,7 @@ class Helper:
         if self.loading_until is not None and now >= self.loading_until:
             log.info("LOADING lapsed: no HELLO in %.0f s", PICK_S)
             self.loading_until = None
+            self.lobby_loading = False
             if self.links:
                 self.links.loading = self.links.want_launch = False
                 self.links._info_all()
@@ -5002,6 +5078,8 @@ class Helper:
                 self.launch_at = None
                 if self.launch_lobby:
                     self.launch_lobby = 0
+                    self.lobby_loading = True
+                    self.loading_until = now + PICK_S
                 elif self.links:
                     self.links.loading = True
                     self.links._info_all()
@@ -5220,7 +5298,7 @@ class Helper:
             name = self.player.load()
             returning = self.launch_lobby if self.launch_at is not None else 0
             self.launch_at = self.load = self.loading_until = None
-            self.launch_lobby, self.in_hello = 0, True
+            self.launch_lobby, self.in_hello, self.lobby_loading = 0, True, False
             self._set_pick(0)
             self.shelf.refresh()
             if self.links:
@@ -5548,11 +5626,16 @@ class Companion:
         return WHERE_TEXT.get(where, "Joining")
 
     def _mine(self):
-        L = self.L
-        if L.loading or self.H.launch_at is not None:
-            return self._where(W_LOADING, L.want or self.H.pick)
+        L, H = self.L, self.H
+        if H.lobby_loading or (H.launch_at is not None and H.launch_lobby):
+            return "Loading the lobby"
+        if L.loading or H.launch_at is not None:
+            return self._where(W_LOADING, L.want or H.pick)
         where = L._where_out()
         if where == W_PLAYING:
+            pt = L.patch
+            if not ((L.ls is not None and L.ls.active) or (pt is not None and (pt.active or pt.held_since is not None))):
+                return "Game over: press Reset" if not H.lobby_disc_here() else "Game over"
             return ("Playing " + self._title(L.local["game"])).strip()
         if where == W_SWITCHBOARD and L._lflags(False) & L_IDLE:
             return "Idle"
@@ -5570,6 +5653,10 @@ class Companion:
             fl &= ~M_OLD                # a game's own switchboard never shows rooms
         if r.phase == PH_PLAYING and r.seat_of(h) is None and status.startswith("Playing"):
             status = "Watching " + r.title
+        ls = self.L.ls
+        c = ls.rcfg if ls is not None and ls.rcfg and ls.rcfg["sid"] == ls.sid else None
+        if c and h in c["plays"] and ls.seat_gone(c["plays"].index(h)):
+            status = "Left - idle pad"
         if status == "In lobby":
             status = "In the room"     # on the menu, here
         out = dict(self._who(h, r), status=status, tags=[t for bit, t in MEMBER_FLAGS if fl & bit])
@@ -5671,7 +5758,11 @@ class Companion:
         else:
             where = ("Not in the lobby", "Looking for players", "In the lobby", "Left the lobby (idle)", "Offline",
                      "Lobby full", "Left the lobby (Saturn off)")[L.lobby_state()]
+        prompt = L.ls.title_prompt() if L.ls is not None else None
+        if prompt:
+            where = prompt
         st = {"me": dict(self._who(me), status=players[0]["status"]), "lobby": L.lobby_state(), "players": players,
+              "prompt": prompt,
               "mister": bool(self.H.launcher and self.H.launcher.available()),
               "where": where, "news": R.news_now()[1] or None,
               "rooms": rooms, "room": self._room(mine) if mine else None, "health": health,
@@ -5989,6 +6080,9 @@ button.no{background:transparent}
 button:disabled{opacity:.45;cursor:default}
 .big{width:100%;margin-top:8px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.bar button{flex:1}
+.bar button.fit{flex:0 0 auto;white-space:nowrap}.bar .sub{flex:1 1 160px;align-self:center}
+button.seat{padding:0;min-width:46px;min-height:46px;border:0;color:var(--fg)}
+.prompt{background:#463710;border-color:var(--warn);color:#f3cd6c}
 .hint{background:#1c3166;border-radius:10px;padding:10px 12px;margin:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .hint span{flex:1;min-width:160px}
 .empty{color:var(--dim);padding:6px 0}
@@ -6015,7 +6109,7 @@ const chip = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
 
 function statusChip(s) {
   if (!s) return "";
-  const k = /^(playing|watching)/i.test(s) ? "ok" : /^(loading|picked)/i.test(s) ? "acc" : /^(idle|off|joining)/i.test(s) ? "" : /^(lost|gone)/i.test(s) ? "bad" : "ok";
+  const k = /^(playing|watching)/i.test(s) ? "ok" : /^(loading|picked)/i.test(s) ? "acc" : /^(idle|off|joining)/i.test(s) ? "" : /^(lost|gone)/i.test(s) ? "bad" : /^(left|game over)/i.test(s) ? "warn" : "ok";
   return chip(s, k);
 }
 function toast(msg) {
@@ -6062,13 +6156,18 @@ function seatRow(r, s, host) {
                               : ` data-act='${esc(JSON.stringify(body))}'`;
   }
   if (sel && s.id === sel) cls += " sel";
-  let h = `<div class="${cls}"${attrs}><div class="seat">P${s.seat}</div><div class="main">`;
+  let label = "";
+  if (target) label = attrs;
+  else if (r.phase === "idle" && host && filled) label = ` data-sel="${esc(s.id)}"`;
+  else if (r.phase === "idle" && !host && !filled) label = ` data-ask='${esc(JSON.stringify({q: "Take P" + s.seat + (out ? " (it sits out of " + (r.title || "this game") + ")" : "") + "?", yes: "Take", body: {op: "seat", player: me, seat: s.seat}}))}'`;
+  let h = `<div class="${cls}">` + (label ? `<button class="seat"${label} aria-label="P${s.seat}">P${s.seat}</button>` : `<div class="seat">P${s.seat}</div>`) + `<div class="main">`;
   if (filled) {
     const t = s.tags.includes("NO GAME") ? "" : out ? chip("SITS OUT") : "";
     h += `<div class="name">${esc(s.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(s.status)}${tags(s)}${t}${s.wants ? chip("ASKS FOR P" + s.wants, "acc") : ""}</div>`;
   } else h += `<div class="name off">Open${out ? " (sits out)" : ""}</div>`;
   h += `</div><div class="btns">`;
-  if (r.phase === "idle" && !(sel && host)) {
+  if (target) h += `<button class="pri"${attrs}>Here</button>`;
+  else if (r.phase === "idle" && !(sel && host)) {
     if (host && filled) h += `<button data-sel="${esc(s.id)}">Move</button>`;
     else if (host) h += "";
     else if (mine) h += btn("Watch", {op: "seat", player: me, seat: null}, "no");
@@ -6138,7 +6237,7 @@ function renderRoom(r) {
   }
   if (r.invited.length) h += `<div class="sub" style="margin-top:8px">Invited: ${r.invited.map((x) => esc(x.name)).join(", ")}</div>`;
   if (host && !r.playing) {
-    h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}) + `<span class="sub">${r.private ? "Private: only players you invite can join." : "Public: anyone in the lobby can join."}</span></div>`;
+    h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}, "fit") + `<span class="sub">${r.private ? "Private: only players you invite can join." : "Public: anyone in the lobby can join."}</span></div>`;
     h += `<div class="bar">` + btn(r.title ? "Start " + r.title : "Start", {op: "start"}, "go") + `</div>`;
   }
   h += `<div class="bar">` + (host && r.seats.concat(r.watching).filter((x) => x.id).length > 1 ?
@@ -6173,6 +6272,7 @@ function render(live) {
   $("me").innerHTML = `<b>${esc(st.me.name || "PLAYER")}</b><br>${statusChip(st.me.status)}`;
   $("where").textContent = st.where || "";
   let h = "";
+  if (st.prompt) h += `<div class="news prompt">${esc(st.prompt)}</div>`;
   if (st.news) h += `<div class="news">${esc(st.news)}</div>`;
   if (st.note) h += `<section style="border-color:var(--warn)">${esc(st.note)}</section>`;
   const inv = st.rooms.filter((r) => r.invited);

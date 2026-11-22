@@ -204,6 +204,103 @@ class Round3(Page):
                          ("idle", "A ended the game - back to the room"))
 
 
+class Round5(Page):
+    """The title waits for P1's START and the page says so; a seat whose console resets leaves the game at once and
+    the room is told; news for invites; the host's own status once its game is over."""
+
+    def playing(self, names=("A", "B", "C")):
+        ls, ws = self.pages(*names)
+        for l in ls:
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        a, wa = ls[0], ws[0]
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(ws[1])["rooms"][0]["id"]
+        for w in ws[1:]:
+            self.do(w, op="join", room=rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == len(ls), 5, "joined")
+        self.do(wa, op="start")
+        for l in ls:
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD, title="SATURN BOMBERMAN")
+        self.advance(2.0)
+        for l in ls:
+            self.assertTrue(l.ls.go(BM), l.name)
+        return ls, ws
+
+    def runs(self, ls, first, n, pad=lambda l, run: 0):
+        for run in range(first, first + n):
+            for l in ls:
+                l.ls.from_saturn(sb.ls_up(run, pad(l, run)))
+            self.advance(0.05, dt=0.05)
+
+    def test_the_title_prompt_names_p1_until_p1_presses_start(self):
+        (a, b, c), (wa, wb, wc) = self.playing()
+        self.runs((a, b, c), 0, 20)
+        self.assertEqual(self.get(wa)["prompt"], "Press START on your Saturn to begin")
+        self.assertEqual(self.get(wb)["prompt"], "Waiting for A to press START")
+        self.assertEqual(self.get(wb)["where"], "Waiting for A to press START")
+        self.runs((a, b, c), 20, 10, lambda l, run: sb.LS_START_BIT if l is b else 0)    # not P1's START
+        self.assertEqual(self.get(wc)["prompt"], "Waiting for A to press START")
+        self.runs((a, b, c), 30, 1, lambda l, run: sb.LS_START_BIT if l is a else 0)
+        self.runs((a, b, c), 31, 12)
+        self.advance(0.5)
+        for w in (wa, wb, wc):
+            self.assertIsNone(self.get(w)["prompt"])
+        self.assertEqual(self.get(wb)["where"], "A's room - SATURN BOMBERMAN - Playing")
+
+    def test_a_guest_whose_saturn_resets_leaves_at_once_and_the_room_is_told(self):
+        (a, b, c), (wa, wb, wc) = self.playing()
+        self.runs((a, b, c), 0, 30)
+        c.ls.from_saturn(sb.ls_up(29 - 2, 0))                   # C's hook: alive while it loads
+        b.ls.from_saturn(sb.ls_up(29 - 2, 0))
+        self.advance(sb.LS_QUIET_S - 0.5)                       # a load: quiet, but not for long
+        self.assertIsNotNone(c.ls.sid)
+        self.runs((a, b), 30, 5)                                # C resets: nothing more from its Saturn
+        self.advance(1.0)
+        self.assertIsNone(c.ls.sid, "C's helper left the game")
+        self.assertIn(2, a.ls.relay.dead)
+        n = a.ls.relay.next
+        self.runs((a, b), 35, 10)
+        self.assertGreaterEqual(a.ls.relay.next, n + 10, "A and B play on without waiting")
+        self.assertEqual(self.get(wa)["news"], "C left - playing on as an idle pad")
+        self.assertEqual([s.get("status") for s in self.get(wa)["room"]["seats"][:3]][2], "Left - idle pad")
+        self.until(lambda: self.get(wb)["news"] == "C left: an idle pad now", 5, "B is told")
+        self.assertNotEqual(c.local["where"], sb.W_PLAYING)
+        self.assertIsNotNone(b.ls.sid)
+
+    def test_a_saturn_without_the_keepalive_is_never_taken_for_reset(self):
+        (a, b), (wa, wb) = self.playing(("A", "B"))
+        self.runs((a, b), 0, 20)
+        self.advance(sb.LS_QUIET_S * 3)                          # an old hook, loading: silent, still in the game
+        self.assertIsNotNone(b.ls.sid)
+        self.assertNotIn(1, a.ls.relay.dead)
+
+    def test_the_host_hears_who_accepted_and_who_declined(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.do(wa, op="create", private=True)
+        self.do(wa, op="invite", player=b.hid.hex())
+        self.do(wa, op="invite", player=c.hid.hex())
+        self.advance(2.5)
+        rid = self.get(wb)["rooms"][0]["id"]
+        self.do(wb, op="answer", room=rid, yes=True)
+        self.until(lambda: self.get(wa)["news"] == "B accepted the invite", 5, "A hears B")
+        self.do(wc, op="answer", room=rid, yes=False)
+        self.until(lambda: self.get(wa)["news"] == "C declined the invite", 5, "A hears C")
+
+    def test_the_hosts_own_status_after_its_game_ends(self):
+        (a, b), (wa, wb) = self.playing(("A", "B"))
+        self.runs((a, b), 0, 10)
+        self.assertEqual(self.get(wa)["me"]["status"], "Playing SATURN BOMBERMAN")
+        self.assertEqual(self.do(wa, op="end")[0], 200)
+        self.advance(1.0)
+        self.assertEqual(self.get(wa)["me"]["status"], "Game over: press Reset")    # no MiSTer to load the lobby
+        wa.C.H.lobby_loading = True
+        self.assertEqual(self.get(wa)["me"]["status"], "Loading the lobby")
+
+
 class Others(Page):
     def setUp(self):
         super().setUp()

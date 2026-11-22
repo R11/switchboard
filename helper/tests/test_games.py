@@ -564,6 +564,15 @@ class LobbyReturn(PickBase):
         self.assertEqual(self.cmd_text(), "load_core %s\n" % os.path.join(self.mgl_dir, sb.MGL_NAME))
         self.assertEqual(self.h.launch_lobby, 0)
 
+    def test_the_lobby_reload_says_loading_from_its_load_to_the_lobby_discs_hello(self):
+        self.h._game_over(DIE_HARD, "test")
+        self.assertFalse(self.h.lobby_loading)
+        self.run_for(sb.LOBBY_RETURN_S + 0.4)
+        self.assertIn("load_core", self.cmd_text())
+        self.assertTrue(self.h.lobby_loading)
+        self.assertEqual(self.ask(sb.T_HELLO, hello())[0], sb.T_WELCOME)
+        self.assertFalse(self.h.lobby_loading)
+
     def test_not_for_another_game_nor_while_away_nor_when_off(self):
         self.h._game_over(LAST_BRONX, "another disc's game")
         self.h.set_presence(False)

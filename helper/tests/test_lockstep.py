@@ -317,6 +317,36 @@ class Feed(unittest.TestCase):
             n += len(got.feed(data))
             self.assertGreaterEqual(n, r + 1)
 
+    def test_an_old_run_says_the_saturn_is_alive_and_silence_is_measured(self):
+        clock = Clock()
+        f = sb.LsFeed(1, 2, 3, clock)
+        for r in range(6):
+            self.feed(f, r)
+            clock.t += 0.1
+        self.assertFalse(f.keepalive)                   # a repeat of the latest run is no keepalive
+        self.feed(f, 5, 0, sb.LS_STALL)
+        self.assertFalse(f.keepalive)
+        clock.t += 0.7
+        self.assertEqual(self.feed(f, 4), [])            # the hook's keepalive: an old run, played nowhere
+        self.assertTrue(f.keepalive)
+        self.assertEqual(f.max_quiet, 0.0)               # silences before it (a boot) are not its regime
+        clock.t += 0.4
+        self.feed(f, 4)
+        self.assertAlmostEqual(f.max_quiet, 0.4, places=6)
+        self.assertEqual(f.last_rx, clock.t)
+
+    def test_p1s_first_start_is_found_in_the_bundles_and_nothing_else_counts(self):
+        f = sb.LsFeed(1, 3, 2, Clock())
+        rows = [bytes([sb.LS_START_BIT, 0, 0]),          # before the delay: not a press
+                bytes([0, sb.LS_START_BIT, 0]),          # P2's START
+                bytes([sb.LS_SYNC[1], 0, 0]),            # a sync point
+                bytes([0, 0, 0]), bytes([sb.LS_START_BIT | 0x10, 0, 0])]
+        for fr, row in enumerate(rows[1:], 1):
+            f.add(fr, row)
+        self.assertIsNone(f.p1_start)                    # frame 0 is missing: nothing past it counts yet
+        f.add(0, rows[0])
+        self.assertEqual(f.p1_start, 4)
+
     def test_aux_counters_unwrap_and_hashes_pass_on(self):
         f = sb.LsFeed(0, 1, 4)
         self.feed(f, 0, 0, sb.LS_VALID | 17)
@@ -504,7 +534,7 @@ class Session(test_e2e.LobbyE2E):
         self.assertEqual(out[0][1].bundles[:60], out[1][1].bundles[:60])
         tail = out[0][1].bundles[45:60]
         self.assertTrue(all(b[2] == 0 for b in tail), tail)
-        self.assertIn("seat 3's helper silent", out[0][0].log())
+        self.assertIn("seat 3 (SEAT3): its helper silent", out[0][0].log())
 
     def test_a_reset_re_attaches_and_the_session_ends(self):
         names = ["HOST", "SEAT2"]

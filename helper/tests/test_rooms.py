@@ -794,16 +794,19 @@ class RoomsC(Rooms):
         self.advance(1.0)
         self.until(lambda: len(a.rooms.room().members) == 3, 5, "both in")
         self.assertEqual(c("poll")[0], "1")
-        self.assertEqual(c("start").split()[3], "0")                 # nothing has happened yet
+        self.assertNotEqual(c("start").split()[3], "0")              # C joined: the room says so
+        self.advance(sb.NEWS_S + 1)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("start").split()[3], "0")                 # and it passes
         a.rooms.leave()
         self.until(lambda: b.rooms.room() is not None and b.rooms.room().host == b.hid, 5, "B hosts")
         self.assertEqual(c("poll")[0], "1")
-        self.assertEqual(c("start").split(None, 4)[3:], ["1", "A left - B is host now"])
+        self.assertEqual(c("start").split(None, 4)[3:], ["2", "A left - B is host now"])
         self.assertEqual(c("do %d %d 0" % (sb.RO_KICK, b.peers[c3.hid].idx)), "0")
         self.until(lambda: c3.rooms.room() is None, 5, "C is out")
         self.assertEqual(c3.rooms.news_now()[1], "B removed C from the room")
         self.assertEqual(c("poll")[0], "1")
-        self.assertEqual(c("start").split(None, 4)[3:], ["2", "B removed C from the room"])
+        self.assertEqual(c("start").split(None, 4)[3:], ["3", "B removed C from the room"])
         self.advance(sb.NEWS_S + 1)
         self.assertEqual(c("poll")[0], "1")
         self.assertEqual(c("start").split()[3], "0")                 # news lasts NEWS_S
@@ -892,7 +895,7 @@ class Friction(Rooms):
         a.rooms.leave()
         self.until(lambda: c.rooms.news_now()[1] == "A left - B is host now", 5, "C is told")
         self.assertEqual(b.rooms.news_now()[1], "A left - B is host now")
-        self.assertEqual(a.rooms.news_now(), (0, ""))           # the one who left is not
+        self.assertNotIn("left", a.rooms.news_now()[1])        # the one who left is not told it
 
     def test_guests_are_told_a_silent_host_is_gone(self):
         a, b, c = self.group("A", "B", "C")
