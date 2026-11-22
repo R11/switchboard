@@ -178,6 +178,8 @@ class HelperProc:
     def start(self):
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(self.port), SBHELPER_PLAYER_FILE=self.pf,
                    SBHELPER_UDP_PORT=str(self.udp), SBHELPER_STATE_FILE=self.state, PYTHONDONTWRITEBYTECODE="1")
+        if "--web-port" not in self.args:
+            env["SBHELPER_WEB_PORT"] = "0"
         if "--udp-host" not in self.args:       # off the real LAN: links and announces on loopback
             env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
         with open(self.log_path, "a") as out:

@@ -317,6 +317,22 @@ MUTATIONS = [
     (PY, "rooms: an invite to a Saturn without rooms is lost", "        if not self.rooms_client(hid):\n            return",
      "        if False:\n            return"),
     (PY, "rooms: the game does not set the seats", "        self._set_seats(r, self._nseats(r))", "        pass"),
+    (PY, "web: the page lets a non-host move others", '(op == "seat" and kw["hid"] != me)', "False"),
+    (PY, "web: the page lets a non-host use host actions", "if not hosting and (op in self.HOST_OPS", "if not hosting and (op in ()"),
+    (PY, "web: rooms let a non-host move others", "        if hid != me:\n            return E_NOT_HOST, 0\n", ""),
+    (PY, "web: clients off the home network served", "        if not web_client_ok(client):\n", "        if False:\n"),
+    (PY, "web: any Host header served", 'if not web_hostname_ok(headers.get("host", "")):', "if False:"),
+    (PY, "web: a POST without X-Switchboard served", 'if headers.get("x-switchboard") != "1" or not', "if not"),
+    (PY, "web: listens on any address", '    return "." in ip and _home(ip)', "    return True"),
+    (PY, "web: CGNAT counted as home", '"169.254.0.0/16", "::1/128"', '"169.254.0.0/16", "100.64.0.0/10", "::1/128"'),
+    (PY, "web: a long-poll never parks", 'if q.get("v") == ver:', "if False:"),
+    (PY, "web: a long-poll waits out its time", '                if c["parked"] != ver or now >= c["until"]:',
+     '                if now >= c["until"]:'),
+    (PY, "web: health without the holds", "rows.append(dict(late=late, held=held,", "rows.append(dict(late=late, held=0,"),
+    (PY, "web: health lateness not counted", "            self.late_sum[seat] += now - self.first_t[frame]\n", ""),
+    (PY, "web: health not taken from the host", "        self.health = dict(t=self.L.clock(), frame=frame,",
+     "        self.health = None and dict(t=self.L.clock(), frame=frame,"),
+    (PY, "web: statuses: idle shown as in menu", 'if where == W_SWITCHBOARD and L._lflags(False) & L_IDLE:', "if False:"),
 ]
 
 
@@ -341,6 +357,8 @@ def main():
                     C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}[path]
             if what.startswith("ls:"):
                 mods = ["test_lockstep"]
+            elif what.startswith("web:"):
+                mods = ["test_web"]
             elif what.startswith("rooms:"):
                 mods = ["test_rooms"]
             elif what.startswith("sbc room"):

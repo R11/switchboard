@@ -123,7 +123,7 @@ class Bot:
             f.write(name + "\n")
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(port), SBHELPER_PLAYER_FILE=pf,
                    SBHELPER_UDP_PORT=str(port), SBHELPER_STATE_FILE=os.path.join(self.dir, "sbhelper_state.json"),
-                   PYTHONDONTWRITEBYTECODE="1")
+                   PYTHONDONTWRITEBYTECODE="1", SBHELPER_WEB_PORT="0")
         if not a.real_lan:
             env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
         args = ["--session", a.session] + (["--matchmaker", a.matchmaker] if a.matchmaker else []) + \

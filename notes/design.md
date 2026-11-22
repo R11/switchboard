@@ -453,6 +453,34 @@ or FF to watch, b: peer idx), 9 request (a: seat, FF to withdraw), 10 grant (a: 
 arg: players). A resend with the same seq gets the first answer again. STATE to a lobby Saturn gains two trailer
 bytes after games gen: rooms gen and our room's gen; re-read ROOMS? / ROOM? when either changes.
 
+### The browser companion (plan step C)
+
+Each helper serves one page, http://ADDRESS:7926/, on the home network. It shows what that helper knows: the lobby
+(every linked player with the panel's status words: IN MENU, IDLE, OFF, LOADING, PLAYING, LOST), the rooms, our
+room (host, game, ports, watchers, invites, requests) and, during a game, its connection health. The page acts as
+this helper's player: its actions call the same `Rooms` methods as ROOM_DO, so the host's helper enforces the
+room rules for page and Saturn alike, and the page refuses a non-host's host actions before they reach `Rooms`.
+There is no login: identity is the helper the page came from.
+
+- **Address.** `--web-host auto` (the default) serves on `--udp-host` when that names an address, else on the
+  address this host's default route leaves by, and only when that is a home-network address (10/8, 172.16/12,
+  192.168/16, loopback, link-local). Never 0.0.0.0, never a public or CGNAT address: a host with none serves no
+  page and looks again every 30 s. `--web-port 0` (SBHELPER_WEB_PORT=0) turns it off. Anyone on the home
+  network can open the page and act as that player; it is not reachable from the internet.
+- **Requests refused:** a client outside those ranges; a Host header that is not an address or a one-label or
+  .local/.lan/.home name (DNS rebinding); a POST without `X-Switchboard: 1` and a JSON type (a cross-site form or
+  fetch cannot send both without a preflight, which is never answered). Responses forbid framing.
+- **API.** `GET /` the page (one file, inline CSS and JS, nothing fetched from elsewhere). `GET /api/state[?v=V]`
+  `{v, live, state}`; with the current v it waits up to 20 s for a change (long-poll, checked every 0.5 s in the
+  helper's own select loop). `POST /api/do` `{op, ...}`: create (private), join (room, watch), leave, answer
+  (room, yes), invite (player), game (game), private (private), seat (player, seat 1-8 or null: watch), request
+  (seat or null), grant (player, yes), start. 403 for a host action from a non-host, 409 for a refused one.
+- **Health.** Lockstep: delay, frames/s, and per port "waited on" (frames the host held at the head for that
+  port's pad, which came in last) and "late" (mean ms after the first pad of the same frame, on the host's clock),
+  over the last 2 s, with each Saturn's own stall count. The lockstep host computes it and sends LS_HEALTH; the
+  others show the copy. Relay: bytes each way, payloads lost, and when the partner was last heard.
+- No "up next" queue yet: it needs a field in the ROOM datagram.
+
 ### Helper <-> helper datagrams
 
 The prefix is `SBL2` plus a type byte and the sender's helper id, so stock peers and version 3 helpers
@@ -478,6 +506,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8: the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
 | ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
+| LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
 
 ### Lockstep sessions (patches/bomberman, patches/guardian-heroes)
 

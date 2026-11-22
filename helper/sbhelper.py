@@ -11,7 +11,8 @@ Environment (the daemon's launch contract): SBHELPER_HOST, SBHELPER_PORT, SBHELP
 SBHELPER_NETLINK (directory holding netlink.py, for the matchmaker calls), SBHELPER_UDP_PORT, SBHELPER_UDP_HOST,
 SBHELPER_LAN_ADDR (where LAN announces go; rigs and tests use 127.0.0.1 to stay off the real LAN),
 SBHELPER_STATE_FILE (identity and recent peers; default beside the player file), SBHELPER_GAMES (games folders,
-colon-separated; default: the `online` folders in the Saturn games locations found on this host).
+colon-separated; default: the `online` folders in the Saturn games locations found on this host),
+SBHELPER_WEB_PORT / SBHELPER_WEB_HOST (the browser companion page; 0: none).
 Python 3.5+, stdlib only (netlink.py brings its own imports).
 """
 
@@ -4953,10 +4954,713 @@ class Helper:
         return self._ok(seq)
 
 
+# -- the browser companion: a page on the home network for this helper's player (notes/design.md, "Companion") --
+
+WEB_PORT = 7926
+WEB_POLL_S = 0.5            # how often a parked long-poll is checked for a change
+WEB_WAIT_S = 20.0
+WEB_IDLE_S = 10.0           # a connection that has not sent a whole request by then is closed
+WEB_MAX_CONNS = 16
+WEB_MAX_REQ = 16384
+WEB_BIND_S = 30.0           # no LAN address yet (boot, Wi-Fi): look again this often
+WEB_ERRORS = {E_NOT_HOST: "Only the host can do that.", E_NO_ROOM: "That room is gone.",
+              E_PRIVATE: "That room is private: you need an invite.", E_PLAYING: "That room is playing a game.",
+              E_NO_GAME: "Pick a game first.", E_NOBODY: "Not enough players with the game for it.",
+              E_SEAT: "That seat is taken.", E_NO_PEER: "That player is not linked.", E_FULL: "That room is full.",
+              E_BUSY: "You are in a game."}
+WHERE_TEXT = {W_WITH_ME: "PLAYING WITH YOU", W_AWAY: "OFF", W_IDLE: "IDLE", W_LOST: "LOST", W_GONE: "GONE"}
+MEMBER_FLAGS = ((M_HOST, "HOST"), (M_NO_GAME, "NO GAME"), (M_LOST, "LOST"), (M_OLD, "NO ROOMS ON ITS MENU"))
+
+
+def lan_address():
+    """The address this host's default route leaves by, if it is a private one; else None (no page)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("198.51.100.1", 9))      # a route lookup only: UDP connect sends nothing
+        ip = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return ip if web_host_ok(ip) else None
+
+
+HOME_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+                                               "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10")]
+
+
+def _home(ip):
+    """A home-network address (RFC 1918, loopback, link-local); not CGNAT 100.64/10, which other customers share."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    a = getattr(a, "ipv4_mapped", None) or a
+    return any(a in n for n in HOME_NETS if n.version == a.version)
+
+
+def web_host_ok(ip):
+    """The page may only listen on a home-network IPv4 address: never 0.0.0.0, never a public one."""
+    return "." in ip and _home(ip)
+
+
+def web_client_ok(ip):
+    return _home(ip)
+
+
+def web_hostname_ok(host):
+    """The Host header: an address or a home-network name. A public name is a DNS-rebinding page, refused."""
+    host = host.strip().lower()
+    if host.startswith("["):
+        host = host[1:host.find("]")] if "]" in host else ""
+    elif host.count(":") == 1:
+        host = host.rsplit(":", 1)[0]
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    return bool(re.fullmatch(r"[a-z0-9-]+", host)) or host.endswith((".local", ".lan", ".home", ".home.arpa",
+                                                                      ".internal"))
+
+
+class Companion:
+    """What the page shows and does: every action is this helper's player's, under the same rules as its Saturn."""
+
+    OPS = ("create", "join", "leave", "answer", "invite", "game", "private", "seat", "request", "grant", "start")
+    HOST_OPS = ("game", "private", "grant", "start")
+
+    def __init__(self, helper):
+        self.H, self.L = helper, helper.links
+        self.cost_s, self.builds = 0.0, 0
+
+    def _title(self, game):
+        return (self.L.title_for(game) or SHORT_TITLES.get(game, "") or "%08X" % game) if game else ""
+
+    def _where(self, where, game):
+        t = self._title(game)
+        if where == W_SWITCHBOARD:
+            return "IN MENU" + (" (%s)" % t if t else "")
+        if where == W_WITH_OTHER:
+            return ("PLAYING " + t).strip()
+        if where == W_SWITCHING:
+            return ("PICKED " + t).strip()
+        if where == W_LOADING:
+            return ("LOADING " + t).strip()
+        return WHERE_TEXT.get(where, "JOINING")
+
+    def _mine(self):
+        L = self.L
+        if L.loading or self.H.launch_at is not None:
+            return self._where(W_LOADING, L.want or self.H.pick)
+        where = L._where_out()
+        if where == W_PLAYING:
+            return ("PLAYING " + self._title(L.local["game"])).strip()
+        if where == W_SWITCHBOARD and L._lflags(False) & L_IDLE:
+            return "IDLE"
+        return self._where(where, L.local["game"])
+
+    def _who(self, h, r=None):
+        return {"id": h.hex(), "name": self.L.rooms.name_of(h, r), "me": h == self.L.hid}
+
+    def _member(self, r, h):
+        R = self.L.rooms
+        fl = r.mflags.get(h, 0)
+        p = self.L.peers.get(h)
+        status = self._mine() if h == self.L.hid else (self._where(*self.L._row_where(p, True, True)) if p else "")
+        out = dict(self._who(h, r), status=status, tags=[t for bit, t in MEMBER_FLAGS if fl & bit])
+        if h in r.requests:
+            out["wants"] = r.requests[h] + 1
+        out["watching"] = r.seat_of(h) is None
+        return out
+
+    def _room(self, r):
+        L, R, me = self.L, self.L.rooms, self.L.hid
+        host = r.host == me
+        seats = []
+        for i, s in enumerate(r.seats):
+            seats.append(dict(self._member(r, s[0]), seat=i + 1) if s else {"seat": i + 1})
+        out = {"id": "%08x" % r.rid, "host": self._who(r.host, r), "i_host": host, "game": "%08x" % r.game,
+               "title": r.title, "private": r.private, "playing": r.playing, "seats": seats,
+               "watching": [self._member(r, h) for h in r.members if r.seat_of(h) is None],
+               "invited": [self._who(h, r) for h in r.invites],
+               "requests": [dict(self._who(h, r), seat=s + 1) for h, s in r.requests.items()],
+               "my_seat": None if r.seat_of(me) is None else r.seat_of(me) + 1,
+               "my_request": r.requests[me] + 1 if me in r.requests else None, "games": []}
+        if host:
+            for g, fl, t in self.H.room_rows():
+                if fl & GAME_HERE:
+                    out["games"].append({"id": "%08x" % g, "title": t, "all": bool(fl & GAME_PLAYABLE),
+                                         "without": [R.name_of(h, r) for h in r.members if not R.has_game(h, g)]})
+        return out
+
+    def _health(self):
+        L, ls = self.L, self.L.ls
+        now = L.clock()
+        if ls is not None and ls.sid is not None:
+            c = ls.rcfg if ls.rcfg and ls.rcfg["sid"] == ls.sid else None
+            names = [L.rooms.name_of(h) if h else "(empty)" for h in c["plays"]] if c else \
+                list(ls.cfg["seats"]) if ls.cfg else []
+            names += ["P%d" % (i + 1) for i in range(len(names), ls.seats)]
+            f = ls.feed
+            out = {"kind": "lockstep", "title": self._title(ls.game), "delay": ls.delay, "seats": ls.seats,
+                   "host": L.rooms.name_of(ls.host_hid), "you_host": ls.host, "started": ls.active,
+                   "you": {"seat": None if ls.seat is None else ls.seat + 1, "stalls": f.aux["stalls"],
+                           "drops": f.aux["drops"], "rx_bad": f.aux["rx_bad"], "runs": f.run + 1},
+                   "report": None}
+            h = ls.health
+            if h:
+                rows = [dict(x, seat=i + 1, name=names[i]) for i, x in enumerate(h["rows"][:len(names)])]
+                live = [x for x in rows if not x["gone"] and x["held"]]
+                worst = max(live, key=lambda x: x["held"]) if live else None
+                out["report"] = {"frame": h["frame"], "fps": None if h["fps"] is None else round(h["fps"], 1),
+                                 "rows": [dict(x, late=None if x["late"] is None else round(x["late"])) for x in rows],
+                                 "waits_on": worst["name"] if worst else None, "t": round(h["t"], 1)}
+            return out, (now - h["t"]) if h else None
+        pt = L.patch
+        if pt is not None and pt.active:
+            p = L.peers.get(pt.hid)
+            return ({"kind": "relay", "title": self._title(pt.game), "partner": pt.name, "sent": pt.tx_bytes,
+                     "received": pt.rx_bytes, "lost": pt.lost}, (now - p.last_rx) if p else None)
+        return None, None
+
+    def state(self):
+        """(state, live): live (ages, the page's own cost) changes every call and is left out of the version."""
+        t0 = time.perf_counter()
+        L, R, me = self.L, self.L.rooms, self.L.hid
+        mine = R.room()
+        can_invite = mine is None or mine.host == me
+        players = [dict(self._who(me), status=self._mine(), room=mine is not None, invite=False)]
+        for p in L.listed():
+            if p.state == "gone":
+                continue
+            players.append(dict(self._who(p.hid), status=self._where(*L._row_where(p, True, True)),
+                                room=R.in_room(p.hid),
+                                invite=can_invite and p.state == "linked" and not (
+                                    mine and (p.hid in mine.members or p.hid in mine.invites))))
+        rooms = []
+        for r in R.listed():
+            if r.rid == R.mine:
+                continue
+            rooms.append({"id": "%08x" % r.rid, "host": self._who(r.host, r), "title": r.title,
+                          "private": r.private, "playing": r.playing, "seats": len(r.seats), "taken": r.taken(),
+                          "members": len(r.members), "invited": R.invited(r),
+                          "can_join": not r.playing and (not r.private or R.invited(r))})
+        health, age = self._health()
+        code, until = R.note
+        st = {"me": dict(self._who(me), status=self._mine()), "lobby": L.lobby_state(), "players": players,
+              "rooms": rooms, "room": self._room(mine) if mine else None, "health": health,
+              "note": WEB_ERRORS.get(code, "Refused (error %d)." % code) if code and L.clock() < until else None}
+        self.cost_s += time.perf_counter() - t0
+        self.builds += 1
+        return st, {"age": None if age is None else round(age, 1),
+                    "cost_ms": round(self.cost_s * 1000.0 / self.builds, 2), "builds": self.builds}
+
+    def act(self, req):
+        """(HTTP status, reply) for one action from the page."""
+        L, R, me = self.L, self.L.rooms, self.L.hid
+        op = req.get("op") if isinstance(req, dict) else None
+        if op not in self.OPS:
+            return 400, {"ok": False, "error": "Unknown action."}
+        try:
+            kw = {}
+            if op in ("invite", "seat", "grant"):
+                kw["hid"] = bytes.fromhex(req["player"])
+                if len(kw["hid"]) != 8:
+                    raise ValueError("player")
+            if op in ("join", "answer"):
+                kw["rid"] = int(req["room"], 16)
+            if op in ("seat", "request"):
+                s = req.get("seat")
+                kw["seat"] = None if s is None else int(s) - 1
+                if kw["seat"] is not None and not 0 <= kw["seat"] < ROOM_SEATS_MAX:
+                    raise ValueError("seat")
+            if op == "game":
+                kw["game"] = int(req["game"], 16)
+            if op in ("create", "private"):
+                kw["private"] = bool(req.get("private"))
+            if op in ("grant", "answer"):
+                kw["yes"] = bool(req.get("yes"))
+            if op == "join":
+                kw["watch"] = bool(req.get("watch"))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            return 400, {"ok": False, "error": "Bad request."}
+        r = R.room()
+        hosting = r is not None and r.host == me
+        if not hosting and (op in self.HOST_OPS or (op == "seat" and kw["hid"] != me) or
+                            (op == "invite" and r is not None)):
+            log.info("companion: %s refused: not the host", op)
+            return 403, {"ok": False, "error": WEB_ERRORS[E_NOT_HOST]}
+        err, arg = R.do(op, **kw)
+        L.touch()
+        log.info("companion: %s %s -> %s", op, " ".join("%s=%s" % (k, v.hex() if isinstance(v, bytes) else v)
+                                                      for k, v in sorted(kw.items())), "error %d" % err if err else "OK")
+        if err:
+            return 403 if err == E_NOT_HOST else 409, {"ok": False, "error": WEB_ERRORS.get(err, "Error %d." % err)}
+        return 200, {"ok": True, "arg": arg}
+
+
+class Web:
+    """The companion page and its JSON on one TCP port, in the Server's select loop. Connection: close throughout."""
+
+    def __init__(self, companion, sel, host="auto", port=WEB_PORT, clock=time.monotonic, udp_host="0.0.0.0",
+                 listen=True):
+        self.C, self.sel, self.spec, self.port, self.clock = companion, sel, host, port, clock
+        self.udp_host = udp_host
+        self.lsock, self.addr, self.conns = None, None, {}
+        self.next_bind = 0.0
+        self.said = None
+        self.next_check = 0.0
+        self.page = COMPANION_HTML.encode()
+        if listen:
+            self.bind()
+        else:
+            self.next_bind = float("inf")
+
+    def _want(self):
+        if self.spec != "auto":
+            return self.spec if web_host_ok(self.spec) else None
+        if self.udp_host not in ("", "0.0.0.0"):
+            return self.udp_host if web_host_ok(self.udp_host) else None
+        return lan_address()
+
+    def bind(self):
+        now = self.clock()
+        self.next_bind = now + WEB_BIND_S
+        want = self._want()
+        if self.lsock is not None and want == self.addr[0]:
+            return
+        if want is None:
+            if self.said != "none":
+                log.info("companion page off for now: no private address to serve it on (looking again every %.0f s)",
+                         WEB_BIND_S)
+                self.said = "none"
+            return
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((want, self.port))
+            s.listen(8)
+        except OSError as e:
+            s.close()
+            if self.said != ("err", want, str(e)):
+                log.warning("companion page: cannot listen on %s:%d: %s", want, self.port, e)
+                self.said = ("err", want, str(e))
+            return
+        self.close_listen()
+        s.setblocking(False)
+        self.lsock, self.addr = s, s.getsockname()
+        self.sel.register(s, selectors.EVENT_READ, ("web", None))
+        self.said = None
+        log.info("companion page on http://%s:%d/ (anyone on this home network can open it; it is not reachable from "
+                 "the internet)", self.addr[0], self.addr[1])
+
+    def close_listen(self):
+        if self.lsock is not None:
+            self.sel.unregister(self.lsock)
+            self.lsock.close()
+            self.lsock = None
+
+    def close(self):
+        for sock in list(self.conns):
+            self._drop(sock)
+        self.close_listen()
+
+    def next_due(self):
+        due = [self.next_bind] + [c["until"] for c in self.conns.values()]
+        if any("parked" in c for c in self.conns.values()):
+            due.append(self.next_check)
+        return max(0.0, min(due) - self.clock())
+
+    def on_event(self, key, mask):
+        if key.fileobj is self.lsock:
+            try:
+                sock, peer = self.lsock.accept()
+            except OSError:
+                return
+            if not web_client_ok(peer[0]) or len(self.conns) >= WEB_MAX_CONNS:
+                sock.close()
+                return
+            sock.setblocking(False)
+            self.conns[sock] = {"peer": peer, "buf": b"", "out": b"", "until": self.clock() + WEB_IDLE_S}
+            self.sel.register(sock, selectors.EVENT_READ, ("web", sock))
+            return
+        sock = key.fileobj
+        c = self.conns.get(sock)
+        if c is None:
+            return
+        if mask & selectors.EVENT_WRITE and c["out"]:
+            self._flush(sock, c)
+            return
+        if mask & selectors.EVENT_READ:
+            try:
+                data = sock.recv(4096)
+            except OSError:
+                data = b""
+            if not data:
+                self._drop(sock)
+                return
+            if c["out"] or "parked" in c:
+                return
+            c["buf"] += data
+            if len(c["buf"]) > WEB_MAX_REQ:
+                return self._reply(sock, 413, {"error": "too big"})
+            req = self._parse(c["buf"])
+            if req is not None:
+                self._serve(sock, c, *req)
+
+    @staticmethod
+    def _parse(buf):
+        """(method, path, query, headers, body) once a whole request is in, else None; a bad one is ("BAD", ...)."""
+        end = buf.find(b"\r\n\r\n")
+        if end < 0:
+            return None
+        try:
+            lines = buf[:end].decode("latin-1").split("\r\n")
+            method, target, _ = lines[0].split(" ", 2)
+            headers = {}
+            for ln in lines[1:]:
+                k, _, v = ln.partition(":")
+                headers[k.strip().lower()] = v.strip()
+            n = int(headers.get("content-length", "0"))
+        except ValueError:
+            return "BAD", "", "", {}, b""
+        if len(buf) < end + 4 + n:
+            return None
+        path, _, query = target.partition("?")
+        return method, path, query, headers, buf[end + 4:end + 4 + n]
+
+    def handle(self, method, path, query, headers, body, client):
+        """(status, content type, body, park): park is the version a long-poll waits to change from, else None."""
+        if not web_client_ok(client):
+            return 403, "application/json", b'{"error":"not on this network"}', None
+        if not web_hostname_ok(headers.get("host", "")):
+            return 403, "application/json", b'{"error":"bad Host"}', None
+        if method == "GET" and path in ("/", "/index.html"):
+            return 200, "text/html; charset=utf-8", self.page, None
+        if method == "GET" and path == "/api/state":
+            q = dict(kv.partition("=")[::2] for kv in query.split("&") if kv)
+            ver, data = self._state()
+            if q.get("v") == ver:
+                return 200, "application/json", None, ver
+            return 200, "application/json", data, None
+        if method == "POST" and path == "/api/do":
+            # a custom header and a JSON type make a browser preflight any cross-site POST, which is never answered
+            if headers.get("x-switchboard") != "1" or not headers.get("content-type", "").startswith(
+                    "application/json"):
+                return 403, "application/json", b'{"error":"missing X-Switchboard"}', None
+            try:
+                req = json.loads(body.decode("utf-8"))
+            except ValueError:
+                return 400, "application/json", b'{"error":"bad JSON"}', None
+            status, reply = self.C.act(req)
+            self.next_check = 0.0           # parked polls see the change at once
+            return status, "application/json", json.dumps(reply).encode(), None
+        if path == "/favicon.ico":
+            return 204, "text/plain", b"", None
+        return 404, "application/json", b'{"error":"not found"}', None
+
+    def _state(self):
+        st, live = self.C.state()
+        raw = json.dumps(st, sort_keys=True)
+        ver = hashlib.sha1(raw.encode()).hexdigest()[:16]
+        return ver, ('{"v":"%s","live":%s,"state":%s}' % (ver, json.dumps(live), raw)).encode()
+
+    def _serve(self, sock, c, method, path, query, headers, body):
+        if method == "BAD":
+            return self._reply(sock, 400, {"error": "bad request"})
+        status, ctype, data, park = self.handle(method, path, query, headers, body, c["peer"][0])
+        if park is not None:
+            now = self.clock()
+            c.update(parked=park, until=now + WEB_WAIT_S)
+            if self.next_check < now:
+                self.next_check = now + WEB_POLL_S
+            return
+        self._send(sock, c, status, ctype, data)
+
+    def _reply(self, sock, status, obj):
+        self._send(sock, self.conns[sock], status, "application/json", json.dumps(obj).encode())
+
+    def _send(self, sock, c, status, ctype, data):
+        reason = {200: "OK", 204: "No Content", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
+                  409: "Conflict", 413: "Payload Too Large"}.get(status, "OK")
+        head = ("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\n"
+                "Connection: close\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+                "Content-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                "frame-ancestors 'none'\r\n\r\n" % (status, reason, ctype, len(data)))
+        c.pop("parked", None)
+        c["out"] = head.encode() + data
+        c["until"] = self.clock() + WEB_IDLE_S
+        self.sel.modify(sock, selectors.EVENT_READ | selectors.EVENT_WRITE, ("web", sock))
+        self._flush(sock, c)
+
+    def _flush(self, sock, c):
+        try:
+            n = sock.send(c["out"])
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            return self._drop(sock)
+        c["out"] = c["out"][n:]
+        if not c["out"]:
+            self._drop(sock)
+
+    def _drop(self, sock):
+        if self.conns.pop(sock, None) is not None:
+            self.sel.unregister(sock)
+        sock.close()
+
+    def tick(self):
+        now = self.clock()
+        if now >= self.next_bind:
+            self.bind()
+        parked = [(s, c) for s, c in self.conns.items() if "parked" in c]
+        if parked and now >= self.next_check:
+            self.next_check = now + WEB_POLL_S
+            ver, data = self._state()
+            for s, c in parked:
+                if c["parked"] != ver or now >= c["until"]:
+                    self._send(s, c, 200, "application/json", data)
+        for s, c in list(self.conns.items()):
+            if "parked" not in c and now >= c["until"]:
+                self._drop(s)
+
+
+COMPANION_HTML = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saturn Online</title>
+<style>
+:root{--bg:#10131c;--card:#1b2030;--line:#2c3348;--fg:#e8ecf5;--dim:#8b93a8;--acc:#3d7eff;--ok:#2fb36b;--warn:#e0a526;--bad:#e0524c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:12px 12px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
+h1{font-size:22px;margin:0;letter-spacing:.04em}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 12px}
+.me{text-align:right}.me b{font-size:19px}
+.chip{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.04em;padding:3px 8px;border-radius:99px;background:#2a3147;color:#c9d0e3;margin:2px 4px 2px 0;white-space:nowrap}
+.chip.ok{background:#173d2a;color:#7fe0a8}.chip.warn{background:#463710;color:#f3cd6c}.chip.bad{background:#4a1d1c;color:#f39a95}.chip.acc{background:#1c3166;color:#a9c4ff}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);min-height:64px}
+.row:first-of-type{border-top:0}
+.row .main{flex:1;min-width:0}.row .name{font-weight:600;font-size:18px;overflow:hidden;text-overflow:ellipsis}
+.row .sub{color:var(--dim);font-size:14px}
+.seat{width:46px;height:46px;flex:none;border-radius:10px;background:#252c40;display:flex;align-items:center;justify-content:center;font-weight:700}
+.row.sel{background:#1c3166;border-radius:10px;margin:0 -8px;padding:10px 8px}
+.row.target{cursor:pointer}.row.target .seat{background:var(--acc);color:#fff}
+.btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+button{font:inherit;font-weight:600;min-height:48px;min-width:48px;padding:0 16px;border-radius:10px;border:1px solid #3a4360;background:#262d42;color:var(--fg);cursor:pointer;touch-action:manipulation}
+button:active{transform:translateY(1px)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.go{background:var(--ok);border-color:var(--ok);color:#06210f;font-size:20px;width:100%;min-height:60px}
+button.no{background:transparent}
+button:disabled{opacity:.45;cursor:default}
+.big{width:100%;margin-top:8px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.bar button{flex:1}
+.hint{background:#1c3166;border-radius:10px;padding:10px 12px;margin:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hint span{flex:1;min-width:160px}
+.empty{color:var(--dim);padding:6px 0}
+.toast{position:sticky;top:0;z-index:5;background:var(--bad);color:#fff;border-radius:10px;padding:12px;margin-bottom:10px;font-weight:600}
+.games button{display:block;width:100%;text-align:left;margin-top:8px;min-height:56px}
+.games .sub{display:block;font-weight:400;font-size:13px;color:var(--dim)}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 4px;text-align:left;border-top:1px solid var(--line)}th{color:var(--dim);font-weight:600;font-size:13px}
+.meter{height:8px;background:#252c40;border-radius:4px;overflow:hidden;min-width:60px}.meter i{display:block;height:100%;background:var(--warn)}
+footer{color:var(--dim);font-size:13px;margin-top:16px}
+.off{opacity:.55}
+</style></head>
+<body><main>
+<header><h1>SATURN ONLINE</h1><div class="me" id="me"></div></header>
+<div id="toast" class="toast" hidden></div>
+<div id="app"><section><div class="empty">Connecting to your helper...</div></section></div>
+<footer>This page comes from your own Saturn's helper and acts as you. Anyone on your home network can open it; it is not reachable from the internet. <span id="cost"></span></footer>
+</main>
+<script>
+"use strict";
+let S = null, V = "", sel = null, picking = false, busy = false, toastT = 0;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const chip = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
+const LOBBY = ["Not in the lobby", "Looking for players", "In the lobby", "Left the lobby (idle)", "Offline", "Lobby full", "Left the lobby (Saturn off)"];
+
+function statusChip(s) {
+  if (!s) return "";
+  const k = /^PLAYING/.test(s) ? "ok" : /^(LOADING|PICKED)/.test(s) ? "acc" : /^(IDLE|OFF|JOINING)/.test(s) ? "" : /^(LOST|GONE)/.test(s) ? "bad" : "ok";
+  return chip(s, k);
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 4000);
+}
+async function act(body) {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await fetch("/api/do", {method: "POST", headers: {"Content-Type": "application/json", "X-Switchboard": "1"}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if (!j.ok) toast(j.error || "Refused.");
+  } catch (e) { toast("Your helper did not answer."); }
+  busy = false;
+  sel = null; picking = false;
+  poll(true);
+}
+function btn(label, body, cls) {
+  return `<button class="${cls || ""}" data-act='${esc(JSON.stringify(body))}'>${esc(label)}</button>`;
+}
+
+function renderRoom(r) {
+  const me = S.me.id, host = r.i_host;
+  let h = `<section><h2>Your room</h2>`;
+  h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">`;
+  h += chip(r.private ? "PRIVATE" : "PUBLIC") + (r.playing ? chip("PLAYING", "ok") : "") + (host ? chip("YOU ARE THE HOST", "acc") : "");
+  h += `</div></div></div>`;
+  h += `<div class="row"><div class="main"><div class="sub">Game</div><div class="name">${esc(r.title || "No game picked yet")}</div></div>`;
+  if (host && !r.playing) h += `<div class="btns"><button data-ui="pick">${picking ? "Close" : "Pick a game"}</button></div>`;
+  h += `</div>`;
+  if (host && picking) {
+    h += `<div class="games">` + (r.games.length ? r.games.map((g) => `<button data-act='${esc(JSON.stringify({op: "game", game: g.id}))}' class="${g.id === r.game ? "pri" : ""}">${esc(g.title)}<span class="sub">${g.all ? "Everyone in the room has it" : "Not on: " + esc(g.without.join(", "))}</span></button>`).join("") : `<div class="empty">No online games on this console.</div>`) + `</div>`;
+  }
+  if (sel) {
+    const who = [...r.seats, ...r.watching].find((x) => x.id === sel);
+    h += `<div class="hint"><span>Move <b>${esc(who ? who.name : "?")}</b>: tap a port, or</span>` + btn("Watch", {op: "seat", player: sel, seat: null}) + `<button data-ui="cancel" class="no">Cancel</button></div>`;
+  }
+  h += `<h2 style="margin-top:14px">Ports</h2>`;
+  for (const s of r.seats) {
+    const mine = s.id === me, filled = !!s.id;
+    let cls = "row", attrs = "";
+    if (host && sel && !r.playing && s.id !== sel) { cls += " target"; attrs = ` data-act='${esc(JSON.stringify({op: "seat", player: sel, seat: s.seat}))}'`; }
+    if (sel && s.id === sel) cls += " sel";
+    h += `<div class="${cls}"${attrs}><div class="seat">P${s.seat}</div><div class="main">`;
+    if (filled) {
+      h += `<div class="name">${esc(s.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(s.status)}${s.tags.map((t) => chip(t, t === "HOST" ? "acc" : "warn")).join("")}${s.wants ? chip("ASKS FOR P" + s.wants, "acc") : ""}</div>`;
+    } else h += `<div class="name off">Open</div>`;
+    h += `</div><div class="btns">`;
+    if (!r.playing && !(sel && host)) {
+      if (host && filled) h += `<button data-sel="${esc(s.id)}">Move</button>` + btn("Watch", {op: "seat", player: s.id, seat: null}, "no");
+      else if (host) h += "";
+      else if (mine) h += btn("Watch", {op: "seat", player: me, seat: null}, "no");
+      else if (!filled) h += btn("Take", {op: "seat", player: me, seat: s.seat}, "pri");
+      else if (r.my_request === s.seat) h += btn("Withdraw ask", {op: "request", seat: null}, "no");
+      else h += btn("Ask for P" + s.seat, {op: "request", seat: s.seat});
+    }
+    h += `</div></div>`;
+  }
+  h += `<h2 style="margin-top:14px">Watching (${r.watching.length})</h2>`;
+  if (!r.watching.length) h += `<div class="empty">Nobody. A player who watches sees the game but holds no port.</div>`;
+  for (const w of r.watching) {
+    const mine = w.id === me;
+    h += `<div class="row${sel === w.id ? " sel" : ""}"><div class="seat">&mdash;</div><div class="main"><div class="name">${esc(w.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(w.status)}${w.tags.map((t) => chip(t, t === "HOST" ? "acc" : "warn")).join("")}${w.wants ? chip("ASKS FOR P" + w.wants, "acc") : ""}</div></div><div class="btns">`;
+    if (host && !r.playing && !sel) h += `<button data-sel="${esc(w.id)}">Move</button>`;
+    h += `</div></div>`;
+  }
+  if (r.requests.length) {
+    h += `<h2 style="margin-top:14px">Requests</h2>`;
+    for (const q of r.requests) {
+      h += `<div class="row"><div class="main"><div class="name">${esc(q.name)}</div><div class="sub">asks for P${q.seat}</div></div><div class="btns">`;
+      if (host) h += btn("Give P" + q.seat, {op: "grant", player: q.id, yes: true}, "pri") + btn("Ignore", {op: "grant", player: q.id, yes: false}, "no");
+      else if (q.me) h += btn("Withdraw", {op: "request", seat: null}, "no");
+      h += `</div></div>`;
+    }
+  }
+  if (r.invited.length) h += `<div class="sub" style="margin-top:8px">Invited: ${r.invited.map((x) => esc(x.name)).join(", ")}</div>`;
+  if (host && !r.playing) {
+    h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}) + `</div>`;
+    h += `<div class="bar">` + btn(r.title ? "Start " + r.title : "Start", {op: "start"}, "go") + `</div>`;
+  }
+  h += `<div class="bar">` + btn("Leave the room", {op: "leave"}, "no") + `</div></section>`;
+  return h;
+}
+
+function renderHealth(x, live) {
+  if (!x) return "";
+  let h = `<section><h2>Connection</h2>`;
+  if (x.kind === "relay") {
+    h += `<div class="sub">${esc(x.title)} with ${esc(x.partner)}, through the relay (no input delay: the game paces itself).</div>`;
+    h += `<table><tr><th>Sent</th><th>Received</th><th>Lost payloads</th><th>Heard</th></tr><tr><td>${x.sent} B</td><td>${x.received} B</td><td>${x.lost}</td><td>${live.age == null ? "-" : live.age + " s ago"}</td></tr></table>`;
+    return h + `</section>`;
+  }
+  h += `<div class="sub">${esc(x.title)}: ${x.seats} ports, input delay ${x.delay} frames, host ${esc(x.host)}${x.you_host ? " (you)" : ""}. You: ${x.you.seat ? "P" + x.you.seat : "watching"}; your Saturn's stalls ${x.you.stalls}, drops ${x.you.drops}.</div>`;
+  const rep = x.report;
+  if (!rep) return h + `<div class="empty">No report from the host yet.</div></section>`;
+  const tot = rep.rows.reduce((a, r) => a + (r.held || 0), 0) || 1;
+  h += `<div class="sub" style="margin:6px 0">Frame ${rep.frame}, ${rep.fps == null ? "?" : rep.fps} frames/s. ${rep.waits_on ? "The host waits most on <b>" + esc(rep.waits_on) + "</b>." : ""} Report ${live.age == null ? "" : live.age + " s old"}.</div>`;
+  h += `<table><tr><th>Port</th><th>Player</th><th>Waited on</th><th>Late</th><th>Stalls</th></tr>`;
+  for (const r of rep.rows) {
+    const share = Math.round(100 * (r.held || 0) / tot);
+    h += `<tr class="${r.gone ? "off" : ""}"><td>P${r.seat}</td><td>${esc(r.name)}${r.gone ? " (gone)" : ""}</td><td><div class="meter"><i style="width:${share}%"></i></div>${share}%</td><td>${r.late == null ? "?" : r.late + " ms"}</td><td>${r.stalls == null ? "?" : r.stalls}</td></tr>`;
+  }
+  h += `</table><div class="sub" style="margin-top:6px">"Waited on": the share of frames the host held for that port's pad last. "Late": how long after a frame's first pad that port's pad came in, on the host's clock. Stalls: frames that Saturn paused for its input.</div>`;
+  return h + `</section>`;
+}
+
+function render(live) {
+  const st = S;
+  $("me").innerHTML = `<b>${esc(st.me.name || "PLAYER")}</b><br>${statusChip(st.me.status)}${chip(LOBBY[st.lobby] || "", st.lobby === 2 ? "ok" : "")}`;
+  let h = "";
+  if (st.note) h += `<section style="border-color:var(--warn)">${esc(st.note)}</section>`;
+  const inv = st.rooms.filter((r) => r.invited);
+  for (const r of inv) {
+    h += `<section style="border-color:var(--acc)"><div class="name">${esc(r.host.name)} invites you${r.title ? " to " + esc(r.title) : ""}</div><div class="bar">${btn("Accept", {op: "answer", room: r.id, yes: true}, "pri")}${btn("Decline", {op: "answer", room: r.id, yes: false}, "no")}</div></section>`;
+  }
+  if (st.room) h += renderRoom(st.room);
+  h += renderHealth(st.health, live);
+  h += `<section><h2>Rooms (${st.rooms.length})</h2>`;
+  if (!st.rooms.length) h += `<div class="empty">No other rooms.</div>`;
+  for (const r of st.rooms) {
+    h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">${esc(r.title || "no game yet")} &middot; ${r.taken}/${r.seats} ports &middot; ${r.members} in it ${r.private ? chip("PRIVATE") : ""}${r.playing ? chip("PLAYING", "ok") : ""}</div></div><div class="btns">`;
+    if (r.can_join) h += btn("Join", {op: "join", room: r.id}, "pri") + btn("Watch", {op: "join", room: r.id, watch: true});
+    h += `</div></div>`;
+  }
+  if (!st.room) h += `<div class="bar">${btn("Create a room", {op: "create"}, "pri")}${btn("Private room", {op: "create", private: true})}</div>`;
+  h += `</section><section><h2>Players (${st.players.length})</h2>`;
+  for (const p of st.players) {
+    h += `<div class="row"><div class="main"><div class="name">${esc(p.name)}${p.me ? " (you)" : ""}</div><div class="sub">${statusChip(p.status)}${p.room ? chip("IN A ROOM") : ""}</div></div><div class="btns">${p.invite ? btn("Invite", {op: "invite", player: p.id}) : ""}</div></div>`;
+  }
+  h += `</section>`;
+  $("app").innerHTML = h;
+  $("cost").textContent = `Each update costs your helper ${live.cost_ms} ms (its own clock, ${live.builds} so far).`;
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act],[data-sel],[data-ui]");
+  if (!b || (b.disabled)) return;
+  if (b.dataset.act) { act(JSON.parse(b.dataset.act)); return; }
+  if (b.dataset.sel) { sel = b.dataset.sel; picking = false; render(lastLive); return; }
+  if (b.dataset.ui === "cancel") { sel = null; render(lastLive); }
+  if (b.dataset.ui === "pick") { picking = !picking; render(lastLive); }
+});
+
+let lastLive = {}, polling = 0, ctl = null;
+async function poll(now) {
+  const mine = ++polling;
+  if (ctl) ctl.abort();
+  ctl = new AbortController();
+  try {
+    const r = await fetch("/api/state" + (now || !V ? "" : "?v=" + V), {cache: "no-store", signal: ctl.signal});
+    if (mine !== polling) return;
+    if (r.ok) {
+      const j = await r.json();
+      if (mine !== polling) return;
+      V = j.v; S = j.state; lastLive = j.live;
+      if (sel && S.room && ![...S.room.seats, ...S.room.watching].some((x) => x.id === sel)) sel = null;
+      render(j.live);
+    }
+  } catch (e) {
+    if (mine !== polling) return;
+    $("app").innerHTML = `<section><div class="empty">Your helper is not answering. Trying again...</div></section>`;
+    await new Promise((res) => setTimeout(res, 3000));
+  }
+  if (mine === polling) setTimeout(poll, 50);
+}
+poll(true);
+</script></body></html>
+"""
+
+
 class Server:
     """One local call at a time; a new connection is the same Saturn and replaces the old one."""
 
-    def __init__(self, helper, host, port, clock=None):
+    def __init__(self, helper, host, port, clock=None, web=None):
         self.helper = helper
         self.sel = selectors.DefaultSelector()
         self.lsock = socket.socket()
@@ -4977,6 +5681,9 @@ class Server:
         self.addr = self.lsock.getsockname()
         self.conn = None
         self.ncall = 0
+        self.web = None
+        if web is not None and self.links:      # (host, port, udp host)
+            self.web = Web(Companion(helper), self.sel, web[0], web[1], self.clock, web[2])
 
     def _close(self, why):
         c, self.conn = self.conn, None
@@ -5105,15 +5812,18 @@ class Server:
         self.links.relay_out(held)
 
     def step(self, timeout=None):
-        for due in (self.links.next_due() if self.links else None, self.helper.next_due()):
+        for due in (self.links.next_due() if self.links else None, self.helper.next_due(),
+                    self.web.next_due() if self.web else None):
             if due is not None and (timeout is None or due < timeout):
                 timeout = due
         c = self.conn
         if c and c["hold"] is not None:
             due = max(0.0, c["hold_until"] - self.clock())
             timeout = due if timeout is None else min(timeout, due)
-        for key, _ in self.sel.select(timeout):
-            if key.fileobj is self.lsock:
+        for key, mask in self.sel.select(timeout):
+            if key.data and key.data[0] == "web":
+                self.web.on_event(key, mask)
+            elif key.fileobj is self.lsock:
                 self._accept()
             elif self.conn and key.fileobj is self.conn["sock"]:
                 self._read()
@@ -5129,6 +5839,8 @@ class Server:
         if self.links:
             self.links.tick()
         self.helper.tick()
+        if self.web:
+            self.web.tick()
 
     def serve_forever(self):
         while True:
@@ -5136,6 +5848,8 @@ class Server:
 
     def close(self):
         self._close("helper stopping")
+        if self.web:
+            self.web.close()
         self.sel.unregister(self.lsock)
         self.lsock.close()
         if self.links:
@@ -5175,6 +5889,11 @@ def main(argv=None):
                          "when present)" % LS_SESSION_FILE)
     ap.add_argument("--lobby-return", choices=("on", "off"), default=os.environ.get("SBHELPER_LOBBY_RETURN", "on"),
                     help="after a game (MiSTer), load the lobby disc from the online folders")
+    ap.add_argument("--web-port", type=int, default=int(os.environ.get("SBHELPER_WEB_PORT", WEB_PORT)),
+                    help="the browser companion page's TCP port (0: no page)")
+    ap.add_argument("--web-host", default=os.environ.get("SBHELPER_WEB_HOST", "auto"),
+                    help="its address: auto (--udp-host if one is set, else this host's private LAN address), or a "
+                         "private address; never 0.0.0.0 or a public address")
     ap.add_argument("--log-level", default="info")
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stdout, level=a.log_level.upper(),
@@ -5196,7 +5915,8 @@ def main(argv=None):
         links.lan_addr = a.lan_addr
         links.ls = Lockstep(links, a.session or os.path.join(os.path.dirname(os.path.abspath(state)),
                                                              LS_SESSION_FILE))
-        srv = Server(Helper(a.player_file, links, shelf, launcher, lobby_return=a.lobby_return == "on"), a.host, a.port)
+        srv = Server(Helper(a.player_file, links, shelf, launcher, lobby_return=a.lobby_return == "on"), a.host, a.port,
+                     web=(a.web_host, a.web_port, a.udp_host) if a.web_port else None)
     except OSError as e:
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
         return 1

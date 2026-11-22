@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""The browser companion: what the page shows, what each player may do from it, and who may reach it.
+Simulated internet for the room rules (test_rooms); real helpers on loopback for HTTP, the long-poll and a lockstep
+game's health report.  /usr/bin/python3 -m unittest -v test_web"""
+
+import json
+import os
+import socket
+import struct
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+import test_e2e
+import test_rooms
+from test_lockstep import LsSaturn, pad_of, session_file
+
+sb = test_rooms.sb
+DH, BM = test_rooms.DH, test_rooms.BM
+LAN_HOST = {"host": "192.168.1.20:7926"}
+POST = dict(LAN_HOST, **{"x-switchboard": "1", "content-type": "application/json"})
+
+
+class Page(test_rooms.Rooms):
+    def page(self, l):
+        pf = os.path.join(self.dir, l.name + ".txt")
+        with open(pf, "w") as f:
+            f.write(l.name + "\n")
+        h = sb.Helper(pf, links=l, clock=self.clock)
+        h.client_games = {DH: "DIE HARD ARCADE", BM: "SATURN BOMBERMAN"}
+        l.rooms_client = True
+        return sb.Web(sb.Companion(h), None, clock=self.clock, listen=False)
+
+    def get(self, w, client="192.168.1.30"):
+        status, _, body, park = w.handle("GET", "/api/state", "", LAN_HOST, b"", client)
+        self.assertEqual((status, park), (200, None))
+        return json.loads(body.decode())["state"]
+
+    def do(self, w, client="192.168.1.30", **req):
+        status, _, body, _ = w.handle("POST", "/api/do", "", POST, json.dumps(req).encode(), client)
+        return status, json.loads(body.decode())
+
+    def pages(self, *names):
+        ls = self.group(*names)
+        ws = [self.page(l) for l in ls]
+        self.advance(sb.GAMES_ASK_S + 2)
+        return ls, ws
+
+    def seat_names(self, w):
+        return [s.get("name") for s in self.get(w)["room"]["seats"]]
+
+
+class Shows(Page):
+    def test_the_lobby_shows_each_players_status(self):
+        (a, b, c, d), (wa, wb, wc, wd) = self.pages("A", "B", "C", "D")
+        b.set_present(False)                    # reset or a disc swap: the helper is up, its Saturn is not
+        c.last_touch = self.clock() - sb.IDLE_S - 1
+        d.loading = True
+        for l in (b, c, d):
+            l._info_all()
+        self.advance(1.0)
+        st = self.get(wa)
+        self.assertEqual({p["name"]: p["status"] for p in st["players"]},
+                         {"A": "IN MENU", "B": "OFF", "C": "IDLE", "D": "LOADING"})
+        self.assertEqual((st["me"]["name"], st["lobby"]), ("A", sb.LB_IN))
+        self.assertEqual(st["room"], None)
+        a.last_touch = self.clock() - sb.IDLE_S - 1
+        self.assertEqual(self.get(wa)["me"]["status"], "IDLE")
+
+    def test_rooms_seats_watchers_invites_and_requests_are_shown(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.assertEqual(self.do(wa, op="create")[0], 200)
+        self.assertEqual(self.do(wa, op="game", game="%08x" % BM)[0], 200)
+        self.advance(2.5)
+        room = self.get(wb)["rooms"][0]
+        self.assertEqual((room["host"]["name"], room["title"], room["seats"], room["taken"], room["can_join"]),
+                         ("A", "SATURN BOMBERMAN", 8, 1, True))
+        self.assertEqual(self.do(wb, op="join", room=room["id"], watch=True)[0], 200)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "B watches")
+        self.assertEqual(self.do(wa, op="invite", player=c.hid.hex())[0], 200)
+        self.assertEqual(self.do(wb, op="request", seat=2)[0], 200)
+        self.advance(1.0)
+        r = self.get(wa)["room"]
+        self.assertEqual(([w["name"] for w in r["watching"]], [x["name"] for x in r["invited"]],
+                          [(q["name"], q["seat"]) for q in r["requests"]]), (["B"], ["C"], [("B", 2)]))
+        self.assertTrue(r["i_host"])
+        self.assertIn({"id": "%08x" % BM, "title": "SATURN BOMBERMAN", "all": True, "without": []}, r["games"])
+        self.assertTrue(self.get(wc)["rooms"][0]["invited"])
+        rb = self.get(wb)["room"]
+        self.assertEqual((rb["i_host"], rb["my_seat"], rb["my_request"], rb["games"]), (False, None, 2, []))
+
+
+class Host(Page):
+    def test_the_host_runs_the_room_from_the_page(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.do(wa, op="create")
+        self.assertEqual(self.do(wa, op="game", game="%08x" % BM), (200, {"ok": True, "arg": 0}))
+        self.advance(2.5)
+        rid = self.get(wb)["rooms"][0]["id"]
+        for w in (wb, wc):
+            self.assertEqual(self.do(w, op="join", room=rid)[0], 200)
+        self.until(lambda: self.seat_names(wa)[:3] == ["A", "B", "C"], 5, "both seated")
+        self.assertEqual(self.do(wa, op="seat", player=b.hid.hex(), seat=3)[0], 200)        # a swap
+        self.assertEqual(self.seat_names(wa)[:3], ["A", "C", "B"])
+        self.assertEqual(self.do(wa, op="seat", player=c.hid.hex(), seat=None)[0], 200)     # to watching
+        self.assertEqual(([s.get("name") for s in self.get(wa)["room"]["seats"]][:3],
+                          [w["name"] for w in self.get(wa)["room"]["watching"]]), (["A", None, "B"], ["C"]))
+        self.advance(1.0)
+        self.assertEqual(self.do(wc, op="request", seat=1)[0], 200)
+        self.advance(1.0)
+        self.assertEqual(self.do(wa, op="grant", player=c.hid.hex(), yes=True)[0], 200)     # A's port: A watches
+        self.assertEqual((self.seat_names(wa)[:3], [x["name"] for x in self.get(wa)["room"]["watching"]]),
+                         (["C", None, "B"], ["A"]))
+        self.assertEqual(self.do(wa, op="seat", player=a.hid.hex(), seat=2)[0], 200)
+        self.assertEqual(self.do(wa, op="private", private=True)[0], 200)
+        self.assertTrue(a.rooms.room().private)
+        self.assertEqual(self.seat_names(wa)[:3], ["C", "A", "B"])
+        self.assertEqual(self.do(wa, op="start"), (200, {"ok": True, "arg": 3}))
+        self.advance(1.0)
+        self.assertEqual((a.want, b.want, c.want), (BM, BM, BM))
+        self.assertTrue(self.get(wb)["room"]["playing"])
+
+
+class Others(Page):
+    def setUp(self):
+        super().setUp()
+        (self.a, self.b, self.c), (self.wa, self.wb, self.wc) = self.pages("A", "B", "C")
+        self.do(self.wa, op="create")
+        self.do(self.wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(self.wb)["rooms"][0]["id"]
+        for w in (self.wb, self.wc):
+            self.do(w, op="join", room=rid)
+        self.until(lambda: self.seat_names(self.wa)[:3] == ["A", "B", "C"], 5, "both seated")
+
+    def test_a_non_host_moves_only_itself(self):
+        a, b, c, wa, wb = self.a, self.b, self.c, self.wa, self.wb
+        before = list(a.rooms.room().seats)
+        for req in (dict(op="seat", player=c.hid.hex(), seat=5), dict(op="seat", player=c.hid.hex(), seat=None),
+                    dict(op="seat", player=a.hid.hex(), seat=6), dict(op="game", game="%08x" % DH),
+                    dict(op="start"), dict(op="private", private=True), dict(op="grant", player=c.hid.hex(), yes=True),
+                    dict(op="invite", player=a.hid.hex())):
+            status, reply = self.do(wb, **req)
+            self.assertEqual((status, reply["ok"]), (403, False), req)
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().seats, before)
+        self.assertEqual((a.rooms.room().game, a.rooms.room().private, a.want), (BM, False, 0))
+        self.assertEqual(self.do(wb, op="seat", player=b.hid.hex(), seat=5)[0], 200)        # an open port: its own
+        self.advance(1.0)
+        self.assertEqual(self.seat_names(wa)[:5], ["A", None, "C", None, "B"])
+        self.assertEqual(self.do(wb, op="seat", player=b.hid.hex(), seat=1)[0], 409)        # A's: taken
+        self.assertEqual(self.do(wb, op="seat", player=b.hid.hex(), seat=None)[0], 200)     # detach: watch
+        self.advance(1.0)
+        self.assertEqual([w["name"] for w in self.get(wa)["room"]["watching"]], ["B"])
+
+    def test_the_page_refuses_before_the_rooms_do(self):
+        called = []
+        self.b.rooms.do = lambda op, **kw: called.append(op) or (0, 0)
+        self.assertEqual(self.do(self.wb, op="seat", player=self.c.hid.hex(), seat=None)[0], 403)
+        self.assertEqual(self.do(self.wb, op="start")[0], 403)
+        self.assertEqual(called, [])
+
+    def test_the_rooms_refuse_without_the_page(self):
+        R = self.b.rooms
+        self.assertEqual(R.do("seat", hid=self.c.hid, seat=None), (sb.E_NOT_HOST, 0))
+        self.assertEqual(R.do("start"), (sb.E_NOT_HOST, 0))
+        self.assertEqual(R.do("grant", hid=self.c.hid, yes=True), (sb.E_NOT_HOST, 0))
+
+
+class Reach(Page):
+    def test_only_the_home_network_and_this_page_may_ask(self):
+        (a,), (w,) = self.pages("A")
+        self.assertEqual(w.handle("GET", "/api/state", "", LAN_HOST, b"", "8.8.4.4")[0], 403)
+        self.assertEqual(w.handle("GET", "/api/state", "", LAN_HOST, b"", "100.64.3.4")[0], 403)     # CGNAT
+        self.assertEqual(w.handle("GET", "/api/state", "", {"host": "rebind.example.com"}, b"", "192.168.1.5")[0], 403)
+        for host in ("192.168.1.20", "127.0.0.1:7926", "mister", "MiSTer.local:7926", "[fe80::1]:7926"):
+            self.assertEqual(w.handle("GET", "/api/state", "", {"host": host}, b"", "192.168.1.5")[0], 200, host)
+        body = json.dumps({"op": "create"}).encode()
+        for hdr in (LAN_HOST, dict(LAN_HOST, **{"content-type": "application/json"}),
+                    dict(LAN_HOST, **{"x-switchboard": "1", "content-type": "text/plain"})):
+            self.assertEqual(w.handle("POST", "/api/do", "", hdr, body, "192.168.1.5")[0], 403, hdr)
+        self.assertIsNone(a.rooms.room())
+        self.assertEqual(w.handle("POST", "/api/do", "", POST, b"{", "192.168.1.5")[0], 400)
+        self.assertEqual(self.do(w, op="seat", player="zz", seat=1)[0], 400)
+        self.assertEqual(self.do(w, op="explode")[0], 400)
+
+    def test_the_page_is_one_file_with_nothing_from_the_internet(self):
+        (a,), (w,) = self.pages("A")
+        status, ctype, body, _ = w.handle("GET", "/", "", LAN_HOST, b"", "192.168.1.5")
+        page = body.decode()
+        self.assertEqual((status, ctype), (200, "text/html; charset=utf-8"))
+        self.assertNotIn("http://", page)
+        self.assertNotIn("https://", page)
+        self.assertNotIn("<script src", page)
+        self.assertIn('name="viewport"', page)
+
+    def test_it_listens_only_on_a_private_address(self):
+        for ip, ok in (("0.0.0.0", False), ("8.8.8.8", False), ("100.64.0.9", False), ("", False), ("192.168.1.5", True),
+                       ("10.0.0.2", True), ("172.20.1.1", True), ("127.0.0.1", True), ("::1", False)):
+            self.assertEqual(sb.web_host_ok(ip), ok, ip)
+        w = sb.Web(None, None, listen=False, host="auto", udp_host="0.0.0.0")
+        real = sb.lan_address
+        try:
+            sb.lan_address = lambda: None
+            self.assertIsNone(w._want())
+        finally:
+            sb.lan_address = real
+        self.assertIsNone(sb.Web(None, None, listen=False, host="0.0.0.0")._want())
+        self.assertIsNone(sb.Web(None, None, listen=False, host="1.1.1.1")._want())
+        self.assertEqual(sb.Web(None, None, listen=False, udp_host="127.0.0.1")._want(), "127.0.0.1")
+        got = sb.lan_address()
+        self.assertTrue(got is None or sb.web_host_ok(got), got)
+
+
+def http(port, path, body=None, headers=None, timeout=30):
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=body, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode())
+
+
+def post(port, **req):
+    return http(port, "/api/do", json.dumps(req).encode(), {"Content-Type": "application/json", "X-Switchboard": "1"})
+
+
+class Live(test_e2e.LobbyE2E):
+    """Real helpers on loopback, each with its page on 127.0.0.1."""
+    distinct = False
+
+    def web_player(self, tag, name, n, args=()):
+        port = test_e2e.free_port()
+        h = test_e2e.HelperProc(tag, self.dir, self.mm, self.stun, name,
+                                list(args) + self.lan + ["--web-port", str(port)], udp=self.ports[n])
+        h.web = port
+        self.helpers.append(h)
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            try:
+                socket.create_connection(("127.0.0.1", port), 0.5).close()
+                return h
+            except OSError:
+                time.sleep(0.2)
+        raise AssertionError("no page\n" + h.log())
+
+    def test_a_long_poll_answers_when_the_room_changes(self):
+        h = self.web_player("w0", "HOSTY", 0)
+        s = test_e2e.LobbySaturn(h, 0, b"SATURN ONLINE", keep=True)
+        self.saturns.append(s)
+        status, first = http(h.web, "/api/state")
+        self.assertEqual((status, first["state"]["me"]["name"]), (200, "HOSTY"))
+        self.assertIn("companion page on http://127.0.0.1:%d/" % h.web, h.log())
+        got = []
+        t = threading.Thread(target=lambda: got.append((time.monotonic(), http(h.web, "/api/state?v=" + first["v"]))))
+        t0 = time.monotonic()
+        t.start()
+        time.sleep(1.5)
+        self.assertEqual(got, [])                                   # parked: nothing changed
+        self.assertEqual(post(h.web, op="create")[0], 200)
+        t.join(5)
+        self.assertEqual(len(got), 1)
+        when, (status, after) = got[0]
+        self.assertLess(when - t0, 1.5 + sb.WEB_POLL_S + 1.0)
+        self.assertNotEqual(after["v"], first["v"])
+        self.assertTrue(after["state"]["room"]["i_host"])
+        self.assertIn("companion: create", h.log())
+
+    def test_the_health_report_names_the_seat_the_host_waits_on(self):
+        names = ["HOST", "QUICK", "SLOW"]
+        path = session_file(self.dir, names, 3)
+        hs = [self.web_player("h%d" % i, nm, i, ["--session", path]) for i, nm in enumerate(names)]
+        ss = [LsSaturn(h) for h in hs]
+        self.saturns += ss
+        threads = [threading.Thread(target=s.start) for s in ss]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        def slow(r):
+            time.sleep(0.03)
+            return pad_of(2)(r)
+        pads = [pad_of(0), pad_of(1), slow]
+        threads = [threading.Thread(target=s.run, args=(300, pads[i])) for i, s in enumerate(ss)]
+        for t in threads:
+            t.start()
+        seen = {}
+        end = time.monotonic() + 30
+        while len(seen) < 3 and time.monotonic() < end and any(t.is_alive() for t in threads):
+            for h in hs:
+                hl = http(h.web, "/api/state")[1]["state"]["health"]
+                rep = hl and hl["report"]
+                if rep and rep["waits_on"] and h.tag not in seen and rep["frame"] > 60:
+                    seen[h.tag] = (hl, rep)
+            time.sleep(0.3)
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(seen), ["h0", "h1", "h2"], hs[0].log()[-2000:])
+        for tag, (hl, rep) in seen.items():
+            self.assertEqual((hl["kind"], hl["seats"], hl["delay"], hl["host"]), ("lockstep", 3, 3, "HOST"))
+            self.assertEqual(rep["waits_on"], "SLOW", (tag, rep))
+            late = {x["name"]: x["late"] for x in rep["rows"]}
+            self.assertGreater(late["SLOW"], max(late["HOST"], late["QUICK"]), (tag, rep))
+        self.assertTrue(seen["h0"][0]["you_host"])
+        self.assertEqual(seen["h2"][0]["you"]["seat"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
