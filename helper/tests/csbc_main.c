@@ -119,7 +119,7 @@ int main(int argc, char** argv)
         } else if (strcmp(cmd, "start") == 0) {
             static sb_room_t r;
             if (!sbc_room(&r)) { printf("fail %d\n", sbc_error); continue; }
-            printf("%d %d %d\n", r.phase, r.used, sbc_room_secs);
+            printf("%d %d %d %d %s\n", r.phase, r.used, sbc_room_secs, r.news_seq, r.news);
         } else if (strcmp(cmd, "do") == 0) {
             sscanf(rest, "%lu %lu %lx", &a, &b, &c);
             printf("%d\n", sbc_room_do((uint8_t)a, (uint8_t)b, (uint32_t)c));

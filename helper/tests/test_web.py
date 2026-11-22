@@ -63,11 +63,12 @@ class Shows(Page):
         self.advance(1.0)
         st = self.get(wa)
         self.assertEqual({p["name"]: p["status"] for p in st["players"]},
-                         {"A": "IN MENU", "B": "OFF", "C": "IDLE", "D": "LOADING"})
+                         {"A": "In lobby", "B": "Off", "C": "Idle", "D": "Loading"})
+        self.assertEqual((st["where"], st["news"]), ("In the lobby", None))
         self.assertEqual((st["me"]["name"], st["lobby"]), ("A", sb.LB_IN))
         self.assertEqual(st["room"], None)
         a.last_touch = self.clock() - sb.IDLE_S - 1
-        self.assertEqual(self.get(wa)["me"]["status"], "IDLE")
+        self.assertEqual(self.get(wa)["me"]["status"], "Idle")
 
     def test_rooms_seats_watchers_invites_and_requests_are_shown(self):
         (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
@@ -130,6 +131,77 @@ class Host(Page):
         self.assertEqual(self.do(wa, op="decide", what="cancel"), (200, {"ok": True, "arg": 3}))
         self.advance(1.0)
         self.assertEqual((self.get(wb)["room"]["phase"], a.want, b.want, c.want), ("idle", 0, 0, 0))
+
+
+class Round3(Page):
+    """The page says where you are and what just happened; the host ends the game, removes players."""
+
+    def test_the_header_the_news_and_ready_marks(self):
+        (a, b), (wa, wb) = self.pages("A", "B")
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        self.assertEqual(self.get(wa)["where"], "Your room - SATURN BOMBERMAN - In the room")
+        self.do(wb, op="join", room=self.get(wb)["rooms"][0]["id"])
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "B joined")
+        self.assertEqual(self.get(wb)["where"], "A's room - SATURN BOMBERMAN - In the room")
+        self.assertEqual(self.do(wa, op="start")[0], 200)
+        a.set_local(game=BM, where=sb.W_SWITCHBOARD, title="SATURN BOMBERMAN")
+        self.advance(1.0)
+        seats = self.get(wa)["room"]["seats"]
+        self.assertIn("READY", seats[0]["tags"])                # loaded: READY, as on the console
+        self.assertIn("LOADING", seats[1]["tags"])
+        self.assertEqual(self.get(wb)["where"], "A's room - SATURN BOMBERMAN - Starting")
+        self.assertEqual(self.do(wa, op="end"), (200, {"ok": True, "arg": 0}))      # while it starts: cancels
+        self.until(lambda: self.get(wb)["news"] == "A cancelled the start", 5, "B is told")
+        self.advance(sb.NEWS_S + 1)
+        self.assertIsNone(self.get(wb)["news"])
+
+    def test_the_host_removes_a_player_and_only_the_host(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.do(wa, op="create")
+        self.advance(2.5)
+        rid = self.get(wb)["rooms"][0]["id"]
+        for w in (wb, wc):
+            self.do(w, op="join", room=rid)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        self.assertEqual(self.do(wb, op="kick", player=c.hid.hex())[0], 403)
+        self.assertEqual(self.do(wb, op="end")[0], 403)
+        self.assertEqual(self.do(wa, op="kick", player=c.hid.hex()), (200, {"ok": True, "arg": 0}))
+        self.until(lambda: self.get(wc)["room"] is None, 5, "C is out")
+        self.assertEqual(self.get(wc)["news"], "A removed C from the room")
+        self.assertEqual(self.do(wa, op="kick", player="00")[0], 400)
+
+    def test_a_watcher_is_watching_not_playing_with_you(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        for l in (a, b, c):
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(wb)["rooms"][0]["id"]
+        self.do(wb, op="join", room=rid)
+        self.do(wc, op="join", room=rid, watch=True)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        self.do(wa, op="start")
+        for l in (a, b, c):
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD, title="SATURN BOMBERMAN")
+        self.advance(2.0)
+        for l in (a, b, c):
+            self.assertTrue(l.ls.go(BM), l.name)
+        for run in range(10):
+            for l in (a, b, c):
+                l.ls.from_saturn(sb.ls_up(run, 0))
+            self.advance(0.05, dt=0.05)
+        self.advance(2.0)
+        r = self.get(wb)["room"]
+        self.assertEqual(r["phase"], "playing")
+        self.assertEqual(r["watching"][0]["status"], "Watching SATURN BOMBERMAN")
+        self.assertEqual(self.do(wa, op="end")[0], 200)
+        self.advance(1.0)
+        self.assertEqual((self.get(wb)["room"]["phase"], self.get(wb)["news"]),
+                         ("idle", "A ended the game - back to the room"))
 
 
 class Others(Page):

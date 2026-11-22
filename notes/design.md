@@ -430,7 +430,18 @@ member's disc changes.
   10 s, or its link lost) is replaced the same way by the first remaining member still linked, which bumps the
   version so the rest take its copy.
 - **A game someone does not have.** ROOM_DO game answers with the count of members without it (they are flagged
-  NO GAME) and the panel warns the host; at the start they are left out.
+  NO GAME) and the panel warns the host; at the start they are left out. Members with the game who sit out (a seat
+  past the game's count) are moved into the game's seats that are open or held by a member without it, when there
+  are enough of those for all of them (otherwise the host's panel offers "Seat X in Pn"). A newcomer with the game
+  takes the first open seat the game uses, one without it the first seat past them.
+- **News.** What just happened in the room, as one line the host sends with it ("R11 left - BOT6 is host now",
+  "R11 ended the game - back to the room", "R11 removed BOT3 from the room", "MACEMU to P2: has the game"); each
+  member's helper keeps it 30 s for its Saturn (ROOM tail) and page. A member that sees the host change with no news
+  ("A is gone - B is the host now") makes its own.
+- **Ending a game and removing a player.** The host's ROOM_DO 13 (the page's "End game - back to room") ends the
+  room's game for everyone: the lockstep session ends from the host (LS_END) and every member that sees the room's
+  ended stamp equal its start ends its own session or relay, so a MiSTer goes back to the lobby disc; while the
+  start loads it cancels it. ROOM_DO 14 takes a member out of the room (not while it plays); it can join again.
 - **Start.** Only between games. The start names the seats that play (a seat whose console lacks the game, or is
   not linked, plays as an idle pad), the watchers (lockstep games only: a relay game has two ends) and the lockstep
   host (the room's host if it is in the game). Every included helper sets the pending start (want = G, 5 minutes)
@@ -464,22 +475,26 @@ note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat orde
 `idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`. Member
 flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms,
 40 in the start and not loaded yet, 80 in the start and loaded. After each page's rows: `phase u8 (0 idle,
-1 loading, 2 the host decides, 3 playing), seats the game uses u8`.
+1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes`.
+D_ROOM (helper to helper) carries the same after its start trailer: `news seq u8, ended stamp u32, news len+bytes`.
 
 ROOM_DO ops (a, b): 1 create (a: private), 2 join (a: handle, b: 1 to watch), 3 leave, 4 invite (a: peer idx),
 5 answer an invite (a: handle, b: yes), 6 game (b: id; OK arg: members without it), 7 private (a), 8 seat (a: seat
 or FF to watch, b: peer idx), 9 request (a: seat, FF to withdraw), 10 grant (a: peer idx, b: yes), 11 start (OK
 arg: players; again while it loads: the same start), 12 decide while consoles are missing (a: 1 start without
-them, 2 wait a minute more, 3 cancel; OK arg: how many were missing). A resend with the same seq gets the first
+them, 2 wait a minute more, 3 cancel; OK arg: how many were missing), 13 end the game (or cancel its start), 14
+remove a member (a: peer idx). A resend with the same seq gets the first
 answer again. STATE to a lobby Saturn gains three trailer bytes after games gen: rooms gen, our room's gen (re-read
 ROOMS? / ROOM? when either changes) and the seconds our room's start has left (to the host's question while
-loading, to the lapse while the host decides; FF none).
+loading, to the lapse while the host decides; while the room plays without us, until our side of a relay game
+stops waiting for its redial; FF none).
 
 ### The browser companion (plan step C)
 
 Each helper serves one page, http://ADDRESS:7926/, on the home network. It shows what that helper knows: the lobby
-(every linked player with the panel's status words: IN MENU, IDLE, OFF, LOADING, PLAYING, LOST), the rooms, our
-room (host, game, ports, watchers, invites, requests) and, during a game, its connection health. The page acts as
+(every linked player with the panel's status words: In lobby, Idle, Off, Loading, Playing, Watching, Lost), the
+rooms, our room (host, game, seats, watchers, invites, requests, the room's news) and, during a game, its connection
+health behind Details. The header says where this player is (the room, its game and phase). The page acts as
 this helper's player: its actions call the same `Rooms` methods as ROOM_DO, so the host's helper enforces the
 room rules for page and Saturn alike, and the page refuses a non-host's host actions before they reach `Rooms`.
 There is no login: identity is the helper the page came from.

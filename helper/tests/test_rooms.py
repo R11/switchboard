@@ -87,7 +87,7 @@ class Basics(Rooms):
         self.assertEqual(a.rooms.set_game(DH), (0, 0))         # still twelve seats: P3 sits out of a 2-player game
         self.assertEqual((len(self.seats(a)), self.seats(a)[:3], self.watching(a)), (12, ["A", "B", "C"], []))
         self.until(lambda: self.room_of(c, a).game == DH, 5, "C sees the game")
-        self.assertEqual(a.rooms.room_tail(), bytes([sb.PH_IDLE, 2]))  # the Saturn: the game uses two seats
+        self.assertEqual(a.rooms.room_tail()[:2], bytes([sb.PH_IDLE, 2]))  # the Saturn: the game uses two seats
         self.assertEqual(a.rooms.start(), (0, 2))
         st = a.rooms.room().start
         self.assertEqual((st["plays"], st["watchers"]), ([a.hid, b.hid], []))
@@ -438,7 +438,7 @@ class StartFlow(Rooms):
         self.assertEqual(a.rooms.room().phase, sb.PH_WAITING)   # not quietly started without C
         self.assertIsNone(a.ls.sid)
         self.until(lambda: b.rooms.room().phase == sb.PH_WAITING, 5, "B sees the host deciding")
-        self.assertEqual(a.rooms.room_tail(), bytes([sb.PH_WAITING, 8]))     # Bomberman: P9-P12 sit out
+        self.assertEqual(a.rooms.room_tail()[:2], bytes([sb.PH_WAITING, 8]))     # Bomberman: P9-P12 sit out
         self.assertEqual(a.rooms.decide(sb.DEC_WAIT), (0, 1))  # wait: loading again, a new minute
         self.assertEqual(a.rooms.room().phase, sb.PH_LOADING)
         self.advance(10, dt=1.0)
@@ -744,8 +744,8 @@ class RoomsC(Rooms):
         self.assertEqual(head, ["1", str(sb.RF_MINE), "%08X" % BM, "12", str(sb.SEAT_NONE), str(a_idx), "0", "14"])
         self.assertEqual(rows[1], "%d 0 %d 255 A" % (a_idx, sb.M_HOST))
         unknown = sb.M_NO_GAME | sb.M_LOST | sb.M_OLD      # a helper we know nothing of
-        self.assertEqual(rows[8], "255 7 %d 255 M06" % unknown)
-        self.assertEqual(rows[12], "255 11 %d 255 M10" % unknown)      # P12: twelve seats
+        self.assertEqual(rows[8], "255 7 %d 255 M10" % unknown)   # no game: past the game's 8 first
+        self.assertEqual(rows[12], "255 11 %d 255 M03" % unknown)      # P12: twelve seats
         self.assertEqual(rows[13], "0 255 0 255 B")                   # us, watching: the seats are full
         self.assertEqual(rows[14], "255 254 0 255 PLAYER")             # invites carry no name: a peer we are not linked to
         self.assertEqual(c("do %d 0 0" % sb.RO_START), "-1")         # not the host
@@ -762,13 +762,244 @@ class RoomsC(Rooms):
         self.assertTrue(c("do %d 1 0" % sb.RO_JOIN).startswith("0"))
         self.advance(1.0)
         self.assertEqual(c("poll")[0], "1")
-        self.assertEqual(c("start"), "0 2 255")                       # idle; Die Hard uses two of the twelve
+        self.assertEqual(c("start").split()[:3], ["0", "2", "255"])   # idle; Die Hard uses two of the twelve
         self.assertEqual(a.rooms.start(), (0, 2))
         self.advance(1.0)
         self.assertEqual(c("poll")[0], "1")
-        phase, used, secs = map(int, c("start").split())
+        phase, used, secs = map(int, c("start").split()[:3])
         self.assertEqual((phase, used), (sb.PH_LOADING, 2))
         self.assertTrue(0 < secs <= sb.START_LOAD_S, secs)
+
+    def test_the_saturn_is_told_what_happened(self):
+        a, b, c3 = self.group("A", "B", "C")
+        hb, c = self.client(b)
+        a.rooms.create()
+        self.advance(2.5)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertTrue(c("do %d 1 0" % sb.RO_JOIN).startswith("0"))
+        c3.rooms.join(self.room_of(c3, a).rid)
+        self.advance(1.0)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "both in")
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("start").split()[3], "0")                 # nothing has happened yet
+        a.rooms.leave()
+        self.until(lambda: b.rooms.room() is not None and b.rooms.room().host == b.hid, 5, "B hosts")
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("start").split(None, 4)[3:], ["1", "A left - B is host now"])
+        self.assertEqual(c("do %d %d 0" % (sb.RO_KICK, b.peers[c3.hid].idx)), "0")
+        self.until(lambda: c3.rooms.room() is None, 5, "C is out")
+        self.assertEqual(c3.rooms.news_now()[1], "B removed C from the room")
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("start").split(None, 4)[3:], ["2", "B removed C from the room"])
+        self.advance(sb.NEWS_S + 1)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("start").split()[3], "0")                 # news lasts NEWS_S
+
+
+class Friction(Rooms):
+    """Round 3: owners are seated, guests are told what happened, the host ends a game or removes a player."""
+
+    bm_room = StartFlow.bm_room
+    on_disc = StartFlow.on_disc
+
+    def playing(self, *ls):
+        ls[0].rooms.start()
+        self.on_disc(*ls)
+        self.advance(2.0)
+        for l in ls:
+            self.assertTrue(l.ls.go(BM), l.name)
+        for run in range(10):
+            for l in ls:
+                l.ls.from_saturn(sb.ls_up(run, 0))
+            self.advance(0.05, dt=0.05)
+        self.advance(1.0)
+        self.assertEqual(ls[0].rooms.room().phase, sb.PH_PLAYING)
+
+    def test_the_games_owners_are_seated_in_its_seats(self):
+        a, b, c = self.group("A", "B", "C")
+        lists(b, {BM: "SATURN BOMBERMAN"})                      # B has no Die Hard
+        b._info_all()
+        for p in a.peers.values():
+            p.games_asked = 0
+        self.advance(sb.GAMES_ASK_S + 2)
+        a.rooms.create()
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        self.assertEqual(self.seats(a)[:3], ["A", "B", "C"])
+        self.assertEqual(a.rooms.set_game(DH), (0, 1))
+        self.assertEqual(self.seats(a)[:3], ["A", "C", "B"])    # C has it: P2; B sits out in P3
+        self.assertEqual(a.rooms.news_now()[1], "C to P2: has the game")
+        self.until(lambda: c.rooms.news_now()[1] == "C to P2: has the game", 5, "C is told")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.assertEqual(a.rooms.room().start["plays"], [a.hid, c.hid])
+
+    def test_a_member_without_the_game_takes_a_seat_past_it(self):
+        a, b, c = self.group("A", "B", "C")
+        lists(b, {BM: "SATURN BOMBERMAN"})
+        b._info_all()
+        for p in a.peers.values():
+            p.games_asked = 0
+        self.advance(sb.GAMES_ASK_S + 2)
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        self.assertEqual(self.seats(a)[:3], ["A", "C", "B"])
+
+    def test_too_many_owners_for_the_seats_are_left_to_the_host(self):
+        a, b, c = self.group("A", "B", "C")
+        a.rooms.create()
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        a.rooms.seat(a.hid, 5)                                  # the host sat itself out of a 2-player game
+        self.assertEqual(a.rooms.set_game(DH), (0, 0))
+        self.assertEqual(self.seats(a)[:6], [None, "B", "C", None, None, "A"])   # 1 seat, 2 owners out: no guess
+        a.rooms.seat(c.hid, None)                               # C watches by choice: only A is out
+        a.rooms.set_game(BM)
+        a.rooms.set_game(DH)
+        self.assertEqual(self.seats(a)[:2], ["A", "B"])
+
+    def test_guests_are_told_the_host_left_and_who_hosts_now(self):
+        a, b, c = self.group("A", "B", "C")
+        a.rooms.create()
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        a.rooms.leave()
+        self.until(lambda: c.rooms.news_now()[1] == "A left - B is host now", 5, "C is told")
+        self.assertEqual(b.rooms.news_now()[1], "A left - B is host now")
+        self.assertEqual(a.rooms.news_now(), (0, ""))           # the one who left is not
+
+    def test_guests_are_told_a_silent_host_is_gone(self):
+        a, b, c = self.group("A", "B", "C")
+        a.rooms.create()
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        self.net.down.add(a.sock)
+        self.until(lambda: c.rooms.room() is not None and c.rooms.room().host == b.hid,
+                   sb.LOSS_S + sb.ROOM_LOST_S + 5, "B hosts", dt=0.5)
+        self.assertEqual(c.rooms.news_now()[1], "A is gone - B is the host now")
+        self.until(lambda: b.rooms.news_now()[1] == "A is gone - you are the host now", 5, "B is told")
+
+    def test_guests_are_told_the_host_ended_the_game(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.playing(a, b, c)
+        a.ls.end("our Saturn re-attached")                      # the host's reset
+        self.advance(1.0)
+        for l in (b, c):
+            self.assertEqual(l.rooms.news_now()[1], "A ended the game - back to the room", l.name)
+
+    def test_the_host_ends_the_game_for_everyone(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.playing(a, b, c)
+        over = {l.name: [] for l in (a, b, c)}
+        for l in (a, b, c):
+            l.on_game_over = (lambda box: lambda game, why: box.append(why))(over[l.name])
+        self.assertEqual(b.rooms.end_game(), (sb.E_NOT_HOST, 0))
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.assertEqual(a.rooms.room().phase, sb.PH_IDLE)
+        self.assertIsNone(a.ls.sid)
+        self.advance(1.0)
+        for l in (a, b, c):
+            self.assertIsNone(l.ls.sid, l.name)                 # every session over
+            self.assertTrue(over[l.name], l.name)               # a MiSTer goes back to the lobby disc
+            self.assertEqual(l.rooms.room().phase, sb.PH_IDLE, l.name)
+        self.assertEqual(c.rooms.news_now()[1], "A ended the game - back to the room")
+        for l in (a, b, c):
+            l.set_local(where=sb.W_SWITCHBOARD)
+        self.assertEqual(a.rooms.start(), (0, 3))               # and the room starts again
+
+    def test_end_while_it_starts_cancels_the_start(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        self.advance(1.0)
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.assertEqual(a.rooms.room().phase, sb.PH_IDLE)
+        self.until(lambda: b.rooms.news_now()[1] == "A cancelled the start", 5, "B is told")
+        self.assertEqual(b.want, 0)
+
+    def test_the_host_removes_a_player(self):
+        a, b, c = self.group("A", "B", "C")
+        a.rooms.create()
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        self.assertEqual(b.rooms.kick(c.hid), (sb.E_NOT_HOST, 0))
+        self.assertEqual(a.rooms.kick(a.hid), (sb.E_SEAT, 0))
+        self.assertEqual(a.rooms.kick(c.hid), (0, 0))
+        self.assertNotIn(c.hid, a.rooms.room().members)
+        self.until(lambda: c.rooms.room() is None, 5, "C is out")
+        self.assertEqual(c.rooms.news_now()[1], "A removed C from the room")
+        self.assertEqual(c.rooms.join(self.room_of(c, a).rid), (0, 0))      # it may come back
+        self.until(lambda: c.hid in a.rooms.room().members, 5, "C is back")
+
+    def test_a_host_that_watches_ends_the_players_game(self):
+        a, b, c = self.group("A", "B", "C")
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        a.rooms.seat(a.hid, None)                               # the host watches; B and C play
+        a.rooms.seat(c.hid, 0)
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        for l in (b, c):
+            l.set_local(game=DH, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        self.assertTrue(b.go(b.patch.idx, DH) and c.go(c.patch.idx, DH))
+        self.advance(3.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.advance(1.0)
+        self.assertIsNone(b.patch)
+        self.assertIsNone(c.patch)
+
+    def test_a_relay_host_that_reset_says_how_long_it_waits(self):
+        a, b = self.group("A", "B")
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        a.rooms.start()
+        self.advance(1.0)
+        for l in (a, b):
+            l.set_local(game=DH, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        self.assertTrue(a.go(a.patch.idx, DH) and b.go(b.patch.idx, DH))
+        self.advance(3.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        self.assertIsNone(a.rooms.countdown())
+        a.hold_patch("our Saturn's call dropped")
+        self.advance(10.0)
+        self.assertEqual(a.rooms.countdown(), int(sb.HELD_S) - 10)
+        a.resume_patch()
+        over = []
+        b.on_game_over = lambda game, why: over.append(why)
+        self.assertEqual(a.rooms.end_game(), (0, 0))         # ends a relay game too, on both seats
+        self.assertIsNone(a.patch)
+        self.advance(1.0)
+        self.assertIsNone(b.patch)
+        self.assertTrue(over)
 
 
 class E2E(test_e2e.LobbyE2E):

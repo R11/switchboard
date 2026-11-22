@@ -242,6 +242,8 @@ ROOM_MEMBERS = 16
 ROOM_SEATS_MAX = 12         # every room: two six-player multitaps; seats past the game's count sit out
 ROOM_OVER_S = 2.0           # a room's lockstep host seen out of its session this long: the game is over
 ROOM_NOTE_S = 10.0
+NEWS_S = 30.0               # what just happened in our room ("R11 left - BOT6 is host now") shows this long
+NEWS_MAX = 40
 ROOM_PAGE = 6               # ROOM rows per frame
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
@@ -252,6 +254,7 @@ M_LOADING, M_LOADED = 0x40, 0x80   # in the room's start: not on the game's disc
 SEAT_NONE, SEAT_INVITED = 0xFF, 0xFE
 RO_CREATE, RO_JOIN, RO_LEAVE, RO_INVITE, RO_ANSWER, RO_GAME = 1, 2, 3, 4, 5, 6
 RO_PRIVATE, RO_SEAT, RO_REQUEST, RO_GRANT, RO_START, RO_DECIDE = 7, 8, 9, 10, 11, 12
+RO_END, RO_KICK = 13, 14
 DEC_GO, DEC_WAIT, DEC_CANCEL = 1, 2, 3     # RO_DECIDE: consoles that did not load
 PH_IDLE, PH_LOADING, PH_WAITING, PH_PLAYING = 0, 1, 2, 3   # a room's start: none, loading, the host decides, playing
 RQ_JOIN, RQ_LEAVE, RQ_TAKE, RQ_DETACH, RQ_REQUEST, RQ_DECLINE = 1, 2, 3, 4, 5, 6
@@ -3300,6 +3303,8 @@ class Room:
         self.over_since = None
         self.heard = now
         self.host_lost = False
+        self.news = (0, "")             # (seq, text): what the host last told the room happened
+        self.ended = 0                  # the start stamp the host ended by hand
 
     def seat_of(self, hid):
         return next((i for i, s in enumerate(self.seats) if s and s[0] == hid), None)
@@ -3331,7 +3336,8 @@ def room_pack(r, now):
     b += bytes([len(r.requests)]) + b"".join(h + bytes([s]) for h, s in r.requests.items())
     st = r.start
     trailer = bytes([r.phase]) + struct.pack(">HH", _secs(r.deadline, now), _secs(r.expires, now)) + \
-        bytes([int(bool(st and st.get("go")))])
+        bytes([int(bool(st and st.get("go")))]) + struct.pack(">BI", r.news[0] & 0xFF, r.ended) + \
+        _pack_str(r.news[1], NEWS_MAX)
     if not st:
         return b + struct.pack(">I", 0) + trailer
     plays = [h or NO_HID for h in st["plays"]]
@@ -3394,6 +3400,10 @@ def room_unpack(body, now):
             r.deadline, r.expires = (None if dl == 0xFFFF else now + dl), (None if ex == 0xFFFF else now + ex)
             if r.start:
                 r.start["go"] = bool(body[off + 5] & 1)
+            if off + 11 <= len(body):
+                seq, r.ended = struct.unpack(">BI", body[off + 6:off + 11])
+                t, _ = _lenstr(body, off + 11, NEWS_MAX)
+                r.news = (seq, _ascii(t) if t is not None else "")
         else:
             r.phase = PH_PLAYING if r.playing else PH_IDLE
         return r
@@ -3413,6 +3423,7 @@ class Rooms:
         self.done = {}                  # rid -> the start stamp we acted on
         self.declined = set()           # rids whose invite we declined (until the host invites again)
         self.note = (0, 0.0)            # (code, until): the last refusal a host sent us
+        self.news = (0, "", 0.0)        # (seq, text, until): what just happened in our room, for our player
         self.mate = None                # the other seat of a relay game this room started
         self.cur = None                 # (rid, stamp, game, sid): the start we are in, until it ends here
         self.next_send = 0.0
@@ -3489,14 +3500,64 @@ class Rooms:
     def _nseats(self, r):
         return ROOM_SEATS_MAX
 
+    def used(self, r):
+        return min(len(r.seats), game_seats(r.title)[0]) if r.game else len(r.seats)
+
     def _fill(self, r):
-        """Members waiting for a seat (not watching by choice) take the open ones, in join order."""
+        """Members waiting for a seat (not watching by choice) take the open ones, in join order: a member with the
+        game takes one the game uses, one without it a seat past them."""
+        used = self.used(r)
         for h in r.members:
             if r.seat_of(h) is None and not r.detached(h):
-                free = next((i for i, s in enumerate(r.seats) if s is None), None)
-                if free is None:
+                free = [i for i, s in enumerate(r.seats) if s is None]
+                if not free:
                     return
-                r.seats[free] = (h, 0)
+                plays = [i for i in free if i < used]
+                out = [i for i in free if i >= used]
+                owner = not r.game or self.has_game(h, r.game)
+                r.seats[(plays or out)[0] if owner else (out or plays)[0]] = (h, 0)
+
+    def _seat_owners(self, r):
+        """Members with the game who sit out, into the game's seats that are open or held by a member without it,
+        when there are enough of those for all of them. Returns the moves as (helper id, seat)."""
+        if not r.game:
+            return []
+        used = self.used(r)
+        has = lambda h: self.has_game(h, r.game)
+        out = [h for h in r.members if has(h) and not r.detached(h) and (r.seat_of(h) is None or r.seat_of(h) >= used)]
+        free = [i for i in range(used) if r.seats[i] is None or not has(r.seats[i][0])]
+        if not out or len(out) > len(free):
+            return []
+        moves = []
+        for h, seat in zip(out, free):
+            old, there = r.seat_of(h), r.seats[seat]
+            r.seats[seat] = (h, 0)
+            if old is not None:
+                r.seats[old] = there
+            elif there:
+                spare = next((i for i in range(used, len(r.seats)) if r.seats[i] is None), None)
+                if spare is not None:
+                    r.seats[spare] = there
+                else:
+                    r.mflags[there[0]] = r.mflags.get(there[0], 0) | M_DETACHED
+            moves.append((h, seat))
+        return moves
+
+    def _tell(self, text):
+        """News for our own player (the Saturn's room screen and the page)."""
+        seq = self.news[0] % 255 + 1
+        self.news = (seq, text[:NEWS_MAX], self.L.clock() + NEWS_S)
+        log.info("news: %s", text)
+
+    def _say(self, r, text, me_too=True):
+        """Host: news for everyone in the room (sent with it)."""
+        r.news = (r.news[0] % 255 + 1, text[:NEWS_MAX])
+        if me_too:
+            self._tell(text)
+
+    def news_now(self):
+        seq, text, until = self.news
+        return (seq, text) if seq and self.L.clock() < until else (0, "")
 
     def _flags(self, r):
         now = self.L.clock()
@@ -3570,6 +3631,7 @@ class Rooms:
             if self._live(r):
                 return self._set_phase(r, PH_PLAYING, "playing %s" % r.title)
             if r.expires is not None and now >= r.expires:
+                self._say(r, "The start was cancelled: not everyone loaded")
                 self._cancel(r, "not everyone loaded in %.0f s" % START_EXPIRE_S, send=False)
                 return True
             missing = self.missing(r)
@@ -3585,6 +3647,7 @@ class Rooms:
                 r.over_since = now
             if now - r.over_since >= ROOM_OVER_S or (st and st["lshost"] == self.L.hid):
                 self._set_phase(r, PH_IDLE, "its game is over")
+                self._say(r, "The game is over - back to the room")
                 if self.cur and self.cur[0] == r.rid:
                     self._unstart("the game is over")
                 return True
@@ -3608,6 +3671,7 @@ class Rooms:
             return
         if r.phase == PH_PLAYING:
             self._set_phase(r, PH_IDLE, "its game is over (%s)" % why)
+            self._say(r, "%s ended the game - back to the room" % self.name_of(self.L.hid), me_too=False)
             self._changed(r)
             if self.cur and self.cur[0] == r.rid:
                 self._unstart("the game is over")
@@ -3687,9 +3751,10 @@ class Rooms:
             r.invites.remove(hid)
         self._fill(r)
 
-    def _remove(self, r, hid, why):
+    def _remove(self, r, hid, why, news=None):
         if hid not in r.members:
             return
+        gone = self.name_of(hid, r)
         r.members.remove(hid)
         r.seats = [s if not s or s[0] != hid else None for s in r.seats]
         r.requests.pop(hid, None)
@@ -3705,8 +3770,11 @@ class Rooms:
             if r.members:
                 r.host = r.members[0]
                 why += "; %s is the host now" % self.name_of(r.host, r)
+                self._say(r, news or "%s left - %s is host now" % (gone, self.name_of(r.host, r)), me_too=False)
             else:
                 r.closed = True
+        else:
+            self._say(r, news or "%s left the room" % gone)
         self._fill(r)
         self._changed(r, why)
         if r.closed:
@@ -3813,6 +3881,13 @@ class Rooms:
         if old is not None and p.hid != old.host and r.ver <= old.ver:
             return
         me = self.L.hid
+        if self.mine == r.rid and old is not None:
+            if r.news[0] != old.news[0] and r.news[1]:
+                self._tell(r.news[1])
+            elif r.host != old.host and r.host != me:
+                self._tell("%s is gone - %s is the host now" % (self.name_of(old.host, old), self.name_of(r.host, r)))
+        if r.ended and old is not None and old.ended != r.ended and self.cur and self.cur[:2] == (r.rid, r.ended):
+            self._end_here(r.start, "the host ended the game")
         if old is not None and old.host == me and p.hid != me:
             log.info("room %08X: %s holds it now", r.rid, p.label())
         if r.closed:
@@ -3927,6 +4002,8 @@ class Rooms:
             old = r.host
             r.heard = now
             r.host = nxt[0]
+            self._tell("%s is gone - %s the host now" % (self.name_of(old, r), "you are" if r.host == me else
+                                                         self.name_of(r.host, r) + " is"))
             if r.host == me:
                 log.info("room %08X: the host %s is gone; we are the host now", r.rid, self.name_of(old, r))
                 r.members = [h for h in r.members if h != old]
@@ -4039,6 +4116,9 @@ class Rooms:
         r.title = title if title is not None else (self.title_of(game) or self.L.title_for(game) or
                                                    SHORT_TITLES.get(game, ""))
         self._set_seats(r, self._nseats(r))
+        moves = self._seat_owners(r)
+        if moves:
+            self._say(r, ", ".join("%s to P%d" % (self.name_of(h, r), s + 1) for h, s in moves) + ": has the game")
         missing = [h for h in r.members if not self.has_game(h, game)] if game else []
         self._changed(r, "game %08X %s, %d seats%s" % (game, r.title, len(r.seats), "; no game here: " + ", ".join(
             self.name_of(h, r) for h in missing) if missing else ""))
@@ -4156,15 +4236,66 @@ class Rooms:
             r.phase, r.deadline = PH_LOADING, self.L.clock() + START_LOAD_S
             self._changed(r, "the host waits %.0f s more for %s" % (START_LOAD_S, names))
         elif what == DEC_CANCEL:
+            self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
             self._cancel(r, "the host cancelled it")
         else:
             return E_BAD_BODY, 0
         return 0, len(missing)
 
+    def _end_here(self, st, why):
+        """The room's game ends on this console: its lockstep session or relay, and any start still pending."""
+        L = self.L
+        if st:
+            if L.ls is not None and L.ls.sid is not None and L.ls.sid == st["sid"]:
+                L.ls.end(why)
+            elif st["kind"] == K_RELAY and L.patch is not None and L.patch.game == st["game"]:
+                L.end_patch(why)
+        if self.cur and st and self.cur[1] == st["stamp"]:
+            self._unstart(why)
+
+    def end_game(self):
+        """Host: the room's game ends for everyone (a start that is loading is cancelled); they are back in the room."""
+        r, err = self._host_room()
+        if err:
+            return err, 0
+        name = self.name_of(self.L.hid)
+        if r.phase in (PH_LOADING, PH_WAITING):
+            self._say(r, "%s cancelled the start" % name, me_too=False)
+            self._cancel(r, "the host cancelled it")
+            return 0, 0
+        if r.phase != PH_PLAYING:
+            return 0, 0
+        st = r.start
+        r.ended = st["stamp"] if st else 0
+        self._say(r, "%s ended the game - back to the room" % name, me_too=False)
+        self._set_phase(r, PH_IDLE, "the host ended the game")
+        self._changed(r)
+        self._end_here(st, "the host ended the game")
+        for _ in range(2):
+            self._send_room(r)
+        return 0, 0
+
+    def kick(self, hid):
+        """Host: take a member out of the room (it can join again)."""
+        r, err = self._host_room()
+        if err:
+            return err, 0
+        if hid == self.L.hid or hid not in r.members:
+            return E_SEAT, 0
+        if r.phase == PH_PLAYING:
+            return E_PLAYING, 0
+        name = self.name_of(hid, r)
+        self._remove(r, hid, "the host removed %s" % name, news="%s removed %s from the room" % (
+            self.name_of(self.L.hid), name))
+        return 0, 0
+
     def countdown(self):
         """Seconds our room's start has left (to the host's question while loading, to its lapse while the host
-        decides), or None."""
+        decides); while it plays without us, until our side of a relay game gives up waiting for it; or None."""
         r = self.room()
+        pt = self.L.patch
+        if r is not None and r.phase == PH_PLAYING and pt is not None and pt.held_since is not None:
+            return max(0, int(pt.held_since + HELD_S - self.L.clock() + 0.999))
         if r is None or r.phase not in (PH_LOADING, PH_WAITING):
             return None
         t = r.deadline if r.phase == PH_LOADING and not (r.start and r.start.get("go")) else r.expires
@@ -4174,7 +4305,8 @@ class Rooms:
         """The actions by name, for the Saturn and the browser companion."""
         fn = {"create": self.create, "join": self.join, "leave": self.leave, "invite": self.invite,
               "answer": self.answer, "game": self.set_game, "private": self.set_private, "seat": self.seat,
-              "request": self.request, "grant": self.grant, "start": self.start, "decide": self.decide}[op]
+              "request": self.request, "grant": self.grant, "start": self.start, "decide": self.decide,
+              "end": self.end_game, "kick": self.kick}[op]
         return fn(**kw)
 
     def leave_all(self, why):
@@ -4277,11 +4409,14 @@ class Rooms:
                            0xFF if host is None else host, code)
 
     def room_tail(self):
-        """After the rows: the start's phase and the seats the game uses (an older Saturn stops before it)."""
+        """After the rows: the start's phase, the seats the game uses, and the news (an older Saturn stops before
+        them)."""
         r = self.room()
+        seq, text = self.news_now()
+        news = bytes([seq]) + _pack_str(text, NEWS_MAX)
         if r is None:
-            return bytes([PH_IDLE, 0])
-        return bytes([r.phase, game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX])
+            return bytes([PH_IDLE, 0]) + news
+        return bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news
 
     def room_body(self, start):
         rows = self.room_rows()
@@ -5261,6 +5396,11 @@ class Helper:
             err, arg = R.start()
         elif op == RO_DECIDE:
             err, arg = R.decide(a)
+        elif op == RO_END:
+            err, arg = R.end_game()
+        elif op == RO_KICK:
+            h = hid_of(a)
+            err, arg = R.kick(h) if h else (E_NO_PEER, 0)
         else:
             return self._error(seq, E_BAD_BODY)
         log.info("ROOM_DO %d %d %08X -> %s", op, a, b, "error %d" % err if err else "OK %d" % arg)
@@ -5296,9 +5436,11 @@ WEB_ERRORS = {E_NOT_HOST: "Only the host can do that.", E_NO_ROOM: "That room is
               E_PRIVATE: "That room is private: you need an invite.", E_PLAYING: "That room is playing a game.",
               E_NO_GAME: "Pick a game first.", E_NOBODY: "Not enough players with the game for it.",
               E_SEAT: "That seat is taken.", E_NO_PEER: "That player is not linked.", E_FULL: "That room is full.",
-              E_BUSY: "You are in a game."}
-WHERE_TEXT = {W_WITH_ME: "PLAYING WITH YOU", W_AWAY: "OFF", W_IDLE: "IDLE", W_LOST: "LOST", W_GONE: "GONE"}
-MEMBER_FLAGS = ((M_HOST, "HOST"), (M_NO_GAME, "NO GAME"), (M_LOST, "LOST"), (M_OLD, "NO ROOMS ON ITS MENU"))
+              E_BUSY: "You are in a game.", E_STARTING: "The game is starting: cancel the start first."}
+WHERE_TEXT = {W_WITH_ME: "Playing with you", W_AWAY: "Off", W_IDLE: "Idle", W_LOST: "Lost", W_GONE: "Gone"}
+MEMBER_FLAGS = ((M_HOST, "HOST"), (M_NO_GAME, "NO GAME"), (M_LOST, "LOST"), (M_OLD, "NO ROOMS ON ITS MENU"),
+                (M_LOADING, "LOADING"), (M_LOADED, "READY"))
+PHASE_TEXT = ("In the room", "Starting", "Starting", "Playing")
 
 
 def lan_address():
@@ -5357,8 +5499,8 @@ class Companion:
     """What the page shows and does: every action is this helper's player's, under the same rules as its Saturn."""
 
     OPS = ("create", "join", "leave", "answer", "invite", "game", "private", "seat", "request", "grant", "start",
-           "decide")
-    HOST_OPS = ("game", "private", "grant", "start", "decide")
+           "decide", "end", "kick")
+    HOST_OPS = ("game", "private", "grant", "start", "decide", "end", "kick")
     DECIDE = {"go": DEC_GO, "wait": DEC_WAIT, "cancel": DEC_CANCEL}
 
     def __init__(self, helper):
@@ -5371,14 +5513,14 @@ class Companion:
     def _where(self, where, game):
         t = self._title(game)
         if where == W_SWITCHBOARD:
-            return "IN MENU" + (" (%s)" % t if t else "")
+            return "In lobby"
         if where == W_WITH_OTHER:
-            return ("PLAYING " + t).strip()
+            return ("Playing " + t).strip()
         if where == W_SWITCHING:
-            return ("PICKED " + t).strip()
+            return ("Picked " + t).strip()
         if where == W_LOADING:
-            return ("LOADING " + t).strip()
-        return WHERE_TEXT.get(where, "JOINING")
+            return ("Loading " + t).strip()
+        return WHERE_TEXT.get(where, "Joining")
 
     def _mine(self):
         L = self.L
@@ -5386,9 +5528,9 @@ class Companion:
             return self._where(W_LOADING, L.want or self.H.pick)
         where = L._where_out()
         if where == W_PLAYING:
-            return ("PLAYING " + self._title(L.local["game"])).strip()
+            return ("Playing " + self._title(L.local["game"])).strip()
         if where == W_SWITCHBOARD and L._lflags(False) & L_IDLE:
-            return "IDLE"
+            return "Idle"
         return self._where(where, L.local["game"])
 
     def _who(self, h, r=None):
@@ -5401,6 +5543,8 @@ class Companion:
         status = self._mine() if h == self.L.hid else (self._where(*self.L._row_where(p, True, True)) if p else "")
         if r.playing:
             fl &= ~M_OLD                # a game's own switchboard never shows rooms
+        if r.phase == PH_PLAYING and r.seat_of(h) is None and status.startswith("Playing"):
+            status = "Watching " + r.title
         out = dict(self._who(h, r), status=status, tags=[t for bit, t in MEMBER_FLAGS if fl & bit])
         if h in r.requests:
             out["wants"] = r.requests[h] + 1
@@ -5484,7 +5628,14 @@ class Companion:
                           "can_join": not r.playing and (not r.private or R.invited(r))})
         health, age = self._health()
         code, until = R.note
+        if mine:
+            where = ("Your room" if mine.host == me else "%s's room" % R.name_of(mine.host, mine)) + \
+                " - " + (mine.title or "no game yet") + " - " + PHASE_TEXT[mine.phase]
+        else:
+            where = ("Not in the lobby", "Looking for players", "In the lobby", "Left the lobby (idle)", "Offline",
+                     "Lobby full", "Left the lobby (Saturn off)")[L.lobby_state()]
         st = {"me": dict(self._who(me), status=self._mine()), "lobby": L.lobby_state(), "players": players,
+              "where": where, "news": R.news_now()[1] or None,
               "rooms": rooms, "room": self._room(mine) if mine else None, "health": health,
               "note": WEB_ERRORS.get(code, "Refused (error %d)." % code) if code and L.clock() < until else None}
         self.cost_s += time.perf_counter() - t0
@@ -5500,7 +5651,7 @@ class Companion:
             return 400, {"ok": False, "error": "Unknown action."}
         try:
             kw = {}
-            if op in ("invite", "seat", "grant"):
+            if op in ("invite", "seat", "grant", "kick"):
                 kw["hid"] = bytes.fromhex(req["player"])
                 if len(kw["hid"]) != 8:
                     raise ValueError("player")
@@ -5780,14 +5931,18 @@ section{background:var(--card);border:1px solid var(--line);border-radius:12px;p
 .me{text-align:right}.me b{font-size:19px}
 .chip{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.04em;padding:3px 8px;border-radius:99px;background:#2a3147;color:#c9d0e3;margin:2px 4px 2px 0;white-space:nowrap}
 .chip.ok{background:#173d2a;color:#7fe0a8}.chip.warn{background:#463710;color:#f3cd6c}.chip.bad{background:#4a1d1c;color:#f39a95}.chip.acc{background:#1c3166;color:#a9c4ff}
-.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);min-height:64px}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);min-height:64px;flex-wrap:wrap}
 .row:first-of-type{border-top:0}
-.row .main{flex:1;min-width:0}.row .name{font-weight:600;font-size:18px;overflow:hidden;text-overflow:ellipsis}
+.row .main{flex:1 1 140px;min-width:0}.row .name{font-weight:600;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .sub{color:var(--dim);font-size:14px}
 .seat{width:46px;height:46px;flex:none;border-radius:10px;background:#252c40;display:flex;align-items:center;justify-content:center;font-weight:700}
 .row.sel{background:#1c3166;border-radius:10px;margin:0 -8px;padding:10px 8px}
 .row.target{cursor:pointer}.row.target .seat{background:var(--acc);color:#fff}
-.btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.news{background:#1c3166;border:1px solid var(--acc);border-radius:12px;padding:12px 14px;margin:0 0 12px;font-weight:600}
+.where{color:var(--dim);font-size:14px;margin-top:2px}
+details summary{cursor:pointer;color:var(--dim);margin-top:8px;min-height:32px}
 button{font:inherit;font-weight:600;min-height:48px;min-width:48px;padding:0 16px;border-radius:10px;border:1px solid #3a4360;background:#262d42;color:var(--fg);cursor:pointer;touch-action:manipulation}
 button:active{transform:translateY(1px)}
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
@@ -5808,22 +5963,21 @@ footer{color:var(--dim);font-size:13px;margin-top:16px}
 .off{opacity:.55}
 </style></head>
 <body><main>
-<header><h1>SATURN ONLINE</h1><div class="me" id="me"></div></header>
+<header><div><h1>SATURN ONLINE</h1><div class="where" id="where"></div></div><div class="me" id="me"></div></header>
 <div id="toast" class="toast" hidden></div>
 <div id="app"><section><div class="empty">Connecting to your helper...</div></section></div>
 <footer>This page comes from your own Saturn's helper and acts as you. Anyone on your home network can open it; it is not reachable from the internet. <span id="cost"></span></footer>
 </main>
 <script>
 "use strict";
-let S = null, V = "", sel = null, picking = false, busy = false, toastT = 0;
+let S = null, V = "", sel = null, picking = false, busy = false, toastT = 0, ask = null, showOpen = false;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const chip = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
-const LOBBY = ["Not in the lobby", "Looking for players", "In the lobby", "Left the lobby (idle)", "Offline", "Lobby full", "Left the lobby (Saturn off)"];
 
 function statusChip(s) {
   if (!s) return "";
-  const k = /^PLAYING/.test(s) ? "ok" : /^(LOADING|PICKED)/.test(s) ? "acc" : /^(IDLE|OFF|JOINING)/.test(s) ? "" : /^(LOST|GONE)/.test(s) ? "bad" : "ok";
+  const k = /^(playing|watching)/i.test(s) ? "ok" : /^(loading|picked)/i.test(s) ? "acc" : /^(idle|off|joining)/i.test(s) ? "" : /^(lost|gone)/i.test(s) ? "bad" : "ok";
   return chip(s, k);
 }
 function toast(msg) {
@@ -5839,23 +5993,67 @@ async function act(body) {
     if (!j.ok) toast(j.error || "Refused.");
   } catch (e) { toast("Your helper did not answer."); }
   busy = false;
-  sel = null; picking = false;
+  sel = null; picking = false; ask = null;
   poll(true);
+}
+function confirmBtn(label, question, body, cls) {
+  return `<button class="${cls || ""}" data-ask='${esc(JSON.stringify({q: question, yes: label, body: body}))}'>${esc(label)}</button>`;
+}
+function askBar() {
+  if (!ask) return "";
+  return `<div class="hint"><span>${esc(ask.q)}</span>` + btn(ask.yes, ask.body, "pri") + `<button data-ui="noask" class="no">Cancel</button></div>`;
 }
 function btn(label, body, cls) {
   return `<button class="${cls || ""}" data-act='${esc(JSON.stringify(body))}'>${esc(label)}</button>`;
 }
 
+function tags(x) {
+  return x.tags.map((t) => chip(t, t === "HOST" || t === "READY" ? "acc" : "warn")).join("");
+}
+function seatRow(r, s, host) {
+  const me = S.me.id, mine = s.id === me, filled = !!s.id, out = s.seat > r.used;
+  let cls = "row", attrs = "";
+  const target = host && sel && r.phase === "idle" && s.id !== sel;
+  if (target) {
+    cls += " target";
+    const body = {op: "seat", player: sel, seat: s.seat};
+    attrs = sel === me && out ? ` data-ask='${esc(JSON.stringify({q: "P" + s.seat + " sits out of " + (r.title || "this game") + ". Move there?", yes: "Move here", body: body}))}'`
+                              : ` data-act='${esc(JSON.stringify(body))}'`;
+  }
+  if (sel && s.id === sel) cls += " sel";
+  let h = `<div class="${cls}"${attrs}><div class="seat">P${s.seat}</div><div class="main">`;
+  if (filled) {
+    const t = s.tags.includes("NO GAME") ? "" : out ? chip("SITS OUT") : "";
+    h += `<div class="name">${esc(s.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(s.status)}${tags(s)}${t}${s.wants ? chip("ASKS FOR P" + s.wants, "acc") : ""}</div>`;
+  } else h += `<div class="name off">Open${out ? " (sits out)" : ""}</div>`;
+  h += `</div><div class="btns">`;
+  if (r.phase === "idle" && !(sel && host)) {
+    if (host && filled) h += `<button data-sel="${esc(s.id)}">Move</button>`;
+    else if (host) h += "";
+    else if (mine) h += btn("Watch", {op: "seat", player: me, seat: null}, "no");
+    else if (!filled) h += confirmBtn("Take", "Take P" + s.seat + (out ? " (it sits out of " + (r.title || "this game") + ")" : "") + "?", {op: "seat", player: me, seat: s.seat}, "pri");
+    else if (r.my_request === s.seat) h += btn("Withdraw ask", {op: "request", seat: null}, "no");
+    else h += btn("Ask for P" + s.seat, {op: "request", seat: s.seat});
+  }
+  return h + `</div></div>`;
+}
+
 function renderRoom(r) {
   const me = S.me.id, host = r.i_host;
-  let h = `<section><h2>Your room</h2>`;
+  let h = `<section><h2>Your room</h2>` + askBar();
   h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">`;
   h += chip(r.private ? "PRIVATE" : "PUBLIC") + (r.phase === "playing" ? chip("PLAYING", "ok") : r.playing ? chip("STARTING", "acc") : "") + (host ? chip("YOU ARE THE HOST", "acc") : "");
   h += `</div></div></div>`;
   if (r.phase === "loading" || r.phase === "waiting") {
     const n = r.not_loaded.length, secs = r.secs === null ? "" : ` (${r.secs} s)`;
-    h += `<div class="hint"><span>Starting <b>${esc(r.title)}</b>${n ? `: waiting for ${n} to load: ${esc(r.not_loaded.join(", "))}` : ": everyone is in"}${secs}</span></div>`;
+    h += `<div class="hint"><span>Starting <b>${esc(r.title)}</b>${n ? `: waiting for ${n} to load: ${esc(r.not_loaded.join(", "))}` : ": everyone is in"}${secs}. Reset a console to come back to this room.</span></div>`;
     if (host) h += `<div class="bar">` + (r.phase === "waiting" ? btn("Start without them", {op: "decide", what: "go"}, "go") + btn("Wait", {op: "decide", what: "wait"}) : "") + btn("Cancel the start", {op: "decide", what: "cancel"}, "no") + `</div>`;
+  }
+  if (r.phase === "playing") {
+    const away = r.seats.filter((s) => s.id && /^Playing/.test(s.status || "")).map((s) => s.name).filter((n) => n !== S.me.name);
+    const meIn = /^Playing/.test(S.me.status || "");
+    h += `<div class="hint"><span>Playing <b>${esc(r.title)}</b>.${!meIn && away.length ? " Waiting for " + esc(away.join(", ")) + " to come back" + (r.secs != null ? ` (${r.secs} s)` : "") + "." : " Reset a console to come back to this room."}</span></div>`;
+    if (host) h += `<div class="bar">` + confirmBtn("End game - back to room", "End " + (r.title || "the game") + " for everyone and go back to the room?", {op: "end"}, "go") + `</div>`;
   }
   h += `<div class="row"><div class="main"><div class="sub">Game</div><div class="name">${esc(r.title || "No game picked yet")}</div></div>`;
   if (host && !r.playing) h += `<div class="btns"><button data-ui="pick">${picking ? "Close" : "Pick a game"}</button></div>`;
@@ -5865,36 +6063,27 @@ function renderRoom(r) {
   }
   if (sel) {
     const who = [...r.seats, ...r.watching].find((x) => x.id === sel);
-    h += `<div class="hint"><span>Move <b>${esc(who ? who.name : "?")}</b>: tap a port, or</span>` + btn("Watch", {op: "seat", player: sel, seat: null}) + `<button data-ui="cancel" class="no">Cancel</button></div>`;
+    h += `<div class="hint"><span>Move <b>${esc(who ? who.name : "?")}</b>: tap a seat, or</span>` + btn("Watch", {op: "seat", player: sel, seat: null}) +
+      (sel !== me ? confirmBtn("Remove", "Remove " + (who ? who.name : "them") + " from the room?", {op: "kick", player: sel}, "no") : "") +
+      `<button data-ui="cancel" class="no">Cancel</button></div>`;
   }
-  h += `<h2 style="margin-top:14px">Ports</h2>`;
+  const taken = r.seats.filter((s) => s.id).length;
+  h += `<h2 style="margin-top:14px">Seats ${taken}/${r.seats.length}</h2>`;
+  const expand = showOpen || (host && sel);
+  let open = 0;
   for (const s of r.seats) {
-    const mine = s.id === me, filled = !!s.id;
-    let cls = "row", attrs = "";
-    if (host && sel && !r.playing && s.id !== sel) { cls += " target"; attrs = ` data-act='${esc(JSON.stringify({op: "seat", player: sel, seat: s.seat}))}'`; }
-    if (sel && s.id === sel) cls += " sel";
-    h += `<div class="${cls}"${attrs}><div class="seat">P${s.seat}</div><div class="main">`;
-    if (s.seat > r.used) h += `<div class="sub">sits out this game</div>`;
-    if (filled) {
-      h += `<div class="name">${esc(s.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(s.status)}${s.tags.map((t) => chip(t, t === "HOST" ? "acc" : "warn")).join("")}${s.wants ? chip("ASKS FOR P" + s.wants, "acc") : ""}</div>`;
-    } else h += `<div class="name off">Open</div>`;
-    h += `</div><div class="btns">`;
-    if (!r.playing && !(sel && host)) {
-      if (host && filled) h += `<button data-sel="${esc(s.id)}">Move</button>` + btn("Watch", {op: "seat", player: s.id, seat: null}, "no");
-      else if (host) h += "";
-      else if (mine) h += btn("Watch", {op: "seat", player: me, seat: null}, "no");
-      else if (!filled) h += btn("Take", {op: "seat", player: me, seat: s.seat}, "pri");
-      else if (r.my_request === s.seat) h += btn("Withdraw ask", {op: "request", seat: null}, "no");
-      else h += btn("Ask for P" + s.seat, {op: "request", seat: s.seat});
-    }
-    h += `</div></div>`;
+    if (s.id || expand) h += seatRow(r, s, host);
+    else if (s.seat <= r.used) open++;
   }
+  if (!expand && open) h += `<div class="bar"><button data-ui="open">+ ${open} open seat${open === 1 ? "" : "s"}</button></div>`;
+  else if (showOpen) h += `<div class="bar"><button data-ui="open" class="no">Fewer rows</button></div>`;
+  if (r.used < r.seats.length) h += `<div class="sub" style="margin-top:6px">P${r.used + 1}-P${r.seats.length} sit out in ${esc(r.title || "this game")}.</div>`;
   h += `<h2 style="margin-top:14px">Watching (${r.watching.length})</h2>`;
-  if (!r.watching.length) h += `<div class="empty">Nobody. A player who watches sees the game but holds no port.</div>`;
+  if (!r.watching.length) h += `<div class="empty">Nobody. A player who watches sees the game but holds no seat.</div>`;
   for (const w of r.watching) {
     const mine = w.id === me;
-    h += `<div class="row${sel === w.id ? " sel" : ""}"><div class="seat">&mdash;</div><div class="main"><div class="name">${esc(w.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(w.status)}${w.tags.map((t) => chip(t, t === "HOST" ? "acc" : "warn")).join("")}${w.wants ? chip("ASKS FOR P" + w.wants, "acc") : ""}</div></div><div class="btns">`;
-    if (host && !r.playing && !sel) h += `<button data-sel="${esc(w.id)}">Move</button>`;
+    h += `<div class="row${sel === w.id ? " sel" : ""}"><div class="seat">&mdash;</div><div class="main"><div class="name">${esc(w.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(w.status)}${tags(w)}${w.wants ? chip("ASKS FOR P" + w.wants, "acc") : ""}</div></div><div class="btns">`;
+    if (host && r.phase === "idle" && !sel) h += `<button data-sel="${esc(w.id)}">Move</button>`;
     h += `</div></div>`;
   }
   if (r.requests.length) {
@@ -5911,7 +6100,8 @@ function renderRoom(r) {
     h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}) + `</div>`;
     h += `<div class="bar">` + btn(r.title ? "Start " + r.title : "Start", {op: "start"}, "go") + `</div>`;
   }
-  h += `<div class="bar">` + btn("Leave the room", {op: "leave"}, "no") + `</div></section>`;
+  h += `<div class="bar">` + (host && r.seats.concat(r.watching).filter((x) => x.id).length > 1 ?
+    confirmBtn("Leave the room", "Leave your room? The next player becomes the host.", {op: "leave"}, "no") : btn("Leave the room", {op: "leave"}, "no")) + `</div></section>`;
   return h;
 }
 
@@ -5920,43 +6110,46 @@ function renderHealth(x, live) {
   let h = `<section><h2>Connection</h2>`;
   if (x.kind === "relay") {
     h += `<div class="sub">${esc(x.title)} with ${esc(x.partner)}, through the relay (no input delay: the game paces itself).</div>`;
-    h += `<table><tr><th>Sent</th><th>Received</th><th>Lost payloads</th><th>Heard</th></tr><tr><td>${x.sent} B</td><td>${x.received} B</td><td>${x.lost}</td><td>${live.age == null ? "-" : live.age + " s ago"}</td></tr></table>`;
+    h += `<details><summary>Details</summary><table><tr><th>Sent</th><th>Received</th><th>Lost payloads</th><th>Heard</th></tr><tr><td>${x.sent} B</td><td>${x.received} B</td><td>${x.lost}</td><td>${live.age == null ? "-" : live.age + " s ago"}</td></tr></table></details>`;
     return h + `</section>`;
   }
-  h += `<div class="sub">${esc(x.title)}: ${x.seats} ports, input delay ${x.delay} frames, host ${esc(x.host)}${x.you_host ? " (you)" : ""}. You: ${x.you.seat ? "P" + x.you.seat : "watching"}; your Saturn's stalls ${x.you.stalls}, drops ${x.you.drops}.</div>`;
+  h += `<div class="sub">${esc(x.title)}: ${x.seats} seats, input delay ${x.delay} frames, host ${esc(x.host)}${x.you_host ? " (you)" : ""}. You: ${x.you.seat ? "P" + x.you.seat : "watching"}; your Saturn's stalls ${x.you.stalls}, drops ${x.you.drops}.</div>`;
   const rep = x.report;
   if (!rep) return h + `<div class="empty">No report from the host yet.</div></section>`;
   const tot = rep.rows.reduce((a, r) => a + (r.held || 0), 0) || 1;
   h += `<div class="sub" style="margin:6px 0">Frame ${rep.frame}, ${rep.fps == null ? "?" : rep.fps} frames/s. ${rep.waits_on ? "The host waits most on <b>" + esc(rep.waits_on) + "</b>." : ""} Report ${live.age == null ? "" : live.age + " s old"}.</div>`;
-  h += `<table><tr><th>Port</th><th>Player</th><th>Waited on</th><th>Late</th><th>Stalls</th></tr>`;
+  h += `<details><summary>Details</summary><table><tr><th>Seat</th><th>Player</th><th>Waited on</th><th>Late</th><th>Stalls</th></tr>`;
   for (const r of rep.rows) {
     const share = Math.round(100 * (r.held || 0) / tot);
     h += `<tr class="${r.gone ? "off" : ""}"><td>P${r.seat}</td><td>${r.name ? esc(r.name) + (r.gone ? " (gone)" : "") : "empty"}</td><td><div class="meter"><i style="width:${share}%"></i></div>${share}%</td><td>${r.late == null ? "?" : r.late + " ms"}</td><td>${r.stalls == null ? "?" : r.stalls}</td></tr>`;
   }
-  h += `</table><div class="sub" style="margin-top:6px">"Waited on": the share of frames the host held for that port's pad last. "Late": how long after a frame's first pad that port's pad came in, on the host's clock. Stalls: frames that Saturn paused for its input.</div>`;
+  h += `</table><div class="sub" style="margin-top:6px">"Waited on": the share of frames the host held for that seat's pad last. "Late": how long after a frame's first pad that seat's pad came in, on the host's clock. Stalls: frames that Saturn paused for its input.</div></details>`;
   return h + `</section>`;
 }
 
 function render(live) {
   const st = S;
-  $("me").innerHTML = `<b>${esc(st.me.name || "PLAYER")}</b><br>${statusChip(st.me.status)}${chip(LOBBY[st.lobby] || "", st.lobby === 2 ? "ok" : "")}`;
+  $("me").innerHTML = `<b>${esc(st.me.name || "PLAYER")}</b><br>${statusChip(st.me.status)}`;
+  $("where").textContent = st.where || "";
   let h = "";
+  if (st.news) h += `<div class="news">${esc(st.news)}</div>`;
   if (st.note) h += `<section style="border-color:var(--warn)">${esc(st.note)}</section>`;
   const inv = st.rooms.filter((r) => r.invited);
   for (const r of inv) {
-    h += `<section style="border-color:var(--acc)"><div class="name">${esc(r.host.name)} invites you${r.title ? " to " + esc(r.title) : ""}</div><div class="bar">${btn("Accept", {op: "answer", room: r.id, yes: true}, "pri")}${btn("Decline", {op: "answer", room: r.id, yes: false}, "no")}</div></section>`;
+    h += `<section style="border-color:var(--acc)"><div class="name">${esc(r.host.name)} invites you${r.title ? " to " + esc(r.title) : ""}</div>${st.room ? `<div class="sub">You'll leave ${esc(st.room.host.name)}'s room.</div>` : ""}<div class="bar">${btn("Accept", {op: "answer", room: r.id, yes: true}, "pri")}${btn("Decline", {op: "answer", room: r.id, yes: false}, "no")}</div></section>`;
   }
   if (st.room) h += renderRoom(st.room);
   h += renderHealth(st.health, live);
   h += `<section><h2>Rooms (${st.rooms.length})</h2>`;
   if (!st.rooms.length) h += `<div class="empty">No other rooms.</div>`;
   for (const r of st.rooms) {
-    h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">${esc(r.title || "no game yet")} &middot; ${r.taken}/${r.seats} ports &middot; ${r.members} in it ${r.private ? chip("PRIVATE") : ""}${r.playing ? chip("PLAYING", "ok") : ""}</div></div><div class="btns">`;
+    h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">${esc(r.title || "no game yet")} &middot; ${r.taken}/${r.seats} seats &middot; ${r.members} in it ${r.private ? chip("PRIVATE") : ""}${r.playing ? chip("PLAYING", "ok") : ""}</div></div><div class="btns">`;
     if (r.can_join) h += btn("Join", {op: "join", room: r.id}, "pri") + btn("Watch", {op: "join", room: r.id, watch: true});
     h += `</div></div>`;
   }
   if (!st.room) h += `<div class="bar">${btn("Create a room", {op: "create"}, "pri")}${btn("Private room", {op: "create", private: true})}</div>`;
-  h += `</section><section><h2>Players (${st.players.length})</h2>`;
+  const others = st.players.length - 1;
+  h += `</section><section><h2>Players here: ${others ? "you + " + others : "just you"}</h2>`;
   for (const p of st.players) {
     h += `<div class="row"><div class="main"><div class="name">${esc(p.name)}${p.me ? " (you)" : ""}</div><div class="sub">${statusChip(p.status)}${p.room ? chip("IN A ROOM") : ""}</div></div><div class="btns">${p.invite ? btn("Invite", {op: "invite", player: p.id}) : ""}</div></div>`;
   }
@@ -5966,9 +6159,12 @@ function render(live) {
 }
 
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-act],[data-sel],[data-ui]");
+  const b = e.target.closest("[data-act],[data-sel],[data-ui],[data-ask]");
   if (!b || (b.disabled)) return;
+  if (b.dataset.ask) { ask = JSON.parse(b.dataset.ask); render(lastLive); window.scrollTo({top: 0}); return; }
   if (b.dataset.act) { act(JSON.parse(b.dataset.act)); return; }
+  if (b.dataset.ui === "noask") { ask = null; render(lastLive); return; }
+  if (b.dataset.ui === "open") { showOpen = !showOpen; render(lastLive); return; }
   if (b.dataset.sel) { sel = b.dataset.sel; picking = false; render(lastLive); return; }
   if (b.dataset.ui === "cancel") { sel = null; render(lastLive); }
   if (b.dataset.ui === "pick") { picking = !picking; render(lastLive); }

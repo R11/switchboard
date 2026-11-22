@@ -115,13 +115,15 @@ enum { SB_PH_IDLE = 0, SB_PH_LOADING = 1, SB_PH_WAITING = 2, SB_PH_PLAYING = 3 }
 #define SB_SEAT_INVITED 0xFE          /* a ROOM row for an invite not yet answered */
 /* ROOM_DO ops: a and b as in notes/design.md; peer idx 0 is this console. */
 enum { SB_RO_CREATE = 1, SB_RO_JOIN = 2, SB_RO_LEAVE = 3, SB_RO_INVITE = 4, SB_RO_ANSWER = 5, SB_RO_GAME = 6,
-       SB_RO_PRIVATE = 7, SB_RO_SEAT = 8, SB_RO_REQUEST = 9, SB_RO_GRANT = 10, SB_RO_START = 11, SB_RO_DECIDE = 12 };
+       SB_RO_PRIVATE = 7, SB_RO_SEAT = 8, SB_RO_REQUEST = 9, SB_RO_GRANT = 10, SB_RO_START = 11, SB_RO_DECIDE = 12,
+       SB_RO_END = 13, SB_RO_KICK = 14 };
 /* SB_RO_DECIDE's a, while the start waits for consoles that did not load. */
 enum { SB_DEC_GO = 1, SB_DEC_WAIT = 2, SB_DEC_CANCEL = 3 };
 
 #define SB_MAX_ROOMS 8
 #define SB_ROOM_IDX  16
 #define SB_ROOM_ROWS 24
+#define SB_NEWS_MAX  40
 
 typedef struct {
     uint8_t  handle, flags, seats, taken, members, host, n_idx;   /* host: its peer idx, 0 = us */
@@ -144,6 +146,8 @@ typedef struct {
 typedef struct {
     uint8_t     gen, handle, flags, seats, my_seat, host, note;   /* handle 0: not in a room; note: a refusal */
     uint8_t     phase, used;          /* the start (SB_PH_*); the seats the game uses (the rest sit out) */
+    uint8_t     news_seq;             /* what just happened in the room ("R11 left - BOT6 is host now"); 0: none */
+    char        news[SB_NEWS_MAX + 1];
     uint32_t    game;
     int         n;
     sb_member_t row[SB_ROOM_ROWS];    /* seated in seat order, then watching, then invited */

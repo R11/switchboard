@@ -430,7 +430,12 @@ bool sbc_room(sb_room_t* out)
         out->my_seat = r[8];
         out->host = r[9];
         out->note = r[10];
-        if (start == 0) { out->phase = (r[2] & SB_RF_PLAYING) ? SB_PH_PLAYING : SB_PH_IDLE; out->used = r[7]; }
+        if (start == 0) {
+            out->phase = (r[2] & SB_RF_PLAYING) ? SB_PH_PLAYING : SB_PH_IDLE;
+            out->used = r[7];
+            out->news_seq = 0;
+            out->news[0] = '\0';
+        }
         int off = 14;
         for (int i = 0; i < r[13]; i++) {
             if (off + 5 > got || r[off + 4] > 12 || off + 5 + r[off + 4] > got) return false;
@@ -445,6 +450,7 @@ bool sbc_room(sb_room_t* out)
             off += 5 + r[off + 4];
         }
         if (off + 2 <= got) { out->phase = r[off]; out->used = r[off + 1] ? r[off + 1] : out->seats; }
+        if (off + 4 <= got) { out->news_seq = r[off + 2]; get_str(out->news, SB_NEWS_MAX, r + off + 3, got - off - 3); }
         start += r[13];
         if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;
     }
