@@ -27,7 +27,7 @@ LDFLAGS = -m2 -nostartfiles -T switchboard.ld -Wl,--gc-sections -Wl,-Map,$(BUILD
 
 # The VDP1 text that draws the shared panel (the lobby disc's screen, lobby/screen.c).
 VDP1_OBJS = $(addprefix $(BUILDDIR)/vdp1/,saturn_vdp1_core.o saturn_vdp1_hw.o saturn_vdp1_text.o saturn_vdp1_regs.o \
-       font.o font_builtin_8x8.o font_spleen_5x8.o)
+       font.o font_builtin_8x8.o)
 
 OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
        $(BUILDDIR)/xos_launch.o $(BUILDDIR)/ui.o $(BUILDDIR)/smpcpad.o \
