@@ -95,7 +95,7 @@ typedef struct {
     uint32_t    invited, requested;   /* prompts raised once: by room handle, by member idx */
     uint8_t     stuck_asked;          /* the host was asked about consoles that did not load, this time */
 
-    int         screen, stack[4], depth;
+    int         screen, stack[4], stack_sel[4], depth;
     panel_row_t row[PANEL_MAX_ROWS];
     int         n, sel, top;
     uint8_t     want_kind, peer, ask_peer;

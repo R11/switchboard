@@ -65,6 +65,9 @@ MUTANTS = [
     ("start: no host cancel", '    line(p, R_DCANCEL, 0, "Cancel the start");\n}', "}"),
     ("start: seats past the game play", "        if (i >= used) sit_out_row", "        if (i >= used + 12) sit_out_row"),
     ("start: no starting message", 'sbc_error == SB_E_STARTING ? "The game is starting. Cancel the start first." :', ""),
+    ("cursor: Back forgets the row", "sel = p->stack_sel[p->depth]; }", "sel = 0; }"),
+    ("cursor: a rebuilt room keeps the index", "place(p, at >= 0 ? at : 0);", "place(p, sel);"),
+    ("boot: our room does not open", "if (online && !p->online) p->opening = 2;", "if (0) p->opening = 2;"),
     ("rooms: no Invite to play", "    } else if (p->rooms_on) {\n        line(p, R_INVITEE", "    } else if (0) {\n        line(p, R_INVITEE"),
 ]
 

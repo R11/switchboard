@@ -93,6 +93,12 @@ static int choose(const char* text)
     return P.sel - P.top == r ? panel_input(&P, PANEL_A) : -1;
 }
 
+/* A console that comes onto the call already in a room opens that room's screen by itself. */
+static void in_room_at_boot(void)
+{
+    CHECK(P.screen == PANEL_S_ROOM, "booted in a room: its screen is up (screen %d)", P.screen);
+}
+
 static void start(const char* name)
 {
     test_name = name;
@@ -525,7 +531,7 @@ static void test_rooms_host(void)
     start("rooms: the host picks the game (warned), privacy, start, invites, moves and requests");
     host_room();
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" R11   NO GAME YET    1/8 YOURS");
+    in_room_at_boot();
     CHECK(P.screen == PANEL_S_ROOM, "our room");
     static const char* const r[] = {
         "Waiting for players", "Game: none yet", "Public room", "Seats 1/8", " P1 R11                    HOST",
@@ -625,7 +631,7 @@ static void test_room_start_feedback(void)
     start("rooms: after Start every console sees who is loading, with a countdown; the host can cancel");
     bm_start(SB_PH_LOADING, 1);
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" R11   SATURN BOMBER 3/12 YOURS");
+    in_room_at_boot();
     CHECK(P.screen == PANEL_S_ROOM, "our room");
     draw();
     CHECK(!strcmp(shot.rows[0].text, "Starting SATURN BOMBERMAN"), "'%s'", shot.rows[0].text);
@@ -643,7 +649,7 @@ static void test_room_start_feedback(void)
     start("rooms: a member sees the same start, without the host's choices");
     bm_start(SB_PH_LOADING, 0);
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" MAC   SATURN BOMBER 3/12 YOURS");
+    in_room_at_boot();
     CHECK(row_of("Starting SATURN BOMBERMAN") == 0 && row_of(" R11, PEER") == 2, "who is loading");
     CHECK(row_of("Cancel the start") < 0 && row_of("Leave the room") >= 0, "no host choices; leave stays");
 
@@ -652,7 +658,7 @@ static void test_room_start_feedback(void)
     fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
     fake.room.row[1].flags = fake.room.row[2].flags = 0;
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" R11   SATURN BOMBER 3/12 YOURS");
+    in_room_at_boot();
     fake.room_ret = -1;
     fake.room_error = SB_E_STARTING;
     choose("Start the game");
@@ -666,7 +672,7 @@ static void test_room_start_without_them(void)
     start("rooms: consoles that did not load: the host is asked once, B waits");
     bm_start(SB_PH_LOADING, 1);
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" R11   SATURN BOMBER 3/12 YOURS");
+    in_room_at_boot();
     fake.room.phase = SB_PH_WAITING;
     sbc_room_secs = 230;
     fake_rooms_changed();
@@ -692,6 +698,31 @@ static void test_room_start_without_them(void)
     CHECK(strstr(fake.log, "do 12 1 0;") != 0, "DECIDE go: %s", fake.log);
 }
 
+static void test_the_cursor_keeps_its_row(void)
+{
+    start("rooms: the cursor stays on its row as the room changes, and Back returns to it");
+    bm_start(SB_PH_IDLE, 1);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    fake.room.row[0].flags = SB_M_HOST;
+    fake.room.row[1].flags = fake.room.row[2].flags = 0;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    choose(" P3  PEER");
+    CHECK(P.screen == PANEL_S_MEMBER, "PEER's moves");
+    press(PANEL_B);
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " P3  PEER"), "back on PEER's row: '%s'", shot.rows[shot.cursor].text);
+    choose("Start the game");
+    fake.room.phase = SB_PH_LOADING;
+    fake.room.row[0].flags = SB_M_HOST | SB_M_LOADED;
+    fake.room.row[1].flags = fake.room.row[2].flags = SB_M_LOADING;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Cancel the start"), "the Start row went: '%s'",
+          shot.rows[shot.cursor].text);
+}
+
 static void test_seats_past_the_game_sit_out(void)
 {
     start("rooms: twelve seats; a two-player game's P3-P12 sit out");
@@ -703,7 +734,7 @@ static void test_seats_past_the_game_sit_out(void)
     fake_member(1, 1, 0, "MAC");
     fake_member(2, 2, 0, "PEER");
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" R11   DIE HARD ARCA 3/12 YOURS");
+    in_room_at_boot();
     int r = row_of(" P3  PEER              SITS OUT");
     CHECK(r >= 0 && shot.rows[r].grey, "P3 sits out, greyed");
     CHECK(row_of(" P12 -                 SITS OUT") >= 0, "up to P12");
@@ -817,7 +848,7 @@ static void test_cursor_skips_headings(void)
     fake_member(0, 1, 0, "R11");
     fake_member(1, SB_SEAT_NONE, 0, "MAC");
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" PEER  SATURN BOMBERM 2/4 YOURS");
+    in_room_at_boot();
     CHECK(P.screen == PANEL_S_ROOM, "the room");
     draw();
     CHECK(!strcmp(shot.rows[shot.cursor].text, " P1 PEER                   HOST"), "opens on the first seat: '%s'",
@@ -898,6 +929,7 @@ int main(void)
     test_room_start_feedback();
     test_room_start_without_them();
     test_seats_past_the_game_sit_out();
+    test_the_cursor_keeps_its_row();
     test_room_invite_from_the_player();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

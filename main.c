@@ -2221,7 +2221,7 @@ static void __attribute__((noreturn)) panel_ui(void)
     panel_busy(&PN, 0);
     pn_online();
     if (sbc_pending_game == P->match_id && (sbc_helper_caps & SB_CAP_ROOMS)) {
-        PN.opening = 1;                         /* a room's start: its screen says who is still loading */
+        PN.opening = 2;                         /* a room's start: its screen says who is still loading */
     } else if (sbc_pending_game == P->match_id) {     /* both picked this game: no menu, straight to the start */
         char cap[40];
         memcpy(pending_name, sbc_pending_name, sizeof(pending_name));

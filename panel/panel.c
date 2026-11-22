@@ -752,7 +752,7 @@ static void build(panel_t* p)
 
 static void go(panel_t* p, int screen)
 {
-    if (p->depth < 4) p->stack[p->depth++] = p->screen;
+    if (p->depth < 4) { p->stack_sel[p->depth] = p->sel; p->stack[p->depth++] = p->screen; }
     p->screen = screen;
     p->sel = p->top = 0;
     build(p);
@@ -760,8 +760,11 @@ static void go(panel_t* p, int screen)
 
 static void back(panel_t* p)
 {
-    p->screen = p->depth ? p->stack[--p->depth] : PANEL_S_LOBBY;
-    p->sel = p->top = 0;
+    int sel = 0;
+    if (p->depth) { p->depth--; p->screen = p->stack[p->depth]; sel = p->stack_sel[p->depth]; }
+    else p->screen = PANEL_S_LOBBY;
+    p->sel = sel;
+    p->top = 0;
     build(p);
 }
 
@@ -813,6 +816,7 @@ void panel_init(panel_t* p, const panel_host_t* host)
 
 void panel_set_online(panel_t* p, int online, const char* status, const char* my_name)
 {
+    if (online && !p->online) p->opening = 2;     /* back on the call (a reset): straight to our room, if any */
     p->online = online;
     p->status = status;
     if (my_name) { memcpy(p->me, my_name, 12); p->me[12] = '\0'; }
@@ -915,6 +919,8 @@ static void poll_rooms(panel_t* p)
     if (p->opening && p->room.handle) {
         p->opening = 0;
         if (p->screen != PANEL_S_ROOM && p->screen != PANEL_S_ASK) go(p, PANEL_S_ROOM);
+    } else if (p->opening == 2) {
+        p->opening = 0;                     /* booted outside a room: nothing to open */
     } else if (p->opening && p->room.note) {
         p->opening = 0;
         panel_message(p, "Online", p->room.note == SB_E_PRIVATE ? "That room is by invite only." :
@@ -961,9 +967,15 @@ int panel_poll(panel_t* p)
     raise_asks(p);
     if (p->screen == PANEL_S_LOBBY || p->screen == PANEL_S_PLAYER || p->screen == PANEL_S_ASK ||
         p->screen == PANEL_S_RJOIN || room_screen(p->screen)) {
-        int sel = p->sel;
+        int sel = p->sel, kind = sel < p->n ? p->row[sel].kind : -1;
+        uint32_t arg = sel < p->n ? p->row[sel].arg : 0;
         build(p);
-        if (p->screen != PANEL_S_LOBBY) place(p, sel);
+        if (p->screen != PANEL_S_LOBBY) {   /* the cursor stays on its row; a row that went: the first one */
+            int at = -1;
+            for (int i = 0; i < p->n && at < 0; i++)
+                if (p->row[i].kind == kind && p->row[i].arg == arg) at = i;
+            place(p, at >= 0 ? at : 0);
+        }
     }
     return 1;
 }
