@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""Seven headless players for a round of Saturn Bomberman hosted by a real console: each is an sbhelper with its own
-name and ports and a scripted lobby disc (rig/roombots.py), on the real LAN and saturn.dreampipe.net room -1. They join
-the first public Bomberman room hosted by HOST, go into the game when it starts and play its lockstep session with a
-pad that follows the current mode.
+"""Headless players for a room hosted by a real console. Each bot is an sbhelper with its own name and ports and a
+scripted Saturn that behaves like a MiSTer player's: its helper loads discs through a fake MiSTer_cmd (rig/fakemister.py)
+from the bot's own online folder (a lobby disc and the game's disc), and the console "resets" into whatever was loaded.
+So a bot follows the room exactly as a MiSTer does: the room's start loads the game, the game's switchboard (the panel)
+takes START, and when the session ends (the host reset, the room's game is over) the helper sends it back to the lobby
+disc. Bots follow HOST into whatever public room HOST is in, accept HOST's invites, and play the session with a pad that
+follows the current mode.
 
   /usr/bin/python3 rig/botround.py start [--dir /tmp/botround] [--host R11] [--names BOT2,...] [--port 20013]
-  /usr/bin/python3 rig/botround.py ctl [BOT3] idle|select|walk|play|status|stop|lobby|join [HOST]|leave|auto on|off
+  /usr/bin/python3 rig/botround.py ctl [BOT3] idle|select|walk|play|lobby|leave|join [HOST]
+  /usr/bin/python3 rig/botround.py ctl status|stop|follow HOST|auto on|off
+  /usr/bin/python3 rig/botround.py ctl HOST reset|start|leave     (selftest's host stand-in only)
   /usr/bin/python3 rig/botround.py stop
-  /usr/bin/python3 rig/botround.py selftest       a Mac-only round: fakemm, a host stand-in, the bots, every mode
+  /usr/bin/python3 rig/botround.py selftest       a Mac-only round: fakemm, a host stand-in, the bots, every behaviour
 
 Modes: idle (all pads released), select (C, the confirm button, three times a second apart, then nothing), play
-(walk and drop bombs: rig/lsbots.bot_pad), walk (the same walking, never C). A bot's name before the
-mode sets just that bot; a bare mode sets every bot. lobby: bots in a game hang up and go back to the lobby screen; they also do
-that by themselves after LOST_S without a bundle. The process stops itself after --hours (default 2)."""
+(walk and drop bombs: rig/lsbots.bot_pad), walk (the same walking, never C). A bot's name before the word sets just that
+bot; a bare word every bot. lobby: the console is reset into the lobby disc (a session ends). leave: leave the room
+(auto-follow is then off for that bot until join). join [HOST]: join HOST's room and follow HOST again. A bot whose game
+gets no bundle for LOST_S is reset into the disc it is on, as a player would. The process stops itself after --hours."""
 
 import argparse
 import json
@@ -29,14 +35,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "helper", "tests"))
 sys.path.insert(0, HERE)
 import test_e2e  # noqa: E402
+import test_games  # noqa: E402
+from fakemister import FakeMister  # noqa: E402
 from lsbots import bot_pad  # noqa: E402
 
 sb = test_e2e.sb
-BOMBERMAN = 0xBEA659FF
+BOMBERMAN = 0x31D46A28          # SBBOMB with the 12-seat hook (patches/bomberman)
 CTL_PORT = 7791
-LOST_S = 120
+LOST_S = 30
+BOOT_S = 2.0                    # a reset: the disc's switchboard calls the helper again after this
 PAD_C = 0x02
 MODES = ("idle", "select", "play", "walk")
+LOBBY = (0, b"SATURN ONLINE")
 
 
 def say(msg):
@@ -44,6 +54,7 @@ def say(msg):
 
 
 class Screen(test_e2e.LobbySaturn):
+    """A disc's panel on the helper call: the lobby disc (game 0) or a game disc's switchboard."""
     caps = 0x5F | sb.CAP_ROOMS
 
     def rooms(self):
@@ -58,8 +69,13 @@ class Screen(test_e2e.LobbySaturn):
         return out
 
     def room(self):
+        """(handle (0: none), my seat, phase)."""
         t, _, b = self.ask(sb.T_ROOM_Q, b"\0")
-        return b[1], b[8]               # handle (0: none), my seat
+        off = 14
+        for _ in range(b[13]):
+            off += 5 + b[off + 4]
+        phase = b[off] if off < len(b) else 0
+        return b[1], b[8], phase
 
     def do(self, op, a=0, b=0):
         t, _, body = self.ask(sb.T_ROOM_DO, bytes([op, a]) + struct.pack(">I", b))
@@ -67,7 +83,7 @@ class Screen(test_e2e.LobbySaturn):
 
 
 class Round:
-    """What every bot reads: the mode, which room to join, the stop flag."""
+    """What every bot reads: the mode, whom to follow, the stop flag."""
 
     def __init__(self, a, names):
         self.lock = threading.Lock()
@@ -84,139 +100,198 @@ class Bot:
         pf = os.path.join(self.dir, "netlink_player.txt")
         with open(pf, "w") as f:
             f.write(name + "\n")
+        self.online = os.path.join(self.dir, "games", "online")
+        self.discs = {"SBLOBBY": LOBBY, "SBBOMB": (rnd.game, b"SATURN BOMBERMAN")}
+        if not os.path.exists(os.path.join(self.online, "SBBOMB")):
+            test_games.make_lobby_disc(os.path.join(self.online, "SBLOBBY"))
+            test_games.make_disc(os.path.join(self.online, "SBBOMB"), "SBBOMB", rnd.game, "SATURN BOMBERMAN")
+        self.mister = FakeMister(os.path.join(self.dir, "MiSTer_cmd"), self.on_load,
+                                 lambda m: say("%s: %s" % (self.name, m)))
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(port), SBHELPER_PLAYER_FILE=pf,
                    SBHELPER_UDP_PORT=str(port), SBHELPER_STATE_FILE=os.path.join(self.dir, "sbhelper_state.json"),
                    PYTHONDONTWRITEBYTECODE="1", SBHELPER_WEB_PORT="0")
         if a.matchmaker:
             env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
         args = (["--matchmaker", a.matchmaker, "--stun", a.stun] if a.matchmaker else []) + \
-            (["--games", a.games] if host_standin and a.games else [])
+            ["--games", self.online, "--mister-cmd", os.path.join(self.dir, "MiSTer_cmd"), "--mgl-dir", self.dir]
         self.log_path = os.path.join(self.dir, "sbhelper.log")
         self.p = subprocess.Popen([sys.executable, test_e2e.SUT] + args, env=env, stdout=open(self.log_path, "a"),
                                   stderr=subprocess.STDOUT)
         self.port, self.host_standin, self.want_players = port, host_standin, a.players
         self.cmds = []
-        self.state, self.room_host, self.handle, self.seat = "lobby", None, 0, None
-        self.runs = self.stalls = self.sessions = 0
+        self.lock = threading.Lock()
+        self.disc, self.reload = LOBBY, None
+        self.state, self.room_host, self.handle, self.seat, self.phase = "booting", None, 0, None, 0
+        self.follow = True              # follow the round's host; "leave" stops it, "join" starts it again
+        self.runs = self.stalls = self.sessions = self.loads = 0
         self.last_bundle = None
-        self.go_lobby = False
         self.mode, self.mode_ser = "idle", 0
-        self.started = False
-        self.played = None              # (room, game) of our last session: not gone into again
+        self.started = False            # host stand-in: its first start is pressed (later ones on "HOST start")
+        self.press_start = self.reset = False
+        self.join_at = 0.0
 
     def log(self):
         with open(self.log_path) as f:
             return f.read()
 
+    def on_load(self, cue):
+        """The helper's load_core: the console resets into that disc."""
+        folder = os.path.basename(os.path.dirname(cue))
+        disc = self.discs.get(folder)
+        if disc is None:
+            say("%s: load_core of %s: not one of our discs" % (self.name, cue))
+            return
+        with self.lock:
+            self.reload = disc
+            self.loads += 1
+
+    def take_reload(self):
+        with self.lock:
+            d, self.reload = self.reload, None
+        return d
+
     def set_mode(self, mode):
         self.mode, self.mode_ser = mode, self.mode_ser + 1
 
     def command(self, words):
-        self.cmds.append(words)
+        with self.lock:
+            self.cmds.append(words)
 
     def status(self):
         age = None if self.last_bundle is None else round(time.monotonic() - self.last_bundle, 1)
         return dict(name=self.name, mode=self.mode, state=self.state, room=self.room_host, handle=self.handle,
-                    seat=None if self.seat is None else self.seat + 1, frame=self.runs, stalls=self.stalls,
-                    last_bundle_s=age, sessions=self.sessions, helper_alive=self.p.poll() is None)
+                    seat=None if self.seat is None else self.seat + 1, phase=self.phase, frame=self.runs,
+                    stalls=self.stalls, last_bundle_s=age, sessions=self.sessions, loads=self.loads,
+                    disc=self.disc[1].decode(), follow=self.follow, helper_alive=self.p.poll() is None)
 
     def run(self):
         try:
             while not self.rnd.stopping.is_set():
-                game = self.lobby()
-                if game is None:
-                    return
-                self.play(game)
+                start = self.panel()
+                if start is not None:
+                    self.play(*start)
+                d = self.take_reload()
+                if d is not None:
+                    self.disc = d
+                    self.state = "resetting into %s" % d[1].decode()
+                    time.sleep(BOOT_S)
         except Exception as e:      # a bot that dies says so in status rather than vanishing
             self.state = "error: %r" % (e,)
             say("%s: %s" % (self.name, self.state))
 
-    def lobby(self):
-        """The lobby disc: rooms, our seat, until our room starts a game (its id) or we stop (None)."""
-        s = Screen(self, 0, b"SATURN ONLINE")
-        self.state, last = "lobby", None
+    def _commands(self, s, rooms, handle):
+        with self.lock:
+            cmds, self.cmds = self.cmds, []
+        for w in cmds:
+            if w[0] == "join":
+                if len(w) > 1:
+                    self.rnd.host = w[1]
+                self.follow, self.join_at = True, 0.0
+            elif w[0] == "leave":
+                self.follow = False
+                say("%s: leave -> %d" % (self.name, s.do(sb.RO_LEAVE) if handle else 0))
+            elif w[0] == "lobby":
+                with self.lock:
+                    self.reload = LOBBY
+                say("%s: reset into the lobby disc" % self.name)
+
+    def _follow(self, s, rooms, handle):
+        """In HOST's public room, or asking to be; accept HOST's invite."""
+        if not (self.follow and self.rnd.auto) or self.host_standin or time.monotonic() < self.join_at:
+            return
+        host = self.rnd.host
+        mine = [r for r in rooms if r["handle"] == handle] if handle else []
+        if mine and mine[0]["host"] == host:
+            return
+        for r in rooms:
+            if r["host"] != host or r["host"] in self.rnd.names:
+                continue
+            if r["flags"] & sb.RF_INVITED:
+                say("%s: accept %s's invite -> %d" % (self.name, host, s.do(sb.RO_ANSWER, r["handle"], 1)))
+            elif not r["flags"] & (sb.RF_PRIVATE | sb.RF_PLAYING) and r["taken"] < r["seats"]:
+                say("%s: join %s's room -> %d" % (self.name, host, s.do(sb.RO_JOIN, r["handle"], 0)))
+            else:
+                continue
+            self.join_at = time.monotonic() + 5.0
+            return
+
+    def panel(self):
+        """The disc's panel until a START for this disc ((call, START body)), a reload or a stop (None)."""
+        game, title = self.disc
+        s = Screen(self, game, title)
+        self.state, last = "on %s" % title.decode(), None
         try:
             while not self.rnd.stopping.is_set():
                 rows, tr = s.state(touched=True)
-                cmds, self.cmds = self.cmds, []
+                if rows is None and "start" in tr:
+                    if game:
+                        s, keep = None, s
+                        return keep, tr["start"]
+                    say("%s: a START on the lobby disc: ignored" % self.name)
                 rooms = s.rooms()
-                handle, seat = s.room()
-                for w in cmds:
-                    if w[0] == "join":
-                        rs = [r for r in rooms if r["host"] == w[1]]
-                        if rs:
-                            say("%s: join %s -> %d" % (self.name, w[1], s.do(sb.RO_JOIN, rs[0]["handle"], 0)))
-                        else:
-                            self.cmds.append(w)
-                    elif w[0] == "leave":
-                        say("%s: leave -> %d" % (self.name, s.do(sb.RO_LEAVE)))
+                handle, seat, phase = s.room()
+                self._commands(s, rooms, handle)
                 if self.host_standin:
-                    self.host_room(s, handle, rooms)
-                elif not handle and self.rnd.auto:
-                    for r in rooms:
-                        if (r["game"] == self.rnd.game and not r["flags"] & (sb.RF_PRIVATE | sb.RF_PLAYING) and
-                                r["taken"] < r["seats"] and r["host"] not in self.rnd.names and
-                                self.rnd.host in ("any", r["host"])):
-                            say("%s: join %s's room -> %d" % (self.name, r["host"],
-                                                             s.do(sb.RO_JOIN, r["handle"], 0)))
-                            break
-                self.handle = handle
+                    self.host_room(s, handle, rooms, phase)
+                else:
+                    self._follow(s, rooms, handle)
+                self.handle, self.phase = handle, phase
                 self.seat = None if not handle or seat == sb.SEAT_NONE else seat
                 mine = [r for r in rooms if r["handle"] == handle] if handle else []
                 self.room_host = mine[0]["host"] if mine else None
-                self.state = "lobby" if not handle else "in %s's room" % self.room_host
-                view = (handle, seat)
+                self.state = "%s, %s" % (title.decode(), "lobby" if not handle else "in %s's room" % self.room_host)
+                view = (handle, seat, phase, game)
                 if view != last:
-                    say("%s: room %d (%s) seat %s" % (self.name, handle, self.room_host,
-                                                      "-" if self.seat is None else "P%d" % (self.seat + 1)))
+                    say("%s: %s room %d (%s) seat %s phase %d" % (self.name, title.decode(), handle, self.room_host,
+                                                                  "-" if self.seat is None else "P%d" % (self.seat + 1),
+                                                                  phase))
                     last = view
-                if self.played and self.played[0] != handle:
-                    self.played = None
-                if rows is not None and tr.get("want") and handle and self.played != (handle, tr["want"]):
-                    self.played = (handle, tr["want"])
-                    return tr["want"]
-                time.sleep(1.0)
+                if self.reload is not None:
+                    return None
+                time.sleep(0.5)
         finally:
-            s.close()
+            if s is not None:
+                s.close()
         return None
 
-    def host_room(self, s, handle, rooms):
-        """The selftest's stand-in for the user: a public Bomberman room, started once every bot is seated."""
+    def host_room(self, s, handle, rooms, phase):
+        """The selftest's stand-in for the user: a public room, started once every bot is seated."""
         if not handle:
             say("%s: create -> %d, game -> %d" % (self.name, s.do(sb.RO_CREATE, 0),
                                                   s.do(sb.RO_GAME, 0, self.rnd.game)))
             return
         mine = [r for r in rooms if r["handle"] == handle]
-        if mine and mine[0]["taken"] >= self.want_players and not self.started:
-            self.started = True
+        if (mine and mine[0]["taken"] >= self.want_players and phase == sb.PH_IDLE and not self.started) or \
+                self.press_start:
+            self.started, self.press_start = True, False
             say("%s: start -> %d" % (self.name, s.do(sb.RO_START)))
 
-    def play(self, game):
-        """Our room started game: its switchboard says HELLO, takes START and plays until told otherwise."""
-        self.state = "loading %08X" % game
-        s = test_e2e.LobbySaturn(self, game, b"SATURN BOMBERMAN")
+    def play(self, s, start):
+        """GO, then the session until the helper ends it (a reload), we are told to, or the bundles stop."""
         try:
-            end, start = time.monotonic() + 120, None
-            while time.monotonic() < end and start is None and not self.rnd.stopping.is_set():
-                rows, tr = s.state()
-                if rows is None and "start" in tr:
-                    start = tr["start"]
-                time.sleep(0.3)
-            if start is None:
-                say("%s: no START for %08X" % (self.name, game))
-                return
             idx, g, master, seed = struct.unpack(">BIBI", start[:10])
             if master != sb.LS_MASTER:
                 say("%s: a relay START: a bot cannot play that" % self.name)
                 return
-            assert s.ask(sb.T_GO, bytes([idx]) + start[1:5])[0] == sb.T_GO_ACK
+            if s.ask(sb.T_GO, bytes([idx]) + start[1:5])[0] != sb.T_GO_ACK:
+                say("%s: GO refused" % self.name)
+                return
             self.session(s, seed >> 8 & 0xFF, seed & 0xFF)
         finally:
             s.close()
-            self.go_lobby = False
+
+    def _in_game_commands(self):
+        """lobby or leave during a game: the player resets (into the lobby disc, or this disc to leave from its
+        panel), which ends the session for this console."""
+        with self.lock:
+            words = [w[0] for w in self.cmds]
+            if "lobby" in words:
+                self.cmds = [w for w in self.cmds if w[0] != "lobby"]
+                self.reload = LOBBY
+            elif "leave" in words:
+                self.reload = self.disc
 
     def pad(self, r):
-        rnd = self.rnd
         mode, ser = self.mode, self.mode_ser
         if self.mode_serial != ser:
             self.mode_serial, self.mode_from = ser, r
@@ -236,9 +311,10 @@ class Bot:
         self.mode_serial = -1
         self.state = "playing seat %s of %d" % ("?" if self.seat is None else self.seat + 1, seats)
         say("%s: %s" % (self.name, self.state))
-        pads = open(os.path.join(self.dir, "pads.bin"), "wb")
-        rows = open(os.path.join(self.dir, "bundles.bin"), "wb")
-        self.modes = open(os.path.join(self.dir, "modes.txt"), "w")
+        tag = "s%d" % self.sessions
+        pads = open(os.path.join(self.dir, "pads-%s.bin" % tag), "wb")
+        rows = open(os.path.join(self.dir, "bundles-%s.bin" % tag), "wb")
+        self.modes = open(os.path.join(self.dir, "modes-%s.txt" % tag), "w")
         down = sb.LsDownParser(seats, width)
         s.s.settimeout(0.02)
         have = []
@@ -253,10 +329,19 @@ class Bot:
                 s.s.sendall(sb.ls_up(r, pad, 0, width))
                 next_ask, waited = time.monotonic() + 0.033, False
                 while not have:
-                    if self.go_lobby or self.rnd.stopping.is_set() or time.monotonic() - self.last_bundle > LOST_S:
-                        self.state = "back in the lobby (%s)" % ("told" if self.go_lobby or self.rnd.stopping.is_set()
-                                                                 else "no bundle for %d s" % LOST_S)
+                    self._in_game_commands()
+                    if self.reset:          # the stand-in's console is reset: its disc's switchboard comes back
+                        self.reset = False
+                        with self.lock:
+                            self.reload = self.disc
+                    if self.reload is not None or self.rnd.stopping.is_set():
+                        self.state = "the game ends here (%s)" % ("reset" if self.reload is not None else "stop")
                         say("%s: %s after frame %d" % (self.name, self.state, self.runs))
+                        return
+                    if time.monotonic() - self.last_bundle > LOST_S:
+                        say("%s: no bundle for %d s after frame %d: reset" % (self.name, LOST_S, self.runs))
+                        with self.lock:
+                            self.reload = self.disc
                         return
                     try:
                         data = s.s.recv(4096)
@@ -280,6 +365,9 @@ class Bot:
             for f in (pads, rows, self.modes):
                 f.close()
 
+    def close(self):
+        self.mister.close()
+
 
 def control(rnd, bots, port):
     srv = socket.socket()
@@ -292,33 +380,34 @@ def control(rnd, bots, port):
         f = c.makefile("rw")
         w = (f.readline() or "").split()
         reply = {"ok": True}
-        if w and w[0] in MODES:
+        who = [b for b in bots if w and b.name == w[0].upper()]
+        targets = who or [b for b in bots if not b.host_standin]
+        words = w[1:] if who else w
+        if who and who[0].host_standin and words[:1] in (["reset"], ["start"], ["leave"]):
+            if words[0] == "reset":
+                who[0].reset = True
+            elif words[0] == "start":
+                who[0].press_start = True
+            else:
+                who[0].command(words)       # it makes a new room at once
+        elif words and words[0] in MODES:
             with rnd.lock:
-                rnd.mode = w[0]
-                for b in bots:
-                    b.set_mode(w[0])
-            say("mode %s" % w[0])
-        elif len(w) == 2 and w[1] in MODES and any(b.name == w[0].upper() for b in bots):
-            with rnd.lock:
-                for b in bots:
-                    if b.name == w[0].upper():
-                        b.set_mode(w[1])
-            say("%s mode %s" % (w[0].upper(), w[1]))
-        elif w[:1] == ["status"]:
+                if not who:
+                    rnd.mode = words[0]
+                for b in targets:
+                    b.set_mode(words[0])
+            say("%s mode %s" % (w[0].upper() if who else "every bot", words[0]))
+        elif words[:1] == ["status"]:
             reply = dict(mode=rnd.mode, host=rnd.host, auto=rnd.auto, up_s=int(time.time() - t0),
                          stops_in_s=int(rnd.deadline - time.monotonic()), bots=[b.status() for b in bots])
-        elif w[:1] == ["join"]:
-            for b in bots:
-                b.command(["join", w[1] if len(w) > 1 else rnd.host])
-        elif w[:1] == ["leave"]:
-            for b in bots:
-                b.command(["leave"])
-        elif w[:1] == ["lobby"]:
-            for b in bots:
-                b.go_lobby = True
-        elif w[:1] == ["auto"] and len(w) == 2 and w[1] in ("on", "off"):
-            rnd.auto = w[1] == "on"
-        elif w[:1] == ["stop"]:
+        elif words[:1] in (["join"], ["leave"], ["lobby"]):
+            for b in targets:
+                b.command(words)
+        elif words[:1] == ["follow"] and len(words) == 2:
+            rnd.host = words[1].upper()
+        elif words[:1] == ["auto"] and len(words) == 2 and words[1] in ("on", "off"):
+            rnd.auto = words[1] == "on"
+        elif words[:1] == ["stop"]:
             rnd.stopping.set()
         else:
             reply = {"ok": False, "error": "? %s" % " ".join(w)}
@@ -341,9 +430,9 @@ def run(a):
     threads = [threading.Thread(target=b.run, daemon=True) for b in bots]
     for t in threads:
         t.start()
-    say("%d bots on ports %d-%d, ctl 127.0.0.1:%d, %s, host %s, stops in %g h" % (
+    say("%d bots on ports %d-%d, ctl 127.0.0.1:%d, %s, following %s, game %08X, stops in %g h" % (
         len(names), a.port, a.port + len(names) - 1, a.ctl_port, a.matchmaker or "saturn.dreampipe.net room -1",
-        a.host, a.hours))
+        a.host, a.game, a.hours))
     n = 0
     while not rnd.stopping.wait(1.0):
         n += 1
@@ -357,6 +446,7 @@ def run(a):
     for t in threads:
         t.join(5)
     for b in bots:
+        b.close()
         if b.p.poll() is None:
             b.p.terminate()
     for b in bots:
@@ -383,12 +473,12 @@ def ctl(port, line):
 def show(st):
     if not st or "bots" not in st:
         return json.dumps(st)
-    lines = ["mode %s, host %s, auto-join %s, up %d s, stops in %d s" % (
+    lines = ["mode %s, following %s, auto-join %s, up %d s, stops in %d s" % (
         st["mode"], st["host"], "on" if st["auto"] else "off", st["up_s"], st["stops_in_s"])]
     for b in st["bots"]:
-        lines.append("  %-6s %-6s %-24s room %-6s seat %-4s frame %-6d stalls %-5d last bundle %s s%s" % (
-            b["name"], b.get("mode", "-"), b["state"][:24], b["room"] or "-", "P%d" % b["seat"] if b["seat"] else "-", b["frame"],
-            b["stalls"], "-" if b["last_bundle_s"] is None else b["last_bundle_s"],
+        lines.append("  %-6s %-6s %-34s seat %-4s phase %d frame %-6d stalls %-5d sessions %d loads %d%s%s" % (
+            b["name"], b.get("mode", "-"), b["state"][:34], "P%d" % b["seat"] if b["seat"] else "-", b["phase"],
+            b["frame"], b["stalls"], b["sessions"], b["loads"], "" if b["follow"] else "  (not following)",
             "" if b["helper_alive"] else "  HELPER DEAD"))
     return "\n".join(lines)
 
@@ -439,18 +529,15 @@ def group(pid):
 def selftest(a):
     """A Mac-only round: fakemm and STUN in this process, a host stand-in (seat 1) and the bots on 127.0.0.1."""
     import shutil
-    import test_games
     d = a.dir + "-selftest"
     shutil.rmtree(d, ignore_errors=True)
-    games = os.path.join(d, "games")
-    test_games.make_disc(os.path.join(games, "SBBM"), "SBBM", BOMBERMAN, "SATURN BOMBERMAN")
     mm, st = test_e2e.Matchmaker(), test_e2e.Stun()
     port = a.ctl_port + 1
     common = ["--dir", d, "--ctl-port", str(port), "--port", str(a.port), "--names", a.names]
     start(argparse.Namespace(dir=d, ctl_port=port), common + [
-        "--matchmaker", mm.url, "--stun", "127.0.0.1:%d" % st.port, "--host", "HOST", "--host-standin", "HOST",
-        "--games", games])
-    nbots = len(a.names.split(","))
+        "--matchmaker", mm.url, "--stun", "127.0.0.1:%d" % st.port, "--host", "HOST", "--host-standin", "HOST"])
+    names = [n.strip().upper() for n in a.names.split(",")]
+    nbots = len(names)
     fails = []
 
     def check(what, ok):
@@ -467,16 +554,24 @@ def selftest(a):
             time.sleep(1)
         return ctl(port, "status")
 
+    def bots(s):
+        return [b for b in s["bots"] if b["name"] != "HOST"]
+
+    def playing(s, who=None):
+        return all(b["state"].startswith("playing") for b in s["bots"] if who is None or b["name"] in who)
+
+    def in_room(s):
+        return all(b["room"] == "HOST" and b["phase"] == 0 and b["state"].endswith("in HOST's room") for b in s["bots"])
+
     try:
-        s = wait(lambda s: all(b["state"].startswith("playing") for b in s["bots"]), 240)
+        s = wait(playing, 240)
         print(show(s))
-        check("all %d bots and the host in one lockstep session" % nbots,
-              all(b["state"].startswith("playing") for b in s["bots"]))
+        check("all %d bots and the host in one lockstep session, each loaded by its helper" % nbots,
+              playing(s) and all(b["loads"] >= 1 and b["disc"] == "SATURN BOMBERMAN" for b in s["bots"]))
         check("seats 1-%d, the host in seat 1" % (nbots + 1),
               sorted(b["seat"] or 0 for b in s["bots"]) == list(range(1, nbots + 2)) and s["bots"][0]["seat"] == 1)
-        marks = {}
         t_run = 0
-        solo = a.names.split(",")[1 if nbots > 1 else 0].strip().upper()
+        solo = names[1 if nbots > 1 else 0]
         for mode, secs in (("idle", 6), ("select", 6), ("play", 8), ("walk", 8), (solo + " play", 8), ("idle", 4)):
             ctl(port, mode)
             time.sleep(secs)
@@ -484,53 +579,72 @@ def selftest(a):
             if " " in mode:
                 cur = ctl(port, "status")
                 check("status shows modes: %s play, the rest walk" % solo,
-                      {b["name"]: b["mode"] for b in cur["bots"]} ==
-                      {b["name"]: "play" if b["name"] == solo else "walk" for b in cur["bots"]})
+                      {b["name"]: b["mode"] for b in bots(cur)} ==
+                      {b["name"]: "play" if b["name"] == solo else "walk" for b in bots(cur)})
         s = ctl(port, "status")
-        print(show(s))
         check("frames advance at a console's pace: %d in %.0f s" % (min(b["frame"] for b in s["bots"]), t_run),
               t_run * 50 < min(b["frame"] for b in s["bots"]) < t_run * 70)
         seats = {b["name"]: b["seat"] - 1 for b in s["bots"]}
-        ctl(port, "lobby")
-        time.sleep(3)
-        delay = sb.game_seats("SATURN BOMBERMAN")[3]
+        nseat = nbots + 1
+        ctl(port, "HOST reset")             # mid-game, as a MiSTer's OSD reset: its disc's switchboard comes back
+        s = wait(in_room, 60)
+        print(show(s))
+        check("the host's reset ends the game for every bot: all back in HOST's room, none playing", in_room(s))
+        check("each bot went back through a lobby-disc load (like a MiSTer)",
+              all(b["loads"] >= 2 for b in bots(s)))
+        check("the room is clean after the reset (phase idle on every bot)", all(b["phase"] == 0 for b in bots(s)))
+
         rows = {}
         for name, seat in seats.items():
-            raw = open(os.path.join(d, name, "bundles.bin"), "rb").read()
-            rows[name] = [raw[i:i + 8] for i in range(0, len(raw) - 7, 8)]
+            raw = open(os.path.join(d, name, "bundles-s1.bin"), "rb").read()
+            rows[name] = [raw[i:i + nseat] for i in range(0, len(raw) - nseat + 1, nseat)]
         n = min(len(r) for r in rows.values())
         ref = rows["HOST"][:n]
         check("every console took the same %d bundles" % n, all(r[:n] == ref for r in rows.values()))
+        delay = sb.game_seats("SATURN BOMBERMAN")[3]
         ok = True
         seen = {m: set() for m in MODES}
-        per_bot = {}
         for name, seat in seats.items():
-            pads = open(os.path.join(d, name, "pads.bin"), "rb").read()
-            modes = [l.split() for l in open(os.path.join(d, name, "modes.txt"))]
+            pads = open(os.path.join(d, name, "pads-s1.bin"), "rb").read()
+            modes = [l.split() for l in open(os.path.join(d, name, "modes-s1.txt"))]
             for f in range(delay, n):
                 if ref[f][seat] != sb.ls_pad(pads[f - delay]):
                     ok = False
                 at = [m for r, m in modes if int(r) <= f - delay]
                 if name != "HOST" and at:
                     seen[at[-1]].add(ref[f][seat])
-                    last = [(int(r), m) for r, m in modes if m != "idle"][-1]
-                    nxt = [int(r) for r, m in modes if int(r) > last[0]]
-                    if last[0] <= f - delay and (not nxt or f - delay < nxt[0]):
-                        per_bot.setdefault(name, set()).add(ref[f][seat])
         check("each seat's byte in the bundles is its pad from %d frames before" % delay, ok)
         check("idle: bots' pads all released (%s)" % sorted(seen["idle"]), seen["idle"] == {0})
         check("select: only C, and released (%s)" % sorted(seen["select"]), seen["select"] == {0, PAD_C})
-        check("play: walking and bombs (%d distinct bytes)" % len(seen["play"]),
-              any(v & 0xF0 for v in seen["play"]) and any(v & PAD_C for v in seen["play"]))
-        check("walk: directions, never C (%d distinct bytes)" % len(seen["walk"]),
-              any(v & 0xF0 for v in seen["walk"]) and not any(v & PAD_C for v in seen["walk"]))
-        check("per-bot: %s bombs, the others' last mode (walk) has no C" % solo,
-              bool(per_bot.get(solo)) and any(v & PAD_C for v in per_bot[solo]) and
-              not any(v & PAD_C for n_, vs in per_bot.items() if n_ != solo for v in vs))
-        check("host's seat stays released", {r[0] for r in ref} == {0})
-        s = wait(lambda s: all(b["state"] in ("lobby",) or "room" in b["state"] for b in s["bots"]), 30)
-        check("ctl lobby: every bot back on the lobby screen", all(not b["state"].startswith("playing")
-                                                                   for b in s["bots"]))
+        check("play: walking and bombs", any(v & 0xF0 for v in seen["play"]) and any(v & PAD_C for v in seen["play"]))
+        check("walk: directions, never C", any(v & 0xF0 for v in seen["walk"]) and
+              not any(v & PAD_C for v in seen["walk"]))
+
+        ctl(port, "HOST start")             # one press brings everyone in again
+        s = wait(playing, 120)
+        check("one Start after the reset brings everyone in", playing(s))
+        print(show(s))
+        ctl(port, "%s leave" % solo)
+        s = wait(lambda s: [b for b in s["bots"] if b["name"] == solo][0]["room"] is None, 60)
+        check("per-bot leave: %s leaves (its session ends, it is out of the room)" % solo,
+              [b for b in s["bots"] if b["name"] == solo][0]["room"] is None)
+        check("the others play on", playing(s, set(names + ["HOST"]) - {solo}))
+        ctl(port, "%s join HOST" % solo)
+        time.sleep(8)
+        s = ctl(port, "status")
+        check("no joining mid-game: %s waits outside" % solo, [b for b in s["bots"] if b["name"] == solo][0]["room"] is None)
+        ctl(port, "HOST reset")
+        s = wait(lambda s: [b for b in s["bots"] if b["name"] == solo][0]["room"] == "HOST" and in_room(s), 90)
+        check("per-bot join: once the game is over %s is back in HOST's room" % solo, in_room(s))
+        old = {b["name"]: b["handle"] for b in s["bots"]}
+        ctl(port, "HOST leave")             # the host makes a new room: the old one passes to a bot
+        s = wait(lambda s: in_room(s) and s["bots"][0]["handle"] != old["HOST"], 60)
+        check("the bots follow the host into its new room", in_room(s) and
+              all(b["handle"] == s["bots"][0]["handle"] for b in s["bots"]))
+        ctl(port, "lobby")
+        s = wait(lambda s: all(b["disc"] == "SATURN ONLINE" and not b["state"].startswith("playing")
+                               for b in bots(s)), 60)
+        check("ctl lobby: every bot reset into the lobby disc", all(b["disc"] == "SATURN ONLINE" for b in bots(s)))
     finally:
         left = stop(argparse.Namespace(dir=d, ctl_port=port))
         check("stop: no process left", not left)
@@ -546,19 +660,19 @@ def main():
     ap.add_argument("cmd", choices=("start", "run", "ctl", "stop", "selftest"))
     ap.add_argument("words", nargs="*")
     ap.add_argument("--dir", default="/tmp/botround")
-    ap.add_argument("--names", default="BOT2,BOT3,BOT4,BOT5,BOT6,BOT7,BOT8")
+    ap.add_argument("--names", default="BOT2,BOT3,BOT4,BOT5,BOT6,BOT7")
     ap.add_argument("--port", type=int, default=20013, help="first helper port; LAN announces reach 20011-20019")
-    ap.add_argument("--host", default="R11", help="join this player's public room ('any': any player's)")
+    ap.add_argument("--host", default="R11", help="follow this player into its public room")
     ap.add_argument("--game", type=lambda x: int(x, 16), default=BOMBERMAN)
     ap.add_argument("--ctl-port", type=int, default=CTL_PORT)
     ap.add_argument("--hours", type=float, default=2.0)
     ap.add_argument("--matchmaker")
     ap.add_argument("--stun")
     ap.add_argument("--host-standin")
-    ap.add_argument("--games")
     a = ap.parse_args()
     a.dir = os.path.abspath(a.dir)
     a.players = len(a.names.split(",")) + 1
+    a.host = a.host.upper()
     if a.cmd == "run":
         run(a)
     elif a.cmd == "start":

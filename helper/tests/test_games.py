@@ -586,8 +586,8 @@ class LobbyReturn(PickBase):
 
     def fake_links(self, where):
         import types
-        self.h.links = types.SimpleNamespace(local={"where": where}, want_launch=False, loading=False,
-                                             _info_all=lambda: None)
+        self.h.links = types.SimpleNamespace(local={"where": where}, present=where != sb.W_AWAY, want_launch=False,
+                                             loading=False, _info_all=lambda: None)
 
     def test_a_room_start_for_this_disc_keeps_it_no_lobby_reload(self):
         self.fake_links(sb.W_SWITCHBOARD)
@@ -602,6 +602,11 @@ class LobbyReturn(PickBase):
         self.assertIn('path="online/SBDH/SBDH.cue"', self.mgl())
         self.run_for(1.0)
         self.assertEqual(self.cmd_text().count("load_core"), 1)
+
+    def test_a_room_start_between_calls_loads_its_disc(self):
+        self.fake_links(sb.W_AWAY)                           # the call ended: the lobby reload is on its way
+        self.h._partner_pick(DIE_HARD, "the room's start")
+        self.assertIn('path="online/SBDH/SBDH.cue"', self.mgl())
 
     def test_a_start_that_ends_before_its_load_goes_loads_nothing(self):
         self.fake_links(sb.W_SWITCHBOARD)

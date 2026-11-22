@@ -4691,7 +4691,7 @@ class Helper:
         """The partner picked game (or our room started it): load it here when we can (a MiSTer with the disc), else
         our player puts it in."""
         L = self.links
-        if game == self.game and (L is None or L.local["where"] != W_PLAYING):
+        if game == self.game and (L is None or (L.present and L.local["where"] == W_SWITCHBOARD)):
             if self.launch_at is not None and self.launch_lobby:
                 self.launch_at, self.launch_lobby = None, 0     # the start is for this disc: no lobby reload
                 log.info("%s %08X: this disc; the lobby reload is off", what, game)

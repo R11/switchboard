@@ -373,7 +373,8 @@ MUTATIONS = [
      "                self.launch_at, self.launch_lobby = None, 0     # the start is for this disc", 
      "                pass     # the start is for this disc"),
     (PY, "lobby return: a console in the last game is not reloaded",
-     '        if game == self.game and (L is None or L.local["where"] != W_PLAYING):', "        if game == self.game:"),
+     '        if game == self.game and (L is None or (L.present and L.local["where"] == W_SWITCHBOARD)):',
+     "        if game == self.game:"),
     (PY, "lobby return: a cancelled start still loads", "        if self.launch_at is not None and not self.launch_lobby:\n            self.launch_at = None",
      "        if False:\n            self.launch_at = None"),
 ]

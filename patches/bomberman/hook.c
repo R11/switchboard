@@ -26,16 +26,17 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 #define STALL  0x80
 #define VALID  0x40
 #define QN     8                    /* bundles held; the helper never sends one QN or more past our run */
+#define NP     12                   /* two six-player taps */
 
 /* Loaded with the file, so 0 at boot; S is not (hook.ld) and start() clears it. */
 static unsigned char started __attribute__((section(".data")));
 
 /* Byte fields first: SH-2 reaches them only at displacements 0-15. */
 static struct {
-    unsigned char seats, local, st, rem, k, c, extra;   /* seats 0: play as the stock disc */
-    unsigned short stalls, drops, rx_bad;
+    unsigned char seats, local, st, k, c, extra, extra_hi;  /* seats 0: play as the stock disc */
+    unsigned short rem, stalls, drops, rx_bad;
     unsigned long run, rx_next, tick_prev;
-    unsigned char q[QN][8], last[8], cur[8];
+    unsigned char q[QN][NP], last[NP], cur[NP];
     per_rec recs[12];
     unsigned char ports[4];
 } S;
@@ -78,18 +79,26 @@ static void rx_byte(unsigned char b)
         } else if (b != SYNC) {
             S.st = 0;
         }
-    } else if (S.st == 2) {
-        S.st = 0;
-        if (b & S.extra) {
+    } else if (S.st == 2 || S.st == 5) {     /* the mask: seats 1-8, then (past 8 seats) 9-12 */
+        if (b & (S.st == 2 ? S.extra : S.extra_hi)) {
+            S.st = 0;
             S.rx_bad++;
             return;
         }
-        S.rem = b;
         S.c = chk(S.c, b);
-        for (i = 0; i < 8; i++)
+        if (S.st == 2) {
+            S.rem = b;
+            if (S.seats > 8) {
+                S.st = 5;
+                return;
+            }
+        } else {
+            S.rem |= (unsigned short)(b << 8);
+        }
+        for (i = 0; i < NP; i++)
             S.cur[i] = S.last[i];
         S.k = 0;
-        S.st = b ? 3 : 4;
+        S.st = S.rem ? 3 : 4;
     } else if (S.st == 3) {
         while (!(S.rem & 1)) {
             S.rem >>= 1;
@@ -106,7 +115,7 @@ static void rx_byte(unsigned char b)
             S.rx_bad++;
             return;
         }
-        for (i = 0; i < 8; i++)
+        for (i = 0; i < NP; i++)
             S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
         S.rx_next++;
     }
@@ -165,16 +174,17 @@ static void start(void)
     SEED = 0;                       /* a warm reset must not find it again */
     for (i = 0; i < (int)sizeof(S); i++)
         ((unsigned char *)&S)[i] = 0;
-    if ((seed >> 16) != 0x4C53 || (seed & 0xFF) != 1 || n < 1 || n > 8)
+    if ((seed >> 16) != 0x4C53 || (seed & 0xFF) != 1 || n < 1 || n > NP)
         return;
     S.seats = (unsigned char)n;
-    S.extra = 0xFF;
-    for (i = 0; i < 12; i++) {
-        if (i < n) {
+    S.extra = S.extra_hi = 0xFF;
+    for (i = 0; i < n; i++) {
+        if (i < 8)
             S.extra <<= 1;
-            S.recs[i].size = 2;
-            S.recs[i].data = 0xFFFF;
-        }
+        else
+            S.extra_hi <<= 1;
+        S.recs[i].size = 2;
+        S.recs[i].data = 0xFFFF;
     }
     S.ports[0] = S.ports[2] = 0x10;
     S.ports[1] = n < 6 ? n : 6;
