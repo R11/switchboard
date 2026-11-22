@@ -87,9 +87,10 @@ static int choose(const char* text)
     int r = row_of(text);
     CHECK(r >= 0, "no row '%s'", text);
     if (r < 0) { dump(); return -1; }
-    while (P.sel - P.top > r) press(PANEL_UP), draw();
-    while (P.sel - P.top < r) press(PANEL_DOWN), draw();
-    return panel_input(&P, PANEL_A);
+    for (int was = -1; P.sel - P.top > r && P.sel != was;) was = P.sel, press(PANEL_UP), draw();
+    for (int was = -1; P.sel - P.top < r && P.sel != was;) was = P.sel, press(PANEL_DOWN), draw();
+    CHECK(P.sel - P.top == r, "the cursor cannot reach '%s'", text);
+    return P.sel - P.top == r ? panel_input(&P, PANEL_A) : -1;
 }
 
 static void start(const char* name)
@@ -415,6 +416,10 @@ static void test_scroll(void)
     CHECK(shot.n_rows == PANEL_LIST_ROWS, "23 rows shown, got %d", shot.n_rows);
     CHECK(shot.cursor == PANEL_LIST_ROWS - 3, "cursor three rows from the bottom, got %d", shot.cursor);
     CHECK(!strcmp(shot.rows[shot.cursor].text, " GAME NUMBER 22"), "row '%s'", shot.rows[shot.cursor].text);
+    press(PANEL_LEFT);
+    draw();
+    CHECK(P.sel == row_of(" GAME NUMBER 00"), "a page up stops on the first game, not a heading: %d", P.sel);
+    CHECK(P.top == 0 && shot.cursor == 4, "and scrolls the status line back into view (top %d)", P.top);
 }
 
 
@@ -522,11 +527,12 @@ static void test_rooms_host(void)
     choose(" R11   NO GAME YET    1/8 YOURS");
     CHECK(P.screen == PANEL_S_ROOM, "our room");
     static const char* const r[] = {
-        "You are the host", "Game: none yet", "Public room", "Seats 1/8", " P1 R11                    HOST",
+        "Waiting for players", "Game: none yet", "Public room", "Seats 1/8", " P1 R11                    HOST",
         " P2 -", " P3 -", " P4 -", " P5 -", " P6 -", " P7 -", " P8 -", "Start the game", "Invite a player",
         "Leave the room", "Back",
     };
     expect_rows(r, 16);
+    CHECK(shot.rows[12].grey, "alone: Start is greyed");
     choose("Game: none yet");
     static const char* const g[] = { "The room's game", "  DIE HARD ARCADE", " Not everyone has it:", "  SATURN BOMBERMAN",
                                      "Back" };
@@ -544,16 +550,12 @@ static void test_rooms_host(void)
     fake.log[0] = '\0';
     choose("Public room");
     CHECK(strstr(fake.log, "do 7 1 0;") != 0, "make it private: %s", fake.log);
-    fake.room_ret = -1;
-    fake.room_error = SB_E_NO_GAME;
-    choose("Start the game");
-    draw();
-    CHECK(P.screen == PANEL_S_MESSAGE && !strcmp(shot.text[1], "Pick the room's game"), "refused: '%s'", shot.text[1]);
-    press(PANEL_A);
-    fake.room_ret = 0;
     fake.log[0] = '\0';
-    choose("Start the game");
-    CHECK(strstr(fake.log, "do 11 0 0;") != 0, "START: %s", fake.log);
+    for (int i = 0; i < 16; i++) press(PANEL_DOWN);
+    for (int i = 0; i < 3; i++) press(PANEL_UP);
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " P8 -"), "alone: the cursor skips Start, on '%s'", shot.rows[shot.cursor].text);
+    CHECK(!strstr(fake.log, "do 11"), "no START alone: %s", fake.log);
 
     choose("Invite a player");
     static const char* const inv[] = { "Invite a player", " MAC", " PEER", "Back" };
@@ -564,6 +566,17 @@ static void test_rooms_host(void)
 
     fake_member(1, 1, 0, "MAC");
     CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("You are the host") == 0 && !shot.rows[row_of("Start the game")].grey, "someone's in: Start");
+    fake.room_ret = -1;
+    fake.room_error = SB_E_NO_GAME;
+    choose("Start the game");
+    draw();
+    CHECK(P.screen == PANEL_S_MESSAGE && !strcmp(shot.text[1], "Pick the room's game"), "refused: '%s'", shot.text[1]);
+    press(PANEL_A);
+    fake.room_ret = 0;
+    fake.log[0] = '\0';
+    choose("Start the game");
+    CHECK(strstr(fake.log, "do 11 0 0;") != 0, "START: %s", fake.log);
     choose(" P2 MAC");
     CHECK(P.screen == PANEL_S_MEMBER, "the host's member screen");
     CHECK(row_of("Move to P1 (swap with R11)") == 0 && row_of("Move to P3") == 1 && row_of("Watch only") == 7,
@@ -661,17 +674,75 @@ static void test_room_invite_from_the_player(void)
     CHECK(panel_loading(&P) == DH, "the room's start: the helper loads it here");
 }
 
-static void test_cursor_on_a_heading(void)
+static void test_cursor_skips_headings(void)
 {
-    start("the cursor on a heading stays there across polls (it names no row)");
+    start("the cursor stops only on rows that do something: headings and status lines are skipped");
     lobby_of_four();
     CHECK(panel_poll(&P) == 1, "poll");
-    press(PANEL_UP);                                /* from the first game onto "Your online games" */
-    CHECK(P.sel == row_of("Your online games"), "on the heading");
+    press(PANEL_UP);                                /* from the first game, over "Your online games" */
+    CHECK(P.sel == row_of(" SATIATOR IN MENU"), "UP skips the games heading, got %d", P.sel);
+    CHECK(panel_poll(&P) == 1 && P.sel == row_of(" SATIATOR IN MENU"), "and stays after a rebuild");
+    press(PANEL_DOWN);
+    CHECK(P.sel == row_of(" DIE HARD ARCADE          1"), "DOWN skips it too, got %d", P.sel);
+    fake.st.peer[0].where = SB_W_GONE;
+    CHECK(panel_poll(&P) == 1 && P.sel == row_of(" DIE HARD ARCADE          1"), "a row above goes: it follows its row");
+    fake.st.peer[0].where = SB_W_IDLE;
     CHECK(panel_poll(&P) == 1, "poll");
-    CHECK(P.sel == row_of("Your online games"), "still on it after a rebuild, got %d", P.sel);
-    press(PANEL_UP);
-    CHECK(panel_poll(&P) == 1 && P.sel == row_of(" SATIATOR IN MENU"), "and moves on from it");
+    for (int i = 0; i < 8; i++) press(PANEL_UP);
+    CHECK(P.sel == row_of(" MAC      IDLE"), "the first player is the top stop (not 'Players 4'), got %d", P.sel);
+    draw();
+    CHECK(shot.cursor == 2, "the status line and heading stay on screen above it");
+    press(PANEL_LEFT);
+    CHECK(P.sel == row_of(" MAC      IDLE"), "a page up stops there too");
+    press(PANEL_RIGHT);
+    CHECK(P.sel == row_of("Go offline"), "a page down lands on the last row that does something");
+
+    start("a room member: the game, privacy and watchers are information, not stops");
+    fake_rooms_on();
+    fake.st.lobby = SB_LB_IN;
+    fake_peer(1, "MAC", SB_W_MENU, 0);
+    fake_peer(2, "PEER", SB_W_MENU, 0);
+    fake_game(BM, SB_GAME_HERE | SB_GAME_PLAYABLE, "SATURN BOMBERMAN");
+    fake_room(1, SB_RF_MINE, BM, 4, "PEER", 2);
+    fake_member(2, 0, SB_M_HOST, "PEER");
+    fake_member(0, 1, 0, "R11");
+    fake_member(1, SB_SEAT_NONE, 0, "MAC");
+    CHECK(panel_poll(&P) == 1, "poll");
+    choose(" PEER  SATURN BOMBERM 2/4 YOURS");
+    CHECK(P.screen == PANEL_S_ROOM, "the room");
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " P1 PEER                   HOST"), "opens on the first seat: '%s'",
+          shot.rows[shot.cursor].text);
+    for (int i = 0; i < 4; i++) press(PANEL_DOWN);
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Watch only"), "the watcher line is skipped: '%s'", shot.rows[shot.cursor].text);
+    for (int i = 0; i < 20; i++) press(PANEL_UP);
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " P1 PEER                   HOST"), "never on Game:/Public: '%s'",
+          shot.rows[shot.cursor].text);
+}
+
+static void test_solo_pick_opens_a_room(void)
+{
+    start("a game picked with nobody to play: a room for it opens and waits; no disc is loaded");
+    rooms_lobby();
+    fake.rooms.n = 0;
+    fake.pick_ret = 1;
+    CHECK(panel_poll(&P) == 1, "poll");
+    fake.log[0] = '\0';
+    CHECK(choose(" DIE HARD ARCADE") == PANEL_EV_POLL, "a pick alone is not a load");
+    CHECK(strstr(fake.log, "do 1 0 0;do 6 0 A007FED9;") != 0, "CREATE then GAME: %s", fake.log);
+    CHECK(!strstr(fake.log, "pick") && !panel_loading(&P), "no PICK: %s", fake.log);
+    fake_room(1, SB_RF_MINE | SB_RF_HOST, DH, 2, "R11", 0)->taken = 1;
+    fake_member(0, 0, SB_M_HOST, "R11");
+    CHECK(panel_poll(&P) == 1 && P.screen == PANEL_S_ROOM, "the room opens");
+    CHECK(row_of("Waiting for players") == 0 && row_of("Game: DIE HARD ARCADE") == 1, "it waits there with the game");
+
+    start("with rooms off (an older helper) a pick still loads, as before");
+    lobby_of_four();
+    CHECK(panel_poll(&P) == 1, "poll");
+    fake.pick_ret = 1;
+    CHECK(choose(" GUARDIAN HEROES") == PANEL_EV_LOADING, "loads");
 }
 
 int main(void)
@@ -686,7 +757,8 @@ int main(void)
     test_partner_pick_loads();
     test_offline();
     test_scroll();
-    test_cursor_on_a_heading();
+    test_cursor_skips_headings();
+    test_solo_pick_opens_a_room();
     test_rooms_lobby_and_join();
     test_rooms_host();
     test_room_invite_prompt();
