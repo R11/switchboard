@@ -5,6 +5,6 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SATURN_LIBS="${SATURN_LIBS:-/Users/r11/Projects/retro/saturn/libs}"
 docker run --rm --platform linux/amd64 -v "$HERE:/workspace" -v "$SATURN_LIBS:/libs:ro" -w /workspace \
-    lobby-saturn-build:latest make clean all LOBBY_VERSION="${LOBBY_VERSION:-$(git -C "$HERE" describe --always --dirty)}"
+    lobby-saturn-build:latest make clean all LOBBY_VERSION="${LOBBY_VERSION:-$(git -C "$HERE" log -1 --format=%cd --date=format:%y%m%d)}"
 ls -l "$HERE/build/switchboard.bin" "$HERE/build/lobby.bin"
 /usr/bin/python3 -I "$HERE/lobby/mkdisc.py" "$HERE/build/lobby.bin" "$HERE/build/SBLOBBY"

@@ -88,7 +88,7 @@ static unsigned pad_presses(void)
 /* ---- the call to the helper ---- */
 
 static panel_t P;
-static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", TITLE " " LOBBY_VERSION, 0, 0, 0, 0 };
+static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", "v" LOBBY_VERSION, 0, 0, 0, 2 };
 static bool g_open, g_on;
 static int g_misses, g_retries;
 static uint32_t g_retry_at, g_next_poll, g_loading_until;
@@ -156,7 +156,7 @@ static bool hello(int tries)
 /* Re-attaches to a helper call left up (the MiSTer keeps it across a disc change), else dials the helper. */
 static void connect(void)
 {
-    panel_busy(&P, "Calling the helper");
+    panel_busy(&P, "Connecting...");
     show();
     if (!link_init(SATURN_IO_MODE_ANSWER, 0) || saturn_io_open() != SATURN_IO_OK) {
         down("The modem did not answer", true);
@@ -202,6 +202,10 @@ int main(void)
         next_frame();
         int ev = panel_input(&P, pad_presses());
         if (ev == PANEL_EV_CALL) { g_retries = 0; connect(); }
+        if (ev == PANEL_EV_NAMED && g_on) {
+            if (sbc_set_name(panel_name(&P))) panel_set_online(&P, 1, 0, panel_name(&P));
+            else panel_message(&P, "Online", "The helper did not take that name.");
+        }
         if (ev == PANEL_EV_POLL && g_on) g_next_poll = g_frames;
         if (!g_on && g_retry_at && !before(g_retry_at)) { g_retry_at = 0; connect(); }
         if (g_on && !before(g_next_poll)) poll();

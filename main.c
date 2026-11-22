@@ -2132,6 +2132,10 @@ static void __attribute__((noreturn)) helper_ui(void)
 
 /* ---- the shared online panel (panel/), drawn as the lobby disc draws it: a lobby helper's screen ---- */
 
+#ifndef LOBBY_VERSION
+#define LOBBY_VERSION "dev"
+#endif
+
 static panel_t PN;
 static char    g_pn_footer[40];
 
@@ -2255,7 +2259,7 @@ static void __attribute__((noreturn)) panel_ui(void)
         if (ev == PANEL_EV_CALL) { backoff = 0; retry_at = g_frames; }
         if (ev == PANEL_EV_POLL) next_poll = g_frames;
         if (!g_helper && retry_at && !before(retry_at)) {
-            panel_busy(&PN, "Calling the helper");
+            panel_busy(&PN, "Connecting...");
             pn_show();
             helper_redial();
             panel_busy(&PN, 0);
@@ -2333,14 +2337,14 @@ int main(void)
     sput(H_STATUS, C_YELLOW, "  CHECKING THE MODEM");
     {
         line_t l = { .n = 0 };
-        ls(&l, "SATURN ONLINE  "); ls(&l, my_title());
+        ls(&l, "v" LOBBY_VERSION);
         if (l.n > 36) l.n = 36;
         memcpy(g_pn_footer, l.b, (size_t)l.n);
     }
     g_panel = true;                         /* a lobby helper's screen from the first frame: one look everywhere */
     screen_init();
     panel_init(&PN, &g_pn_host);
-    panel_busy(&PN, "Calling the helper");
+    panel_busy(&PN, "Connecting...");
     pn_show();
     if (helper_boot()) {
         r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
