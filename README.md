@@ -30,6 +30,10 @@ an `online` folder (NAS `Saturn/online/SBLOBBY`). On a MiSTer the helper then lo
 checks that they catch broken panels. `rig/lobbydisc.py` drives the bench: the lobby disc on the MiSTer against
 the Satiator menu in the Mac rig. See notes/design.md, *The online panel and the lobby disc*.
 
+Rooms (a host, a game picked in the room, seats, invites, watchers; notes/design.md, *Rooms*) live in the helper and
+show in the panel when the helper has cap 0x200. `rig/roombots.py` runs headless room players (they join, watch, and
+play a lockstep start like `rig/lsbots.py`); `rig/roombench.py` steps the MiSTer and Mac panels by screenshot.
+
 ## Make a disc
 
 ```sh
