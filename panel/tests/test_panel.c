@@ -1053,6 +1053,26 @@ static void test_news(void)
     CHECK(panel_poll(&P) == 1 && P.screen == PANEL_S_MESSAGE, "then the news");
     draw();
     CHECK(!strcmp(shot.text[1], "MAC left - PEER is host"), "'%s'", shot.text[1]);
+
+    start("rooms: news waits for a message that is up (a warning is not overwritten); a host is told it leaves its room");
+    bm_start(SB_PH_IDLE, 1);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    CHECK(panel_poll(&P) == 1, "poll");
+    panel_message(&P, "Not everyone has it", "6 players don't have it.");
+    fake.room.news_seq = 9;
+    strcpy(fake.room.news, "MAC to P2: has the game");
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(!strcmp(shot.text[0], "Not everyone has it"), "the warning stays: '%s'", shot.text[0]);
+    press(PANEL_A);
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(P.screen == PANEL_S_MESSAGE && !strcmp(shot.text[1], "MAC to P2: has the game"), "then the news: '%s'", shot.text[1]);
+    press(PANEL_A);
+    fake_room(5, SB_RF_INVITED, DH, 12, "PEER", 2);
+    CHECK(panel_poll(&P) == 1 && panel_asking(&P), "invited");
+    CHECK(row_of("You'll leave your room") >= 0, "our own room is 'your room'");
 }
 
 static void test_playing_without_us(void)
@@ -1122,7 +1142,7 @@ static void test_leave_and_name(void)
     choose("Leave the room");
     draw();
     CHECK(P.screen == PANEL_S_CONFIRM && !strcmp(shot.text[0], "Leave your room?"), "asked: '%s'", shot.text[0]);
-    CHECK(row_of("MAC becomes the host") >= 0, "and who hosts next");
+    CHECK(row_of("Another player becomes the host") >= 0, "and that someone else hosts");
     choose("Leave the room");
     CHECK(strstr(fake.log, "do 3 0 0;") != 0 && P.screen == PANEL_S_LOBBY, "LEAVE: %s", fake.log);
     fake.rooms.n = 0;

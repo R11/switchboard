@@ -826,7 +826,12 @@ static void build(panel_t* p)
             pb_t s = add(p, R_INFO, 0);
             ps(&s, "To play ");
             ps(&s, e && e->game ? panel_title(p, e->game) : "(no game yet)");
-            if (my_room(p)) { s = add(p, R_INFO, 0); ps(&s, "You'll leave "); ps(&s, host_name(p)); ps(&s, "'s room"); }
+            if (my_room(p)) {
+                s = add(p, R_INFO, 0);
+                ps(&s, "You'll leave ");
+                if (i_host(p)) ps(&s, "your room");
+                else { ps(&s, host_name(p)); ps(&s, "'s room"); }
+            }
             line(p, R_RACCEPT, p->prompt_arg, "Accept");
             line(p, R_RDECLINE, p->prompt_arg, "Decline");
         } else if (p->prompt == PANEL_P_REQUEST) {
@@ -893,6 +898,7 @@ static void build(panel_t* p)
         caption(p, "Change your name", "");
         line(p, R_INFO, 0, "Up/Down: a letter");
         line(p, R_INFO, 0, "Left/Right: next one");
+        line(p, R_INFO, 0, "A: done  B: cancel");
         line(p, R_INFO, 0, "");
         pb_t s = add(p, R_INFO, 0);
         ps(&s, "   ");
@@ -1153,7 +1159,8 @@ int panel_poll(panel_t* p)
     }
     raise_asks(p);
     if (p->have_room && p->room.news_seq && p->room.news_seq != p->news_seen && p->room.news[0] &&
-        p->screen != PANEL_S_BUSY && p->screen != PANEL_S_ASK && p->screen != PANEL_S_CONFIRM && p->screen != PANEL_S_NAME) {
+        p->screen != PANEL_S_BUSY && p->screen != PANEL_S_ASK && p->screen != PANEL_S_CONFIRM && p->screen != PANEL_S_NAME &&
+        p->screen != PANEL_S_MESSAGE) {
         p->news_seen = p->room.news_seq;
         panel_message(p, "Room", p->room.news);
     }
@@ -1303,12 +1310,7 @@ static int room_select(panel_t* p, const panel_row_t* r)
         return PANEL_EV_POLL;
     case R_RLEAVE:
         if (!s_confirmed && i_host(p) && p->room.n > 1) {
-            const char* next = 0;
-            for (int i = 0; i < p->room.n && !next; i++)
-                if (p->room.row[i].idx && p->room.row[i].seat != SB_SEAT_INVITED) next = mname(p, &p->room.row[i]);
-            char info[PANEL_ROW_W + 1];
-            set_text(info, sizeof(info), next, next ? " becomes the host" : 0);
-            confirm(p, R_RLEAVE, 0, 0, "Leave your room?", info, 0, "Leave the room", 1);
+            confirm(p, R_RLEAVE, 0, 0, "Leave your room?", "Another player becomes the host", 0, "Leave the room", 1);
             return PANEL_EV_NONE;
         }
         (void)room_do(p, SB_RO_LEAVE, 0, 0);
