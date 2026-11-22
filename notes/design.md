@@ -413,7 +413,7 @@ member's disc changes.
 ```
 
 - **Seats.** Every room has 12 (two six-player multitaps). The game sets how many play: a title containing
-  BOMBERMAN 12 (lockstep, 1-byte pads), GUARDIAN HEROES 6 (lockstep, 2-byte pads), any other game 2 (the XBAND
+  BOMBERMAN 8 (lockstep, 1-byte pads; its hook does not take 12 yet, patches/bomberman/NOTES.md), GUARDIAN HEROES 6 (lockstep, 2-byte pads), any other game 2 (the XBAND
   relay); members in the seats past that sit out (they stay in the room). A seat is (helper id, pad on that
   console): one console is one seat for now, and the pad byte is where multitap seats go. Joining takes the first
   open seat; members past 12 wait and take a seat when one opens, unless they chose to watch (detach). In a lockstep
@@ -551,7 +551,8 @@ with no session record (the library goes in as on the disc) and leaves both word
 ```
 
 The pad sampled at run n is played at run n + delay by every console: the host bundles frame f once every seat's
-pad for f is in (frames below the delay are idle pads), and every seat's helper feeds its Saturn the same bundles
+pad for f is in (frames below the delay are idle pads, and bundle 0 waits until every seat has sent its run 0, so a
+console that boots faster does not wait for the others inside the intro movie), and every seat's helper feeds its Saturn the same bundles
 as deltas on the previous one. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles
 past its run, so the 16-byte FIFO, read once a field, never fills. A repeat for a bundle sent 0.4 s ago resends
