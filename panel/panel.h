@@ -96,14 +96,14 @@ typedef struct {
     uint32_t    invited, requested;   /* prompts raised once: by room handle, by member idx */
     uint8_t     stuck_asked;          /* the host was asked about consoles that did not load, this time */
     uint8_t     expand;               /* the room shows every seat, not "+ N open seats" */
-    uint8_t     news_seen;            /* the room news last shown */
     uint8_t     cf_kind, cf_cancel;   /* a confirm: the row it does, and whether the cursor starts on Cancel */
     uint32_t    cf_arg, cf_arg2;
     char        cf_q[40], cf_yes[PANEL_ROW_W + 1], cf_info[2][PANEL_ROW_W + 1];
     char        edit[13];             /* the name editor */
     uint8_t     edit_pos;
 
-    int         screen, stack[4], stack_sel[4], depth;
+    int         screen, stack[4], stack_sel[4], stack_kind[4], depth;
+    uint32_t    stack_arg[4];
     panel_row_t row[PANEL_MAX_ROWS];
     int         n, sel, top;
     uint8_t     want_kind, peer, ask_peer;
