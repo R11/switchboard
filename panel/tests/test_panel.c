@@ -81,16 +81,22 @@ static void expect_rows(const char* const* want, int n)
 
 static void press(unsigned b) { (void)panel_input(&P, b); }
 
-/* moves the cursor to the row with this text and presses A */
-static int choose(const char* text)
+/* moves the cursor to the row with this text (UP and DOWN, as a player would); 1 when it got there */
+static int cursor_to(const char* text)
 {
     int r = row_of(text);
     CHECK(r >= 0, "no row '%s'", text);
-    if (r < 0) { dump(); return -1; }
-    for (int was = -1; P.sel - P.top > r && P.sel != was;) was = P.sel, press(PANEL_UP), draw();
-    for (int was = -1; P.sel - P.top < r && P.sel != was;) was = P.sel, press(PANEL_DOWN), draw();
+    if (r < 0) { dump(); return 0; }
+    for (int n = 0; P.sel - P.top > r && n < PANEL_MAX_ROWS; n++) press(PANEL_UP), draw(), r = row_of(text);
+    for (int n = 0; P.sel - P.top < r && n < PANEL_MAX_ROWS; n++) press(PANEL_DOWN), draw(), r = row_of(text);
     CHECK(P.sel - P.top == r, "the cursor cannot reach '%s'", text);
-    return P.sel - P.top == r ? panel_input(&P, PANEL_A) : -1;
+    return P.sel - P.top == r;
+}
+
+/* moves the cursor to the row with this text and presses A */
+static int choose(const char* text)
+{
+    return cursor_to(text) ? panel_input(&P, PANEL_A) : -1;
 }
 
 /* A console that comes onto the call already in a room opens that room's screen by itself. */
@@ -132,11 +138,11 @@ static void test_lobby_rows(void)
     CHECK(panel_poll(&P) == 1, "poll");
     static const char* const want[] = {
         "In the lobby",
-        "Players 4",
-        " MAC      IDLE",
-        " PEER     OFF",
-        " BOT3     LOADING DIE HARD ARCA",       /* a row is 31 characters */
-        " SATIATOR IN MENU",
+        "Players here: you + 4",
+        " MAC      Idle",
+        " PEER     Off",
+        " BOT3     Loading DIE HARD ARCA",       /* a row is 31 characters */
+        " SATIATOR In lobby",
         "Your online games",
         " DIE HARD ARCADE          1",
         " GUARDIAN HEROES",
@@ -163,7 +169,7 @@ static void test_pages(void)
     press(PANEL_DOWN);
     CHECK(panel_poll(&P) == 1, "poll");
     CHECK(strstr(fake.log, "poll 0 touched;poll 5;poll 10;games;") != 0, "log %s", fake.log);
-    CHECK(row_of(" P12   IN MENU") >= 0, "the last page's row is listed");
+    CHECK(row_of(" P12   In lobby") >= 0, "the last page's row is listed");
     fake.log[0] = '\0';
     CHECK(panel_poll(&P) == 1, "poll");
     CHECK(!strstr(fake.log, "touched"), "touched is sent once: %s", fake.log);
@@ -184,8 +190,8 @@ static void test_partner_games(void)
     CHECK(panel_poll(&P) == 1, "poll");
     static const char* const want[] = {
         "Pick a game with MAC",
-        "Players 1",
-        " MAC   IN MENU          PARTNER",
+        "Players here: you + 1",
+        " MAC   In lobby         PARTNER",
         "Games with MAC",
         "  DIE HARD ARCADE",
         "  SATURN BOMBERMAN",
@@ -218,7 +224,7 @@ static void test_ask_prompt(void)
     start("ask: Accept/Decline pops up once over any screen, and closes if they cancel");
     lobby_of_four();
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" PEER     OFF");
+    choose(" PEER     Off");
     CHECK(P.screen == PANEL_S_PLAYER, "player screen");
     fake.st.peer[0].they_ready = SB_R_THEY_ASKED;
     CHECK(panel_poll(&P) == 1, "poll");
@@ -276,7 +282,7 @@ static void test_player_screen(void)
     start("player screen: ask, cancel, accept from the list");
     lobby_of_four();
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" SATIATOR IN MENU");
+    choose(" SATIATOR In lobby");
     draw();
     CHECK(!strcmp(shot.text[0], "Online - SATIATOR"), "caption '%s'", shot.text[0]);
     static const char* const a[] = { "Ask to play", "Back" };
@@ -287,9 +293,9 @@ static void test_player_screen(void)
     CHECK(P.screen == PANEL_S_LOBBY, "back in the lobby");
     fake.st.peer[3].i_ready = SB_R_ASKED;
     CHECK(panel_poll(&P) == 1, "poll");
-    CHECK(row_of(" SATIATOR IN MENU         ASKED") >= 0, "marked ASKED");
+    CHECK(row_of(" SATIATOR In lobby        ASKED") >= 0, "marked ASKED");
     CHECK(row_of("Waiting for SATIATOR") == 0, "status line");
-    choose(" SATIATOR IN MENU         ASKED");
+    choose(" SATIATOR In lobby        ASKED");
     static const char* const c[] = { "Cancel the ask", "Back" };
     expect_rows(c, 2);
     fake.ok = 0;
@@ -396,6 +402,14 @@ static void test_offline(void)
     CHECK(panel_poll(&P) == 1, "poll");
     fake.log[0] = '\0';
     choose("Go offline");
+    draw();
+    CHECK(P.screen == PANEL_S_CONFIRM && !strcmp(shot.text[0], "Go offline?"), "asked first: '%s'", shot.text[0]);
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Cancel"), "the cursor starts on Cancel");
+    CHECK(!strstr(fake.log, "online"), "nothing sent yet: %s", fake.log);
+    press(PANEL_B);
+    CHECK(P.screen == PANEL_S_LOBBY && !strstr(fake.log, "online"), "B cancels");
+    choose("Go offline");
+    choose("Go offline");
     CHECK(strstr(fake.log, "online 0;") != 0, "ONLINE 0: %s", fake.log);
     fake.st.lobby = SB_LB_OFFLINE;
     CHECK(panel_poll(&P) == 1, "poll");
@@ -426,7 +440,7 @@ static void test_scroll(void)
     press(PANEL_LEFT);
     draw();
     CHECK(P.sel == row_of(" GAME NUMBER 00"), "a page up stops on the first game, not a heading: %d", P.sel);
-    CHECK(P.top == 0 && shot.cursor == 4, "and scrolls the status line back into view (top %d)", P.top);
+    CHECK(P.top == 0 && shot.cursor == 3, "and scrolls the status line back into view (top %d)", P.top);
 }
 
 
@@ -453,21 +467,23 @@ static void test_rooms_lobby_and_join(void)
     CHECK(strstr(fake.log, "rooms;room;") != 0, "ROOMS? and ROOM? after the STATE: %s", fake.log);
     static const char* const want[] = {
         "In the lobby",
-        "Players 1",
-        " MAC   IN MENU",
+        "Players here: you + 2",
+        " MAC   In lobby",
         "Rooms 1",
-        " PEER  SATURN BOMBERMAN     1/8",
+        " PEER's room                1/8",
+        "   SATURN BOMBERMAN",
         "Create a room",
         "Your online games",
         " DIE HARD ARCADE",
         " SATURN BOMBERMAN",
         "Go offline",
     };
-    expect_rows(want, 10);
+    expect_rows(want, 11);
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Create a room"), "the lobby opens on Create a room, not a game");
     fake.log[0] = '\0';
     CHECK(panel_poll(&P) == 1 && !strstr(fake.log, "room"), "unchanged gens: no ROOMS?: %s", fake.log);
 
-    choose(" PEER  SATURN BOMBERMAN     1/8");
+    choose(" PEER's room                1/8");
     CHECK(P.screen == PANEL_S_RJOIN, "the room's screen");
     static const char* const j[] = { "Game: SATURN BOMBERMAN", "Seats 1/8", "Join", "Join to watch", "Back" };
     expect_rows(j, 5);
@@ -489,14 +505,27 @@ static void test_rooms_lobby_and_join(void)
     CHECK(P.screen == PANEL_S_ROOM, "the room opens once we are in it");
     static const char* const r[] = {
         "Host: PEER", "Game: SATURN BOMBERMAN", "Public room", "Seats 2/8",
-        " P1 PEER                   HOST", " P2 R11", " P3 -", " P4 -", " P5 -", " P6 -", " P7 -", " P8 -",
+        " P1 PEER                   HOST", " P2 R11", " + 6 open seats",
         "Watch only", "Leave the room", "Back",
     };
-    expect_rows(r, 15);
+    expect_rows(r, 10);
     CHECK(shot.rows[1].grey && shot.rows[2].grey, "not the host: the game and privacy are greyed");
+    choose(" + 6 open seats");
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " P3 -"), "expanded, on the first open seat: '%s'", shot.rows[shot.cursor].text);
+    CHECK(row_of(" P8 -") >= 0 && row_of(" - Fewer rows") >= 0, "every seat, and a way back");
     fake.log[0] = '\0';
     choose(" P3 -");
-    CHECK(strstr(fake.log, "do 8 2 0;") != 0, "take the open P3: %s", fake.log);
+    draw();
+    CHECK(P.screen == PANEL_S_CONFIRM && !strcmp(shot.text[0], "Move to P3?"), "a move is asked first: '%s'", shot.text[0]);
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Move here") && !strstr(fake.log, "do 8"), "nothing sent yet: %s", fake.log);
+    press(PANEL_B);
+    CHECK(P.screen == PANEL_S_ROOM && !strstr(fake.log, "do 8"), "B: no move");
+    choose(" P3 -");
+    choose("Move here");
+    CHECK(strstr(fake.log, "do 8 2 0;") != 0 && P.screen == PANEL_S_ROOM, "take the open P3: %s", fake.log);
+    choose(" - Fewer rows");
+    CHECK(row_of(" P3 -") < 0 && row_of(" + 6 open seats") >= 0, "compact again");
     fake.log[0] = '\0';
     choose(" P1 PEER                   HOST");
     CHECK(strstr(fake.log, "do 9 0 0;") != 0, "an occupied seat is a request: %s", fake.log);
@@ -508,9 +537,10 @@ static void test_rooms_lobby_and_join(void)
     CHECK(strstr(fake.log, "do 8 255 0;") != 0, "detach: %s", fake.log);
     press(PANEL_B);
     CHECK(row_of("In PEER's room") == 0, "the lobby's status line");
-    CHECK(row_of(" PEER  SATURN BOMBERM 2/8 YOURS") >= 0, "our room is marked");
+    CHECK(row_of(" PEER's room          2/8 YOURS") >= 0, "our room is marked");
+    CHECK(row_of("   SATURN BOMBERMAN") >= 0, "its game in full on the next row");
     CHECK(row_of("Create a room") < 0 && row_of("Your online games") < 0, "no Create and no games while in a room");
-    CHECK(row_of("Players 1") == 1, "PEER is in a room, MAC is not");
+    CHECK(row_of(" MAC   In lobby") == 2 && row_of(" PEER  In lobby") < 0, "PEER is in a room, MAC is not");
 }
 
 static void host_room(void)
@@ -535,11 +565,10 @@ static void test_rooms_host(void)
     CHECK(P.screen == PANEL_S_ROOM, "our room");
     static const char* const r[] = {
         "Waiting for players", "Game: none yet", "Public room", "Seats 1/8", " P1 R11                    HOST",
-        " P2 -", " P3 -", " P4 -", " P5 -", " P6 -", " P7 -", " P8 -", "Start the game", "Invite a player",
-        "Leave the room", "Back",
+        " + 7 open seats", "Start the game", "Invite a player", "Leave the room", "Back",
     };
-    expect_rows(r, 16);
-    CHECK(shot.rows[12].grey, "alone: Start is greyed");
+    expect_rows(r, 10);
+    CHECK(shot.rows[6].grey, "alone: Start is greyed");
     choose("Game: none yet");
     static const char* const g[] = { "The room's game", "  DIE HARD ARCADE", " Not everyone has it:", "  SATURN BOMBERMAN",
                                      "Back" };
@@ -558,17 +587,18 @@ static void test_rooms_host(void)
     choose("Public room");
     CHECK(strstr(fake.log, "do 7 1 0;") != 0, "make it private: %s", fake.log);
     fake.log[0] = '\0';
-    for (int i = 0; i < 16; i++) press(PANEL_DOWN);
-    for (int i = 0; i < 3; i++) press(PANEL_UP);
+    cursor_to("Invite a player");
+    press(PANEL_UP);
     draw();
-    CHECK(!strcmp(shot.rows[shot.cursor].text, " P8 -"), "alone: the cursor skips Start, on '%s'", shot.rows[shot.cursor].text);
-    CHECK(!strstr(fake.log, "do 11"), "no START alone: %s", fake.log);
-
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " + 7 open seats"), "alone: the cursor skips Start, on '%s'",
+          shot.rows[shot.cursor].text);
+    press(PANEL_START);
+    CHECK(!strstr(fake.log, "do 11"), "no START alone, not even the button: %s", fake.log);
     choose("Invite a player");
-    static const char* const inv[] = { "Invite a player", " MAC", " PEER", "Back" };
+    static const char* const inv[] = { "Invite a player", " MAC          In lobby", " PEER         In lobby", "Back" };
     expect_rows(inv, 4);
     fake.log[0] = '\0';
-    choose(" MAC");
+    choose(" MAC          In lobby");
     CHECK(strstr(fake.log, "do 4 1 0;") != 0 && P.screen == PANEL_S_ROOM, "INVITE MAC: %s", fake.log);
 
     fake_member(1, 1, 0, "MAC");
@@ -582,12 +612,28 @@ static void test_rooms_host(void)
     press(PANEL_A);
     fake.room_ret = 0;
     fake.log[0] = '\0';
+    draw();
+    CHECK(strstr(shot.text[1], "START: Start") != 0, "the footer names the START button: '%s'", shot.text[1]);
+    press(PANEL_START);
+    CHECK(strstr(fake.log, "do 11 0 0;") != 0, "the START button starts it: %s", fake.log);
+    fake.log[0] = '\0';
     choose("Start the game");
     CHECK(strstr(fake.log, "do 11 0 0;") != 0, "START: %s", fake.log);
     choose(" P2 MAC");
     CHECK(P.screen == PANEL_S_MEMBER, "the host's member screen");
-    CHECK(row_of("Move to P1 (swap with R11)") == 0 && row_of("Move to P3") == 1 && row_of("Watch only") == 7,
-          "moves, then watch");
+    CHECK(row_of("Move to P1 (swap with R11)") == 0 && row_of("Move to P3") == 1 && row_of("Watch only") == 7 &&
+          row_of("Remove from the room") == 8, "moves, then watch, then remove");
+    fake.log[0] = '\0';
+    choose("Remove from the room");
+    draw();
+    CHECK(P.screen == PANEL_S_CONFIRM && !strcmp(shot.text[0], "Remove MAC?"), "asked: '%s'", shot.text[0]);
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Cancel"), "on Cancel first");
+    press(PANEL_A);
+    CHECK(P.screen == PANEL_S_MEMBER && !strstr(fake.log, "do 14"), "Cancel: nothing: %s", fake.log);
+    choose("Remove from the room");
+    choose("Remove");
+    CHECK(strstr(fake.log, "do 14 1 0;") != 0 && P.screen == PANEL_S_ROOM, "KICK MAC: %s", fake.log);
+    choose(" P2 MAC");
     fake.log[0] = '\0';
     choose("Move to P1 (swap with R11)");
     CHECK(strstr(fake.log, "do 8 0 1;") != 0 && P.screen == PANEL_S_ROOM, "SEAT P1 for MAC: %s", fake.log);
@@ -712,6 +758,16 @@ static void test_the_cursor_keeps_its_row(void)
     press(PANEL_B);
     draw();
     CHECK(!strcmp(shot.rows[shot.cursor].text, " P3  PEER"), "back on PEER's row: '%s'", shot.rows[shot.cursor].text);
+    fake.room.row[1].seat = SB_SEAT_NONE;                 /* MAC goes to watch: the rows above move */
+    fake.room.row[1].flags = SB_M_DETACHED;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " P3  PEER"), "still on PEER's row: '%s'", shot.rows[shot.cursor].text);
+    fake.room.row[1].seat = 1;
+    fake.room.row[1].flags = 0;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
     choose("Start the game");
     fake.room.phase = SB_PH_LOADING;
     fake.room.row[0].flags = SB_M_HOST | SB_M_LOADED;
@@ -719,8 +775,8 @@ static void test_the_cursor_keeps_its_row(void)
     fake_rooms_changed();
     CHECK(panel_poll(&P) == 1, "poll");
     draw();
-    CHECK(!strcmp(shot.rows[shot.cursor].text, "Cancel the start"), "the Start row went: '%s'",
-          shot.rows[shot.cursor].text);
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " P1  R11                  READY"),
+          "the Start row went: the cursor is on a seat, never on Cancel the start: '%s'", shot.rows[shot.cursor].text);
 }
 
 static void test_seats_past_the_game_sit_out(void)
@@ -737,8 +793,61 @@ static void test_seats_past_the_game_sit_out(void)
     in_room_at_boot();
     int r = row_of(" P3  PEER              SITS OUT");
     CHECK(r >= 0 && shot.rows[r].grey, "P3 sits out, greyed");
-    CHECK(row_of(" P12 -                 SITS OUT") >= 0, "up to P12");
+    CHECK(row_of(" P12 -                 SITS OUT") < 0, "the empty ones are not rows");
+    r = row_of(" P3-P12 sit out in this game");
+    CHECK(r >= 0 && shot.rows[r].kind == 0, "they are said once, and the cursor never stops there");
     CHECK(row_of(" P2  MAC") >= 0, "P2 plays");
+    CHECK(row_of("Seats 3/12") >= 0, "Seats 3/12");
+    fake.room.row[2].flags = SB_M_NO_GAME;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of(" P3  PEER               NO GAME") >= 0, "no disc: NO GAME, not SITS OUT");
+}
+
+static void test_owners_are_offered_the_seats(void)
+{
+    start("rooms: an owner sitting out is offered the game's seat that someone without it holds");
+    host_room();
+    fake.room.seats = fake.rooms.room[0].seats = 12;
+    fake.room.game = fake.rooms.room[0].game = DH;
+    fake.room.used = 2;
+    fake_member(2, 1, SB_M_NO_GAME, "PEER");
+    fake_member(1, 2, 0, "MAC");
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    fake.log[0] = '\0';
+    CHECK(choose("Seat MAC in P2") == PANEL_EV_POLL, "offered");
+    CHECK(strstr(fake.log, "do 8 1 1;") != 0, "SEAT MAC in P2: %s", fake.log);
+    fake.room.row[1].seat = 2;
+    fake.room.row[2].seat = 1;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1 && row_of("Seat MAC in P2") < 0, "no offer once seated");
+}
+
+static void test_self_into_a_seat_that_sits_out(void)
+{
+    start("rooms: the host is asked before it drops itself into a seat that sits out; HOST stays on its row");
+    host_room();
+    fake.room.seats = fake.rooms.room[0].seats = 12;
+    fake.room.game = fake.rooms.room[0].game = DH;
+    fake.room.used = 2;
+    fake_member(1, 1, 0, "MAC");
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    char host_row[40];
+    snprintf(host_row, sizeof(host_row), "%-27s%s", " P1  R11", "HOST");
+    CHECK(row_of(" + Show every seat") >= 0, "the seats that sit out are behind one row");
+    choose(" + Show every seat");
+    fake.log[0] = '\0';
+    choose(" P9  -                 SITS OUT");
+    draw();
+    CHECK(P.screen == PANEL_S_CONFIRM && !strcmp(shot.text[0], "Move to P9?"), "asked: '%s'", shot.text[0]);
+    CHECK(row_of("P9 sits out: no game for you") >= 0, "and told why");
+    press(PANEL_B);
+    CHECK(!strstr(fake.log, "do 8") && row_of(host_row) >= 0, "B: still in P1, still the host: %s", fake.log);
+    choose(" P9  -                 SITS OUT");
+    choose("Move here");
+    CHECK(strstr(fake.log, "do 8 8 0;") != 0, "SEAT us in P9: %s", fake.log);
 }
 
 static void test_room_invite_prompt(void)
@@ -753,8 +862,9 @@ static void test_room_invite_prompt(void)
     CHECK(panel_asking(&P), "the invite pops up");
     draw();
     CHECK(!strcmp(shot.text[0], "PEER invites you"), "caption '%s'", shot.text[0]);
-    static const char* const a[] = { "Accept", "Decline" };
-    expect_rows(a, 2);
+    static const char* const a[] = { "To play DIE HARD ARCADE", "Accept", "Decline" };
+    expect_rows(a, 3);
+    CHECK(shot.cursor == 1, "on Accept");
     fake.log[0] = '\0';
     CHECK(panel_input(&P, PANEL_A) == PANEL_EV_ACCEPTED, "Accept says so (a menu opens the panel)");
     CHECK(strstr(fake.log, "do 5 3 1;") != 0, "ANSWER yes: %s", fake.log);
@@ -768,8 +878,8 @@ static void test_room_invite_prompt(void)
     fake.log[0] = '\0';
     press(PANEL_B);
     CHECK(strstr(fake.log, "do 5 3 0;") != 0, "B declines: %s", fake.log);
-    CHECK(row_of(" PEER  DIE HARD ARC 0/2 INVITED") >= 0, "listed as inviting us");
-    choose(" PEER  DIE HARD ARC 0/2 INVITED");
+    CHECK(row_of(" PEER's room        0/2 INVITED") >= 0, "listed as inviting us");
+    choose(" PEER's room        0/2 INVITED");
     static const char* const j[] = { "Game: DIE HARD ARCADE", "Seats 0/2", "Accept the invite", "Decline", "Back" };
     expect_rows(j, 5);
     fake.rooms.room[0].flags = SB_RF_PRIVATE;
@@ -786,7 +896,7 @@ static void test_room_invite_from_the_player(void)
     fake.st.lobby = SB_LB_IN;
     fake_peer(1, "MAC", SB_W_MENU, 0);
     CHECK(panel_poll(&P) == 1, "poll");
-    choose(" MAC   IN MENU");
+    choose(" MAC   In lobby");
     static const char* const a[] = { "Invite to play", "Back" };
     expect_rows(a, 2);
     fake.log[0] = '\0';
@@ -800,7 +910,7 @@ static void test_room_invite_from_the_player(void)
     CHECK(row_of("Private room") == 2 && row_of("Invited") >= 0 && row_of("    MAC") >= 0, "MAC listed as invited");
     fake.room_ret = 1;
     press(PANEL_B);
-    choose(" MAC   IN MENU");
+    choose(" MAC   In lobby");
     CHECK(row_of("Invite to play") == 0, "MAC not in the room yet: still listed");
     fake.room_ret = 1;
     panel_input(&P, PANEL_A);
@@ -820,20 +930,22 @@ static void test_cursor_skips_headings(void)
     lobby_of_four();
     CHECK(panel_poll(&P) == 1, "poll");
     press(PANEL_UP);                                /* from the first game, over "Your online games" */
-    CHECK(P.sel == row_of(" SATIATOR IN MENU"), "UP skips the games heading, got %d", P.sel);
-    CHECK(panel_poll(&P) == 1 && P.sel == row_of(" SATIATOR IN MENU"), "and stays after a rebuild");
+    CHECK(P.sel == row_of(" SATIATOR In lobby"), "UP skips the games heading, got %d", P.sel);
+    CHECK(panel_poll(&P) == 1 && P.sel == row_of(" SATIATOR In lobby"), "and stays after a rebuild");
     press(PANEL_DOWN);
     CHECK(P.sel == row_of(" DIE HARD ARCADE          1"), "DOWN skips it too, got %d", P.sel);
     fake.st.peer[0].where = SB_W_GONE;
     CHECK(panel_poll(&P) == 1 && P.sel == row_of(" DIE HARD ARCADE          1"), "a row above goes: it follows its row");
     fake.st.peer[0].where = SB_W_IDLE;
     CHECK(panel_poll(&P) == 1, "poll");
-    for (int i = 0; i < 8; i++) press(PANEL_UP);
-    CHECK(P.sel == row_of(" MAC      IDLE"), "the first player is the top stop (not 'Players 4'), got %d", P.sel);
+    press(PANEL_LEFT);
+    CHECK(P.sel == row_of(" MAC      Idle"), "a page up stops on the first player, not the heading, got %d", P.sel);
     draw();
     CHECK(shot.cursor == 2, "the status line and heading stay on screen above it");
-    press(PANEL_LEFT);
-    CHECK(P.sel == row_of(" MAC      IDLE"), "a page up stops there too");
+    press(PANEL_UP);
+    CHECK(P.sel == row_of("Go offline"), "UP from the top wraps to the last row, got %d", P.sel);
+    press(PANEL_DOWN);
+    CHECK(P.sel == row_of(" MAC      Idle"), "and DOWN from the last wraps to the first");
     press(PANEL_RIGHT);
     CHECK(P.sel == row_of("Go offline"), "a page down lands on the last row that does something");
 
@@ -853,13 +965,16 @@ static void test_cursor_skips_headings(void)
     draw();
     CHECK(!strcmp(shot.rows[shot.cursor].text, " P1 PEER                   HOST"), "opens on the first seat: '%s'",
           shot.rows[shot.cursor].text);
-    for (int i = 0; i < 4; i++) press(PANEL_DOWN);
+    for (int i = 0; i < 3; i++) press(PANEL_DOWN);
     draw();
     CHECK(!strcmp(shot.rows[shot.cursor].text, "Watch only"), "the watcher line is skipped: '%s'", shot.rows[shot.cursor].text);
-    for (int i = 0; i < 20; i++) press(PANEL_UP);
-    draw();
-    CHECK(!strcmp(shot.rows[shot.cursor].text, " P1 PEER                   HOST"), "never on Game:/Public: '%s'",
-          shot.rows[shot.cursor].text);
+    for (int i = 0; i < 12; i++) {
+        press(PANEL_UP);
+        draw();
+        CHECK(strncmp(shot.rows[shot.cursor].text, "Game:", 5) && strcmp(shot.rows[shot.cursor].text, "Public room") &&
+              strcmp(shot.rows[shot.cursor].text, "    MAC"), "never on Game:/Public:/a watcher: '%s'",
+              shot.rows[shot.cursor].text);
+    }
 }
 
 static void test_solo_pick_opens_a_room(void)
@@ -908,6 +1023,164 @@ static void test_game_disc_host(void)
     CHECK(!strcmp(shot.text[0], "Loading the lobby"), "busy '%s'", shot.text[0]);
 }
 
+static void test_news(void)
+{
+    start("rooms: what happened is said once (the host left, the game ended), not over a prompt");
+    bm_start(SB_PH_IDLE, 0);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    fake.room.news_seq = 3;
+    strcpy(fake.room.news, "MAC ended the game - back to the room");
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(P.screen == PANEL_S_MESSAGE && !strcmp(shot.text[0], "Room"), "told: '%s'", shot.text[0]);
+    CHECK(!strcmp(shot.text[1], "MAC ended the game -") && !strcmp(shot.text[2], "back to the room"), "'%s' '%s'",
+          shot.text[1], shot.text[2]);
+    CHECK(!strcmp(shot.text[3], "A: OK"), "the box says which button: '%s'", shot.text[3]);
+    press(PANEL_A);
+    CHECK(P.screen == PANEL_S_ROOM, "back in the room");
+    CHECK(panel_poll(&P) == 1 && P.screen == PANEL_S_ROOM, "said once");
+    fake.room.news_seq = 4;
+    strcpy(fake.room.news, "MAC left - PEER is host now");
+    /* an invite comes first; the news waits for it */
+    fake_room(5, SB_RF_INVITED, DH, 12, "PEER", 2);
+    CHECK(panel_poll(&P) == 1 && panel_asking(&P), "the invite is up");
+    draw();
+    CHECK(row_of("You'll leave MAC's room") >= 0, "the invite says we leave our room");
+    press(PANEL_B);
+    CHECK(panel_poll(&P) == 1 && P.screen == PANEL_S_MESSAGE, "then the news");
+    draw();
+    CHECK(!strcmp(shot.text[1], "MAC left - PEER is host"), "'%s'", shot.text[1]);
+}
+
+static void test_playing_without_us(void)
+{
+    start("rooms: the game plays on without this console: who is still in it, how long, and End for the host");
+    bm_start(SB_PH_PLAYING, 1);
+    fake.room.row[0].flags = SB_M_HOST;
+    fake.room.row[1].flags = fake.room.row[2].flags = 0;
+    fake.st.peer[0].where = SB_W_WITH_ME;
+    sbc_room_secs = 140;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("Playing SATURN BOMBERMAN") == 0, "the status");
+    CHECK(row_of("Waiting for MAC") == 1 && row_of(" to come back (140 s)") == 2, "who it waits for, and how long");
+    CHECK(row_of("Start the game") < 0, "no Start while it plays");
+    fake.log[0] = '\0';
+    choose("End the game for everyone");
+    draw();
+    CHECK(P.screen == PANEL_S_CONFIRM && !strcmp(shot.rows[shot.cursor].text, "Cancel"), "asked, on Cancel");
+    choose("End the game");
+    CHECK(strstr(fake.log, "do 13 0 0;") != 0, "END: %s", fake.log);
+
+    start("rooms: a member never gets End");
+    bm_start(SB_PH_PLAYING, 0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("End the game for everyone") < 0, "the host's");
+}
+
+static void test_status_stays_in_view(void)
+{
+    start("a member's long room: a page up to the first seat brings the start's status back into view");
+    bm_start(SB_PH_LOADING, 0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    choose(" + 9 open seats");
+    for (int i = 0; i < 30; i++) press(PANEL_RIGHT);
+    draw();
+    CHECK(P.top > 0, "scrolled (top %d)", P.top);
+    press(PANEL_LEFT);
+    press(PANEL_LEFT);
+    draw();
+    CHECK(!strncmp(shot.rows[shot.cursor].text, " P1", 3) && P.top == 0, "on P1, the status on screen (top %d)", P.top);
+}
+
+static void test_reset_hints(void)
+{
+    start("rooms: a start and its load say how to come back");
+    bm_start(SB_PH_LOADING, 0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("In the game: reset to come back") >= 0, "the start's rows");
+    fake.st.want_flags = 1;
+    CHECK(panel_poll(&P) == 1 && panel_loading(&P) == BM, "loading");
+    draw();
+    CHECK(shot.n_text == 2 && !strcmp(shot.text[1], "Reset to return to the room"), "the load box: '%s'", shot.text[1]);
+}
+
+static void test_leave_and_name(void)
+{
+    start("rooms: a host with players is asked before leaving; the lobby then opens on Create");
+    bm_start(SB_PH_IDLE, 1);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    fake.log[0] = '\0';
+    choose("Leave the room");
+    draw();
+    CHECK(P.screen == PANEL_S_CONFIRM && !strcmp(shot.text[0], "Leave your room?"), "asked: '%s'", shot.text[0]);
+    CHECK(row_of("MAC becomes the host") >= 0, "and who hosts next");
+    choose("Leave the room");
+    CHECK(strstr(fake.log, "do 3 0 0;") != 0 && P.screen == PANEL_S_LOBBY, "LEAVE: %s", fake.log);
+    fake.rooms.n = 0;
+    fake.room.handle = 0;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Create a room"), "on Create: '%s'", shot.rows[shot.cursor].text);
+
+    start("the lobby opens on our room when we are in one");
+    rooms_lobby();
+    fake.rooms.room[0].flags = SB_RF_MINE;
+    fake.room.handle = 1;
+    fake_rooms_changed();
+    P.opening = 0;
+    CHECK(panel_poll(&P) == 1, "poll");
+    while (P.screen != PANEL_S_LOBBY) press(PANEL_B);
+    panel_init(&P, &host);
+    panel_set_online(&P, 1, 0, "R11");
+    P.opening = 0;
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(!strcmp(shot.rows[shot.cursor].text, " PEER's room                1/8 YOURS") ||
+          strstr(shot.rows[shot.cursor].text, "YOURS"), "on our room: '%s'", shot.rows[shot.cursor].text);
+
+    start("the panel's own name editor (the lobby disc)");
+    host.can_rename = 2;
+    host.footer = "v1122";
+    panel_init(&P, &host);
+    panel_set_online(&P, 1, 0, "R11");
+    lobby_of_four();
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(!strcmp(shot.text[1], "A: OK") && !strcmp(shot.text[2], "v1122"), "hints then the version: '%s' '%s'",
+          shot.text[1], shot.text[2]);
+    CHECK(choose("Change your name") == PANEL_EV_NONE && P.screen == PANEL_S_NAME, "the editor opens");
+    CHECK(row_of("   R11_") >= 0 && row_of("      ^") >= 0, "the name and its caret");
+    press(PANEL_UP);                                    /* A blank becomes '-', the last letter */
+    press(PANEL_DOWN);
+    press(PANEL_DOWN);
+    CHECK(row_of("   R11A") >= 0, "letters: '%s'", P.edit);
+    press(PANEL_LEFT);
+    press(PANEL_DOWN);
+    CHECK(!strcmp(P.edit, "R12A"), "the one under the caret: '%s'", P.edit);
+    CHECK(panel_input(&P, PANEL_A) == PANEL_EV_NAMED && !strcmp(panel_name(&P), "R12A"), "done: '%s'", panel_name(&P));
+    CHECK(P.screen == PANEL_S_LOBBY, "back in the lobby");
+    choose("Change your name");
+    press(PANEL_DOWN);
+    CHECK(panel_input(&P, PANEL_B) == PANEL_EV_NONE && P.screen == PANEL_S_LOBBY, "B: no change");
+    choose("Change your name");                         /* R11: a letter after it, taken away again */
+    press(PANEL_DOWN);
+    press(PANEL_UP);
+    CHECK(panel_input(&P, PANEL_START) == PANEL_EV_NAMED && !strcmp(panel_name(&P), "R11"), "no blank kept: '%s'",
+          panel_name(&P));
+    host.can_rename = 0;
+    host.footer = "SATURN ONLINE";
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -929,8 +1202,15 @@ int main(void)
     test_room_start_feedback();
     test_room_start_without_them();
     test_seats_past_the_game_sit_out();
+    test_owners_are_offered_the_seats();
+    test_self_into_a_seat_that_sits_out();
     test_the_cursor_keeps_its_row();
     test_room_invite_from_the_player();
+    test_news();
+    test_playing_without_us();
+    test_reset_hints();
+    test_status_stays_in_view();
+    test_leave_and_name();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

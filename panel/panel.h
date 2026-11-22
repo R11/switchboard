@@ -46,15 +46,15 @@ typedef struct {
     const char* (*missing)(void* u, uint32_t id);     /* why it cannot load this game here, else NULL */
     int         (*rescan)(void* u);                   /* "Look for games again" (0: failed); NULL: no such row */
     const char* no_games;                             /* the line under an empty game list */
-    const char* footer;                               /* under the window: the program and version */
+    const char* footer;                               /* under the window, right of the button hints: a short version */
     uint8_t     loads_discs;                          /* the program mounts picks itself, on LOAD */
     uint8_t     can_leave;                            /* a Back row and B close the panel */
     uint8_t     back_to_lobby;                        /* a game disc: "Back to lobby" when the helper has the disc */
-    uint8_t     can_rename;                           /* "Change your name": PANEL_EV_RENAME */
+    uint8_t     can_rename;                           /* "Change your name": 1 PANEL_EV_RENAME, 2 the panel's own editor */
 } panel_host_t;
 
 enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY,
-       PANEL_S_ROOM, PANEL_S_RJOIN, PANEL_S_RGAMES, PANEL_S_MEMBER, PANEL_S_INVITE };
+       PANEL_S_ROOM, PANEL_S_RJOIN, PANEL_S_RGAMES, PANEL_S_MEMBER, PANEL_S_INVITE, PANEL_S_CONFIRM, PANEL_S_NAME };
 
 /* What the Accept/Decline prompt (PANEL_S_ASK) answers. */
 enum { PANEL_P_ASK, PANEL_P_INVITE, PANEL_P_REQUEST, PANEL_P_STUCK };
@@ -69,7 +69,8 @@ enum { PANEL_EV_NONE = 0,
        PANEL_EV_POLL,         /* a request went in: poll now */
        PANEL_EV_LOADING,      /* the helper is loading panel_loading()'s disc: this console resets */
        PANEL_EV_ACCEPTED,     /* we accepted an ask: open the panel if it is closed */
-       PANEL_EV_RENAME };     /* "Change your name": the program asks for one, then panel_set_online */
+       PANEL_EV_RENAME,       /* "Change your name": the program asks for one, then panel_set_online */
+       PANEL_EV_NAMED };      /* the panel's own editor: set panel_name(); then panel_set_online */
 
 typedef struct {
     const panel_host_t* host;
@@ -94,6 +95,13 @@ typedef struct {
     uint8_t     sel_room, sel_member, prompt, prompt_arg, opening;
     uint32_t    invited, requested;   /* prompts raised once: by room handle, by member idx */
     uint8_t     stuck_asked;          /* the host was asked about consoles that did not load, this time */
+    uint8_t     expand;               /* the room shows every seat, not "+ N open seats" */
+    uint8_t     news_seen;            /* the room news last shown */
+    uint8_t     cf_kind, cf_cancel;   /* a confirm: the row it does, and whether the cursor starts on Cancel */
+    uint32_t    cf_arg, cf_arg2;
+    char        cf_q[40], cf_yes[PANEL_ROW_W + 1], cf_info[2][PANEL_ROW_W + 1];
+    char        edit[13];             /* the name editor */
+    uint8_t     edit_pos;
 
     int         screen, stack[4], stack_sel[4], depth;
     panel_row_t row[PANEL_MAX_ROWS];
@@ -117,6 +125,7 @@ void panel_message(panel_t* p, const char* title, const char* msg);   /* any but
 void panel_busy(panel_t* p, const char* caption);                     /* NULL: back to the lobby */
 int  panel_asking(const panel_t* p);         /* the Accept/Decline prompt is up */
 uint32_t panel_loading(const panel_t* p);    /* the disc a helper is loading here (0: none) */
+const char* panel_name(const panel_t* p);    /* the name the panel's editor finished with (PANEL_EV_NAMED) */
 const char* panel_title(panel_t* p, uint32_t id);
 
 #endif
