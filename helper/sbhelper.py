@@ -37,11 +37,12 @@ import time
 import types
 import zlib
 
-VERSION = 6
+VERSION = 7
 MIN_SATURN_VERSION = 1
 PICK_SATURN_VERSION = 4     # understands W_SWITCHING in STATE
 LOBBY_SATURN_VERSION = 5    # pages STATE, asks/answers, sends touched in POLL, reads the WELCOME pending start
 LOBBY_HELPER_VERSION = 6    # INFO carries the lobby fields; introductions and game lists between peers
+ROOMS_HELPER_VERSION = 7    # rooms: D_ROOM, D_ROOM_REQ, D_ROOM_NO
 CAP_NAME = 0x01
 CAP_GAME = 0x02
 CAP_PEERS = 0x04
@@ -51,7 +52,8 @@ CAP_LAUNCH = 0x20           # PICK loads the disc here (a MiSTer)
 CAP_LOBBY = 0x40            # ASK, ANSWER, ONLINE; STATE pages and its trailer
 CAP_MENU = 0x80             # MY_GAMES and LOADING are taken; LOAD goes to a client with CAP_LOADS_DISCS
 CAP_LOADS_DISCS = 0x100     # HELLO only: the client mounts images itself (a Satiator menu)
-CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU
+CAP_ROOMS = 0x200           # ROOMS?, ROOM?, ROOM_DO and the STATE trailer's room gens; a client: it shows rooms
+CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS
 
 SYNC = 0xA5
 ESC = 0x7D
@@ -66,10 +68,12 @@ T_GAMES_Q, T_GAMES, T_PICK, T_MY_GAMES, T_LOADING = 0x16, 0x17, 0x18, 0x19, 0x1A
 T_FIND, T_CANCEL_FIND, T_DROP = 0x20, 0x21, 0x22
 T_READY, T_UNREADY, T_START, T_GO, T_GO_ACK = 0x30, 0x31, 0x32, 0x33, 0x34
 T_ASK, T_ANSWER, T_ONLINE, T_LOAD = 0x35, 0x36, 0x37, 0x38
+T_ROOMS_Q, T_ROOMS, T_ROOM_Q, T_ROOM, T_ROOM_DO = 0x40, 0x41, 0x42, 0x43, 0x44
 T_OK, T_ERROR = 0x7E, 0x7F
 
 E_VERSION, E_BAD_NAME, E_NEED_HELLO, E_BAD_BODY, E_STORE, E_NO_PEER, E_NO_LINKS, E_FULL = 1, 2, 3, 4, 5, 6, 7, 8
 E_OTHER_GAME, E_BUSY, E_NO_MATCH, E_LAUNCH, E_NOT_PARTNER, E_NOT_PLAYABLE = 9, 10, 11, 12, 13, 14
+E_NOT_HOST, E_NO_ROOM, E_PRIVATE, E_PLAYING, E_NO_GAME, E_NOBODY, E_SEAT = 15, 16, 17, 18, 19, 20, 21
 
 # STATE flags: a find in progress, and how the last one ended
 F_FINDING, F_ROOM_BUSY, F_FIND_NONE, F_FIND_ERROR, F_FIND_KNOWN, F_FIND_FOUND = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -94,8 +98,10 @@ DGRAM = b"SBL2"
 D_HELLO, D_INFO, D_INTRO, D_GO, D_BYE, D_DATA, D_HANGUP = 1, 2, 3, 4, 5, 6, 7
 D_DECLINE, D_GAMES_Q, D_GAMES = 8, 9, 10
 D_LS_START, D_LS_IN, D_LS_BUNDLE, D_LS_END = 11, 12, 13, 14
+D_ROOM, D_ROOM_REQ, D_ROOM_NO = 15, 16, 17
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
 ABSENT_NEVER = 0xFFFF       # INFO absent seconds: its Saturn has not been on the helper call since it started
 HELLO_REPLY, HELLO_FIRST, HELLO_LAN = 0x01, 0x02, 0x04    # LAN: a lobby member announcing itself on the LAN
 GO_REPLY = 0x01
@@ -214,6 +220,25 @@ LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle 
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
 LS_SESSION_FILE = "sbhelper_session.json"
+LS_GATHER_S = 60.0          # a room's lockstep host starts without the consoles not in that game's switchboard by then
+
+# rooms (notes/design.md, Rooms): the host's helper holds the room and sends it to every linked peer
+ROOM_S = 2.0
+ROOM_LOST_S = 10.0          # a room not heard of this long: its host is gone (members choose the next one)
+ROOM_MEMBERS = 16
+ROOM_SEATS_MAX = 8          # a room with no game yet
+ROOM_GRACE_S = 60.0         # a started room counts as playing this long, then while anyone it started plays
+ROOM_NOTE_S = 10.0
+ROOM_PAGE = 6               # ROOM rows per frame
+K_RELAY, K_LOCKSTEP = 1, 2
+# seats by title (any title containing the key); every other game: two seats through the relay
+ROOM_GAMES = (("BOMBERMAN", 8, K_LOCKSTEP, 1, LS_DELAY), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6))
+RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+SEAT_NONE, SEAT_INVITED = 0xFF, 0xFE
+RO_CREATE, RO_JOIN, RO_LEAVE, RO_INVITE, RO_ANSWER, RO_GAME = 1, 2, 3, 4, 5, 6
+RO_PRIVATE, RO_SEAT, RO_REQUEST, RO_GRANT, RO_START = 7, 8, 9, 10, 11
+RQ_JOIN, RQ_LEAVE, RQ_TAKE, RQ_DETACH, RQ_REQUEST, RQ_DECLINE = 1, 2, 3, 4, 5, 6
 # Short titles by match id, the same table as the switchboard's k_titles.
 SHORT_TITLES = {0xA007FED9: "DIE HARD ARCADE", 0x299ABC16: "LAST BRONX", 0xACDC7656: "TOUGE KING",
                 0xF9E58058: "HERC'S ADVENTURES", 0x3FF25F22: "WINTER HEAT", 0x15899F14: "KERIOTOSSE"}
@@ -645,7 +670,9 @@ class Links:
         self.on_want = lambda game: None    # the partner picked a game: the Helper loads it if it can
         self.on_game_over = lambda game, why: None      # a game our Saturn was playing ended
         self.games_source = lambda: (0, [], True)   # (gen, [(id, title)], plain)
-        self.ls = None                  # Lockstep, when a session file is given
+        self.ls = None                  # Lockstep, when a session file is given (or a room starts one)
+        self.rooms_client = False       # our Saturn's program shows rooms
+        self.rooms = Rooms(self)
 
     # -- identity and recent peers, kept across restarts --
 
@@ -784,6 +811,7 @@ class Links:
         f |= L_LOADING if self.loading else 0
         f |= L_PLAIN if plain else 0
         f |= L_FULL if self.full() else 0
+        f |= L_ROOMS if self.rooms_client else 0
         if self.present and self.touch_counts and now - self.last_touch >= IDLE_S:
             f |= L_IDLE
         return f
@@ -863,6 +891,7 @@ class Links:
         if lobby:
             body += bytes([min(len(everyone), 255), start, self.lobby_state(), partner.idx if partner else 0])
             body += struct.pack(">IBB", self.want, int(self.want_launch), games_gen & 0xFF)
+            body += bytes(self.rooms.gens())    # rooms gen, our room's gen (a client re-reads ROOMS?/ROOM?)
         return body
 
     def lobby_state(self):
@@ -908,7 +937,10 @@ class Links:
     # -- asking to play (design 5): one partner at a time; then either picks a game and both start it --
 
     def partner_peer(self):
-        """The peer we asked that asked us back, or None."""
+        """The other seat of the relay game our room is starting, else the peer we asked that asked us back."""
+        if self.rooms.mate is not None and self.want:
+            p = self.peers.get(self.rooms.mate)
+            return p if p is not None and p.state == "linked" else None
         p = self.peers.get(self.ask) if self.ask else None
         return p if p is not None and p.state == "linked" and p.ask == self.hid else None
 
@@ -1047,6 +1079,7 @@ class Links:
         if self.find:
             self.find.stop.set()
         self.end_patch("helper stopping")
+        self.rooms.leave_all("helper stopping")
         self._save_state()
         for p in self.peers.values():
             if p.state != "gone":
@@ -1289,6 +1322,12 @@ class Links:
             self._on_games(p, body)
         elif D_LS_START <= dtype <= D_LS_END and self.ls:
             self.ls.on_datagram(dtype, p, body)
+        elif dtype == D_ROOM:
+            self.rooms._on_room(p, body)
+        elif dtype == D_ROOM_REQ:
+            self.rooms._on_req(p, body)
+        elif dtype == D_ROOM_NO:
+            self.rooms._on_no(p, body)
         if p.intro_due and dtype == D_INFO:
             p.intro_due = False         # its first INFO: it holds the session too, and we know its name
             self._introduce(p)
@@ -1969,6 +2008,7 @@ class Links:
         self._relink(now)
         self._lobby_tick(now)
         self._mesh(now)
+        self.rooms.tick(now)
         self._try_match()
         if self.ls:
             self.ls.tick()
@@ -2058,6 +2098,7 @@ class Links:
     def leave_lobby(self, why):
         """Hang up on every lobby link (household links stay: they carry the stock-session guard)."""
         self.in_lobby, self.phase, self.look_cand, self.heal_at = False, None, None, None
+        self.rooms.leave_all(why)
         n = 0
         for p in list(self.peers.values()):
             if p.state == "gone" or self._household_peer(p) or (self.patch and self.patch.hid == p.hid):
@@ -2659,6 +2700,7 @@ class Lockstep:
         self.L = links
         self.path = path
         self.cfg, self.mtime, self.next_check = None, None, 0.0
+        self.rcfg = None                # a room's start: it replaces the session file while it stands
         self.deliver = lambda data: False
         self._reset()
         self.reload()
@@ -2675,9 +2717,9 @@ class Lockstep:
         self.active = False             # our Saturn said GO: its bytes are game frames
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
         self.host_hid = None
-        self.seat_hid = {}
+        self.recv = {}                  # helper id -> its seat, or None for a watcher (host)
         self.acked = set()
-        self.have = {}                  # seat -> bundles it holds below this frame (host)
+        self.have = {}                  # helper id -> bundles it holds below this frame (host)
         self.stats = {}                 # seat -> its Saturn's counters (host)
         self.inputs = collections.OrderedDict()     # frame -> our pad, until the host's bundles cover it
         self.host_next = 0
@@ -2730,12 +2772,31 @@ class Lockstep:
             self.relay.hold = hold
             self._emit()
 
+    def configure_room(self, cfg):
+        """A room started a lockstep game: game, plays (helper id or None per seat), watchers, lshost, sid, pad,
+        delay, t (when it came)."""
+        if self.sid is not None and not self.active:
+            self.end("the room started again", tell=False)
+        self.rcfg = cfg
+        log.info("lockstep: room session %08X for %08X: %d seats (%d filled), %d watching, host %s", cfg["sid"],
+                 cfg["game"], len(cfg["plays"]), sum(1 for h in cfg["plays"] if h), len(cfg["watchers"]),
+                 cfg["lshost"].hex()[:8])
+
     def my_seat(self):
+        if self.rcfg:
+            return self.rcfg["plays"].index(self.L.hid) if self.L.hid in self.rcfg["plays"] else None
         name = self.L.local["name"].upper()
         return self.cfg["seats"].index(name) if self.cfg and name in self.cfg["seats"] else None
 
+    def _in_room_session(self):
+        return self.rcfg is not None and (self.L.hid in self.rcfg["plays"] or self.L.hid in self.rcfg["watchers"])
+
     def pending_start(self, game):
         """(game, label) for WELCOME when a session for this disc includes us, else None."""
+        if self.rcfg:
+            if not self._in_room_session() or self.rcfg["game"] != game:
+                return None
+            return game, "%d PLAYERS" % sum(1 for h in self.rcfg["plays"] if h)
         if self.my_seat() is None or self.cfg["game"] != game:
             return None
         return game, "%d PLAYERS" % len(self.cfg["seats"])
@@ -2749,7 +2810,7 @@ class Lockstep:
     def _begin(self, sid, game, seats, delay, seat, host_hid, width=1):
         self._reset()
         self.sid, self.game, self.seats, self.delay, self.seat, self.width = sid, game, seats, delay, seat, width
-        self.host = seat == 0
+        self.host = host_hid == self.L.hid
         self.host_hid = host_hid
         self.feed = LsFeed(seat, seats, delay, self.L.clock, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width) if self.host else None
@@ -2758,8 +2819,8 @@ class Lockstep:
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
             bytes(12 - len(nm)) + struct.pack(">I", ls_session_seed(sid))
         self.t0 = self.L.clock()
-        log.info("lockstep %08X: seat %d of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
-                 "POLL", sid, seat + 1, seats, delay, game, width,
+        log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
+                 "POLL", sid, "seat %d" % (seat + 1) if seat is not None else "watching", seats, delay, game, width,
                  "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
 
     def go(self, game):
@@ -2767,6 +2828,10 @@ class Lockstep:
             return False
         self.pending, self.active = None, True
         self.mark = (self.L.clock(), 0, 0, 0)
+        L = self.L
+        if self.rcfg and L.want == game:
+            L.want_done_t = max(L.want_t, L.want_done_t)
+            L.want, L.want_until, L.want_launch = 0, None, False    # the room's start is used up
         log.info("lockstep %08X: our Saturn said GO", self.sid)
         self.L.set_local(where=W_PLAYING, partner=self.host_hid if not self.host else self.L.hid)
         return True
@@ -2777,9 +2842,11 @@ class Lockstep:
         log.info("lockstep %08X ended (%s): %s", self.sid, why, self.summary())
         if self.active:
             self.L.on_game_over(self.game, why)
+        if self.rcfg and self.rcfg["sid"] == self.sid:
+            self.rcfg = None
         if tell:
             body = struct.pack(">IB", self.sid, 0)
-            for hid in ([self.host_hid] if not self.host else list(self.seat_hid.values())):
+            for hid in ([self.host_hid] if not self.host else list(self.recv)):
                 p = self.L.peers.get(hid)
                 if p and p.sess:
                     for _ in range(3):
@@ -2800,8 +2867,8 @@ class Lockstep:
             s += "; desyncs %d%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
                 r.desync, " (first at frame %d: %r)" % r.first_desync if r.first_desync else "",
                 sorted(x + 1 for x in r.dead) or "none", r.late, "/".join(map(str, r.last)),
-                " ".join("%d:%s" % (k + 1, "/".join(str(v.get(x, "-")) for x in LS_AUX[1:]))
-                         for k, v in sorted(self.stats.items())))
+                " ".join("%s:%s" % (k + 1 if isinstance(k, int) else k, "/".join(str(v.get(x, "-")) for x in LS_AUX[1:]))
+                         for k, v in sorted(self.stats.items(), key=lambda kv: str(kv[0]))))
         return s
 
     # -- our Saturn --
@@ -2811,20 +2878,20 @@ class Lockstep:
         if not f:
             return
         new = f.feed(data)
-        self.stats[self.seat] = dict(f.aux)
+        self.stats[self.seat if self.seat is not None else "host"] = dict(f.aux)
         if self.host:
-            for frame, pad in new:
+            for frame, pad in new if self.seat is not None else ():
                 self.relay.put(self.seat, frame, pad)
             for fr, h in f.hashes:
-                self.relay.put_hash(self.seat, fr, h)
+                self.relay.put_hash(self.seat if self.seat is not None else "host", fr, h)
             f.hashes = []
             self._emit()
         else:
-            for frame, pad in new:
+            for frame, pad in new if self.seat is not None else ():
                 self.inputs[frame] = pad
             if self.solo:
                 self._solo()
-            elif new:
+            elif new and self.seat is not None:
                 self._send_in()
         self.pump()
 
@@ -2848,16 +2915,17 @@ class Lockstep:
             return
         for fr in frames:
             self.feed.add(fr, self.relay.bundles[fr])
-        for seat in self.seat_hid:
-            self._send_bundles(seat, max(self.have.get(seat, 0), self.relay.next - LS_REDUNDANT))
+        for hid in self.recv:
+            self._send_bundles(hid, max(self.have.get(hid, 0), self.relay.next - LS_REDUNDANT))
         self.pump()
 
-    def _send_bundles(self, seat, first):
+    def _send_bundles(self, hid, first):
         """Bundles from first on (at most 32), or the newest one as a keepalive."""
-        p = self.L.peers.get(self.seat_hid[seat])
+        p = self.L.peers.get(hid)
         r = self.relay
+        seat = self.recv.get(hid)
         first = min(max(first, next(iter(r.bundles), 0)), r.next - 1)
-        if p is None or not p.sess or first < 0 or seat in r.dead:
+        if p is None or not p.sess or first < 0 or (seat is not None and seat in r.dead):
             return
         rows = [r.bundles[f] for f in range(first, min(r.next, first + 32))]
         self.L._send(D_LS_BUNDLE, struct.pack(">IIBB", self.sid, first, len(rows), r.seats) + b"".join(rows), p)
@@ -2866,11 +2934,15 @@ class Lockstep:
         if not self.host or len(body) < 18:
             return
         sid, seat, have, first, n = struct.unpack(">IBIIB", body[:14])
-        if sid != self.sid or seat not in self.seat_hid or self.seat_hid[seat] != p.hid:
+        if sid != self.sid or p.hid not in self.recv or (self.recv[p.hid] if self.recv[p.hid] is not None
+                                                          else SEAT_NONE) != seat:
             return
-        self.acked.add(seat)
-        self.relay.heard_from(seat)
-        self.have[seat] = max(self.have.get(seat, 0), have)
+        self.acked.add(p.hid)
+        self.have[p.hid] = max(self.have.get(p.hid, 0), have)
+        if seat == SEAT_NONE:           # a watcher: its pads are never played and nobody waits for it
+            n, seat = 0, "w" + p.hid.hex()[:4]
+        else:
+            self.relay.heard_from(seat)
         w = self.width
         if len(body) < 14 + n * w + 7:
             return
@@ -2901,8 +2973,10 @@ class Lockstep:
         f = self.feed
         hashes = f.hashes[-4:]
         f.hashes = f.hashes[-4:]
-        body = struct.pack(">IBIIB", self.sid, self.seat, f.have, first, len(frames)) + ls_row([x[1] for x in frames],
-                                                                                              self.width)
+        if self.seat is None:
+            frames = []
+        body = struct.pack(">IBIIB", self.sid, SEAT_NONE if self.seat is None else self.seat, f.have, first,
+                           len(frames)) + ls_row([x[1] for x in frames], self.width)
         body += struct.pack(">HHHB", f.aux["stalls"] & 0xFFFF, f.aux["drops"] & 0xFFFF, f.aux["rx_bad"] & 0xFFFF,
                             len(hashes)) + b"".join(struct.pack(">IB", fr, h) for fr, h in hashes)
         self.L._send(D_LS_IN, body, p)
@@ -2922,6 +2996,10 @@ class Lockstep:
 
     def _solo(self):
         f = self.feed
+        if self.seat is None:
+            while f.have <= f.run + self.delay:
+                f.add(f.have, bytes(self.seats * self.width))
+            return
         while True:
             fr = f.have
             if fr >= self.delay and fr not in self.inputs:
@@ -2932,11 +3010,19 @@ class Lockstep:
             self.inputs.pop(fr, None)
 
     def _on_start(self, p, body):
-        if len(body) < 11 or not self.cfg:
+        if len(body) < 11 or not (self.cfg or self.rcfg):
             return
         sid, game, seats, delay, seat = struct.unpack(">IIBBB", body[:11])
         width = body[11] if len(body) > 11 else 1
-        if p.name.upper() != self.cfg["seats"][0] or seat != self.my_seat() or seats != len(self.cfg["seats"]) or \
+        if self.rcfg:
+            c, mine = self.rcfg, self.my_seat()
+            if (p.hid != c["lshost"] or sid != c["sid"] or not self._in_room_session() or seats != len(c["plays"]) or
+                    width != c["pad"] or seat != (SEAT_NONE if mine is None else mine)):
+                if sid != self.sid:
+                    log.info("lockstep: START from %s does not match our room's start; ignored", p.label())
+                return
+            seat = mine
+        elif p.name.upper() != self.cfg["seats"][0] or seat != self.my_seat() or seats != len(self.cfg["seats"]) or \
                 width != self.cfg["pad"]:
             log.info("lockstep: START from %s does not match our session file; ignored", p.label())
             return
@@ -2957,7 +3043,7 @@ class Lockstep:
             self._on_bundle(p, body)
         elif dtype == D_LS_END and len(body) >= 4 and struct.unpack(">I", body[:4])[0] == self.sid:
             if self.host:
-                seat = next((s for s, h in self.seat_hid.items() if h == p.hid), None)
+                seat = self.recv.get(p.hid)
                 if seat is not None and seat not in self.relay.dead:
                     self.relay.dead.add(seat)
                     log.info("lockstep %08X: seat %d (%s) left; it plays on as an idle pad", self.sid, seat + 1,
@@ -2974,7 +3060,41 @@ class Lockstep:
 
     # -- timers --
 
+    def _try_start_room(self, now):
+        """The room's lockstep host: start once every console it started is in that game's switchboard, or after
+        LS_GATHER_S with the ones that are (an empty or missing seat plays as an idle pad)."""
+        c, L = self.rcfg, self.L
+        if self.sid is not None or c["lshost"] != L.hid or now < self.next_start:
+            return
+        if now - c["t"] >= WANT_S:
+            log.info("lockstep: room session %08X lapsed before it started", c["sid"])
+            self.rcfg = None
+            return
+        if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == c["game"]):
+            return
+        ready, waiting = {}, []
+        for i, h in enumerate(c["plays"] + [None] + c["watchers"]):
+            if h is None or h == L.hid:
+                continue
+            p = L.peers.get(h)
+            if p is not None and p.state == "linked" and p.sess and p.where == W_SWITCHBOARD and p.game == c["game"]:
+                ready[h] = i if i < len(c["plays"]) else None
+            else:
+                waiting.append(h)
+        if waiting and now - c["t"] < LS_GATHER_S:
+            return
+        if waiting:
+            log.info("lockstep: room session %08X starts without %d console(s) not on the disc", c["sid"], len(waiting))
+        self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_seat(), L.hid, c["pad"])
+        self.recv = ready
+        for i, h in enumerate(c["plays"]):
+            if h is None or (h != L.hid and h not in ready):
+                self.relay.dead.add(i)
+        self._emit()
+
     def _try_start(self, now):
+        if self.rcfg:
+            return self._try_start_room(now)
         cfg = self.cfg
         if self.sid is not None or not cfg or self.my_seat() != 0 or now < self.next_start:
             return
@@ -2989,7 +3109,7 @@ class Lockstep:
             peers[i] = p.hid
         self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid,
                     cfg["pad"])
-        self.seat_hid = peers
+        self.recv = {h: i for i, h in peers.items()}
         self._emit()
 
     def tick(self):
@@ -3005,14 +3125,14 @@ class Lockstep:
             if now >= self.next_start:
                 self.next_start = now + LS_START_S
                 body = struct.pack(">IIBB", self.sid, self.game, self.seats, self.delay)
-                for seat, hid in self.seat_hid.items():
+                for hid, seat in self.recv.items():
                     p = self.L.peers.get(hid)
-                    if seat not in self.acked and p and p.sess:
-                        self.L._send(D_LS_START, body + bytes([seat, self.width]), p)
+                    if hid not in self.acked and p and p.sess:
+                        self.L._send(D_LS_START, body + bytes([SEAT_NONE if seat is None else seat, self.width]), p)
             if now >= self.next_send:
                 self.next_send = now + LS_RESEND_S
-                for seat in self.seat_hid:
-                    self._send_bundles(seat, self.have.get(seat, 0))
+                for hid in self.recv:
+                    self._send_bundles(hid, self.have.get(hid, 0))
             for seat in self.relay.check_lost(self.seat):
                 log.info("lockstep %08X: seat %d's helper silent %.0f s at frame %d; it plays on as an idle pad",
                          self.sid, seat + 1, LS_LOST_S, self.relay.next)
@@ -3036,6 +3156,791 @@ class Lockstep:
         if self.sid is None:
             return None
         return LS_RESEND_S
+
+
+# -- rooms: a host, a game picked in the room, and seats; the host's helper holds the room (notes/design.md) --
+
+def game_seats(title):
+    """(seats, kind, bytes per pad, lockstep delay) for a game, by its title."""
+    t = (title or "").upper()
+    for key, seats, kind, pad, delay in ROOM_GAMES:
+        if key in t:
+            return seats, kind, pad, delay
+    return 2, K_RELAY, 1, 0
+
+
+class Room:
+    """One room as its host last sent it. seats[i] is (helper id, pad on that console) or None."""
+
+    def __init__(self, rid, host, now):
+        self.rid, self.host, self.ver = rid, host, 0
+        self.private = self.playing = self.closed = False
+        self.game, self.title = 0, ""
+        self.seats = [None] * ROOM_SEATS_MAX
+        self.members = []               # join order: the first one after the host becomes host when it leaves
+        self.names, self.mflags, self.pads = {}, {}, {}
+        self.invites = []
+        self.requests = {}              # helper id -> the seat it asked the host for
+        self.start = None               # the last start: stamp, sid, game, kind, delay, pad, lshost, plays, watchers
+        self.stamp = 0
+        self.start_t = None
+        self.heard = now
+        self.host_lost = False
+
+    def seat_of(self, hid):
+        return next((i for i, s in enumerate(self.seats) if s and s[0] == hid), None)
+
+    def taken(self):
+        return sum(1 for s in self.seats if s)
+
+    def detached(self, hid):
+        return bool(self.mflags.get(hid, 0) & M_DETACHED)
+
+
+def _hids(body, off, n):
+    return [bytes(body[off + 8 * i:off + 8 * i + 8]) for i in range(n)], off + 8 * n
+
+
+def room_pack(r):
+    fl = (RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) | (RF_CLOSED if r.closed else 0)
+    b = struct.pack(">II", r.rid, r.ver) + r.host + bytes([fl]) + struct.pack(">I", r.game) + _pack_str(r.title, TITLE_MAX)
+    b += bytes([len(r.seats)]) + b"".join((s[0] + bytes([s[1]])) if s else NO_HID + b"\0" for s in r.seats)
+    b += bytes([len(r.members)]) + b"".join(h + bytes([r.mflags.get(h, 0), r.pads.get(h, 1)]) +
+                                             _pack_str(r.names.get(h, ""), 12) for h in r.members)
+    b += bytes([len(r.invites)]) + b"".join(r.invites)
+    b += bytes([len(r.requests)]) + b"".join(h + bytes([s]) for h, s in r.requests.items())
+    st = r.start
+    if not st:
+        return b + struct.pack(">I", 0)
+    plays = [h or NO_HID for h in st["plays"]]
+    return b + struct.pack(">IIIBBB", st["stamp"], st["sid"], st["game"], st["kind"], st["delay"], st["pad"]) + \
+        st["lshost"] + bytes([len(plays)]) + b"".join(plays) + bytes([len(st["watchers"])]) + b"".join(st["watchers"])
+
+
+def room_unpack(body, now):
+    """A Room from a D_ROOM body, or None if it is cut short."""
+    try:
+        rid, ver = struct.unpack(">II", body[:8])
+        r = Room(rid, bytes(body[8:16]), now)
+        r.ver = ver
+        fl, r.game = body[16], struct.unpack(">I", body[17:21])[0]
+        r.private, r.playing, r.closed = bool(fl & RF_PRIVATE), bool(fl & RF_PLAYING), bool(fl & RF_CLOSED)
+        t, off = _lenstr(body, 21, TITLE_MAX)
+        if t is None:
+            return None
+        r.title = _ascii(t)
+        n, off = body[off], off + 1
+        r.seats = []
+        for _ in range(n):
+            h = bytes(body[off:off + 8])
+            r.seats.append((h, body[off + 8]) if h != NO_HID else None)
+            off += 9
+        n, off = body[off], off + 1
+        for _ in range(n):
+            h = bytes(body[off:off + 8])
+            r.members.append(h)
+            r.mflags[h], r.pads[h] = body[off + 8], body[off + 9]
+            nm, off = _lenstr(body, off + 10, 12)
+            if nm is None:
+                return None
+            r.names[h] = _ascii(nm)
+        n = body[off]
+        r.invites, off = _hids(body, off + 1, n)
+        n, off = body[off], off + 1
+        for _ in range(n):
+            r.requests[bytes(body[off:off + 8])] = body[off + 8]
+            off += 9
+        stamp = struct.unpack(">I", body[off:off + 4])[0]
+        r.stamp = stamp
+        if stamp:
+            _, sid, game, kind, delay, pad = struct.unpack(">IIIBBB", body[off:off + 15])
+            lshost = bytes(body[off + 15:off + 23])
+            plays, off = _hids(body, off + 24, body[off + 23])
+            watchers, off = _hids(body, off + 1, body[off])
+            if len(lshost) != 8 or off > len(body):
+                return None
+            r.start = dict(stamp=stamp, sid=sid, game=game, kind=kind, delay=delay, pad=pad, lshost=lshost,
+                           plays=[h if h != NO_HID else None for h in plays], watchers=watchers)
+        elif off + 4 > len(body):
+            return None
+        return r
+    except (IndexError, struct.error):
+        return None
+
+
+class Rooms:
+    """The rooms this helper knows, and the one its player is in. Every action is this helper's player's: the
+    Saturn's ROOM_DO and (later) the browser companion call the same methods. Methods return (error, arg)."""
+
+    def __init__(self, links):
+        self.L = links
+        self.rooms = {}                 # rid -> Room
+        self.mine = None                # rid of our room
+        self.handles, self.next_handle = {}, 1
+        self.done = {}                  # rid -> the start stamp we acted on
+        self.declined = set()           # rids whose invite we declined (until the host invites again)
+        self.note = (0, 0.0)            # (code, until): the last refusal a host sent us
+        self.mate = None                # the other seat of a relay game this room started
+        self.next_send = 0.0
+        self.on_start = lambda game: None
+        self.title_of = lambda game: ""
+
+    # -- reading --
+
+    def room(self):
+        return self.rooms.get(self.mine) if self.mine is not None else None
+
+    def hosting(self):
+        r = self.room()
+        return r is not None and r.host == self.L.hid
+
+    def name_of(self, hid, r=None):
+        if hid == self.L.hid:
+            return self.L.local["name"]
+        p = self.L.peers.get(hid)
+        if p is not None and p.name:
+            return p.name
+        return (r.names.get(hid, "") if r else "") or "PLAYER"
+
+    def _linked(self, hid):
+        if hid == self.L.hid:
+            return True
+        p = self.L.peers.get(hid)
+        return p is not None and p.state == "linked" and p.sess is not None
+
+    def has_game(self, hid, game):
+        """False only when we know that helper's list and the game is not in it."""
+        if hid == self.L.hid:
+            _, listing, plain = self.L.games_source()
+            return plain or any(g == game for g, _ in listing)
+        p = self.L.peers.get(hid)
+        if p is None:
+            return False
+        if p.members is None or p.lflags & L_PLAIN or p.games is None or p.games_have != p.games_gen:
+            return True
+        return game in p.games
+
+    def rooms_client(self, hid):
+        if hid == self.L.hid:
+            return self.L.rooms_client
+        p = self.L.peers.get(hid)
+        return p is not None and p.ver >= ROOMS_HELPER_VERSION and bool(p.lflags & L_ROOMS)
+
+    def handle(self, rid):
+        if rid not in self.handles:
+            used = set(self.handles.values())
+            while self.next_handle in used or self.next_handle in (0, 0xFF):
+                self.next_handle = self.next_handle % 254 + 1
+            self.handles[rid] = self.next_handle
+            self.next_handle = self.next_handle % 254 + 1
+        return self.handles[rid]
+
+    def by_handle(self, h):
+        return next((rid for rid, x in self.handles.items() if x == h and rid in self.rooms), None)
+
+    def listed(self):
+        """Rooms to show: ours first, then the ones that invited us, then by host name."""
+        rs = [r for r in self.rooms.values() if not r.closed]
+        return sorted(rs, key=lambda r: (r.rid != self.mine, not self.invited(r), self.name_of(r.host, r), r.rid))
+
+    def invited(self, r):
+        return self.L.hid in r.invites and r.rid not in self.declined and r.rid != self.mine
+
+    def in_room(self, hid):
+        return any(hid in r.members for r in self.rooms.values() if not r.closed)
+
+    # -- the host's side --
+
+    def _nseats(self, r):
+        return game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX
+
+    def _fill(self, r):
+        """Members waiting for a seat (not watching by choice) take the open ones, in join order."""
+        for h in r.members:
+            if r.seat_of(h) is None and not r.detached(h):
+                free = next((i for i, s in enumerate(r.seats) if s is None), None)
+                if free is None:
+                    return
+                r.seats[free] = (h, 0)
+
+    def _flags(self, r):
+        now = self.L.clock()
+        for h in r.members:
+            f = r.mflags.get(h, 0) & M_DETACHED
+            p = self.L.peers.get(h)
+            f |= M_HOST if h == r.host else 0
+            f |= M_NO_GAME if r.game and not self.has_game(h, r.game) else 0
+            f |= M_WANTS if h in r.requests else 0
+            f |= M_OLD if not self.rooms_client(h) else 0
+            f |= M_LOST if h != self.L.hid and (p is None or p.state != "linked") else 0
+            r.mflags[h] = f
+            r.names[h] = self.name_of(h, r)
+            r.pads.setdefault(h, 1)
+        if r.playing and r.start and now - (r.start_t or now) >= ROOM_GRACE_S and not self._still_playing(r):
+            r.playing = False
+            log.info("room %08X: its game is over", r.rid)
+
+    def _still_playing(self, r):
+        st = r.start
+        for h in [x for x in st["plays"] if x] + st["watchers"]:
+            if h == self.L.hid:
+                where, game = self.L.local["where"], self.L.local["game"]
+                loading = self.L.loading
+            else:
+                p = self.L.peers.get(h)
+                if p is None or p.state != "linked":
+                    continue
+                where, game, loading = p.where, p.game, bool(p.lflags & L_LOADING)
+            if where == W_PLAYING or loading or (where == W_SWITCHBOARD and game == st["game"]):
+                return True
+        return False
+
+    def _changed(self, r, why=None):
+        if why:
+            log.info("room %08X: %s", r.rid, why)
+        self._flags(r)
+        r.ver += 1
+        self._send_room(r)
+
+    def _send_room(self, r, to=None):
+        body = room_pack(r)
+        for p in ([to] if to else self.L.peers.values()):
+            if p.state == "linked" and p.sess and p.ver >= ROOMS_HELPER_VERSION:
+                self.L._send(D_ROOM, body, p)
+        self.next_send = self.L.clock() + ROOM_S
+
+    def _add(self, r, hid, watch=False):
+        if hid not in r.members:
+            r.members.append(hid)
+        r.names[hid] = self.name_of(hid, r)
+        r.mflags[hid] = M_DETACHED if watch else 0
+        r.pads[hid] = 1
+        if hid in r.invites:
+            r.invites.remove(hid)
+        self._fill(r)
+
+    def _remove(self, r, hid, why):
+        if hid not in r.members:
+            return
+        r.members.remove(hid)
+        r.seats = [s if not s or s[0] != hid else None for s in r.seats]
+        r.requests.pop(hid, None)
+        r.mflags.pop(hid, None)
+        if hid == r.host:
+            if r.members:
+                r.host = r.members[0]
+                why += "; %s is the host now" % self.name_of(r.host, r)
+            else:
+                r.closed = True
+        self._fill(r)
+        self._changed(r, why)
+        if r.closed:
+            for _ in range(2):
+                self._send_room(r)
+            self.rooms.pop(r.rid, None)
+
+    def _move(self, r, hid, seat):
+        """Host: put hid in seat (swapping with whoever is there), or make it watch (seat None)."""
+        old = r.seat_of(hid)
+        if seat is None:
+            if old is not None:
+                r.seats[old] = None
+            r.mflags[hid] = r.mflags.get(hid, 0) | M_DETACHED
+            self._fill(r)
+            return
+        there = r.seats[seat]
+        r.seats[seat] = (hid, 0)
+        r.mflags[hid] = r.mflags.get(hid, 0) & ~M_DETACHED
+        if old is not None and old != seat:
+            r.seats[old] = there
+        elif there and there[0] != hid:
+            r.mflags[there[0]] = r.mflags.get(there[0], 0) | M_DETACHED
+
+    def _set_seats(self, r, n):
+        if n < len(r.seats):
+            r.seats = r.seats[:n]
+        else:
+            r.seats += [None] * (n - len(r.seats))
+        self._fill(r)
+
+    def _on_req(self, p, body):
+        if len(body) < 6:
+            return
+        rid, op, a = struct.unpack(">IBB", body[:6])
+        r = self.rooms.get(rid)
+        if r is None or r.host != self.L.hid or r.closed:
+            if op != RQ_LEAVE:
+                self._no(p, rid, op, E_NO_ROOM)
+            return
+        member = p.hid in r.members
+        if op == RQ_JOIN:
+            if member:
+                return
+            if r.private and p.hid not in r.invites:
+                return self._no(p, rid, op, E_PRIVATE)
+            if r.playing:
+                return self._no(p, rid, op, E_PLAYING)
+            if len(r.members) >= ROOM_MEMBERS:
+                return self._no(p, rid, op, E_FULL)
+            self._add(r, p.hid, watch=bool(a))
+            self._changed(r, "%s joined" % p.label())
+        elif op == RQ_DECLINE:
+            if p.hid in r.invites:
+                r.invites.remove(p.hid)
+                self._changed(r, "%s declined the invite" % p.label())
+        elif not member:
+            if op != RQ_LEAVE:
+                self._no(p, rid, op, E_NO_ROOM)
+        elif op == RQ_LEAVE:
+            self._remove(r, p.hid, "%s left" % p.label())
+        elif r.playing and op in (RQ_TAKE, RQ_DETACH):
+            self._no(p, rid, op, E_PLAYING)
+        elif op == RQ_TAKE:
+            if a >= len(r.seats) or (r.seats[a] and r.seats[a][0] != p.hid):
+                return self._no(p, rid, op, E_SEAT)
+            self._move(r, p.hid, a)
+            r.requests.pop(p.hid, None)
+            self._changed(r, "%s took P%d" % (p.label(), a + 1))
+        elif op == RQ_DETACH:
+            self._move(r, p.hid, None)
+            self._changed(r, "%s watches" % p.label())
+        elif op == RQ_REQUEST:
+            if a == SEAT_NONE:
+                r.requests.pop(p.hid, None)
+            elif a < len(r.seats):
+                r.requests[p.hid] = a
+            else:
+                return self._no(p, rid, op, E_SEAT)
+            self._changed(r, "%s asks for %s" % (p.label(), "P%d" % (a + 1) if a != SEAT_NONE else "nothing"))
+
+    def _no(self, p, rid, op, code):
+        for _ in range(2):
+            self.L._send(D_ROOM_NO, struct.pack(">IBB", rid, op, code), p)
+
+    # -- a member's side --
+
+    def _req(self, r, op, a=0):
+        p = self.L.peers.get(r.host)
+        if p is None or not p.sess:
+            return E_NO_PEER
+        for _ in range(3):
+            self.L._send(D_ROOM_REQ, struct.pack(">IBB", r.rid, op, a), p)
+        return 0
+
+    def _on_room(self, p, body):
+        now = self.L.clock()
+        r = room_unpack(body, now)
+        if r is None:
+            return
+        old = self.rooms.get(r.rid)
+        if r.host != p.hid and (old is None or old.host != p.hid):
+            return                      # only the host sends its room (or hands it on)
+        if old is not None and p.hid != old.host and r.ver <= old.ver:
+            return
+        me = self.L.hid
+        if old is not None and old.host == me and p.hid != me:
+            log.info("room %08X: %s holds it now", r.rid, p.label())
+        if r.closed:
+            self.rooms.pop(r.rid, None)
+            if self.mine == r.rid:
+                self.mine = None
+                self.note = (E_NO_ROOM, now + ROOM_NOTE_S)
+                log.info("room %08X closed", r.rid)
+            return
+        if old is not None:
+            r.start_t = old.start_t if old.stamp == r.stamp else now
+        elif r.start:
+            r.start_t = now
+        self.rooms[r.rid] = r
+        if me not in r.invites:
+            self.declined.discard(r.rid)
+        if me in r.members:
+            if self.mine not in (None, r.rid):
+                self.leave()
+            if self.mine != r.rid:
+                log.info("in room %08X (host %s)", r.rid, p.label())
+            self.mine = r.rid
+        elif self.mine == r.rid:
+            self.mine = None
+            log.info("no longer in room %08X", r.rid)
+        self._maybe_start(r)
+
+    def _on_no(self, p, body):
+        if len(body) >= 6:
+            rid, op, code = struct.unpack(">IBB", body[:6])
+            self.note = (code, self.L.clock() + ROOM_NOTE_S)
+            log.info("room %08X: %s refused request %d (error %d)", rid, p.label(), op, code)
+
+    def _maybe_start(self, r):
+        st = r.start
+        if not st or self.done.get(r.rid) == st["stamp"]:
+            return
+        self.done[r.rid] = st["stamp"]
+        me = self.L.hid
+        if me not in st["plays"] and me not in st["watchers"]:
+            return
+        L = self.L
+        now = L.clock()
+        L.want_t = max(L.want_t, L.want_done_t) + 1
+        L.want, L.want_until, L.want_launch, L.want_pick = st["game"], now + WANT_S, False, True
+        if st["kind"] == K_RELAY:
+            self.mate = next((h for h in st["plays"] if h and h != me), None)
+        else:
+            if L.ls is None:
+                L.ls = Lockstep(L)
+            L.ls.configure_room(dict(st, t=now))
+        seat = st["plays"].index(me) if me in st["plays"] else None
+        log.info("room %08X starts %08X %s: %s", r.rid, st["game"], r.title,
+                 "P%d of %d" % (seat + 1, len(st["plays"])) if seat is not None else "watching")
+        L._update_ready()
+        L._info_all()
+        self.on_start(st["game"])
+
+    # -- every second or so --
+
+    def tick(self, now):
+        me = self.L.hid
+        for r in list(self.rooms.values()):
+            if r.host == me:
+                for h in [h for h in r.members if h != me]:
+                    p = self.L.peers.get(h)
+                    if p is None or p.state == "gone" or (p.state == "lost" and now - p.since >= ROOM_LOST_S):
+                        self._remove(r, h, "%s is gone" % self.name_of(h, r))
+                if r.rid not in self.rooms:
+                    continue
+                r.invites = [h for h in r.invites if self._linked(h)]
+                before = (dict(r.mflags), r.playing)
+                self._flags(r)
+                if (dict(r.mflags), r.playing) != before:
+                    r.ver += 1
+                    self._send_room(r)
+                elif now >= self.next_send:
+                    self._send_room(r)
+                continue
+            hp = self.L.peers.get(r.host)
+            if now - r.heard < ROOM_LOST_S and hp is not None and hp.state == "linked":
+                continue
+            if r.rid != self.mine:
+                self.rooms.pop(r.rid, None)
+                continue
+            nxt = [h for h in r.members if h != r.host and self._linked(h)]
+            if not nxt:
+                self.rooms.pop(r.rid, None)
+                self.mine = None
+                continue
+            old = r.host
+            r.heard = now
+            r.host = nxt[0]
+            if r.host == me:
+                log.info("room %08X: the host %s is gone; we are the host now", r.rid, self.name_of(old, r))
+                r.members = [h for h in r.members if h != old]
+                r.seats = [s if not s or s[0] != old else None for s in r.seats]
+                r.requests.pop(old, None)
+                self._fill(r)
+                self._changed(r)
+        if self.mate and not self.L.want:
+            self.mate = None
+
+    # -- this helper's player's actions --
+
+    def create(self, private=False):
+        if self.L._playing():
+            return E_BUSY, 0
+        if self.mine is not None:
+            self.leave()
+        now = self.L.clock()
+        rid = struct.unpack(">I", os.urandom(4))[0] | 1
+        r = Room(rid, self.L.hid, now)
+        r.private = private
+        self.rooms[rid] = r
+        self.mine = rid
+        self._add(r, self.L.hid)
+        self._changed(r, "created (%s)" % ("private" if private else "public"))
+        return 0, self.handle(rid)
+
+    def join(self, rid, watch=False):
+        r = self.rooms.get(rid)
+        if r is None or r.closed:
+            return E_NO_ROOM, 0
+        if self.mine == rid:
+            return 0, 0
+        if r.private and not self.invited(r):
+            return E_PRIVATE, 0
+        if r.playing:
+            return E_PLAYING, 0
+        if self.mine is not None:
+            self.leave()
+        self.declined.discard(rid)
+        log.info("room %08X: asking %s to join", rid, self.name_of(r.host, r))
+        return self._req(r, RQ_JOIN, int(watch)), 0
+
+    def leave(self):
+        r = self.room()
+        if r is None:
+            return E_NO_ROOM, 0
+        self.mine = None
+        self.mate = None
+        if r.host == self.L.hid:
+            self._remove(r, self.L.hid, "the host left")
+        else:
+            self._req(r, RQ_LEAVE)
+            log.info("room %08X: left", r.rid)
+        return 0, 0
+
+    def answer(self, rid, yes):
+        r = self.rooms.get(rid)
+        if r is None:
+            return E_NO_ROOM, 0
+        if yes:
+            return self.join(rid)
+        self.declined.add(rid)
+        log.info("room %08X: declined %s's invite", rid, self.name_of(r.host, r))
+        return self._req(r, RQ_DECLINE), 0
+
+    def invite(self, hid):
+        """Invite a player to our room (a private one is made if we are in none). A player whose Saturn shows no
+        rooms is asked to play instead (the 1:1 ask): arg 1."""
+        p = self.L.peers.get(hid)
+        if p is None or p.state != "linked":
+            return E_NO_PEER, 0
+        if not self.rooms_client(hid):
+            return self.L.ask_peer(p.idx), 1
+        if self.mine is None:
+            err, _ = self.create(private=True)
+            if err:
+                return err, 0
+        r = self.room()
+        if r.host != self.L.hid:
+            return E_NOT_HOST, 0
+        if hid in r.members:
+            return 0, 0
+        if hid not in r.invites:
+            r.invites.append(hid)
+            self._changed(r, "invited %s" % p.label())
+        return 0, 0
+
+    def _host_room(self):
+        r = self.room()
+        if r is None:
+            return None, E_NO_ROOM
+        if r.host != self.L.hid:
+            return None, E_NOT_HOST
+        return r, 0
+
+    def set_game(self, game, title=None):
+        """Host: the room's game; arg = members without it (they are left out when it starts)."""
+        r, err = self._host_room()
+        if err:
+            return err, 0
+        if r.playing:
+            return E_PLAYING, 0
+        r.game = game
+        r.title = title if title is not None else (self.title_of(game) or self.L.title_for(game) or
+                                                   SHORT_TITLES.get(game, ""))
+        self._set_seats(r, self._nseats(r))
+        missing = [h for h in r.members if not self.has_game(h, game)] if game else []
+        self._changed(r, "game %08X %s, %d seats%s" % (game, r.title, len(r.seats), "; no game here: " + ", ".join(
+            self.name_of(h, r) for h in missing) if missing else ""))
+        return 0, len(missing)
+
+    def set_private(self, private):
+        r, err = self._host_room()
+        if err:
+            return err, 0
+        if r.private != private:
+            r.private = private
+            self._changed(r, "private" if private else "public")
+        return 0, 0
+
+    def seat(self, hid, seat):
+        """Host: move anyone (seat None: watch). Anyone else: take an open seat, or watch (detach)."""
+        r = self.room()
+        if r is None:
+            return E_NO_ROOM, 0
+        if hid not in r.members or (seat is not None and seat >= len(r.seats)):
+            return E_SEAT, 0
+        if r.playing:
+            return E_PLAYING, 0
+        me = self.L.hid
+        if r.host == me:
+            self._move(r, hid, seat)
+            r.requests.pop(hid, None)
+            self._changed(r, "%s %s" % (self.name_of(hid, r), "to P%d" % (seat + 1) if seat is not None else "watches"))
+            return 0, 0
+        if hid != me:
+            return E_NOT_HOST, 0
+        if seat is None:
+            return self._req(r, RQ_DETACH), 0
+        if r.seats[seat] and r.seats[seat][0] != me:
+            return E_SEAT, 0
+        return self._req(r, RQ_TAKE, seat), 0
+
+    def request(self, seat):
+        """Not the host: ask the host for a seat (None: withdraw it)."""
+        r = self.room()
+        if r is None:
+            return E_NO_ROOM, 0
+        if r.host == self.L.hid:
+            return E_NOT_HOST, 0
+        if seat is not None and seat >= len(r.seats):
+            return E_SEAT, 0
+        return self._req(r, RQ_REQUEST, SEAT_NONE if seat is None else seat), 0
+
+    def grant(self, hid, yes):
+        """Host: give a member the seat it asked for (swapping), or ignore the request."""
+        r, err = self._host_room()
+        if err:
+            return err, 0
+        if hid not in r.requests:
+            return E_NO_PEER, 0
+        seat = r.requests.pop(hid)
+        if yes:
+            if r.playing:
+                return E_PLAYING, 0
+            self._move(r, hid, seat)
+        self._changed(r, "%s P%d for %s" % ("gave" if yes else "ignored", seat + 1, self.name_of(hid, r)))
+        return 0, 0
+
+    def start(self):
+        """Host: every seated console with the game (and, in a lockstep game, every watcher) loads it and goes in."""
+        r, err = self._host_room()
+        if err:
+            return err, 0
+        if not r.game:
+            return E_NO_GAME, 0
+        if r.playing:
+            return E_PLAYING, 0
+        nseats, kind, pad, delay = game_seats(r.title)
+        plays = [s[0] if s and self._linked(s[0]) and self.has_game(s[0], r.game) else None for s in r.seats]
+        players = [h for h in plays if h]
+        if (kind == K_RELAY and len(players) != 2) or not players:
+            return E_NOBODY, 0
+        watchers = [h for h in r.members if kind == K_LOCKSTEP and r.seat_of(h) is None and self._linked(h) and
+                    self.has_game(h, r.game)]
+        me = self.L.hid
+        r.stamp += 1
+        r.start = dict(stamp=r.stamp, sid=struct.unpack(">I", os.urandom(4))[0] | 1, game=r.game, kind=kind,
+                       delay=delay, pad=pad, lshost=me if me in plays or me in watchers else players[0],
+                       plays=plays, watchers=watchers)
+        r.playing, r.start_t = True, self.L.clock()
+        left = [h for h in r.members if h not in plays and h not in watchers]
+        self._changed(r, "start %08X %s: %d playing, %d watching%s" % (
+            r.game, r.title, len(players), len(watchers),
+            "; left out: " + ", ".join(self.name_of(h, r) for h in left) if left else ""))
+        self._maybe_start(r)
+        return 0, len(players)
+
+    def do(self, op, **kw):
+        """The actions by name, for the Saturn and the browser companion."""
+        fn = {"create": self.create, "join": self.join, "leave": self.leave, "invite": self.invite,
+              "answer": self.answer, "game": self.set_game, "private": self.set_private, "seat": self.seat,
+              "request": self.request, "grant": self.grant, "start": self.start}[op]
+        return fn(**kw)
+
+    def leave_all(self, why):
+        if self.mine is not None:
+            log.info("leaving our room: %s", why)
+            self.leave()
+
+    # -- what a player sees --
+
+    def view(self):
+        """The lobby and our room as plain data (the browser companion's JSON)."""
+        me = self.L.hid
+
+        def who(h, r=None):
+            return {"id": h.hex(), "name": self.name_of(h, r), "me": h == me}
+        rooms = []
+        for r in self.listed():
+            rooms.append({"id": "%08x" % r.rid, "host": who(r.host, r), "game": "%08x" % r.game, "title": r.title,
+                          "private": r.private, "playing": r.playing, "seats": len(r.seats), "taken": r.taken(),
+                          "members": len(r.members), "mine": r.rid == self.mine, "invited": self.invited(r)})
+        out = {"me": who(me), "rooms": rooms, "room": None,
+               "players": [who(p.hid) for p in self.L.listed() if p.state == "linked" and not self.in_room(p.hid)]}
+        r = self.room()
+        if r is not None:
+            host = r.host == me
+            out["room"] = {
+                "id": "%08x" % r.rid, "host": who(r.host, r), "i_host": host, "game": "%08x" % r.game,
+                "title": r.title, "private": r.private, "playing": r.playing,
+                "seats": [dict(who(s[0], r), seat=i, pad=s[1], flags=r.mflags.get(s[0], 0)) if s else {"seat": i}
+                          for i, s in enumerate(r.seats)],
+                "watching": [dict(who(h, r), flags=r.mflags.get(h, 0)) for h in r.members if r.seat_of(h) is None],
+                "invited": [who(h, r) for h in r.invites],
+                "requests": [dict(who(h, r), seat=s) for h, s in r.requests.items()],
+                "can": (["game", "private", "seat", "grant", "invite", "start", "leave"] if host else
+                        ["take", "detach", "request", "leave"])}
+        return out
+
+    def _idx(self, h):
+        if h == self.L.hid:
+            return 0
+        p = self.L.peers.get(h)
+        return p.idx if p is not None and p.state != "gone" else None
+
+    def rooms_rows(self):
+        me = self.L.hid
+        rows = []
+        for r in self.listed():
+            fl = ((RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) |
+                  (RF_MINE if r.rid == self.mine else 0) | (RF_HOST if r.host == me else 0) |
+                  (RF_INVITED if self.invited(r) else 0))
+            idx = [x for x in (self._idx(h) for h in r.members) if x is not None][:ROOM_MEMBERS]
+            host = self._idx(r.host)
+            rows.append(struct.pack(">BBIBBBB", self.handle(r.rid), fl, r.game, len(r.seats), r.taken(),
+                                    len(r.members), 0xFF if host is None else host) +
+                        bytes([len(idx)]) + bytes(idx) + _pack_str(self.name_of(r.host, r), 12))
+        return rows
+
+    def rooms_body(self, start):
+        rows = self.rooms_rows()
+        out, n = b"", 0
+        for row in rows[start:]:
+            if 4 + len(out) + len(row) > MAX_LEN - 2:
+                break
+            out += row
+            n += 1
+        return bytes([zlib_gen(rows), min(len(rows), 255), start, n]) + out
+
+    def room_rows(self):
+        r = self.room()
+        if r is None:
+            return []
+        rows = []
+        for i, s in enumerate(r.seats):
+            if s:
+                rows.append((s[0], i))
+        rows += [(h, SEAT_NONE) for h in r.members if r.seat_of(h) is None]
+        rows += [(h, SEAT_INVITED) for h in r.invites]
+        out = []
+        for h, seat in rows:
+            idx = self._idx(h)
+            out.append(bytes([0xFF if idx is None else idx, seat, r.mflags.get(h, 0) if seat != SEAT_INVITED else 0,
+                              r.requests.get(h, SEAT_NONE)]) + _pack_str(self.name_of(h, r), 12))
+        return out
+
+    def room_head(self):
+        r = self.room()
+        if r is None:
+            code = self.note[0] if self.L.clock() < self.note[1] else 0
+            return struct.pack(">BBIBBBB", 0, 0, 0, 0, SEAT_NONE, 0, code)
+        me = self.L.hid
+        fl = ((RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) | RF_MINE |
+              (RF_HOST if r.host == me else 0))
+        seat = r.seat_of(me)
+        host = self._idx(r.host)
+        code = self.note[0] if self.L.clock() < self.note[1] else 0
+        return struct.pack(">BBIBBBB", self.handle(r.rid), fl, r.game, len(r.seats), SEAT_NONE if seat is None else seat,
+                           0xFF if host is None else host, code)
+
+    def room_body(self, start):
+        rows = self.room_rows()
+        page = rows[start:start + ROOM_PAGE]
+        head = self.room_head()
+        return bytes([zlib_gen((head, rows))]) + head + bytes([min(len(rows), 255), start, len(page)]) + b"".join(page)
+
+    def gens(self):
+        return zlib_gen(self.rooms_rows()), zlib_gen((self.room_head(), self.room_rows()))
 
 
 def parse_ports(text):
@@ -3393,7 +4298,7 @@ class Helper:
     """Control-mode answers; one instance outlives every local call."""
 
     KNOWN = (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE, T_TITLE_Q, T_FIND, T_CANCEL_FIND, T_DROP, T_READY, T_UNREADY, T_GO,
-             T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE, T_MY_GAMES, T_LOADING)
+             T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE, T_MY_GAMES, T_LOADING, T_ROOMS_Q, T_ROOM_Q, T_ROOM_DO)
 
     def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None, lobby_return=True):
         self.player = PlayerFile(player_file)
@@ -3419,6 +4324,8 @@ class Helper:
         self.list_key, self.list_gen = None, random.randrange(256)
         if links:
             links.on_want = self._partner_pick
+            links.rooms.on_start = lambda game: self._partner_pick(game, "the room's start")
+            links.rooms.title_of = lambda game: dict(self.mine()[0]).get(game, "")
             links.on_game_over = self._game_over
             links.games_source = self.games_source
             links.set_local(name=self.player.load())
@@ -3447,16 +4354,17 @@ class Helper:
     def _games_busy(self):
         return self.client_games is None and self.shelf.busy
 
-    def _partner_pick(self, game):
-        """The partner picked game: load it here when we can (a MiSTer with the disc), else our player puts it in."""
+    def _partner_pick(self, game, what="partner's pick"):
+        """The partner picked game (or our room started it): load it here when we can (a MiSTer with the disc), else
+        our player puts it in."""
         if game == self.game:
             return
         if self.saturn_caps & CAP_LOADS_DISCS:
             if self.client_games is not None and game not in self.client_games:
-                log.info("partner's pick %08X: not in the list our Saturn sent", game)
+                log.info("%s %08X: not in the list our Saturn sent", what, game)
                 return
             self.load = (game, LOAD_PARTNER)
-            log.info("partner's pick %08X: our Saturn is told to load it", game)
+            log.info("%s %08X: our Saturn is told to load it", what, game)
             return
         g = self.shelf.find(game) if self.client_games is None else None
         if g and self.launcher and self.launcher.available():
@@ -3469,10 +4377,9 @@ class Helper:
             self.launch_at = self.clock() + LAUNCH_DELAY_S
             self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
             self.links.want_launch = True
-            log.info("partner's pick %08X %s: loading %s", game, g["title"], self.shelf.mgl_path(g["cue"]))
+            log.info("%s %08X %s: loading %s", what, game, g["title"], self.shelf.mgl_path(g["cue"]))
         else:
-            log.info("partner's pick %08X: %s", game,
-                     "not in our online folder" if not g else "the player swaps the disc")
+            log.info("%s %08X: %s", what, game, "not in our online folder" if not g else "the player swaps the disc")
 
     def _game_over(self, game, why):
         """The game our Saturn was in ended (its switchboard came back, or the others left): on a MiSTer, load the
@@ -3490,8 +4397,33 @@ class Helper:
         self.launch_until, self.launch_waited, self.launch_lobby = self.launch_at + LAUNCH_WAIT_S, False, game
         log.info("game %08X over (%s): back to the lobby disc %s in %.0f s", game, why, path, LOBBY_RETURN_S)
 
+    def room_rows(self):
+        """GAMES rows in our room: every game we or a member list, 01 we have it, 02 another member has it, 04 every
+        member has it; ours first, then the rest."""
+        R = self.links.rooms
+        r = R.room()
+        listing, plain = self.mine()
+        titles = dict(listing)
+        for h in r.members:
+            p = self.links.peers.get(h)
+            if p is not None and p.games:
+                for g, t in p.games.items():
+                    titles.setdefault(g, t)
+        rows = []
+        for g, t in titles.items():
+            fl = GAME_HERE if plain or g in dict(listing) else 0
+            fl |= GAME_THEIRS if any(h != self.links.hid and R.has_game(h, g) for h in r.members) else 0
+            fl |= GAME_PLAYABLE if all(R.has_game(h, g) for h in r.members) else 0
+            rows.append((g, fl, t))
+        rows.sort(key=lambda x: (not x[1] & GAME_HERE, not x[1] & GAME_PLAYABLE, x[2], x[0]))
+        return rows
+
     def pick_list(self):
-        """(rows, gen) for GAMES to a lobby Saturn: with a partner, the pair's list, playable first."""
+        """(rows, gen) for GAMES to a lobby Saturn: in a room, the room's (room_rows); with a partner, the pair's list,
+        playable first."""
+        if self.links and self.links.rooms.room() is not None:
+            rows = self.room_rows()
+            return rows, zlib_gen(rows, 0x100)
         p = self.links.partner_peer() if self.links else None
         listing, plain = self.mine()
         if p is None:
@@ -3733,6 +4665,8 @@ class Helper:
                 return self._error(seq, E_BAD_BODY)
             call.update(hello=True, ver=ver, caps=caps)
             self.saturn_ver, self.saturn_caps = ver, caps
+            if self.links:
+                self.links.rooms_client = bool(caps & CAP_ROOMS)
             was = call.pop("relay_game", 0)
             name = self.player.load()
             returning = self.launch_lobby if self.launch_at is not None else 0
@@ -3839,6 +4773,20 @@ class Helper:
             return self._loading(seq, body)
         if not self.links:
             return self._error(seq, E_NO_LINKS)
+        if ftype in (T_ROOMS_Q, T_ROOM_Q, T_ROOM_DO):
+            if not self.links.rooms_client:
+                self.links.rooms_client = True      # a program that reads rooms shows them (an invite reaches it)
+                self.links._info_all()
+            if ftype == T_ROOMS_Q:
+                return encode(T_ROOMS, seq, self.links.rooms.rooms_body(body[0] if body else 0))
+            if ftype == T_ROOM_Q:
+                return encode(T_ROOM, seq, self.links.rooms.room_body(body[0] if body else 0))
+            last = call.get("room_do")
+            if last and last[:2] == (seq, body):
+                return last[2]          # a resend (our answer was lost): CREATE or INVITE must not run twice
+            reply = self._room_do(seq, body)
+            call["room_do"] = (seq, body, reply)
+            return reply
         if ftype == T_ONLINE:
             self.links.set_online(bool(body[0]) if body else True)
             return self._ok(seq)
@@ -3879,6 +4827,51 @@ class Helper:
         if not body:
             return self._error(seq, E_BAD_BODY)
         return self._ok(seq) if self.links.drop(body[0]) else self._error(seq, E_NO_PEER)
+
+    def _room_do(self, seq, body):
+        """ROOM_DO: op u8, a u8, b u32 -> OK arg, or ERROR. a: a peer idx (0: us), a seat (FF: none) or a room."""
+        if len(body) < 6:
+            return self._error(seq, E_BAD_BODY)
+        op, a, b = body[0], body[1], struct.unpack(">I", body[2:6])[0]
+        R, L = self.links.rooms, self.links
+
+        def hid_of(idx):
+            if idx == 0:
+                return L.hid
+            p = L._peer_by_idx(idx)
+            return p.hid if p is not None else None
+        seat = None if a == SEAT_NONE else a
+        if op == RO_CREATE:
+            err, arg = R.create(private=bool(a))
+        elif op == RO_JOIN:
+            rid = R.by_handle(a)
+            err, arg = R.join(rid, watch=bool(b)) if rid is not None else (E_NO_ROOM, 0)
+        elif op == RO_LEAVE:
+            err, arg = R.leave()
+        elif op == RO_INVITE:
+            h = hid_of(a)
+            err, arg = R.invite(h) if h else (E_NO_PEER, 0)
+        elif op == RO_ANSWER:
+            rid = R.by_handle(a)
+            err, arg = R.answer(rid, bool(b)) if rid is not None else (E_NO_ROOM, 0)
+        elif op == RO_GAME:
+            err, arg = R.set_game(b)
+        elif op == RO_PRIVATE:
+            err, arg = R.set_private(bool(a))
+        elif op == RO_SEAT:
+            h = hid_of(b & 0xFF)
+            err, arg = R.seat(h, seat) if h else (E_NO_PEER, 0)
+        elif op == RO_REQUEST:
+            err, arg = R.request(seat)
+        elif op == RO_GRANT:
+            h = hid_of(a)
+            err, arg = R.grant(h, bool(b)) if h else (E_NO_PEER, 0)
+        elif op == RO_START:
+            err, arg = R.start()
+        else:
+            return self._error(seq, E_BAD_BODY)
+        log.info("ROOM_DO %d %d %08X -> %s", op, a, b, "error %d" % err if err else "OK %d" % arg)
+        return self._error(seq, err) if err else encode(T_OK, seq, bytes([0, min(arg, 255)]))
 
     def _find(self, seq, body):
         if len(body) < 3 or body[2] > ROLE_DIRECT:

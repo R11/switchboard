@@ -278,6 +278,40 @@ MUTATIONS = [
     (PY, "lobby return: off is ignored", "if not (self.lobby_return and game", "if not (True and game"),
     (PY, "lobby return: the same disc coming back cancels it", "if returning and not self.launch_lobby:", "if False:"),
     (SBC, "sbc START session seed dropped", "start->seed2 = got >= 26 ? get32(r + 22) : 0;", "start->seed2 = 0;"),
+    (PY, "rooms: a resent ROOM_DO runs twice", "            if last and last[:2] == (seq, body):", "            if False:"),
+    (PY, "rooms: a private room lets anyone in", "            if r.private and p.hid not in r.invites:", "            if False:"),
+    (PY, "rooms: not first come, first seated", "free = next((i for i, s in enumerate(r.seats) if s is None), None)",
+     "free = next((i for i in reversed(range(len(r.seats))) if r.seats[i] is None), None)"),
+    (PY, "rooms: nobody takes over from a host that leaves", "            if r.members:\n                r.host = r.members[0]",
+     "            if False:\n                r.host = r.members[0]"),
+    (PY, "rooms: a silent host is never replaced",
+     'if now - r.heard < ROOM_LOST_S and hp is not None and hp.state == "linked":', "if True:"),
+    (PY, "rooms: a swap drops the displaced player", "            r.seats[old] = there", "            r.seats[old] = None"),
+    (PY, "rooms: a member may take a used seat",
+     "        if r.seats[seat] and r.seats[seat][0] != me:\n            return E_SEAT, 0\n", ""),
+    (PY, "rooms: a granted request does not move", "            self._move(r, hid, seat)\n        self._changed(r, \"%s P%d for %s\"",
+     "            pass\n        self._changed(r, \"%s P%d for %s\""),
+    (PY, "rooms: a member without the game plays",
+     "if s and self._linked(s[0]) and self.has_game(s[0], r.game) else None", "if s and self._linked(s[0]) else None"),
+    (PY, "rooms: no missing-game warning", "missing = [h for h in r.members if not self.has_game(h, game)] if game else []",
+     "missing = []"),
+    (PY, "rooms: watchers are seats the host waits for", "                       plays=plays, watchers=watchers)",
+     "                       plays=plays + watchers, watchers=[])"),
+    (PY, "rooms: watchers are not started", "watchers = [h for h in r.members if kind == K_LOCKSTEP",
+     "watchers = [h for h in [] if kind == K_LOCKSTEP"),
+    (PY, "rooms: a start is acted on again", "        if not st or self.done.get(r.rid) == st[\"stamp\"]:", "        if not st:"),
+    (PY, "rooms: joins mid-game", "        if r.playing:\n            return E_PLAYING, 0\n        if self.mine is not None:",
+     "        if self.mine is not None:"),
+    (PY, "rooms: a relay start has no partner", "if self.rooms.mate is not None and self.want:", "if False:"),
+    (PY, "rooms: a decline keeps the invite", "            if p.hid in r.invites:\n                r.invites.remove(p.hid)",
+     "            if False:\n                r.invites.remove(p.hid)"),
+    (PY, "rooms: no room gens in STATE", "            body += bytes(self.rooms.gens())", "            pass"),
+    (PY, "rooms: ROOM_DO seat reads the wrong peer", "h = hid_of(b & 0xFF)", "h = hid_of(a)"),
+    (PY, "rooms: a start loads nothing", "        self.on_start(st[\"game\"])", "        pass"),
+    (PY, "rooms: leaving the lobby keeps the room", "        self.rooms.leave_all(why)\n        n = 0", "        n = 0"),
+    (PY, "rooms: an invite to a Saturn without rooms is lost", "        if not self.rooms_client(hid):\n            return",
+     "        if False:\n            return"),
+    (PY, "rooms: the game does not set the seats", "        self._set_seats(r, self._nseats(r))", "        pass"),
 ]
 
 
@@ -302,6 +336,8 @@ def main():
                     C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}[path]
             if what.startswith("ls:"):
                 mods = ["test_lockstep"]
+            elif what.startswith("rooms:"):
+                mods = ["test_rooms"]
             elif "idle" in what:
                 mods = ["test_lobby"]
             elif what.startswith("lobby return"):

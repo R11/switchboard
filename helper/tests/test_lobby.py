@@ -421,7 +421,7 @@ class Idle(Lobby):
         for l, other, seat in ((a, b, 0), (b, a, 1)):
             l.ls = sb.Lockstep(l)
             l.ls._begin(0x5151, GAME_A, 2, 6, seat, a.hid, 2)
-            l.ls.seat_hid = {1: b.hid} if seat == 0 else {}
+            l.ls.recv = {b.hid: 1} if seat == 0 else {}
             self.assertTrue(l.ls.go(GAME_A))
         self.advance(sb.IDLE_LEAVE_S + 10, dt=1.0)
         self.assertEqual((self.linked(a), self.linked(b)), (["B"], ["A"]))
