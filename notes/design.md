@@ -412,11 +412,12 @@ member's disc changes.
                       want=G, load G <----   D_ROOM start {stamp, plays, watchers} ---> each included one loads G
 ```
 
-- **Seats.** The game sets the count: a title containing BOMBERMAN 8 (lockstep, 1-byte pads), GUARDIAN HEROES 6
-  (lockstep, 2-byte pads), any other game 2 (the XBAND relay); a room with no game yet has 8. A seat is
-  (helper id, pad on that console): one console is one seat for now, and the pad byte is where multitap seats go.
-  Joining takes the first open seat; members past the count wait and take a seat when one opens, unless they chose
-  to watch (detach). Seats a game does not use sit out as idle pads.
+- **Seats.** Every room has 12 (two six-player multitaps). The game sets how many play: a title containing
+  BOMBERMAN 12 (lockstep, 1-byte pads), GUARDIAN HEROES 6 (lockstep, 2-byte pads), any other game 2 (the XBAND
+  relay); members in the seats past that sit out (they stay in the room). A seat is (helper id, pad on that
+  console): one console is one seat for now, and the pad byte is where multitap seats go. Joining takes the first
+  open seat; members past 12 wait and take a seat when one opens, unless they chose to watch (detach). In a lockstep
+  game an empty seat plays as an idle pad, and the pads after the last seated player are not plugged in.
 - **Who may do what** (the same rules for the browser companion, which calls the same `Rooms` methods): the host
   moves anyone (swapping with whoever is in the seat) or makes them watch, sets the game and public/private,
   invites, answers seat requests, and starts. Anyone else can watch, take an open seat, ask the host for a seat
@@ -430,16 +431,27 @@ member's disc changes.
   version so the rest take its copy.
 - **A game someone does not have.** ROOM_DO game answers with the count of members without it (they are flagged
   NO GAME) and the panel warns the host; at the start they are left out.
-- **Start.** Only between games: a playing room refuses joins and seat changes until no console it started is
-  playing or on that game's disc (and at least 60 s have passed). The start names the seats that play (a seat
-  whose console lacks the game, or is not linked, plays as an idle pad), the watchers (lockstep games only: a relay
-  game has two ends) and the lockstep host (the room's host if it is in the game). Every included helper sets the
-  pending start (want = G, 5 minutes) and loads G as for a partner's pick: load_core on a MiSTer, LOAD to a menu
-  client, "Put in G" elsewhere. Then the disc's switchboard finds the pending start in WELCOME as before:
+- **Start.** Only between games. The start names the seats that play (a seat whose console lacks the game, or is
+  not linked, plays as an idle pad), the watchers (lockstep games only: a relay game has two ends) and the lockstep
+  host (the room's host if it is in the game). Every included helper sets the pending start (want = G, 5 minutes)
+  and loads G as for a partner's pick: load_core on a MiSTer (also when its Saturn is still in an earlier game of
+  G), LOAD to a menu client, "Put in G" elsewhere. Then the disc's switchboard finds the pending start in WELCOME
+  as before:
   - relay (2 seats): each helper's partner is the other seat while the start is pending, and the READY/GO latch
     of section 4 runs unchanged;
   - lockstep: the session comes from the room instead of the session file. The lockstep host starts it once every
-    included console is in that game's switchboard, or after 60 s without the missing ones (their seats idle).
+    included console is in that game's switchboard, or when the room's host says to go without the rest.
+- **The start's phases** (the room's host keeps them, from where each included console is): LOADING (every
+  console shows who has not loaded yet and a countdown; a second Start press is the same start; seat changes are
+  refused with error 22), WAITING (60 s passed with consoles missing: the host is asked Start without them / Wait /
+  Cancel, ROOM_DO 12; nobody answering keeps waiting), PLAYING (the lockstep host's Saturn is in the session, or a
+  relay seat plays), then IDLE again. A start that never reaches PLAYING is cancelled after 5 minutes. Cancelling,
+  the host leaving, the host picking another game, or a new start ends it on every console that was in it: no
+  pending START, session, pick or load is left to fire later, and a START our Saturn does not take in 20 s ends
+  its session. A member leaving during the start is dropped from it. When the lockstep host's session ends (its
+  Saturn reset, its call ended) the room is IDLE at once and every seat's session ends (LS_END from the host ends a
+  room session instead of playing on alone), so its consoles go back to the room (a MiSTer to the lobby disc) and
+  the next Start works on the first press.
 - **Watchers** run the game in the session but send no pads: LS_START and LS_IN carry seat FF, the host sends them
   the bundles from what they hold and never waits for them, so a slow or stalled watcher stalls nobody.
 
@@ -450,13 +462,18 @@ link to. Flags 01 private, 02 playing, 04 ours, 08 we host it, 10 it invited us.
 ROOM head: `handle u8 (0: not in a room), flags u8, game u32, seats u8, my seat u8 (FF watching), host idx u8,
 note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat order, then watchers, then invites:
 `idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`. Member
-flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms.
+flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms,
+40 in the start and not loaded yet, 80 in the start and loaded. After each page's rows: `phase u8 (0 idle,
+1 loading, 2 the host decides, 3 playing), seats the game uses u8`.
 
 ROOM_DO ops (a, b): 1 create (a: private), 2 join (a: handle, b: 1 to watch), 3 leave, 4 invite (a: peer idx),
 5 answer an invite (a: handle, b: yes), 6 game (b: id; OK arg: members without it), 7 private (a), 8 seat (a: seat
 or FF to watch, b: peer idx), 9 request (a: seat, FF to withdraw), 10 grant (a: peer idx, b: yes), 11 start (OK
-arg: players). A resend with the same seq gets the first answer again. STATE to a lobby Saturn gains two trailer
-bytes after games gen: rooms gen and our room's gen; re-read ROOMS? / ROOM? when either changes.
+arg: players; again while it loads: the same start), 12 decide while consoles are missing (a: 1 start without
+them, 2 wait a minute more, 3 cancel; OK arg: how many were missing). A resend with the same seq gets the first
+answer again. STATE to a lobby Saturn gains three trailer bytes after games gen: rooms gen, our room's gen (re-read
+ROOMS? / ROOM? when either changes) and the seconds our room's start has left (to the host's question while
+loading, to the lapse while the host decides; FF none).
 
 ### The browser companion (plan step C)
 
@@ -508,7 +525,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | LS_IN (12) | session u32, seat u8 (FF: a watcher, n 0), have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads: host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone) |
-| ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8: the host to every linked version 7 helper |
+| ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
 | ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
@@ -527,7 +544,7 @@ with no session record (the library goes in as on the disc) and leaves both word
 
 ```
  Saturn -> helper, once per game frame (run n): A5 | n & FF | pad | info | chk       pad: R L D U St A C B (pad 1)
- helper -> Saturn, frame g's bundle:            A5 | g & FF | mask | changed pads | chk
+ helper -> Saturn, frame g's bundle:            A5 | g & FF | mask | changed pads | chk   (mask: seats 1-8, then 9-12)
  info: 80 a repeat while waiting for bundle n, 40 aux valid, aux (6 bits) by n % 4: state hash, stalls, drops, rx errors
  chk: c = 5A; for each byte b after A5: c = rol8(c) ^ b
  pad 2: every pad is two bytes, high first (Guardian Heroes: R L D U St A C B | R X Y Z L 0 0 0, active high)

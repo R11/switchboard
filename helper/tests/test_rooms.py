@@ -75,7 +75,7 @@ class Basics(Rooms):
         a.rooms.leave()
         self.until(lambda: self.room_of(b, a) is None and self.room_of(c, a) is None, 5, "closed everywhere")
 
-    def test_the_game_sets_the_seats_and_the_rest_watch(self):
+    def test_every_room_has_twelve_seats_and_a_two_player_game_leaves_the_third_out(self):
         a, b, c = self.group("A", "B", "C")
         a.rooms.create()
         self.advance(2.5)
@@ -83,12 +83,16 @@ class Basics(Rooms):
             l.rooms.join(self.room_of(l, a).rid)
         self.until(lambda: len(self.room_of(a, a).members) == 3, 5, "both joined")
         self.assertEqual(a.rooms.set_game(BM), (0, 0))
-        self.assertEqual((len(self.seats(a)), self.seats(a)[:4]), (8, ["A", "B", "C", None]))
-        self.assertEqual(a.rooms.set_game(DH), (0, 0))         # two seats: the third member watches
-        self.assertEqual((self.seats(a), self.watching(a)), (["A", "B"], ["C"]))
-        self.until(lambda: self.watching(c) == ["C"], 5, "C sees itself watching")
-        self.assertEqual(a.rooms.set_game(BM), (0, 0))         # seats again: it waited for one, so it takes it
-        self.assertEqual(self.seats(a)[:3], ["A", "B", "C"])
+        self.assertEqual((len(self.seats(a)), self.seats(a)[:4]), (12, ["A", "B", "C", None]))
+        self.assertEqual(a.rooms.set_game(DH), (0, 0))         # still twelve seats: P3 sits out of a 2-player game
+        self.assertEqual((len(self.seats(a)), self.seats(a)[:3], self.watching(a)), (12, ["A", "B", "C"], []))
+        self.until(lambda: self.room_of(c, a).game == DH, 5, "C sees the game")
+        self.assertEqual(a.rooms.room_tail(), bytes([sb.PH_IDLE, 2]))  # the Saturn: the game uses two seats
+        self.assertEqual(a.rooms.start(), (0, 2))
+        st = a.rooms.room().start
+        self.assertEqual((st["plays"], st["watchers"]), ([a.hid, b.hid], []))
+        self.advance(1.0)
+        self.assertEqual((b.want, c.want), (DH, 0))
 
     def test_a_game_some_members_lack_warns_the_host_and_leaves_them_out(self):
         a, b, c = self.group("A", "B", "C")
@@ -109,8 +113,7 @@ class Basics(Rooms):
         self.until(lambda: c.rooms.room() and c.rooms.room().mflags.get(c.hid, 0) & sb.M_NO_GAME, 5, "C sees it")
         self.assertEqual(a.rooms.start(), (0, 2))               # A and B play; C is not in it
         st = a.rooms.room().start
-        self.assertEqual([h for h in st["plays"] if h], [a.hid, b.hid])
-        self.assertEqual(st["plays"][2], None)
+        self.assertEqual(st["plays"], [a.hid, b.hid])           # C's pad (P3, past the last player) is not plugged in
         self.assertNotIn(c.hid, st["watchers"])
         self.advance(1.0)
         self.assertEqual((b.want, c.want), (BM, 0))
@@ -187,8 +190,9 @@ class Seats(Rooms):
         self.assertEqual(b.rooms.seat(b.hid, 0), (sb.E_SEAT, 0))         # P1 is A's
         self.assertEqual(b.rooms.seat(b.hid, 6), (0, 0))       # P7 is open
         self.until(lambda: self.seats(a)[6] == "B", 5, "B took P7")
-        a.rooms.set_game(DH)                                    # two seats: B (waiting for one) takes P2, C waits
-        self.until(lambda: len(self.seats(b)) == 2, 5, "B sees two seats")
+        a.rooms.set_game(DH)                                    # a two-player game: still twelve seats; B sits out
+        self.until(lambda: self.room_of(b, a).game == DH, 5, "B sees the game")
+        self.assertEqual(self.seats(b)[:7], ["A", None, "C", None, None, None, "B"])
 
     def test_requests_reach_the_host_and_are_given_or_ignored(self):
         a, b, c = self.joined()
@@ -222,7 +226,7 @@ class Host(Rooms):
         self.assertEqual(b.rooms.mine, rid)
         self.assertEqual(self.seats(c)[:3], [None, "B", "C"])
         self.assertEqual(b.rooms.set_game(DH), (0, 0))         # it has full control
-        self.until(lambda: len(self.seats(c)) == 2, 5, "C sees B's change")
+        self.until(lambda: self.room_of(c, b) and self.room_of(c, b).game == DH, 5, "C sees B's change")
 
     def test_a_host_that_goes_silent_is_replaced(self):
         a, b, c = self.group("A", "B", "C")
@@ -306,10 +310,10 @@ class Start(Rooms):
         self.advance(2.0)
         for l in (a, b, c, d):
             self.assertTrue(l.ls.pending, l.name)
-            self.assertEqual(struct.unpack(">I", l.ls.pending[6:10])[0], sb.ls_start_seed(8, 1), l.name)
+            self.assertEqual(struct.unpack(">I", l.ls.pending[6:10])[0], sb.ls_start_seed(3, 1), l.name)
             self.assertTrue(l.ls.go(BM), l.name)
         self.assertEqual(a.ls.recv, {b.hid: 1, c.hid: 2, d.hid: None})
-        self.assertEqual(a.ls.relay.dead, {3, 4, 5, 6, 7})
+        self.assertEqual(a.ls.relay.dead, set())
         frames = {}
         for run in range(40):                                   # A, B and C play; D's Saturn sends nothing at all
             for l, seat in ((a, 0), (b, 1), (c, 2)):
@@ -321,19 +325,19 @@ class Start(Rooms):
             d.ls.from_saturn(sb.ls_up(run, 0x84))
             self.advance(0.05, dt=0.05)
         for name in "ABCD":
-            p = sb.LsDownParser(8)
+            p = sb.LsDownParser(3)
             frames[name] = [r for _, r in p.feed(bytes(out[name]))]
         self.assertGreaterEqual(len(frames["D"]), 30)
         n = min(len(v) for v in frames.values())
         for name in "BCD":
             self.assertEqual(frames[name][:n], frames["A"][:n], name)
         for f in range(BM_DELAY, n):
-            want = [sb.ls_pad(pad_of(s)(f - BM_DELAY)) for s in range(3)] + [0] * 5
+            want = [sb.ls_pad(pad_of(s)(f - BM_DELAY)) for s in range(3)]
             self.assertEqual(list(frames["A"][f]), want, "frame %d" % f)
         self.assertEqual((a.want, d.want), (0, 0))              # the start is used up
         self.assertTrue(a.rooms.room().playing)
 
-    def test_the_room_is_free_again_once_its_game_is_over(self):
+    def test_a_second_start_press_is_harmless_and_seats_wait_for_the_game(self):
         a, b = self.group("A", "B")
         a.rooms.create()
         a.rooms.set_game(DH)
@@ -341,13 +345,13 @@ class Start(Rooms):
         b.rooms.join(self.room_of(b, a).rid)
         self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
         self.assertEqual(a.rooms.start(), (0, 2))
-        self.assertEqual(a.rooms.start(), (sb.E_PLAYING, 0))
-        self.assertEqual(a.rooms.seat(b.hid, 0), (sb.E_PLAYING, 0))
-        self.advance(sb.ROOM_GRACE_S + 3, dt=0.5)               # nobody reached the game: over after the grace time
-        self.assertFalse(a.rooms.room().playing)
-        self.assertEqual(a.rooms.start(), (0, 2))               # a second start is a new one
+        stamp = a.rooms.room().start["stamp"]
+        self.assertEqual(a.rooms.start(), (0, 2))               # pressed again: the same start, no error
+        self.assertEqual(a.rooms.room().start["stamp"], stamp)
+        self.assertEqual(a.rooms.room().phase, sb.PH_LOADING)
+        self.assertEqual(a.rooms.seat(b.hid, 0), (sb.E_STARTING, 0))
         self.advance(1.0)
-        self.assertEqual(b.rooms.done[a.rooms.mine], 2)
+        self.assertEqual(b.rooms.room().phase, sb.PH_LOADING)
 
     def test_a_game_discs_panel_is_back_in_the_lobby_an_old_switchboard_is_still_in_the_game(self):
         a, b = self.group("A", "B")
@@ -357,11 +361,19 @@ class Start(Rooms):
         b.rooms.join(self.room_of(b, a).rid)
         self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
         self.assertEqual(a.rooms.start(), (0, 2))
-        for l in (a, b):                                    # both reset into DH's switchboard
-            l.rooms_client = False
+        for l in (a, b):
             l.set_local(where=sb.W_SWITCHBOARD, game=DH, title="DIE HARD ARCADE")
+        self.advance(2.0)
+        self.assertTrue(a.patch and b.patch)
+        self.assertTrue(a.go(a.patch.idx, DH) and b.go(b.patch.idx, DH))
+        self.advance(2.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        for l in (a, b):                                    # both reset into DH's switchboard
+            l.end_patch("re-attach")
+            l.rooms_client = False
+            l.set_local(where=sb.W_SWITCHBOARD, game=DH, title="DIE HARD ARCADE", partner=sb.NO_HID)
             l._info_all()
-        self.advance(sb.ROOM_GRACE_S + 3, dt=0.5)
+        self.advance(5, dt=0.5)
         self.assertTrue(a.rooms.room().playing)             # an old switchboard: still the game's
         for l in (a, b):                                    # the panel switchboard: the lobby
             l.rooms_client = True
@@ -386,6 +398,196 @@ class Start(Rooms):
         b.rooms.join(self.room_of(b, a).rid, watch=True)
         self.until(lambda: len(a.rooms.room().members) == 2, 5, "B watches")
         self.assertEqual(a.rooms.start(), (0, 1))               # someone's in: A plays, B watches
+
+
+class StartFlow(Rooms):
+    """A lockstep room's start: who has loaded, what the host decides, and nothing left over to fire later."""
+
+    def bm_room(self, *names):
+        ls = self.group(*names)
+        for l in ls:
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        a = ls[0]
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        for l in ls[1:]:
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == len(ls), 5, "joined")
+        return ls
+
+    def on_disc(self, *ls):
+        for l in ls:
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD, title="SATURN BOMBERMAN")
+
+    def test_consoles_that_never_load_hold_the_start_and_the_host_is_asked(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.on_disc(a, b)                                      # C never loads
+        self.advance(2.0)
+        r = a.rooms.room()
+        self.assertEqual(r.phase, sb.PH_LOADING)
+        self.assertTrue(r.mflags[a.hid] & sb.M_LOADED and r.mflags[b.hid] & sb.M_LOADED)
+        self.assertTrue(r.mflags[c.hid] & sb.M_LOADING)
+        self.until(lambda: b.rooms.room().mflags.get(c.hid, 0) & sb.M_LOADING, 5, "B sees C loading")
+        self.assertLessEqual(a.rooms.countdown(), sb.START_LOAD_S)
+        self.assertEqual(a.state_body(True, 0, 5, 0)[-1], a.rooms.countdown())     # the Saturn's countdown
+        self.advance(sb.START_LOAD_S + 2, dt=1.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_WAITING)   # not quietly started without C
+        self.assertIsNone(a.ls.sid)
+        self.until(lambda: b.rooms.room().phase == sb.PH_WAITING, 5, "B sees the host deciding")
+        self.assertEqual(a.rooms.room_tail(), bytes([sb.PH_WAITING, 12]))
+        self.assertEqual(a.rooms.decide(sb.DEC_WAIT), (0, 1))  # wait: loading again, a new minute
+        self.assertEqual(a.rooms.room().phase, sb.PH_LOADING)
+        self.advance(10, dt=1.0)
+        self.assertIsNone(a.ls.sid)
+        self.assertEqual(a.rooms.decide(sb.DEC_GO), (0, 1))    # start without C
+        self.advance(2.0)
+        self.assertTrue(a.ls.pending and b.ls.pending)
+        self.assertEqual(a.ls.relay.dead, {2})                  # C's seat plays as an idle pad
+        self.assertTrue(a.ls.go(BM) and b.ls.go(BM))
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+
+    def test_cancel_ends_the_start_everywhere_and_a_late_console_gets_no_start(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        a.rooms.start()
+        self.on_disc(a, b)
+        self.advance(1.0)
+        self.assertEqual((b.want, c.want), (BM, BM))
+        self.assertEqual(a.rooms.decide(sb.DEC_CANCEL), (0, 1))
+        self.advance(1.0)
+        for l in (a, b, c):
+            self.assertEqual((l.rooms.room().phase, l.want, l.ls.rcfg, l.ls.pending), (sb.PH_IDLE, 0, None, None),
+                             l.name)
+        self.on_disc(c)                                         # C arrives after all
+        self.advance(sb.START_LOAD_S, dt=1.0)
+        for l in (a, b, c):
+            self.assertEqual((l.ls.sid, l.ls.pending), (None, None), l.name)
+        self.assertEqual(a.rooms.start(), (0, 3))               # the next start works on the first press
+        self.advance(2.0)
+        for l in (a, b, c):
+            self.assertTrue(l.ls.pending, l.name)
+
+    def test_a_start_nobody_decides_lapses_everywhere(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        self.on_disc(a)
+        self.advance(sb.START_EXPIRE_S + 3, dt=1.0)
+        for l in (a, b):
+            self.assertEqual((l.rooms.room().phase, l.want, l.ls.rcfg, l.ls.sid), (sb.PH_IDLE, 0, None, None), l.name)
+        self.on_disc(b)
+        self.advance(5.0)
+        self.assertEqual((a.ls.pending, b.ls.pending), (None, None))
+
+    def test_leaving_a_starting_room_for_a_new_one_never_fires_the_old_start(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        old = a.rooms.mine
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.advance(1.0)
+        old_sid = a.rooms.room().start["sid"]
+        self.assertEqual(a.rooms.leave(), (0, 0))               # the host leaves; B hosts the old room
+        self.assertEqual((a.want, a.ls.rcfg), (0, None))
+        self.until(lambda: b.rooms.hosting(), 5, "B hosts the old room")
+        self.until(lambda: b.rooms.room().phase == sb.PH_IDLE and c.rooms.room().phase == sb.PH_IDLE, 5,
+                   "the old start is cancelled")
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        for l in (b, c):                                        # both follow A to its new room and load the disc
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined the new room")
+        self.on_disc(a, b, c)
+        self.advance(sb.START_LOAD_S + 5, dt=1.0)
+        for l in (a, b, c):                                     # the user's "game started by itself"
+            self.assertIsNone(l.ls.pending, l.name)
+            self.assertNotEqual(l.ls.sid, old_sid, l.name)
+        self.assertNotEqual(a.rooms.mine, old)
+
+    def test_a_member_leaving_a_start_is_dropped_from_it_and_the_rest_go(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        a.rooms.start()
+        self.on_disc(a, b)
+        self.advance(1.0)
+        self.assertEqual(c.rooms.leave(), (0, 0))
+        self.assertEqual((c.want, c.ls.rcfg), (0, None))        # at once, whatever the host's answer
+        self.until(lambda: c.hid not in a.rooms.room().start["plays"], 5, "C dropped from the start")
+        self.advance(1.5)
+        self.assertTrue(a.ls.pending and b.ls.pending)         # nobody left to wait for
+
+    def test_the_host_resetting_mid_game_ends_it_for_everyone_and_the_room_starts_again(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        a.rooms.start()
+        self.on_disc(a, b, c)
+        self.advance(2.0)
+        for l in (a, b, c):
+            self.assertTrue(l.ls.go(BM), l.name)
+        for run in range(10):
+            for l in (a, b, c):
+                l.ls.from_saturn(sb.ls_up(run, 0))
+            self.advance(0.05, dt=0.05)
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        over = {l.name: [] for l in (a, b, c)}
+        for l in (a, b, c):
+            l.on_game_over = (lambda box: lambda game, why: box.append(why))(over[l.name])
+        a.ls.end("our Saturn re-attached")                      # the host's reset: its panel says HELLO
+        a.set_local(where=sb.W_SWITCHBOARD)
+        self.assertEqual(a.rooms.room().phase, sb.PH_IDLE)      # clean at once, not "playing"
+        self.advance(1.0)
+        for l in (b, c):
+            self.assertIsNone(l.ls.sid, l.name)                 # ended, not playing on alone
+            self.assertFalse(l.ls.solo, l.name)
+            self.assertTrue(over[l.name], l.name)               # a MiSTer goes back to the lobby disc
+            self.assertEqual(l.rooms.room().phase, sb.PH_IDLE, l.name)
+        for l in (b, c):                                        # back in the room on the game's panel
+            l.set_local(where=sb.W_SWITCHBOARD)
+        self.assertEqual(a.rooms.start(), (0, 3))               # the first press
+        self.advance(2.0)
+        for l in (a, b, c):
+            self.assertTrue(l.ls.pending, l.name)
+
+    def test_the_room_hosts_end_of_its_game_ends_a_seat_that_never_hears_of_the_room(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        self.on_disc(a, b)
+        self.advance(2.0)
+        self.assertTrue(a.ls.go(BM) and b.ls.go(BM))
+        sid = b.ls.sid
+        b.ls.on_datagram(sb.D_LS_END, b.peers[a.hid], struct.pack(">IB", sid, 0))      # only the LS_END arrives
+        self.assertEqual((b.ls.sid, b.ls.solo), (None, False))
+
+    def test_a_start_our_saturn_never_takes_lapses(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        self.on_disc(a, b)
+        self.advance(2.0)
+        self.assertTrue(a.ls.pending)
+        self.advance(sb.LS_PENDING_S + 1, dt=0.5)               # nobody polled
+        self.assertEqual((a.ls.sid, a.ls.pending), (None, None))
+        self.assertEqual(a.rooms.room().phase, sb.PH_IDLE)
+
+    def test_a_console_still_in_the_last_game_is_sent_to_the_new_one(self):
+        a, b = self.bm_room("A", "B")
+        loads = []
+        b.rooms.on_start = loads.append
+        a.rooms.start()
+        self.on_disc(a, b)
+        self.advance(2.0)
+        self.assertTrue(a.ls.go(BM) and b.ls.go(BM))
+        self.advance(1.0)
+        a.ls.end("our Saturn re-attached")
+        a.set_local(where=sb.W_SWITCHBOARD)
+        b.ls.sid = None                                         # B missed the end: it still runs the old game
+        b.set_local(where=sb.W_PLAYING)
+        self.advance(1.0)
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        self.assertEqual(loads[-1], BM)                         # told to load the game again (a MiSTer reloads)
+        self.assertEqual(a.rooms.room().mflags[b.hid] & sb.M_LOADING, sb.M_LOADING)
 
 
 class Saturn(Rooms):
@@ -423,13 +625,13 @@ class Saturn(Rooms):
         self.assertEqual((t, body[1], body[2], body[3]), (sb.T_ROOMS, 1, 0, 1))
         hnd, fl, game, seats, taken, nmem, host, k = struct.unpack(">BBIBBBBB", body[4:15])
         a_idx = b.peers[a.hid].idx
-        self.assertEqual((fl, game, seats, taken, nmem, host, k, body[15]), (0, BM, 8, 1, 1, a_idx, 1, a_idx))
+        self.assertEqual((fl, game, seats, taken, nmem, host, k, body[15]), (0, BM, 12, 1, 1, a_idx, 1, a_idx))
         self.assertEqual(body[16:18], b"\x01A")
         self.assertEqual(self.do(hb, cb, sb.RO_JOIN, hnd), (0, 0))
         self.advance(1.0)
         t, _, body = sb.Decoder().feed(hb.handle(cb, sb.T_ROOM_Q, 4, b"\0"))[0]
         head = struct.unpack(">BBIBBBB", body[1:11])
-        self.assertEqual((t, head[1] & (sb.RF_MINE | sb.RF_HOST), head[2:6]), (sb.T_ROOM, sb.RF_MINE, (BM, 8, 1, a_idx)))
+        self.assertEqual((t, head[1] & (sb.RF_MINE | sb.RF_HOST), head[2:6]), (sb.T_ROOM, sb.RF_MINE, (BM, 12, 1, a_idx)))
         total, start, n = body[11:14]
         rows = body[14:]
         self.assertEqual((total, n), (2, 2))
@@ -437,13 +639,13 @@ class Saturn(Rooms):
         self.assertEqual(rows[6:10], bytes([0, 1, 0, sb.SEAT_NONE]))      # us: idx 0, P2
         state = hb.handle(cb, sb.T_POLL, 5, b"\0\0")
         sbody = sb.Decoder().feed(state)[0][2]
-        gens = sbody[-2:]
+        gens = sbody[-3:-1]
         self.assertEqual(tuple(gens), b.rooms.gens())
         b_idx = a.peers[b.hid].idx
         self.assertEqual(self.do(ha, ca, sb.RO_SEAT, 4, b_idx), (0, 0))   # the host moves B to P5
         self.advance(1.0)
         self.assertEqual(self.seats(b)[4], "B")
-        self.assertNotEqual(sb.Decoder().feed(hb.handle(cb, sb.T_POLL, 6, b"\0\0"))[0][2][-2:], gens)
+        self.assertNotEqual(sb.Decoder().feed(hb.handle(cb, sb.T_POLL, 6, b"\0\0"))[0][2][-3:-1], gens)
         self.assertEqual(self.do(hb, cb, sb.RO_START), (sb.E_NOT_HOST, None))
         self.assertEqual(self.do(hb, cb, sb.RO_REQUEST, 0), (0, 0))
         self.advance(1.0)
@@ -518,17 +720,17 @@ class RoomsC(Rooms):
         self.assertEqual(c("poll")[0], "1")
         self.assertEqual(c("gens"), "%d %d" % b.rooms.gens())
         a_idx = b.peers[a.hid].idx
-        self.assertEqual(c("rooms"), "1|1 0 %08X 8 8 12 %d %d A" % (BM, a_idx, a_idx))
+        self.assertEqual(c("rooms"), "1|1 0 %08X 12 12 12 %d %d A" % (BM, a_idx, a_idx))
         self.assertTrue(c("do %d 1 0" % sb.RO_JOIN).startswith("0"))
         self.advance(1.0)
         self.assertEqual(c("poll")[0], "1")
         rows = c("room").split("|")
         head = rows[0].split()
-        self.assertEqual(head, ["1", str(sb.RF_MINE), "%08X" % BM, "8", str(sb.SEAT_NONE), str(a_idx), "0", "14"])
+        self.assertEqual(head, ["1", str(sb.RF_MINE), "%08X" % BM, "12", str(sb.SEAT_NONE), str(a_idx), "0", "14"])
         self.assertEqual(rows[1], "%d 0 %d 255 A" % (a_idx, sb.M_HOST))
         unknown = sb.M_NO_GAME | sb.M_LOST | sb.M_OLD      # a helper we know nothing of
         self.assertEqual(rows[8], "255 7 %d 255 M06" % unknown)
-        self.assertEqual(rows[12], "255 255 %d 255 M10" % unknown)
+        self.assertEqual(rows[12], "255 11 %d 255 M10" % unknown)      # P12: twelve seats
         self.assertEqual(rows[13], "0 255 0 255 B")                   # us, watching: the seats are full
         self.assertEqual(rows[14], "255 254 0 255 PLAYER")             # invites carry no name: a peer we are not linked to
         self.assertEqual(c("do %d 0 0" % sb.RO_START), "-1")         # not the host
@@ -594,7 +796,7 @@ class E2E(test_e2e.LobbyE2E):
         self.assertEqual(self.room_do(ss[0], sb.RO_GAME, 0, BM)[0], 0)
         for s in ss[1:]:
             room = self.wait(lambda: self.rooms(s), 10, "the room is listed", hs[0])[0]
-            self.assertEqual((room["host"], room["seats"], room["flags"] & sb.RF_PRIVATE), ("HOST", 8, 0))
+            self.assertEqual((room["host"], room["seats"], room["flags"] & sb.RF_PRIVATE), ("HOST", 12, 0))
             self.assertEqual(self.room_do(s, sb.RO_JOIN, room["handle"], int(s is ss[3]))[0], 0)  # WATCH just watches
         self.wait(lambda: sorted(self.seat_rows(ss[0])) == [("HOST", 0), ("SEAT2", 1), ("SEAT3", 2),
                                                             ("WATCH", sb.SEAT_NONE)], 10, "seated", hs[0])
@@ -615,7 +817,7 @@ class E2E(test_e2e.LobbyE2E):
             t.start()
         for t in threads:
             t.join()
-        self.assertEqual(seats, [8] * 4)
+        self.assertEqual(seats, [3] * 4)            # P4-P12 are empty: no pads past P3
         errs = []
 
         def play(x, pad, n):
@@ -635,7 +837,7 @@ class E2E(test_e2e.LobbyE2E):
             n = min(len(x.bundles), 60)
             self.assertEqual(x.bundles[:n], ls[0].bundles[:n])
         for r in range(BM_DELAY, 60):
-            want = bytes([sb.ls_pad(pad_of(i)(r - BM_DELAY)) for i in range(3)] + [0] * 5)
+            want = bytes([sb.ls_pad(pad_of(i)(r - BM_DELAY)) for i in range(3)])
             self.assertEqual(ls[0].bundles[r], want, "frame %d" % r)
         self.assertIn("room session", hs[0].log())
 

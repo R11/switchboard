@@ -86,6 +86,43 @@ class Codec(unittest.TestCase):
         self.assertEqual(len(sb.ls_down(3, sb.ls_row(rows[2], 2), sb.ls_row(rows[3], 2), 2)), 16)   # the 16-byte FIFO
         self.assertEqual(len(sb.ls_down(2, sb.ls_row(rows[1], 2), sb.ls_row(rows[2], 2), 2)), 6)    # one byte changed
 
+    def test_twelve_seats_take_a_second_mask_byte_and_rebuild_every_bundle(self):
+        rows = [[0] * 12, [0x84] + [0] * 10 + [0x10], [0x84] + [0] * 7 + [0x20, 0, 0, 0x10],
+                [0x10 + i for i in range(12)], [0] * 12]
+        data, prev = b"", bytes(12)
+        for f, r in enumerate(rows):
+            cur = sb.ls_row(r, 1)
+            data += sb.ls_down(f, prev, cur, 1)
+            prev = cur
+        p = sb.LsDownParser(12, 1)
+        got = []
+        for i in range(len(data)):
+            got += p.feed(data[i:i + 1])
+        self.assertEqual(got, [(f, sb.ls_row(r, 1)) for f, r in enumerate(rows)])
+        self.assertEqual(p.bad, 0)
+        self.assertEqual(len(sb.ls_down(3, sb.ls_row(rows[2], 1), sb.ls_row(rows[3], 1), 1)), 17)  # every pad changed
+        self.assertEqual(len(sb.ls_down(5, bytes(12), bytes(12), 1)), 5)                           # none changed
+        self.assertEqual(len(sb.ls_down(5, bytes(8), bytes(8), 1)), 4)          # eight seats keep one mask byte
+
+    def test_a_mask_naming_a_seat_past_twelve_is_refused(self):
+        bad = bytes([0, 0x00, 0x10])            # seat 13
+        p = sb.LsDownParser(12, 1)
+        self.assertEqual(p.feed(bytes([sb.SYNC]) + bad + bytes([sb.ls_chk(bad)])), [])
+        self.assertEqual(p.bad, 1)
+
+    def test_twelve_seats_every_pad_changing_still_go_one_bundle_per_packet(self):
+        f = sb.LsFeed(0, 12, 2, Clock(), 1)
+        for fr in range(8):
+            f.add(fr, sb.ls_row([(fr * 12 + i + 1) & 0xFF for i in range(12)], 1))    # 17-byte bundles
+        got = sb.LsDownParser(12, 1)
+        n = 0
+        for r in range(4):
+            f.feed(sb.ls_up(r, 0x04))
+            data = f.out()
+            self.assertLessEqual(len(data), max(sb.LS_BURST_MAX, 17))
+            n += len(got.feed(data))
+            self.assertGreaterEqual(n, r + 1)
+
 
 class Relay(unittest.TestCase):
     def setUp(self):

@@ -76,7 +76,7 @@ class Shows(Page):
         self.advance(2.5)
         room = self.get(wb)["rooms"][0]
         self.assertEqual((room["host"]["name"], room["title"], room["seats"], room["taken"], room["can_join"]),
-                         ("A", "SATURN BOMBERMAN", 8, 1, True))
+                         ("A", "SATURN BOMBERMAN", 12, 1, True))
         self.assertEqual(self.do(wb, op="join", room=room["id"], watch=True)[0], 200)
         self.until(lambda: len(a.rooms.room().members) == 2, 5, "B watches")
         self.assertEqual(self.do(wa, op="invite", player=c.hid.hex())[0], 200)
@@ -121,6 +121,15 @@ class Host(Page):
         self.advance(1.0)
         self.assertEqual((a.want, b.want, c.want), (BM, BM, BM))
         self.assertTrue(self.get(wb)["room"]["playing"])
+        self.assertEqual(self.do(wa, op="start"), (200, {"ok": True, "arg": 3}))     # again: harmless
+        room = self.get(wb)["room"]
+        self.assertEqual((room["phase"], sorted(room["not_loaded"]), room["used"]), ("loading", ["A", "B", "C"], 12))
+        self.assertLessEqual(room["secs"], sb.START_LOAD_S)
+        self.assertEqual(self.do(wb, op="decide", what="cancel")[0], 403)                 # the host's call
+        self.assertEqual(self.do(wa, op="decide", what="maybe")[0], 400)
+        self.assertEqual(self.do(wa, op="decide", what="cancel"), (200, {"ok": True, "arg": 3}))
+        self.advance(1.0)
+        self.assertEqual((self.get(wb)["room"]["phase"], a.want, b.want, c.want), ("idle", 0, 0, 0))
 
 
 class Others(Page):

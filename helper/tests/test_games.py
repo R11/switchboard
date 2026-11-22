@@ -584,6 +584,32 @@ class LobbyReturn(PickBase):
         self.run_for(sb.LOBBY_RETURN_S + 1)
         self.assertEqual(self.cmd_text(), "")
 
+    def fake_links(self, where):
+        import types
+        self.h.links = types.SimpleNamespace(local={"where": where}, want_launch=False, loading=False,
+                                             _info_all=lambda: None)
+
+    def test_a_room_start_for_this_disc_keeps_it_no_lobby_reload(self):
+        self.fake_links(sb.W_SWITCHBOARD)
+        self.h._game_over(DIE_HARD, "the room's game is over")
+        self.h._partner_pick(DIE_HARD, "the room's start")    # the room started again before the reload
+        self.run_for(sb.LOBBY_RETURN_S + 1)
+        self.assertEqual(self.cmd_text(), "")
+
+    def test_a_room_start_while_still_in_that_game_reloads_its_disc(self):
+        self.fake_links(sb.W_PLAYING)                        # the Saturn is in the last session's game
+        self.h._partner_pick(DIE_HARD, "the room's start")
+        self.assertIn('path="online/SBDH/SBDH.cue"', self.mgl())
+        self.run_for(1.0)
+        self.assertEqual(self.cmd_text().count("load_core"), 1)
+
+    def test_a_start_that_ends_before_its_load_goes_loads_nothing(self):
+        self.fake_links(sb.W_SWITCHBOARD)
+        self.h._partner_pick(LAST_BRONX, "the room's start")
+        self.h._unstart(LAST_BRONX)                         # the host cancelled within the launch delay
+        self.run_for(1.0)
+        self.assertEqual(self.cmd_text(), "")
+
     def test_the_same_disc_coming_back_keeps_it_another_disc_cancels_it(self):
         self.h._game_over(DIE_HARD, "its partner left")
         self.run_for(1.0)
