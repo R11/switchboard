@@ -5068,6 +5068,8 @@ class Companion:
         fl = r.mflags.get(h, 0)
         p = self.L.peers.get(h)
         status = self._mine() if h == self.L.hid else (self._where(*self.L._row_where(p, True, True)) if p else "")
+        if r.playing:
+            fl &= ~M_OLD                # a game's own switchboard never shows rooms
         out = dict(self._who(h, r), status=status, tags=[t for bit, t in MEMBER_FLAGS if fl & bit])
         if h in r.requests:
             out["wants"] = r.requests[h] + 1
@@ -5099,7 +5101,7 @@ class Companion:
         now = L.clock()
         if ls is not None and ls.sid is not None:
             c = ls.rcfg if ls.rcfg and ls.rcfg["sid"] == ls.sid else None
-            names = [L.rooms.name_of(h) if h else "(empty)" for h in c["plays"]] if c else \
+            names = [L.rooms.name_of(h) if h else "" for h in c["plays"]] if c else \
                 list(ls.cfg["seats"]) if ls.cfg else []
             names += ["P%d" % (i + 1) for i in range(len(names), ls.seats)]
             f = ls.feed
@@ -5587,7 +5589,7 @@ function renderHealth(x, live) {
   h += `<table><tr><th>Port</th><th>Player</th><th>Waited on</th><th>Late</th><th>Stalls</th></tr>`;
   for (const r of rep.rows) {
     const share = Math.round(100 * (r.held || 0) / tot);
-    h += `<tr class="${r.gone ? "off" : ""}"><td>P${r.seat}</td><td>${esc(r.name)}${r.gone ? " (gone)" : ""}</td><td><div class="meter"><i style="width:${share}%"></i></div>${share}%</td><td>${r.late == null ? "?" : r.late + " ms"}</td><td>${r.stalls == null ? "?" : r.stalls}</td></tr>`;
+    h += `<tr class="${r.gone ? "off" : ""}"><td>P${r.seat}</td><td>${r.name ? esc(r.name) + (r.gone ? " (gone)" : "") : "empty"}</td><td><div class="meter"><i style="width:${share}%"></i></div>${share}%</td><td>${r.late == null ? "?" : r.late + " ms"}</td><td>${r.stalls == null ? "?" : r.stalls}</td></tr>`;
   }
   h += `</table><div class="sub" style="margin-top:6px">"Waited on": the share of frames the host held for that port's pad last. "Late": how long after a frame's first pad that port's pad came in, on the host's clock. Stalls: frames that Saturn paused for its input.</div>`;
   return h + `</section>`;
