@@ -102,10 +102,10 @@ class Bot:
         with open(pf, "w") as f:
             f.write(name + "\n")
         self.online = os.path.join(self.dir, "games", "online")
-        self.discs = {"SBLOBBY": LOBBY, "SBBOMB": (rnd.game, b"SATURN BOMBERMAN")}
-        if not os.path.exists(os.path.join(self.online, "SBBOMB")):
+        self.discs = {"SBLOBBY": LOBBY, a.disc: (rnd.game, a.title.encode())}
+        if not os.path.exists(os.path.join(self.online, a.disc)):
             test_games.make_lobby_disc(os.path.join(self.online, "SBLOBBY"))
-            test_games.make_disc(os.path.join(self.online, "SBBOMB"), "SBBOMB", rnd.game, "SATURN BOMBERMAN")
+            test_games.make_disc(os.path.join(self.online, a.disc), a.disc, rnd.game, a.title)
         self.mister = FakeMister(os.path.join(self.dir, "MiSTer_cmd"), self.on_load,
                                  lambda m: say("%s: %s" % (self.name, m)))
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(port), SBHELPER_PLAYER_FILE=pf,
@@ -675,6 +675,8 @@ def main():
     ap.add_argument("--port", type=int, default=20013, help="first helper port; LAN announces reach 20011-20019")
     ap.add_argument("--host", default="R11", help="follow this player into its public room")
     ap.add_argument("--game", type=lambda x: int(x, 16), default=BOMBERMAN)
+    ap.add_argument("--title", default="SATURN BOMBERMAN", help="the game disc's title (rooms seat by it)")
+    ap.add_argument("--disc", default="SBBOMB", help="the game disc's folder name")
     ap.add_argument("--ctl-port", type=int, default=CTL_PORT)
     ap.add_argument("--hours", type=float, default=2.0)
     ap.add_argument("--matchmaker")

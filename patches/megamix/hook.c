@@ -358,10 +358,9 @@ long hook_bup_stat(long dev, unsigned long size, unsigned long *tb)
     tb[0] = 0x8000;
     tb[1] = 0x200;
     tb[2] = 0x40;
-    tb[3] = free * 0x40;
+    tb[3] = 58 * free - 30;                 /* free bytes and the blocks left after `size`, as the BIOS counts */
     tb[4] = free;
-    for (tb[5] = 0, size = size ? blocks(size) : free + 1; free >= size; free -= size)
-        tb[5]++;
+    tb[5] = tb[3] > size ? (tb[3] - size) >> 6 : 0;
     return 0;
 }
 

@@ -56,7 +56,9 @@ The save (BUP name FIGHTERS_MM, comment FI.MEGAMIX, 0x574 bytes, RAM image 0x060
   0x060351CC) go through the hook: in a session they see one internal device holding exactly the shared save (cart
   devices absent, fixed free space), a write lands in the RAM copy only (every console then reads back the same), and
   the save's date stamp is the shared one rather than each console's clock. Nothing reaches the real backup RAM.
-  Verify (0x06053838) has no caller and is left alone.
+  Verify (0x06053838) has no caller and is left alone. Stat answers as the BIOS counts (Yabause's bios.c): free
+  bytes 58 per free block less 30, and "datanum" the blocks left after the size asked about; a 0 there made the boot
+  say "insufficient memory to save a new file" (seen once in the room run below, fixed before its fights).
 - A host with no save shares "none": every console plays as on a fresh one.
 
 ## Game facts (stock disc)
@@ -93,7 +95,16 @@ DIAG build's over the internal backup RAM at boot and while held, and the Mac's 
 | held RAM tables, title and fight | equal but for: BIOS work, the hook's own counters, SGL's pad records, the vblank-counted 0x06069C18/0x0606E774, CD status (0x0609DD1x), the save directory's date, stack pages, and 0x06080897-0x0608090B (event-list counters left from each console's boot) |
 | MiSTer + Mac, the Mac's save shared | the MiSTer has no save of its own (backup RAM sum 0); the Mac's sets GAME TYPE VIRTUA FIGHTER. Both Options screens held at run 1141 show VIRTUA FIGHTER, 0 of 157696 pixels differ |
 | the same session, VS fights | 0 desyncs over 17400 frames; bundles 0-17399 digest 99a49caec8059d98 on both; held fight frame: same fighters, poses, HP |
+| room (MACEMU = the Mac rig's lobby disc, host; R11 = the MiSTer; BOT3 a rig/botround.py console), live seating from the host's companion page | BOT3 watching runs the game; 4 moves at fight frames 4540 (BOT3 in for R11 at P2), 6253 (R11 back), 6956 (BOT3 in for MACEMU at P1), 7853 (MACEMU back); P2 played by the bot knocks P1 down; 0 desyncs; bundles 0-9599 digest e76126f4ef27455b on all three helpers |
 | backup RAM, before and after | Mac: emulator save RAM md5 c7f5acf84a547684f8ebb46c3aa0d103 before and after (the session left Options, which on the stock game writes the save); DIAG sums Mac b160a444 / b160a444, MiSTer 00000000 / 00000000 |
+
+## Installed (2026-11-23)
+
+- NAS `Saturn/online/SBMEGA/` (new folder: SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin` md5
+  c5d8356d09044c141363b64f95816155, the other 41 tracks hard-linked from the NAS's own copy); match id 8D55D670.
+- MiSTer: `/media/fat/netlink-mgl/sb-mega.mgl`; this branch's helper in `.netlink/sbhelper/` (the earlier one and
+  netlink.ini in `.netlink/backup-megamix-20261123/`).
+- DreamPi: this branch's helper (`/home/pi/sbhelper/sbhelper.py.bak-megamix-20261123` is the one before).
 
 ## Open
 
