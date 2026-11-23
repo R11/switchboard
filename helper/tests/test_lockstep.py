@@ -418,6 +418,17 @@ class Feed(unittest.TestCase):
         f.add(0, rows[0])
         self.assertEqual(f.p1_start, 4)
 
+    def test_p1s_first_start_in_two_byte_pads(self):
+        f = sb.LsFeed(0, 2, 1, Clock(), width=2)
+        f.add(0, bytes(4))
+        f.add(1, bytes([0xFF, 0xFF, 0, 0]))              # a sync point
+        f.add(2, bytes([0xFF, 0xFE, 0, 0]))              # no pad in the port
+        f.add(3, bytes([0, 0, sb.LS_START_BIT, 0]))      # P2's START
+        self.assertIsNone(f.p1_start)
+        f.add(4, bytes([sb.LS_START_BIT | 0x04, 0, 0, 0]))
+        self.assertEqual(f.p1_start, 4)
+        self.assertEqual(sb.game_seats("FIGHTERS MEGAMIX"), (2, sb.K_LOCKSTEP, 2, 6))
+
     def test_aux_counters_unwrap_and_hashes_pass_on(self):
         f = sb.LsFeed(0, 1, 4)
         self.feed(f, 0, 0, sb.LS_VALID | 17)

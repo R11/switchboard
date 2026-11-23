@@ -221,8 +221,8 @@ LS_BURST = 12               # bytes earned per packet from the Saturn (one run):
 LS_BURST_MAX = 24           # packets that arrive together have each let the Saturn read its FIFO
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
 LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few fields, silent this long: it was reset
-LS_START_BIT = 0x08         # START in a 1-byte pad (the game's high byte, active high)
-TITLE_START = ("BOMBERMAN",)    # games whose title waits for P1's START (patches/bomberman)
+LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
+TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX")    # games whose title waits for P1's START (patches/*)
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
 LS_RESEND_S = 0.05
 LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for was lost, not in flight
@@ -253,7 +253,8 @@ NEWS_MAX = 40
 ROOM_PAGE = 6               # ROOM rows per frame
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
-ROOM_GAMES = (("BOMBERMAN", 8, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6))
+ROOM_GAMES = (("BOMBERMAN", 8, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
+              ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6))
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -2750,7 +2751,7 @@ class LsFeed:
         self.last_rx = clock()
         self.keepalive = False          # its hook sends an old run when it has sent nothing for a few fields
         self.max_quiet = 0.0            # the longest silence from our Saturn since its first keepalive
-        self.p1_start = None            # the first frame P1's pad holds START (width 1)
+        self.p1_start = None            # the first frame P1's pad holds START
 
     def _unwrap(self, fr8):
         base = self.run + 1
@@ -2806,8 +2807,9 @@ class LsFeed:
             self.bundles[frame] = bytes(row)
         while self.have in self.bundles:
             b = self.bundles[self.have]
-            if self.p1_start is None and self.width == 1 and self.have >= self.delay and b and \
-                    b[0] not in (LS_SYNC[1], LS_ABSENT[1]) and b[0] & LS_START_BIT:
+            if self.p1_start is None and self.have >= self.delay and b and \
+                    int.from_bytes(b[:self.width], "big") not in (LS_SYNC[self.width], LS_ABSENT[self.width]) and \
+                    b[0] & LS_START_BIT:
                 self.p1_start = self.have
             self.digest.update(b)
             self.have += 1
@@ -3036,7 +3038,7 @@ class Lockstep:
     def title_prompt(self):
         """What our player waits for at a game's title, or None: P1's START (TITLE_START games, before P1 pressed it)."""
         f = self.feed
-        if self.sid is None or not self.active or f is None or f.p1_start is not None or self.width != 1:
+        if self.sid is None or not self.active or f is None or f.p1_start is not None:
             return None
         title = (self.L.title_for(self.game) or "").upper()
         if not any(k in title for k in TITLE_START):

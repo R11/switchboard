@@ -1,0 +1,347 @@
+/* Fighters Megamix (USA) MK-81073 V1.004: online versus from the two-pad read (NOTES.md).
+ * Wire format and pacing: helper/sbhelper.py (ls_up, ls_down, LsDownParser, LsFeed), wire 2 (16-bit pads). */
+
+#define PAD_UPDATE ((void (*)(void))0x0602F168)    /* main loop: SGL records -> the pad block, with edges */
+#define PAD_TYPES  ((void (*)(void))0x0602F0AC)
+#define PAD_COPY   ((void (*)(void))0x0602F1B8)
+#define PRESENCE   ((void (*)(void))0x0602F0FC)
+#define TITLE_INIT ((void (*)(void))0x060272E4)
+#define GAME_ENTRY ((void (*)(void))0x06004000)
+#define RNG_NEXT   ((unsigned long (*)(void))0x0605B6F8)
+
+#define SGL_PER    (*(const volatile unsigned char *volatile *)0x0605C6F8)   /* port 1's record; port 2's at +0x168 */
+#define PADS       ((volatile unsigned char *)0x060948D0)      /* 2 x 0x18: type, id, cur, edge, prev (active high) */
+#define PRESENT    ((volatile unsigned char *)0x060948C4)      /* [0] non-digital ports, [1] last, [2] present */
+#define RNG_STATE  (*(volatile unsigned long *)0x060FFF3C)
+#define LOOPS      (*(volatile unsigned long *)0x060E1070)
+#define MODE       (*(volatile unsigned long *)0x060E105C)
+#define MAILBOX    ((volatile unsigned long *)0x06003FF8)      /* [0] session seed, [1] START seed 4C53 <seats> 02 */
+
+#define UART       ((volatile unsigned char *)0x25895001)      /* 16550, registers 4 bytes apart */
+#define QUIRK      (*(volatile unsigned char *)0x2582503D)
+#define RBR 0
+#define THR 0
+#define LSR 20
+#define MSR 24
+
+#define SYNC    0xA5
+#define STALL   0x80
+#define VALID   0x40
+#define QN      8                   /* bundles held; the helper never sends one QN or more past our run */
+#define PLAYERS 2
+#define LS_SYNC   0xFFFF            /* helper LS_SYNC / LS_ABSENT: no pad can send them (the low 3 bits are 0) */
+#define LS_ABSENT 0xFFFE
+
+/* Code a session changes (row 0) and restores (row 1). */
+#define NPATCH 6
+static volatile unsigned short *const patch_at[NPATCH] = {
+    (volatile unsigned short *)0x06027516,  /* the title's countdown to the attract movie: bt -> bra */
+    (volatile unsigned short *)0x0602035C,  /* the soft reset check (ABC+Start): mov #0,r0 ... */
+    (volatile unsigned short *)0x0602035A,  /* ... bra to its "no reset" return */
+    (volatile unsigned short *)0x0605B630,  /* slSynch's call to slRandom: nop (hook_pad draws once per run) */
+    (volatile unsigned short *)0x06034BC2,  /* the play-time vblank callback: rts; nop */
+    (volatile unsigned short *)0x06034BC0,
+};
+static const unsigned short patch_val[2][NPATCH] = {
+    { 0xA011, 0xE000, 0xA035, 0x0009, 0x0009, 0x000B },
+    { 0x8911, 0x6441, 0xD41F, 0xB062, 0x6110, 0xD10B },
+};
+
+/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields first: SH-2
+   reaches bytes only at displacements 0-15. */
+static struct {
+    unsigned long run;                                  /* first: rig scripts read it (and armed) */
+    unsigned char seats, armed, st, rem, k, c, extra, gap;
+    unsigned short stalls, drops, rx_bad, local;
+    unsigned long rx_next, sent, seed;                  /* sent: runs whose pad has gone up */
+    unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS], now[PLAYERS];
+} S;
+
+static unsigned char rd(int r)
+{
+    unsigned char v = UART[r];
+    QUIRK = 0;
+    return v;
+}
+
+static unsigned char chk(unsigned char a, unsigned char b)
+{
+    return (unsigned char)(((a << 1) | (a >> 7)) ^ b);
+}
+
+/* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. */
+static void rx_byte(unsigned char b)
+{
+    int i;
+
+    if (S.st == 0) {
+        S.st = b == SYNC;
+    } else if (S.st == 1) {
+        if (b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
+            S.c = chk(0x5A, b);
+            S.st = 2;
+        } else if (b != SYNC) {
+            S.st = 0;
+        }
+    } else if (S.st == 2) {
+        S.st = 0;
+        if (b & S.extra) {
+            S.rx_bad++;
+            return;
+        }
+        S.rem = b;
+        S.c = chk(S.c, b);
+        for (i = 0; i < PLAYERS; i++)
+            S.cur[i] = S.last[i];
+        S.k = 0;
+        S.st = b ? 3 : 5;
+    } else if (S.st == 3 || S.st == 4) {
+        while (!(S.rem & 1)) {
+            S.rem >>= 1;
+            S.k++;
+        }
+        S.c = chk(S.c, b);
+        if (S.st == 3) {
+            S.cur[S.k] = (unsigned short)(b << 8);
+            S.st = 4;
+        } else {
+            S.cur[S.k++] |= b;
+            S.rem >>= 1;
+            S.st = S.rem ? 3 : 5;
+        }
+    } else {
+        S.st = 0;
+        if (b != S.c) {
+            S.rx_bad++;
+            return;
+        }
+        for (i = 0; i < PLAYERS; i++)
+            S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
+        S.rx_next++;
+    }
+}
+
+/* Main-loop context only: no interrupt handler touches the UART. */
+static void rx(void)
+{
+    int n = 48;
+    unsigned char s;
+    while (n-- && ((s = rd(LSR)) & 1)) {
+        if (s & 2)
+            S.rx_bad++;
+        rx_byte(rd(RBR));
+    }
+}
+
+static void send_up(unsigned char info)
+{
+    unsigned char p[6];
+    unsigned long v;
+    int i;
+
+    switch (S.run & 3) {
+    case 0:
+        v = RNG_STATE ^ LOOPS ^ (MODE << 24);
+        v ^= v >> 16;
+        v ^= v >> 8;
+        v ^= v >> 6;
+        break;
+    case 1: v = S.stalls; break;
+    case 2: v = S.drops; break;
+    default: v = S.rx_bad;
+    }
+    p[0] = SYNC;
+    p[1] = (unsigned char)S.run;
+    p[2] = (unsigned char)(S.local >> 8);
+    p[3] = (unsigned char)S.local;
+    p[4] = info | VALID | (v & 0x3F);
+    p[5] = chk(chk(chk(chk(0x5A, p[1]), p[2]), p[3]), p[4]);
+    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
+        ;
+    for (i = 0; i < 6; i++) {
+        UART[THR] = p[i];
+        QUIRK = 0;
+    }
+}
+
+static void patch(int stock)
+{
+    int i;
+
+    for (i = 0; i < NPATCH; i++)
+        *patch_at[i] = patch_val[stock][i];
+}
+
+/* This console's pad: port 1's digital bits, active high (R L D U St A C B | R X Y Z L 0 0 0). */
+static unsigned short local_pad(void)
+{
+    const volatile unsigned char *r = SGL_PER;
+    unsigned char id = r[0];
+
+    if (id == 0xFF || id == 0)
+        return 0;
+    return (unsigned short)~(r[2] << 8 | r[3]) & 0xFFF8;
+}
+
+/* Sends this run's pad, then waits for its bundle. The rest of the game, interrupt work included, carries on
+   meanwhile; the calls that would make it differ between consoles are patched for the session. */
+static void next_bundle(void)
+{
+    unsigned short spins = 0;
+
+    if (S.sent == S.run) {
+        send_up(0);
+        S.sent++;
+    }
+    rx();
+    if (S.rx_next > S.run)
+        return;
+    S.stalls++;
+    send_up(STALL);                         /* earns the helper's budget for this bundle */
+    for (;;) {
+        rx();
+        if (S.rx_next > S.run)
+            return;
+        if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
+            S.seats = 0;
+            return;
+        }
+        if (++spins == 0x2000) {
+            spins = 0;
+            send_up(STALL);
+        }
+    }
+}
+
+static void disarm(void)
+{
+    S.armed = 0;
+    S.seats = 0;
+    patch(1);
+}
+
+/* In place of the main loop's pad update 0x0602F168 (literal 0x06020124), once per main-loop pass. */
+void hook_pad(void)
+{
+    volatile unsigned char *p;
+    unsigned short b, prev;
+    int i;
+
+    if (!S.armed) {
+        PAD_UPDATE();
+        return;
+    }
+    S.local = local_pad();
+    next_bundle();
+    if (!S.seats) {
+        disarm();
+        PAD_UPDATE();
+        return;
+    }
+    for (i = 0; i < PLAYERS; i++) {
+        b = S.q[S.run % QN][i];
+        if (b == LS_SYNC || b == LS_ABSENT)
+            b = 0;
+        p = PADS + 0x18 * i;
+        prev = S.now[i];
+        p[0] = 2;
+        *(volatile unsigned short *)(p + 6) = prev;
+        *(volatile unsigned short *)(p + 2) = b;
+        *(volatile unsigned short *)(p + 4) = (prev ^ b) & b;
+        S.now[i] = b;
+    }
+    RNG_NEXT();
+    S.run++;
+}
+
+/* In place of 0x0602F0AC (port types; zeroes a port that is not a digital pad). */
+void hook_types(void)
+{
+    if (!S.armed)
+        PAD_TYPES();
+}
+
+/* In place of 0x0602F1B8 (the pad block straight from the records, no edges). */
+void hook_padcopy(void)
+{
+    volatile unsigned char *p;
+    int i;
+
+    if (!S.armed) {
+        PAD_COPY();
+        return;
+    }
+    for (i = 0; i < PLAYERS; i++) {
+        p = PADS + 0x18 * i;
+        p[0] = 2;
+        p[1] = 0;
+        *(volatile unsigned short *)(p + 2) = S.now[i];
+        *(volatile unsigned short *)(p + 4) = 0;
+        *(volatile unsigned short *)(p + 6) = 0;
+    }
+}
+
+/* In place of 0x0602F0FC (which ports have a pad). */
+void hook_presence(void)
+{
+    if (!S.armed) {
+        PRESENCE();
+        return;
+    }
+    PRESENT[1] = PRESENT[2];
+    PRESENT[0] = 0;
+    PRESENT[2] = 3;
+}
+
+/* In place of the title's init (state table 0x060206AC): a session's lockstep starts here, before which each
+   console plays its own boot with its own pad. */
+void hook_title_init(void)
+{
+    if (S.seats && !S.armed) {
+        patch(0);
+        RNG_STATE = S.seed;
+        while (rd(LSR) & 1)
+            (void)rd(RBR);
+        S.armed = 1;
+    }
+    TITLE_INIT();
+}
+
+/* In place of the IP's jmp to 1ST_READ.DAT: zero the RAM the switchboard and the XBAND boot left, as a cold boot
+   does, and take START's seed from the mailbox. The stack may be in low RAM (the LOADER's launch). */
+#ifdef DIAG
+static volatile unsigned long fatal[4];
+static void hook_fatal(unsigned long code)
+{
+    unsigned long pr;
+    __asm__ volatile("sts pr,%0" : "=r"(pr));
+    fatal[0] = 0xDEAD0000 | (code & 0xFFFF);
+    fatal[1] = pr;
+    for (;;)
+        ;
+}
+#endif
+
+void hook_boot(void)
+{
+    unsigned long *p, *top = (unsigned long *)0x00300000, sp, d = MAILBOX[1];
+    int n = (d >> 8) & 0xFF;
+
+    if ((d >> 16) == 0x4C53 && (d & 0xFF) == 2 && n >= 1 && n <= PLAYERS) {
+        S.seats = (unsigned char)n;
+        S.extra = (unsigned char)(0xFF << n);
+        S.seed = MAILBOX[0];
+    }
+    MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
+#ifdef DIAG
+    *(volatile unsigned long *)0x0600026C = (unsigned long)hook_fatal;
+#endif
+    __asm__ volatile("mov r15,%0" : "=r"(sp));
+    if (sp >= 0x00200000 && sp < 0x00300000)
+        top = (unsigned long *)((sp - 0x400) & ~3UL);
+    for (p = (unsigned long *)0x0609DD30; p < (unsigned long *)0x060FFC00; p++)
+        *p = 0;
+    for (p = (unsigned long *)0x00200000; p < top; p++)
+        *p = 0;
+    GAME_ENTRY();
+}
