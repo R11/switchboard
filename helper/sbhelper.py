@@ -55,6 +55,7 @@ CAP_MENU = 0x80             # MY_GAMES and LOADING are taken; LOAD goes to a cli
 CAP_LOADS_DISCS = 0x100     # HELLO only: the client mounts images itself (a Satiator menu)
 CAP_ROOMS = 0x200           # ROOMS?, ROOM?, ROOM_DO and the STATE trailer's room gens; a client: it shows rooms
 CAP_LOBBY_DISC = 0x400      # WELCOME only: PICK of LOBBY_PICK loads the lobby disc here (a MiSTer with one)
+CAP_PAD = 0x800             # WELCOME only: Select on the MiSTer's pad reaches this helper (SIGUSR1/SIGUSR2)
 CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS
 
 SYNC = 0xA5
@@ -4887,6 +4888,8 @@ class Helper:
     def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None, lobby_return=True):
         self.player = PlayerFile(player_file)
         self.lobby_return = lobby_return
+        self.pad_signals = False        # the MiSTer daemon signals Select on the pad, and we catch it
+        self.pad_due = []               # signals caught, for the loop
         self.launch_lobby = 0           # the game whose end the pending load_core (the lobby disc's) follows
         self.lobby_loading = False      # that load_core went out: the lobby disc is coming (until its HELLO)
         self.in_hello = False
@@ -5102,20 +5105,107 @@ class Helper:
     def lobby_disc_here(self):
         return bool(self.shelf.lobby and self.launcher and self.launcher.available())
 
-    def _back_to_lobby(self, seq):
+    def _load_lobby(self, what):
         if not self.lobby_disc_here():
-            return self._error(seq, E_LAUNCH)
+            return False
         path = self.shelf.mgl_path(self.shelf.lobby)
         try:
             self.launcher.write_mgl(path)
         except OSError as e:
-            log.warning("back to the lobby: cannot write %s: %s", self.launcher.mgl, e)
-            return self._error(seq, E_LAUNCH)
+            log.warning("%s: cannot write %s: %s", what, self.launcher.mgl, e)
+            return False
         self.launch_at = self.clock() + LAUNCH_DELAY_S
         self.launch_until, self.launch_waited, self.launch_lobby = self.launch_at + LAUNCH_WAIT_S, False, self.game or 1
         self._set_pick(0)
-        log.info("PICK the lobby: loading %s", path)
+        log.info("%s: loading %s", what, path)
+        return True
+
+    def _back_to_lobby(self, seq):
+        if not self._load_lobby("PICK the lobby"):
+            return self._error(seq, E_LAUNCH)
         return encode(T_OK, seq, bytes([0, PICK_LOADING]))
+
+    def _lobby_coming(self):
+        return self.lobby_loading or (self.launch_at is not None and bool(self.launch_lobby))
+
+    def _on_lobby(self):
+        """Our Saturn is at a rooms panel (the lobby disc, or a game disc's own) and in no game."""
+        L = self.links
+        return bool(L and L.present and L.local["where"] == W_SWITCHBOARD and self.saturn_caps & CAP_ROOMS and
+                    not (L.ls is not None and L.ls.sid is not None) and not (L.patch and L.patch.active))
+
+    def _leave_game(self, why):
+        """Our side of whatever game our Saturn is in or about to load ends; the others play on without us."""
+        L = self.links
+        R = L.rooms
+        if L.ls is not None and L.ls.sid is not None:
+            L.ls.end(why, over=False)           # tells the host: its seat plays on as an idle pad
+        if L.patch is not None:
+            L.end_patch(why)
+        if R.cur:
+            R._unstart(why)
+        L.drop_want(why)
+        self.load = None
+        if not self.launch_lobby:
+            self.launch_at = None               # a game load not sent yet
+        L.loading = L.want_launch = False
+        L.set_local(where=W_AWAY, partner=NO_HID)
+
+    def pad(self, sig):
+        """A signal from the MiSTer daemon's pad line, run from the loop."""
+        if sig == signal.SIGUSR1:
+            self.pad_room()
+        elif sig == signal.SIGUSR2:
+            self.pad_menu()
+
+    def pad_room(self):
+        """Select held: back to the room. A host whose room's game runs ends it for everyone, as the page's End."""
+        L = self.links
+        if L is None:
+            log.info("pad: Select held: no links; nothing to do")
+            return
+        R = L.rooms
+        r = R.room()
+        if r is not None and r.host == L.hid and r.phase in (PH_LOADING, PH_WAITING, PH_PLAYING):
+            log.info("pad: Select held: we host the room's game; it ends for everyone")
+            R.end_game()
+            if not (self._on_lobby() or self._lobby_coming()):
+                self._load_lobby("pad: back to the room")
+            return
+        if self._on_lobby() or self._lobby_coming():
+            log.info("pad: Select held: %s; nothing to do", "already on the lobby panel" if self._on_lobby() else
+                     "the lobby disc is already loading")
+            return
+        if not self.lobby_disc_here():
+            log.info("pad: Select held: %s; nothing to do", "no lobby disc in the online folders" if self.launcher and
+                     self.launcher.available() else "no %s" % (self.launcher.cmd if self.launcher else MISTER_CMD))
+            return
+        log.info("pad: Select held: leaving the game for the room")
+        self._leave_game("Select held on the pad")
+        self._load_lobby("pad: back to the room")
+
+    def pad_menu(self):
+        """Tap, then hold Select: the daemon loads the MiSTer menu in 1 s. Leave the room, end any game and hang up
+        on every peer now; load nothing."""
+        log.info("pad: tap, then hold Select: leaving for the MiSTer menu")
+        self.launch_at, self.load = None, None
+        L = self.links
+        if L is None:
+            return
+        why = "leaving for the MiSTer menu"
+        if L.ls is not None and L.ls.sid is not None:
+            L.ls.end(why, over=False)
+        L.end_patch(why)
+        self.launch_at, self.launch_lobby = None, 0     # end_patch's game over would reload the lobby
+        L.leave_lobby(why)                  # leaves our room first
+        for p in list(L.peers.values()):
+            if p.state != "gone":
+                L._bye(p)
+                L._peer_ended(p, why)
+                L._forget_recent(p.hid)
+                p.state, p.since = "gone", L.clock()
+        L.gone_left = True                  # no lobby again until our Saturn comes back
+        L.set_local(where=W_AWAY, partner=NO_HID)
 
     def _pick(self, seq, body):
         if len(body) < 4:
@@ -5323,6 +5413,8 @@ class Helper:
                 caps_out |= CAP_LAUNCH
             if self.lobby_disc_here():
                 caps_out |= CAP_LOBBY_DISC
+            if self.pad_signals and self.launcher and self.launcher.available():
+                caps_out |= CAP_PAD
             body_out = bytes([VERSION]) + struct.pack(">I", caps_out) + bytes([len(nb)]) + nb + struct.pack(">I", was)
             pend = self._pending()
             if ver >= LOBBY_SATURN_VERSION and pend:
@@ -5764,6 +5856,7 @@ class Companion:
         st = {"me": dict(self._who(me), status=players[0]["status"]), "lobby": L.lobby_state(), "players": players,
               "prompt": prompt,
               "mister": bool(self.H.launcher and self.H.launcher.available()),
+              "pad": bool(self.H.pad_signals and self.H.launcher and self.H.launcher.available()),
               "where": where, "news": R.news_now()[1] or None,
               "rooms": rooms, "room": self._room(mine) if mine else None, "health": health,
               "note": WEB_ERRORS.get(code, "Refused (error %d)." % code) if code and L.clock() < until else None}
@@ -6140,7 +6233,8 @@ function btn(label, body, cls) {
 }
 
 function backHint() {
-  return S.mister ? "To come back to this room: OSD > Reset on the MiSTer." : "To come back to this room: press Reset on the Saturn (on a MiSTer: OSD > Reset).";
+  if (S.pad) return "To come back to this room: hold Select. Tap, then hold Select: MiSTer menu.";
+  return S.mister ? "To come back to this room: OSD > Reset on the MiSTer." : "To come back to this room: press Reset on the Saturn.";
 }
 function tags(x) {
   return x.tags.map((t) => chip(t, t === "HOST" || t === "READY" ? "acc" : "warn")).join("");
@@ -6516,6 +6610,8 @@ class Server:
                 self._read()
             elif self.links and key.fileobj in (self.links.udp, self.links.wake_r):
                 self.links.on_readable(key.fileobj)
+        while self.helper.pad_due:
+            self.helper.pad(self.helper.pad_due.pop(0))
         c = self.conn
         if c and c["hold"] is not None and self.clock() >= c["hold_until"]:
             self._release(c)
@@ -6542,6 +6638,27 @@ class Server:
         if self.links:
             self.links.shutdown()
             self.links.close()
+
+
+def install_pad_signals(srv):
+    """SIGUSR1 (Select held) and SIGUSR2 (tap, then hold) from the MiSTer daemon: the handler only queues the signal
+    and wakes the loop, which acts on it."""
+    H = srv.helper
+
+    def caught(sig, _frame):
+        H.pad_due.append(sig)
+        if srv.links:
+            try:
+                srv.links.wake_w.send(b"x", socket.MSG_DONTWAIT)
+            except OSError:
+                pass
+    for sig in (signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(sig, caught)
+
+
+def daemon_pads(nl_dir):
+    """The daemon that started us reads Select on the pad (its bridge holds pad_gesture.py beside vendor/)."""
+    return bool(nl_dir) and os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(nl_dir)), "pad_gesture.py"))
 
 
 def main(argv=None):
@@ -6614,6 +6731,10 @@ def main(argv=None):
              a.mister_cmd)
     shelf.scan_async()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    install_pad_signals(srv)
+    srv.helper.pad_signals = daemon_pads(nl_dir)
+    log.info("pad signals: SIGUSR1 back to the room, SIGUSR2 leaving for the menu; %s", "the daemon sends them" if
+             srv.helper.pad_signals else "no pad line in the daemon beside %s" % (nl_dir or "(no SBHELPER_NETLINK)"))
     try:
         srv.serve_forever()
     except (KeyboardInterrupt, SystemExit):

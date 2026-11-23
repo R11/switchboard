@@ -1142,6 +1142,24 @@ static void test_reset_hints(void)
     CHECK(shot.n_text == 2 && !strcmp(shot.text[1], "To come back: OSD > Reset"), "the load box: '%s'", shot.text[1]);
 }
 
+static void test_pad_hints(void)
+{
+    start("rooms: a MiSTer whose helper hears Select says to hold it, and how to reach the menu");
+    bm_start(SB_PH_LOADING, 0);
+    sbc_helper_caps |= SB_CAP_LAUNCH | SB_CAP_PAD;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    int a = row_of("Hold Select: back to room"), b = row_of("Tap, then hold: MiSTer menu");
+    CHECK(a >= 0 && b == a + 1, "the start's rows: %d %d", a, b);
+    CHECK(row_of("To come back: OSD > Reset") < 0, "no OSD hint");
+    fake.st.want_flags = 1;
+    CHECK(panel_poll(&P) == 1 && panel_loading(&P) == BM, "loading");
+    draw();
+    CHECK(shot.n_text == 3 && !strcmp(shot.text[1], "Hold Select: back to room") &&
+          !strcmp(shot.text[2], "Tap, then hold: MiSTer menu"), "the load box: '%s' '%s'", shot.text[1], shot.text[2]);
+    for (int i = 0; i < P.n; i++) CHECK(strlen(P.row[i].text) <= PANEL_ROW_W, "row %d fits", i);
+}
+
 static void test_leave_and_name(void)
 {
     start("rooms: a host with players is asked before leaving; the lobby then opens on Create");
@@ -1455,6 +1473,7 @@ int main(void)
     test_news();
     test_playing_without_us();
     test_reset_hints();
+    test_pad_hints();
     test_status_stays_in_view();
     test_leave_and_name();
     test_round4_cursors_and_words();

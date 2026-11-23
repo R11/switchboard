@@ -203,12 +203,15 @@ static int players_on(const panel_t* p, uint32_t id)
     return n;
 }
 
-/* How a player comes back from a game to the room, on this console. */
+/* How a player comes back from a game to the room, on this console; back_menu: a second line or 0. */
 static const char* back_text(void)
 {
+    if (sbc_helper_caps & SB_CAP_PAD) return "Hold Select: back to room";
     if (sbc_helper_caps & SB_CAP_LAUNCH) return "To come back: OSD > Reset";
     return "To come back: press Reset";
 }
+
+static const char* back_menu(void) { return sbc_helper_caps & SB_CAP_PAD ? "Tap, then hold: MiSTer menu" : 0; }
 
 static int news_up(const panel_t* p) { return p->rooms_on && p->have_room && p->room.news_seq && p->room.news[0]; }
 
@@ -503,6 +506,7 @@ static void start_rows(panel_t* p, int host)
         ps(&s, panel_title(p, r->game));
     }
     line(p, R_INFO, 0, back_text());
+    if (back_menu()) line(p, R_INFO, 0, back_menu());
 }
 
 /* The host's choices while the start waits, where Start was. */
@@ -1745,8 +1749,10 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
     } else if (p->screen == PANEL_S_BUSY) {
         d->window(d->user, 40, 88, 240, 48);
         d->text(d->user, 46, 92, PANEL_CAPTION, p->caption);
-        if (p->loading && p->loading != SB_PICK_LOBBY && my_room(p))
+        if (p->loading && p->loading != SB_PICK_LOBBY && my_room(p)) {
             d->text(d->user, 52, 112, PANEL_INK, back_text());
+            if (back_menu()) d->text(d->user, 52, 122, PANEL_INK, back_menu());
+        }
     } else {
         scroll(p);
         int pin = pinned(p), n = p->n - p->top;

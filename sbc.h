@@ -18,6 +18,7 @@
 #define SB_CAP_LOADS_DISCS 0x00000100u /* client: mounts images itself (a Satiator menu); never in SB_CAPS */
 #define SB_CAP_ROOMS   0x00000200u    /* helper: ROOMS?, ROOM?, ROOM_DO; client: it shows rooms (never in SB_CAPS) */
 #define SB_CAP_LOBBY_DISC 0x00000400u /* helper: PICK of SB_PICK_LOBBY loads the lobby disc here */
+#define SB_CAP_PAD     0x00000800u    /* helper: Select on the MiSTer's pad goes back to the room */
 #define SB_PICK_LOBBY  0xFFFFFFFFu
 #define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY)
 

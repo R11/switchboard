@@ -444,6 +444,30 @@ MUTATIONS = [
      "            self.launch_lobby, self.in_hello, self.lobby_loading = 0, True, False", "            self.launch_lobby, self.in_hello = 0, True"),
     (PY, "ls: round 5: a seat's keepalive is played", "            if r < self.run:\n                self.keepalive = True\n            if r <= self.run:",
      "            if r < self.run:\n                self.keepalive = True\n            if r < self.run - 1:"),
+    (PY, "pad: no handlers", "    for sig in (signal.SIGUSR1, signal.SIGUSR2):\n        signal.signal(sig, caught)", "    pass"),
+    (PY, "pad: no SIGUSR2 handler", "    for sig in (signal.SIGUSR1, signal.SIGUSR2):\n        signal.signal(sig, caught)",
+     "    for sig in (signal.SIGUSR1,):\n        signal.signal(sig, caught)"),
+    (PY, "pad: main never installs the handlers", "    install_pad_signals(srv)\n", ""),
+    (PY, "pad: the loop never runs a caught signal", "        while self.helper.pad_due:\n", "        while 0:\n"),
+    (PY, "pad: SIGUSR1 does nothing", "            self.pad_room()\n", "            pass\n"),
+    (PY, "pad: SIGUSR2 does nothing", "            self.pad_menu()\n", "            pass\n"),
+    (PY, "pad: the host leaves its own seat, not the game",
+     "        if r is not None and r.host == L.hid and r.phase in (PH_LOADING, PH_WAITING, PH_PLAYING):", "        if 0:"),
+    (PY, "pad: a guest's seat is not given up", "            L.ls.end(why, over=False)           # tells the host", "            L.ls.end(why, tell=False, over=False)           # tells the host"),
+    (PY, "pad: no lobby after leaving", '        self._leave_game("Select held on the pad")\n        self._load_lobby("pad: back to the room")',
+     '        self._leave_game("Select held on the pad")'),
+    (PY, "pad: the panel reloads the lobby", "        if self._on_lobby() or self._lobby_coming():\n            log.info(\"pad: Select held",
+     "        if self._lobby_coming():\n            log.info(\"pad: Select held"),
+    (PY, "pad: every switchboard is the panel", "W_SWITCHBOARD and self.saturn_caps & CAP_ROOMS and", "W_SWITCHBOARD and"),
+    (PY, "pad: leaves with no lobby disc", "        if not self.lobby_disc_here():\n            log.info(\"pad: Select held", "        if 0:\n            log.info(\"pad: Select held"),
+    (PY, "pad: the menu exit stays in the lockstep game", "            L.ls.end(why, over=False)\n        L.end_patch(why)", "            pass\n        L.end_patch(why)"),
+    (PY, "pad: the menu exit does not hang up", "                L._bye(p)\n", ""),
+    (PY, "pad: the menu exit loads the lobby", "        self.launch_at, self.launch_lobby = None, 0     # end_patch", "        self.launch_at = self.launch_at     # end_patch"),
+    (PY, "pad: the menu exit rejoins the lobby", "        L.gone_left = True ", "        L.gone_left = False "),
+    (PY, "pad: CAP_PAD on every helper", "            if self.pad_signals and self.launcher and self.launcher.available():\n                caps_out |= CAP_PAD",
+     "            if 1:\n                caps_out |= CAP_PAD"),
+    (PY, "pad: no pad on the page", '"pad": bool(self.H.pad_signals and', '"pad": bool(0 and'),
+    (PY, "pad: any daemon has the pad line", 'os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(nl_dir)), "pad_gesture.py"))', "True"),
 ]
 
 
@@ -476,6 +500,8 @@ def main():
                 mods = ["test_rooms.RoomsC"]
             elif "idle" in what:
                 mods = ["test_lobby"]
+            elif what.startswith("pad:"):
+                mods = ["test_pad"]
             elif what.startswith("lobby return"):
                 mods = ["test_games", "test_e2e.Play.test_a_game_over_takes_both_misters_back_to_the_lobby_disc"]
             r = subprocess.run([sys.executable, "-m", "unittest", "-f"] + mods, cwd=HERE, env=env,
