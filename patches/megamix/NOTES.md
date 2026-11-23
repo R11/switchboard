@@ -109,16 +109,47 @@ DIAG build's over the internal backup RAM at boot and while held, and the Mac's 
 | room (MACEMU = the Mac rig's lobby disc, host; R11 = the MiSTer; BOT3 a rig/botround.py console), live seating from the host's companion page | BOT3 watching runs the game; 4 moves at fight frames 4540 (BOT3 in for R11 at P2), 6253 (R11 back), 6956 (BOT3 in for MACEMU at P1), 7853 (MACEMU back); P2 played by the bot knocks P1 down; 0 desyncs; bundles 0-9599 digest e76126f4ef27455b on all three helpers |
 | backup RAM, before and after | Mac: emulator save RAM md5 c7f5acf84a547684f8ebb46c3aa0d103 before and after (the session left Options, which on the stock game writes the save); DIAG sums Mac b160a444 / b160a444, MiSTer 00000000 / 00000000 |
 
+### The second character select (2026-11-23, evening)
+
+MiSTer (R11, seat 1, lockstep host, its backup RAM holding a test save shared to the Mac) and the Mac Beetle rig (MAC,
+seat 2, no save), delay 6, test disc SBMTEST (NAS `online-test/`, since removed), rig/fm2.py playing both pads (the
+MiSTer's through rig/padd.py). A DIAG build now sends work RAM high itself (1 MB) and the two backup RAM sums.
+
+| Session | Measured |
+|---|---|
+| EA8930B9, the fix (release) | 0 desyncs until frame 43220, then 2197 by 52014 (first sample: seat hashes 11/33); bundles 0-53999 digest 6f4241072c85e3cb on both. Start: the last round of a match, before its replay; MiSTer rx errors steady at 30 and no go-backs across it. Held at 52014: Mac in the next fight, MiSTer still in select. Not explained (Open) |
+| B97ACEEF, the fix (DIAG), hold on desync armed | 0 desyncs over 117229 frames, many matches, each back through select; bundles 0-116999 digest f0a5b1088c9827cf on both |
+| 5A2FDC25, the fix (release) | 0 desyncs over 61259 frames, at least 4 matches; bundles 0-61199 digest bef6f6c4e87a0b34 on both. Then the MiSTer's game left for the BIOS CD player while the next stage loaded (MiSTer screenshot), so the session stood still |
+| BCEA9149, the fix (release), MiSTer without a save | 0 desyncs over 8353 frames; bundles 0-8399 digest 5314b6b5778f8ace on both |
+| 8EBC6FD7, 8ce293c (speed A/B only) | 0 desyncs over 19658 frames |
+
+Speed: frames/s on the helpers count input steps. Character select and the menus run 2 fields per frame (SGL's gbr+18),
+so 30 there is the game's own rate (Mac Saturn 59.9 fields/s, 30.0 runs/s). In fights (1 field per frame) the session
+follows the Mac rig: its emulator process was CPU-bound (105%), and the Mac Saturn's own field count (SGL's gbr+34
+against the wall clock) ran 40-55 fields/s in busy scenes, 58-60 in quiet ones. 10 s windows in fights, both pads
+pressing (rig/fm2.py's moves, no peeks): 8ce293c 51.3 fields/s -> 38.0 runs/s; the fix (DIAG) 50.9 -> 37.6; the fix
+without a shared save 52.3 -> 38.5; with fm2.py's peeks and screenshots 50.6 -> 37.4; pads idle at 59.6-60 fields/s
+-> 56-60 runs/s. MiSTer go-backs: 200 in 19658 frames (8ce293c), 243 in 61259 (the fix).
+
 ## Installed (2026-11-23)
 
-- NAS `Saturn/online/SBMEGA/` (new folder: SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin` md5
-  c5d8356d09044c141363b64f95816155, the other 41 tracks hard-linked from the NAS's own copy); match id 8D55D670.
+- NAS `Saturn/online/SBMEGA/` (SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin`, the other 41 tracks hard-linked
+  from the NAS's own copy). Track 01 md5 c38a93ebcb48b35d54e19fac6361e229, match id CBE69D72 (the vblank fix);
+  the one before (c5d8356d09044c141363b64f95816155, match id 8D55D670) and its cue are in
+  `/volume1/games/sb-backup-megamix2/`.
 - MiSTer: `/media/fat/netlink-mgl/sb-mega.mgl`; this branch's helper in `.netlink/sbhelper/` (the earlier one and
   netlink.ini in `.netlink/backup-megamix-20261123/`).
 - DreamPi: this branch's helper (`/home/pi/sbhelper/sbhelper.py.bak-megamix-20261123` is the one before).
 
 ## Open
 
+- One desync with the fix (EA8930B9 above): it began in a fight's last round, before the replay, with the same bundles
+  on both, no new rx errors and no go-backs. Beetle under stall, busy-loop and real-pad jitter, K.O.s and replays
+  included, has not reproduced it; a DIAG session with hold-on-desync ran 117229 frames without one.
+- In Beetle under stall jitter, 0x060E1040 (the costume bytes, P1 and P2) held an odd value (both bytes alike) at
+  about one run in thirty in character select, gone by the next run; the picks, the fights and every logged state
+  agreed. Not localised.
+- The fight's frame rate on the bench is the Mac rig's (above). A MiSTer or real Saturn pair has not been measured.
 - One early MiSTer + Mac run (before the shared save, both consoles with differing backup RAM: Beetle's formatted, the
   MiSTer's blank) counted 2 isolated desyncs right after a K.O., and a later hold of the same run found the two at
   different screens ("SELECT CPU FIGHTER": Grace vs Raxel / Grace vs Bahn). Not reproduced since: the shared save makes
