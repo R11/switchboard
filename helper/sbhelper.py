@@ -106,6 +106,7 @@ D_LS_HEALTH = 18            # the lockstep host to its seats: who it waits on (t
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
+L_LEFT = 0x80               # it left the lobby (offline, idle, Saturn off) but kept the link: shown nowhere, never invited
 ABSENT_NEVER = 0xFFFF       # INFO absent seconds: its Saturn has not been on the helper call since it started
 HELLO_REPLY, HELLO_FIRST, HELLO_LAN = 0x01, 0x02, 0x04    # LAN: a lobby member announcing itself on the LAN
 GO_REPLY = 0x01
@@ -251,6 +252,7 @@ ROOM_PAGE = 6               # ROOM rows per frame
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
 ROOM_GAMES = (("BOMBERMAN", 8, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6))
+REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_LOADING, M_LOADED = 0x40, 0x80   # in the room's start: not on the game's disc yet / there
@@ -834,6 +836,7 @@ class Links:
         f |= L_PLAIN if plain else 0
         f |= L_FULL if self.full() else 0
         f |= L_ROOMS if self.rooms_client else 0
+        f |= L_LEFT if self.out_of_lobby() else 0
         if self.present and self.touch_counts and now - self.last_touch >= IDLE_S:
             f |= L_IDLE
         return f
@@ -872,6 +875,13 @@ class Links:
     def listed(self):
         return sorted(self.peers.values(), key=lambda p: p.idx)
 
+    def shown(self):
+        """The peers a player sees: not one that left the lobby and kept only the household link."""
+        return [p for p in self.listed() if not p.lflags & L_LEFT]
+
+    def out_of_lobby(self):
+        return self.lobby_on and not self.in_lobby
+
     def _row_where(self, p, switching, lobby):
         where = {"lost": W_LOST, "gone": W_GONE}.get(p.state, p.where)
         game = p.game
@@ -889,7 +899,7 @@ class Links:
         """STATE; switching: the Saturn knows W_SWITCHING. A lobby Saturn (ver 5) gets one page from start, flag
         bytes for asking, and a trailer."""
         lobby = ver >= LOBBY_SATURN_VERSION
-        everyone = self.listed()
+        everyone = self.shown()
         shown = everyone[start:start + STATE_PAGE] if lobby else everyone[:OLD_STATE_ROWS]
         partner = self.partner_peer()
         now = self.clock()
@@ -971,7 +981,7 @@ class Links:
     def ask_peer(self, idx):
         """Ask p to play, or accept p's ask. 0 or the E_ code."""
         p = self._peer_by_idx(idx)
-        if p is None or p.state != "linked":
+        if p is None or p.state != "linked" or p.lflags & L_LEFT:
             return E_NO_PEER
         if self.patch:
             return E_BUSY
@@ -1561,7 +1571,7 @@ class Links:
         return True
 
     def _on_intro(self, p, body, now):
-        if len(body) < 47:
+        if len(body) < 47 or self.out_of_lobby():
             return
         if not (p.members is not None or p.played or (p.found and now - p.since < INTRO_WINDOW_S)):
             log.info("introduction from %s ignored: not a player we have played with", p.label())
@@ -2393,7 +2403,7 @@ class Links:
         """Introduce every two of our peers that are not linked to each other, if we are the lowest helper id
         linked to both (so one helper does it). Lists come in INFO; an older helper has none and is left out."""
         ps = [q for q in self.peers.values() if q.state == "linked" and q.sess and q.members is not None and
-              not q.lflags & L_FULL]
+              not q.lflags & (L_FULL | L_LEFT)]
         for i, a in enumerate(ps):
             for b in ps[i + 1:]:
                 key = (min(a.hid, b.hid), max(a.hid, b.hid))
@@ -3497,6 +3507,7 @@ class Rooms:
         self.mate = None                # the other seat of a relay game this room started
         self.cur = None                 # (rid, stamp, game, sid): the start we are in, until it ends here
         self.next_send = 0.0
+        self.asked = None               # [rid, seat, when, seen in the host's copy]: our seat request
         self.gen = Generations()
         self.on_start = lambda game: None
         self.on_unstart = lambda game: None
@@ -3523,7 +3534,7 @@ class Rooms:
         if hid == self.L.hid:
             return True
         p = self.L.peers.get(hid)
-        return p is not None and p.state == "linked" and p.sess is not None
+        return p is not None and p.state == "linked" and p.sess is not None and not p.lflags & L_LEFT
 
     def has_game(self, hid, game):
         """False only when we know that helper's list and the game is not in it."""
@@ -3561,10 +3572,14 @@ class Rooms:
         return sorted(rs, key=lambda r: (r.rid != self.mine, not self.invited(r), self.name_of(r.host, r), r.rid))
 
     def invited(self, r):
-        return self.L.hid in r.invites and r.rid not in self.declined and r.rid != self.mine
+        return not self.L.out_of_lobby() and self.L.hid in r.invites and r.rid not in self.declined and r.rid != self.mine
 
     def in_room(self, hid):
         return self.room_of(hid) is not None
+
+    def next_host(self, r):
+        """Who takes the room if its host leaves: the first member after it in join order that is still linked."""
+        return next((h for h in r.members if h != r.host and self._linked(h)), None)
 
     def room_of(self, hid):
         return next((r for r in self.rooms.values() if not r.closed and hid in r.members), None)
@@ -3850,7 +3865,7 @@ class Rooms:
                 self._sync_ls(r.start)
         if hid == r.host:
             if r.members:
-                r.host = r.members[0]
+                r.host = self.next_host(r) or r.members[0]
                 why += "; %s is the host now" % self.name_of(r.host, r)
                 self._say(r, news or "%s left - %s is host now" % (gone, self.name_of(r.host, r)), me_too=False)
             else:
@@ -4054,8 +4069,10 @@ class Rooms:
             if r.host == me:
                 for h in [h for h in r.members if h != me]:
                     p = self.L.peers.get(h)
-                    if p is None or p.state == "gone" or (p.state == "lost" and now - p.since >= ROOM_LOST_S):
-                        self._remove(r, h, "%s is gone" % self.name_of(h, r))
+                    if (p is None or p.state == "gone" or p.lflags & L_LEFT or
+                            (p.state == "lost" and now - p.since >= ROOM_LOST_S)):
+                        self._remove(r, h, "%s %s" % (self.name_of(h, r), "left the lobby" if p and p.lflags & L_LEFT
+                                                      else "is gone"))
                 if r.rid not in self.rooms:
                     continue
                 r.invites = [h for h in r.invites if self._linked(h)]
@@ -4100,6 +4117,8 @@ class Rooms:
                 self._changed(r)
         if self.mate and not self.L.want:
             self.mate = None
+        if self.asked:
+            self._watch_ask(now)
 
     # -- this helper's player's actions --
 
@@ -4162,7 +4181,7 @@ class Rooms:
         """Invite a player to our room (a private one is made if we are in none). A player whose Saturn shows no
         rooms is asked to play instead (the 1:1 ask): arg 1."""
         p = self.L.peers.get(hid)
-        if p is None or p.state != "linked":
+        if p is None or p.state != "linked" or p.lflags & L_LEFT:
             return E_NO_PEER, 0
         if not self.rooms_client(hid):
             return self.L.ask_peer(p.idx), 1
@@ -4250,7 +4269,27 @@ class Rooms:
             return E_NOT_HOST, 0
         if seat is not None and seat >= len(r.seats):
             return E_SEAT, 0
+        self.asked = None if seat is None else [r.rid, seat, self.L.clock(), False]
         return self._req(r, RQ_REQUEST, SEAT_NONE if seat is None else seat), 0
+
+    def _watch_ask(self, now):
+        """Our seat request: told when the host ignores it, withdrawn when it goes unanswered."""
+        rid, seat, t, seen = self.asked
+        r = self.room()
+        me = self.L.hid
+        if r is None or r.rid != rid or r.host == me or r.seat_of(me) == seat:
+            self.asked = None
+        elif me in r.requests:
+            self.asked[3] = True
+            if now - t >= REQ_WAIT_S:
+                self.asked = None
+                self._req(r, RQ_REQUEST, SEAT_NONE)
+                self._tell("No answer from the host for P%d" % (seat + 1))
+        elif seen:
+            self.asked = None
+            self._tell("The host did not give you P%d" % (seat + 1))
+        elif now - t >= REQ_WAIT_S:
+            self.asked = None
 
     def grant(self, hid, yes):
         """Host: give a member the seat it asked for (swapping), or ignore the request."""
@@ -4413,7 +4452,7 @@ class Rooms:
                           "private": r.private, "playing": r.playing, "seats": len(r.seats), "taken": r.taken(),
                           "members": len(r.members), "mine": r.rid == self.mine, "invited": self.invited(r)})
         out = {"me": who(me), "rooms": rooms, "room": None,
-               "players": [who(p.hid) for p in self.L.listed() if p.state == "linked" and not self.in_room(p.hid)]}
+               "players": [who(p.hid) for p in self.L.shown() if p.state == "linked" and not self.in_room(p.hid)]}
         r = self.room()
         if r is not None:
             host = r.host == me
@@ -4500,15 +4539,27 @@ class Rooms:
         seq, text = self.news_now(short=True)
         news = bytes([seq]) + _pack_str(text, NEWS_MAX)
         if r is None:
-            return bytes([PH_IDLE, 0]) + news
-        return bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news
+            return bytes([PH_IDLE, 0]) + news + bytes([0xFF])
+        nxt = self.next_host(r)
+        nxt = self._idx(nxt) if nxt is not None else None
+        return (bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news +
+                bytes([0xFF if nxt is None else nxt]))
 
     def room_body(self, start):
+        """One page of rows; the whole tail on the first page only (later ones end after phase and seats used)."""
         rows = self.room_rows()
-        page = rows[start:start + ROOM_PAGE]
         head, tail = self.room_head(), self.room_tail()
-        return bytes([self.gen("room", (head, rows, tail))]) + head + bytes([min(len(rows), 255), start, len(page)]) + \
-            b"".join(page) + tail
+        gen = self.gen("room", (head, rows, tail))
+        if start:
+            tail = tail[:2]
+        room = MAX_LEN - 2 - 1 - len(head) - 3 - len(tail)
+        page = []
+        for row in rows[start:start + ROOM_PAGE]:
+            if len(row) > room and page:
+                break
+            page.append(row)
+            room -= len(row)
+        return bytes([gen]) + head + bytes([min(len(rows), 255), start, len(page)]) + b"".join(page) + tail
 
     def gens(self):
         return self.gen("rooms", self.rooms_rows()), self.gen("room", (self.room_head(), self.room_rows(), self.room_tail()))
@@ -5632,6 +5683,8 @@ class Companion:
         if L.loading or H.launch_at is not None:
             return self._where(W_LOADING, L.want or H.pick)
         where = L._where_out()
+        if L.lobby_state() == LB_OFFLINE and where != W_PLAYING:
+            return "Offline"
         if where == W_PLAYING:
             pt = L.patch
             if not ((L.ls is not None and L.ls.active) or (pt is not None and (pt.active or pt.held_since is not None))):
@@ -5660,6 +5713,8 @@ class Companion:
         if status == "In lobby":
             status = "In the room"     # on the menu, here
         out = dict(self._who(h, r), status=status, tags=[t for bit, t in MEMBER_FLAGS if fl & bit])
+        if h == R.next_host(r):
+            out["tags"].append("NEXT HOST")
         if h in r.requests:
             out["wants"] = r.requests[h] + 1
         out["watching"] = r.seat_of(h) is None
@@ -5686,6 +5741,7 @@ class Companion:
                 if fl & GAME_HERE:
                     out["games"].append({"id": "%08x" % g, "title": t, "all": bool(fl & GAME_PLAYABLE),
                                          "without": [R.name_of(h, r) for h in r.members if not R.has_game(h, g)]})
+            out["games"].sort(key=lambda x: (x["title"].encode("ascii", "replace"), x["id"]))     # the panel's order
         return out
 
     def _health(self):
@@ -5732,12 +5788,13 @@ class Companion:
             return "In your room" if r.host == me else "In %s's room" % R.name_of(r.host, r)
         players = [dict(self._who(me), status=where(me, self._mine()), room=mine is not None, invite=False)]
         others = []
-        for p in L.listed():
+        for p in L.shown():
             if p.state == "gone":
                 continue
             status = self._where(*L._row_where(p, True, True))
             others.append(dict(self._who(p.hid), status=where(p.hid, status), room=R.in_room(p.hid),
                                free=status == "In lobby" and not R.in_room(p.hid),
+                               invited=bool(mine and p.hid in mine.invites),
                                invite=can_invite and p.state == "linked" and not (
                                    mine and (p.hid in mine.members or p.hid in mine.invites))))
         players += sorted(others, key=lambda x: not x.pop("free"))     # free players first
@@ -6053,7 +6110,8 @@ COMPANION_HTML = r"""<!doctype html>
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:760px;margin:0 auto;padding:12px 12px 40px}
-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
+header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:4px 0 12px}
+header>div:first-child{flex:1 1 0;min-width:0}.me{flex:none;max-width:45%}
 h1{font-size:22px;margin:0;letter-spacing:.04em}
 h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 10px}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 12px}
@@ -6078,6 +6136,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
 button.go{background:var(--ok);border-color:var(--ok);color:#06210f;font-size:20px;width:100%;min-height:60px}
 button.no{background:transparent}
 button:disabled{opacity:.45;cursor:default}
+button.go:disabled{background:#262d42;border-color:#3a4360;color:var(--dim);opacity:1}
 .big{width:100%;margin-top:8px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.bar button{flex:1}
 .bar button.fit{flex:0 0 auto;white-space:nowrap}.bar .sub{flex:1 1 160px;align-self:center}
@@ -6098,7 +6157,7 @@ footer{color:var(--dim);font-size:13px;margin-top:16px}
 <header><div><h1>SATURN ONLINE</h1><div class="where" id="where"></div></div><div class="me" id="me"></div></header>
 <div id="toast" class="toast" hidden></div>
 <div id="app"><section><div class="empty">Connecting to your helper...</div></section></div>
-<footer>This page comes from your own Saturn's helper and acts as you. Anyone on your home network can open it; it is not reachable from the internet. <span id="cost"></span></footer>
+<footer>This page comes from your own Saturn's helper and acts as you. Anyone on your home network can open it; it is not reachable from the internet.</footer>
 </main>
 <script>
 "use strict";
@@ -6143,7 +6202,7 @@ function backHint() {
   return S.mister ? "To come back to this room: OSD > Reset on the MiSTer." : "To come back to this room: press Reset on the Saturn (on a MiSTer: OSD > Reset).";
 }
 function tags(x) {
-  return x.tags.map((t) => chip(t, t === "HOST" || t === "READY" ? "acc" : "warn")).join("");
+  return x.tags.map((t) => chip(t, t === "HOST" || t === "READY" || t === "NEXT HOST" ? "acc" : "warn")).join("");
 }
 function seatRow(r, s, host) {
   const me = S.me.id, mine = s.id === me, filled = !!s.id, out = s.seat > r.used;
@@ -6238,7 +6297,7 @@ function renderRoom(r) {
   if (r.invited.length) h += `<div class="sub" style="margin-top:8px">Invited: ${r.invited.map((x) => esc(x.name)).join(", ")}</div>`;
   if (host && !r.playing) {
     h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}, "fit") + `<span class="sub">${r.private ? "Private: only players you invite can join." : "Public: anyone in the lobby can join."}</span></div>`;
-    h += `<div class="bar">` + btn(r.title ? "Start " + r.title : "Start", {op: "start"}, "go") + `</div>`;
+    h += `<div class="bar">` + (r.title ? btn("Start " + r.title, {op: "start"}, "go") : `<button class="go" disabled>Start</button><span class="sub">Pick a game first.</span>`) + `</div>`;
   }
   h += `<div class="bar">` + (host && r.seats.concat(r.watching).filter((x) => x.id).length > 1 ?
     confirmBtn("Leave the room", "Leave your room? The next player becomes the host.", {op: "leave"}, "no") : btn("Leave the room", {op: "leave"}, "no")) + `</div></section>`;
@@ -6283,7 +6342,6 @@ function render(live) {
   h += renderHealth(st.health, live);
   if (st.lobby === 4) {
     $("app").innerHTML = h + `<section><div class="empty">You are offline. Choose Go online on your Saturn to see the players and rooms.</div></section>`;
-    $("cost").textContent = "";
     return;
   }
   h += `<section><h2>Rooms (${st.rooms.length})</h2>`;
@@ -6293,15 +6351,14 @@ function render(live) {
     if (r.can_join) h += btn("Join", {op: "join", room: r.id}, "pri") + btn("Watch", {op: "join", room: r.id, watch: true});
     h += `</div></div>`;
   }
-  if (!st.room) h += `<div class="bar">${btn("Create a room", {op: "create"}, "pri")}${btn("Private room", {op: "create", private: true})}<span class="sub">A private room: only players you invite can join.</span></div>`;
+  if (!st.room) h += `<div class="bar">${btn("Create a room", {op: "create"}, "pri fit")}${btn("Private room", {op: "create", private: true}, "fit")}</div><div class="sub" style="margin-top:6px">A private room: only players you invite can join.</div>`;
   const others = st.players.length - 1;
   h += `</section><section><h2>Players here: ${others ? "you + " + others : "just you"}</h2>`;
   for (const p of st.players) {
-    h += `<div class="row"><div class="main"><div class="name">${esc(p.name)}${p.me ? " (you)" : ""}</div><div class="sub">${statusChip(p.status)}</div></div><div class="btns">${p.invite ? btn("Invite", {op: "invite", player: p.id}) : ""}</div></div>`;
+    h += `<div class="row"><div class="main"><div class="name">${esc(p.name)}${p.me ? " (you)" : ""}</div><div class="sub">${statusChip(p.status)}${p.invited ? chip("INVITED", "acc") : ""}</div></div><div class="btns">${p.invite ? btn("Invite", {op: "invite", player: p.id}) : ""}</div></div>`;
   }
   h += `</section>`;
   $("app").innerHTML = h;
-  $("cost").textContent = `Each update costs your helper ${live.cost_ms} ms (its own clock, ${live.builds} so far).`;
 }
 
 document.addEventListener("click", (e) => {

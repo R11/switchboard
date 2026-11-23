@@ -42,8 +42,8 @@ class Page(test_rooms.Rooms):
         status, _, body, _ = w.handle("POST", "/api/do", "", POST, json.dumps(req).encode(), client)
         return status, json.loads(body.decode())
 
-    def pages(self, *names):
-        ls = self.group(*names)
+    def pages(self, *names, home=()):
+        ls = self.group(*names, home=home)
         ws = [self.page(l) for l in ls]
         self.advance(sb.GAMES_ASK_S + 2)
         return ls, ws
@@ -300,6 +300,141 @@ class Round5(Page):
         wa.C.H.lobby_loading = True
         self.assertEqual(self.get(wa)["me"]["status"], "Loading the lobby")
 
+
+class Round6(Page):
+    """Go offline is offline: peers drop the player at once (a household link included), no invite reaches it, and
+    its page says Offline."""
+
+    def names(self, w):
+        return sorted(p["name"] for p in self.get(w)["players"])
+
+    def test_going_offline_drops_the_player_from_every_peer_at_once(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C", home=("A", "B"))
+        self.assertTrue(b._household_peer(b.peers[a.hid]))
+        self.assertEqual((self.names(wb), self.names(wc)), (["A", "B", "C"], ["A", "B", "C"]))
+        a.set_online(False)
+        self.advance(1.5)
+        self.assertEqual((self.names(wb), self.names(wc)), (["B", "C"], ["B", "C"]))
+        self.assertIsNone(self.row(b, "A")[0])
+        self.assertIn(self.row(c, "A")[0], (None, (sb.W_GONE, 0, 0, 0)))      # the panel lists no W_GONE row
+        self.assertEqual(b.peers[a.hid].state, "linked")            # the household link stays for the stock guard
+        st = self.get(wa)
+        self.assertEqual((st["me"]["status"], st["where"], st["lobby"]), ("Offline", "Offline", sb.LB_OFFLINE))
+        self.assertEqual(self.do(wb, op="invite", player=a.hid.hex())[0], 409)
+        a.set_online(True)
+        self.until(lambda: self.names(wb) == ["A", "B", "C"] and self.names(wc) == ["A", "B", "C"], 30, "back online")
+        self.assertEqual(self.get(wa)["me"]["status"], "In lobby")
+
+    def test_an_offline_console_gets_no_invite(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C", home=("A", "B"))
+        self.do(wb, op="create", private=True)
+        self.do(wb, op="invite", player=a.hid.hex())
+        self.do(wb, op="invite", player=c.hid.hex())
+        self.until(lambda: any(r["invited"] for r in self.get(wa)["rooms"]), 5, "A is invited")
+        a.set_online(False)
+        self.advance(1.5)
+        self.assertFalse(any(r["invited"] for r in self.get(wa)["rooms"]))
+        self.assertFalse(any(row[1] & sb.RF_INVITED for row in [struct.unpack(">BB", x[:2]) for x in
+                                                                a.rooms.rooms_rows()]))
+        self.assertEqual([x["name"] for x in self.get(wb)["room"]["invited"]], ["C"])
+        self.assertEqual(self.do(wb, op="invite", player=a.hid.hex())[0], 409)
+        self.advance(1.5)
+        self.assertFalse(any(r["invited"] for r in self.get(wa)["rooms"]))
+
+
+class Round6Polish(Page):
+    """Tags for the invited and the next host, an unanswered seat request, one game order, a page
+    without the developer cost, and ROOM pages that fit one frame with long names and every tail field."""
+
+    def room_of_three(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.do(wa, op="create")
+        self.advance(2.5)
+        rid = self.get(wb)["rooms"][0]["id"]
+        for w in (wb, wc):
+            self.do(w, op="join", room=rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        return (a, b, c), (wa, wb, wc)
+
+    def test_the_next_host_is_tagged_and_takes_over(self):
+        (a, b, c), (wa, wb, wc) = self.room_of_three()
+        self.advance(1.0)
+        tags = {s["name"]: s["tags"] for s in self.get(wc)["room"]["seats"] if s.get("name")}
+        self.assertEqual((tags["B"], tags["C"]), (["NEXT HOST"], []))
+        self.assertEqual(c.rooms.room_tail()[3 + c.rooms.room_tail()[3] + 1], c.peers[b.hid].idx)    # the Saturn's byte
+        self.do(wa, op="leave")
+        self.until(lambda: b.rooms.room() is not None and b.rooms.room().host == b.hid, 5, "B hosts")
+        self.until(lambda: {s["name"]: s["tags"] for s in self.get(wc)["room"]["seats"] if s.get("name")}.get("C") ==
+                   ["NEXT HOST"], 5, "C is next")
+
+    def test_an_ignored_or_unanswered_seat_request_is_told(self):
+        (a, b, c), (wa, wb, wc) = self.room_of_three()
+        self.assertEqual(self.do(wc, op="request", seat=1)[0], 200)
+        self.until(lambda: c.hid in a.rooms.room().requests, 5, "A sees it")
+        self.advance(1.0)
+        self.assertEqual(self.do(wa, op="grant", player=c.hid.hex(), yes=False)[0], 200)
+        self.until(lambda: self.get(wc)["news"] == "The host did not give you P1", 5, "C is told")
+        self.assertEqual(self.do(wc, op="request", seat=1)[0], 200)
+        self.until(lambda: c.hid in a.rooms.room().requests, 5, "asked again")
+        self.advance(sb.REQ_WAIT_S - 3)
+        self.assertIn(c.hid, a.rooms.room().requests)
+        self.until(lambda: self.get(wc)["news"] == "No answer from the host for P1", 6, "C is told")
+        self.until(lambda: c.hid not in a.rooms.room().requests, 3, "and the request is withdrawn")
+        self.assertEqual(self.do(wc, op="request", seat=1)[0], 200)
+        self.until(lambda: c.hid in a.rooms.room().requests, 5, "a third time")
+        self.do(wa, op="grant", player=c.hid.hex(), yes=True)
+        self.advance(sb.REQ_WAIT_S + 2)
+        self.assertEqual(self.seat_names(wc)[0], "C")
+        self.assertNotIn(self.get(wc)["news"], ("The host did not give you P1", "No answer from the host for P1"))
+
+    def test_the_invited_are_tagged_in_the_lobby_list(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.do(wa, op="create", private=True)
+        self.do(wa, op="invite", player=b.hid.hex())
+        flags = {p["name"]: p.get("invited") for p in self.get(wa)["players"]}
+        self.assertEqual((flags["B"], flags["C"]), (True, False))
+
+    def test_games_in_the_panels_order(self):
+        (a, b), (wa, wb) = self.pages("A", "B")
+        test_rooms.lists(a, {DH: "DIE HARD ARCADE", BM: "SATURN BOMBERMAN", 0x1234: "BULK SLASH"})
+        wa.C.H.mine = lambda: (a.games_source()[1], False)
+        self.do(wa, op="create")
+        self.advance(2.5)
+        self.do(wb, op="join", room=self.get(wb)["rooms"][0]["id"])
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "B is in: B lacks BULK SLASH")
+        self.assertEqual([g["title"] for g in self.get(wa)["room"]["games"]],
+                         ["BULK SLASH", "DIE HARD ARCADE", "SATURN BOMBERMAN"])
+
+    def test_the_page_shows_no_cost_and_greys_start_without_a_game(self):
+        (a,), (w,) = self.pages("A")
+        page = w.handle("GET", "/", "", LAN_HOST, b"", "192.168.1.5")[2].decode()
+        self.assertNotIn("Each update costs", page)
+        self.assertIn('<button class="go" disabled>Start</button>', page)
+
+    def test_room_pages_fit_one_frame(self):
+        names = ["LONGNAME%04d" % i for i in range(10)]
+        ls, ws = self.pages(*names)
+        a = ls[0]
+        a.rooms.create()
+        a.rooms.set_game(BM, "SATURN BOMBERMAN")
+        self.advance(2.5)
+        for l in ls[1:]:
+            l.rooms.join(a.rooms.mine)
+            self.advance(0.3)
+        self.until(lambda: len(a.rooms.room().members) == 10, 10, "joined")
+        for l in ls:
+            l.rooms._tell("X" * 60)
+        for l in ls:
+            seen, start, total = 0, 0, 1
+            while start < total:
+                body = l.rooms.room_body(start)
+                sb.encode(sb.T_ROOM, 1, body)                  # raises if it does not fit one frame
+                total, n = body[11], body[13]
+                self.assertGreater(n, 0)
+                start += n
+                seen += n
+            self.assertEqual(seen, 10)
 
 class Others(Page):
     def setUp(self):

@@ -29,8 +29,10 @@ def lists(l, games):
 
 
 class Rooms(test_lobby.Lobby):
-    def group(self, *names, games=None):
-        ls = [self.make(n) for n in names]
+    def group(self, *names, games=None, home=()):
+        """home: the names that share one public address (a household, linked over the LAN)."""
+        ls = [self.make(n, pub="203.0.113.5", lan="10.0.0.%d" % (60 + i), port=20011 + i) if n in home else
+              self.make(n) for i, n in enumerate(names)]
         self.until(lambda: self.meshed(ls), 40, "linked")
         for l in ls:
             lists(l, games or {DH: "DIE HARD ARCADE", BM: "SATURN BOMBERMAN"})
@@ -782,6 +784,25 @@ class RoomsC(Rooms):
         phase, used, secs = map(int, c("start").split()[:3])
         self.assertEqual((phase, used), (sb.PH_LOADING, 2))
         self.assertTrue(0 < secs <= sb.START_LOAD_S, secs)
+
+    def test_the_saturn_reads_the_next_host(self):
+        a, b, c3 = self.group("A", "B", "C")
+        hb, c = self.client(b)
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertTrue(c("do %d 1 0" % sb.RO_JOIN).startswith("0"))
+        self.advance(1.0)
+        c3.rooms.join(self.room_of(c3, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "both in")
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("tail"), "0")                    # B joined first: B (us, idx 0) is next
+        a.rooms.leave()
+        self.until(lambda: b.rooms.room() is not None and b.rooms.room().host == b.hid, 5, "B hosts")
+        self.advance(1.0)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("tail"), str(b.peers[c3.hid].idx))
 
     def test_the_saturn_is_told_what_happened(self):
         a, b, c3 = self.group("A", "B", "C")

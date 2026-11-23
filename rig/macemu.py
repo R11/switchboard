@@ -13,7 +13,8 @@ Its name and identity (state dir) are kept across runs, so peers see the same pl
   /usr/bin/python3 rig/macemu.py stop
 
 --online: a folder of disc folders (each with one .cue), e.g. SBLOBBY (build/SBLOBBY) and SBBOMB; the first disc booted is
-SBLOBBY. The companion page for this player is http://127.0.0.1:7927/ (join rooms there, or with the pad)."""
+SBLOBBY. The companion page for this player is on the Mac's LAN address, http://10.0.0.22:7927/ on the bench
+(join rooms there, or with the pad)."""
 
 import argparse
 import json

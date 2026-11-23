@@ -156,7 +156,8 @@ so it never collides with upstream's 20001/20002 or TCP 65432.
   first; a plain side can play anything the other lists.
 - **Leaving.** A helper leaves the lobby (BYE to every lobby link, `timeout`) when its player goes
   offline (ONLINE 0), after 10 minutes untouched, or when its Saturn has been away 2 minutes outside
-  a game (a DreamPi left on). Household links stay. A touch, ONLINE 1, or the Saturn coming back
+  a game (a DreamPi left on). Household links stay, and its INFO says it left (lobby flag 80): peers list it
+  nowhere, never invite it, and an offline helper shows no invite. A touch, ONLINE 1, or the Saturn coming back
   rejoins. Stopping the helper says BYE (stopping: peers keep it to relink) and sends `timeout`. A dead
   helper's entry lasts about 15 minutes on the server; each newcomer that draws it pops it.
 - **Keepalive and loss.** An INFO datagram goes to every peer once a second and on every change.
@@ -421,7 +422,8 @@ member's disc changes.
 - **Who may do what** (the same rules for the browser companion, which calls the same `Rooms` methods): the host
   moves anyone (swapping with whoever is in the seat) or makes them watch, sets the game and public/private,
   invites, answers seat requests, and starts. Anyone else can watch, take an open seat, ask the host for a seat
-  (shown on the host's screen and as a prompt; Give it or Ignore), and leave. Seats change only between games.
+  (shown on the host's screen and as a prompt; Give it or Ignore; an ignored request, or one unanswered for 30 s,
+  is withdrawn and the guest told), and leave. Seats change only between games.
 - **Public and private.** A public room takes anyone; a private one only the invited, who get Accept/Decline. The
   old one-to-one "play with me" is Invite to play: a private room with one invite. A player whose screen shows no
   rooms (a game disc's switchboard, an older menu: INFO lobby flag 40 clear) is asked to play the old way instead
@@ -474,8 +476,10 @@ ROOM head: `handle u8 (0: not in a room), flags u8, game u32, seats u8, my seat 
 note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat order, then watchers, then invites:
 `idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`. Member
 flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms,
-40 in the start and not loaded yet, 80 in the start and loaded. After each page's rows: `phase u8 (0 idle,
-1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes`.
+40 in the start and not loaded yet, 80 in the start and loaded. After the first page's rows: `phase u8 (0 idle,
+1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes, next host
+idx u8 (FF none: the first member after the host in join order that is linked)`; later pages end after seats used,
+and each page holds as many rows as fit one frame.
 D_ROOM (helper to helper) carries the same after its start trailer: `news seq u8, ended stamp u32, news len+bytes`.
 
 ROOM_DO ops (a, b): 1 create (a: private), 2 join (a: handle, b: 1 to watch), 3 leave, 4 invite (a: peer idx),
@@ -527,7 +531,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | Datagram | Body |
 |---|---|
 | HELLO | ver, flags (reply, first contact, LAN announce), LAN target port, my external port, my nonce, your nonce (echo), DH share if first contact, 16-byte HMAC under the token |
-| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32; then (version 6) lobby flags u8 (in the lobby, Saturn present, idle, loading, plain Saturn, full; version 7: 40 its screen shows rooms), seconds away u16 (FFFF never present), STUN ip 4, asked helper id 8, picked game u32, pick stamp u32, games gen u8, n u8, n x linked helper id 8. Older helpers ignore the tail |
+| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32; then (version 6) lobby flags u8 (in the lobby, Saturn present, idle, loading, plain Saturn, full; version 7: 40 its screen shows rooms, 80 it left the lobby), seconds away u16 (FFFF never present), STUN ip 4, asked helper id 8, picked game u32, pick stamp u32, games gen u8, n u8, n x linked helper id 8. Older helpers ignore the tail |
 | INTRO | salt, token (encrypted), ip, port, name of a helper to link to; from any lobby (version 6) helper, or as before from a played-with peer or the helper a find just reached |
 | DECLINE | (empty): we declined your ask |
 | GAMES? | gen u8: send me your online folder's list |
