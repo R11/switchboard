@@ -110,6 +110,12 @@ void xos_launch(const xos_launch_t* p)
     if (p->local_game) {                    /* after the IP: a mailbox may sit in its tail */
         U32(p->mailbox) = p->seed;
         U32(p->mailbox - 4) = p->session_seed;
+        if (p->save_addr && p->save) {      /* the hook's layout: magic, data length, BupDir, data */
+            int n = p->save_len > 36 ? p->save_len - 36 : 0;
+            U32(p->save_addr) = 0x53415631u;
+            U16(p->save_addr + 4) = (uint16_t)n;
+            memcpy((void*)(p->save_addr + 8), p->save, (size_t)(n ? p->save_len : 0));
+        }
     }
     memcpy((void*)BIOS_IP_COPY, (const void*)IP_ADDR, 0x100);
     memcpy((void*)BIOS_IP_PARAMS, (const void*)(IP_ADDR + 0xE0), 0x20);

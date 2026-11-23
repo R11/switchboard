@@ -255,13 +255,16 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 42 | S->H | ROOM? | start u8 |
 | 43 | H->S | ROOM | gen u8, head (10 bytes), total u8, start u8, n u8, n x member row (6 a frame) |
 | 44 | S->H | ROOM_DO | op u8, a u8, b u32 -> OK arg or ERROR |
+| 45 | S->H | SAVE_PUT | total u16, off u16, piece (at most 100): this disc's save from our backup RAM, BupDir (36) then data, in order after WELCOME (total 0: none) -> OK |
+| 46 | S->H | SAVE? | off u16 -> SAVE |
+| 47 | H->S | SAVE | has u8 (0: this session shares no save), total u16, off u16, piece (at most 100): the session's shared save |
 | 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable; rooms: 15 not the host, 16 no room, 17 private, 18 playing, 19 no game, 20 nobody can play it, 21 seat taken or out of range) |
 
 Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby, 80 menu clients
 (helper only: takes MY_GAMES and LOADING, sends LOAD), 100 loads discs itself (client only: a Satiator
 menu), 200 rooms (helper: ROOMS?, ROOM?, ROOM_DO and two more STATE trailer bytes; client: its screen shows
 rooms, so an invite reaches it, and it is the lobby panel), 400 lobby disc (helper only: PICK FFFFFFFF loads the
-lobby disc here). Row flags for a
+lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends a SAVE_PUT after WELCOME). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -552,7 +555,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
-| LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8: host to each seat and watcher, every 0.5 s until it answers |
+| LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
 | LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads: host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone) |
@@ -561,9 +564,10 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
 | LS_MAP (19) | session u32, from frame u32, n u8, n x source u8 (FF: an idle pad): the lockstep host's ports, to every console on a change (three times) and every 2 s |
 | LS_SEAT (20) | session u32, n u8, n x helper id 8 (zero: nobody): the room's host asks the lockstep host to seat these from its next frame |
+| LS_SAVE (21) | session u32, total u16, off u16, piece (at most 512): the lockstep host's shared save, beside each LS_START until the seat answers |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
 
-### Lockstep sessions (patches/bomberman, patches/guardian-heroes)
+### Lockstep sessions (patches/bomberman, patches/guardian-heroes, patches/megamix)
 
 A game patched to take every player's pad from the helper (Saturn Bomberman's offline 8-player battle, Guardian
 Heroes' six-player versus and story) runs as a session of up to 8 seats instead of a two-player relay. A room's
@@ -594,6 +598,13 @@ past its run, so the 16-byte FIFO, read once a field, never fills. A repeat for 
 from there. A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.
+
+A disc whose payload names a save (mkdisc.py --save NAME:ADDR:MAX, payload FDP4) shares the host's: its switchboard
+reads NAME from the internal backup RAM block by block (bupraw.c, never writing it) and sends it with SAVE_PUT after
+WELCOME; the lockstep host's helper starts only once its Saturn's has come, and sends it with LS_START and LS_SAVE;
+a seat's helper holds its Saturn's START until the whole save is in and checks; the switchboard asks SAVE? after
+START and before GO and leaves `"SAV1"`, data length u16, 0 u16, BupDir, data at ADDR for the game's hook, which
+plays every backup RAM call of the session against that copy (patches/megamix/NOTES.md).
 
 For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
 every console stops at the same run (each waits for that bundle) until the file goes.

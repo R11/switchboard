@@ -254,6 +254,39 @@ bool sbc_unready(void)
     return ok_request(SB_T_UNREADY, &b, 1);
 }
 
+#define SAVE_PIECE 100
+
+bool sbc_save_put(const uint8_t* save, int n)
+{
+    uint8_t b[4 + SAVE_PIECE];
+    int off = 0;
+    do {
+        int k = n - off < SAVE_PIECE ? n - off : SAVE_PIECE;
+        b[0] = (uint8_t)(n >> 8); b[1] = (uint8_t)n;
+        b[2] = (uint8_t)(off >> 8); b[3] = (uint8_t)off;
+        memcpy(b + 4, save + off, (size_t)k);
+        if (!ok_request(SB_T_SAVE_PUT, b, 4 + k)) return false;
+        off += k;
+    } while (off < n);
+    return true;
+}
+
+int sbc_save_get(uint8_t* out, int max)
+{
+    uint8_t q[2], r[5 + SAVE_PIECE];
+    int off = 0, total = 0;
+    do {
+        q[0] = (uint8_t)(off >> 8); q[1] = (uint8_t)off;
+        int n = request(SB_T_SAVE_Q, q, 2, SB_T_SAVE, r, sizeof(r), 3);
+        if (n < 5 || !r[0]) return -1;
+        total = r[1] << 8 | r[2];
+        if (total > max || (r[3] << 8 | r[4]) != off || (total && n == 5)) return -1;
+        memcpy(out + off, r + 5, (size_t)(n - 5));
+        off += n - 5;
+    } while (off < total);
+    return total;
+}
+
 bool sbc_go(uint8_t idx, uint32_t game)
 {
     uint8_t b[5], r[4];

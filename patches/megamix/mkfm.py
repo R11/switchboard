@@ -53,7 +53,20 @@ LITS = (                          # (literal, stock value, hook symbol)
     (0x06038C34, 0x0602F0FC, "_hook_presence"),
     (0x0603F830, 0x0602F0FC, "_hook_presence"),
     (0x060206AC, 0x060272E4, "_hook_title_init"),  # the state table: the title's init
+    (0x06034940, 0x06053618, "_hook_bup_selpart"),  # the save module's backup RAM calls (SBL BUP wrappers)
+    (0x06034BBC, 0x06053660, "_hook_bup_format"),
+    (0x0603475C, 0x060536A0, "_hook_bup_stat"),
+    (0x0603506C, 0x060536A0, "_hook_bup_stat"),
+    (0x06034AF0, 0x060536F0, "_hook_bup_write"),
+    (0x06034B18, 0x06053748, "_hook_bup_read"),
+    (0x06034B98, 0x06053798, "_hook_bup_delete"),
+    (0x06035148, 0x06053798, "_hook_bup_delete"),
+    (0x06034B6C, 0x060537E0, "_hook_bup_dir"),
+    (0x0603517C, 0x060537E0, "_hook_bup_dir"),
+    (0x060351CC, 0x060537E0, "_hook_bup_dir"),
+    (0x06034AE4, 0x060538CC, "_hook_bup_setdate"),
 )
+SAVE_ADDR, SAVE_MAX = 0x06003A58, 0x574           # hook.c's shared save; mkdisc.py --save FIGHTERS_MM:06003A58:574
 
 
 def main():
@@ -90,7 +103,9 @@ def main():
     fmip = bytearray(sysip)
     hook = Path(a.hook).read_bytes()
     sym = symbols(Path(a.hook).with_suffix(".sym"))
-    if sym["_hook_pad"] != HOOK_BASE or sym["_hook_end"] > MAILBOX:
+    if SAVE_ADDR + 8 + 36 + SAVE_MAX > MAILBOX:
+        raise SystemExit("the shared save block runs into the mailbox")
+    if sym["_hook_pad"] != HOOK_BASE or sym["_hook_end"] > SAVE_ADDR:
         raise SystemExit("hook does not sit in the IP tail (%08X-%08X)" % (HOOK_BASE, sym["_hook_end"]))
     if any(fmip[HOOK_BASE - IP_BASE - 0x10:]):
         raise SystemExit("IP tail is not empty")

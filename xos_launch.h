@@ -30,6 +30,9 @@ typedef struct {
     bool        local_game;                   /* no session record: a patched game talks to the helper */
     uint32_t    mailbox;                      /* local_game: seed here, session_seed at mailbox - 4 */
     uint32_t    session_seed;
+    uint32_t    save_addr;                    /* local_game: the shared save block for the hook (0: none) */
+    const uint8_t* save;                      /* BupDir then data; NULL: this session has no shared save */
+    int         save_len;
 } xos_launch_t;
 
 /* Builds the 0x80-byte session record into rec (exactly what lands at 0x06002F00). */

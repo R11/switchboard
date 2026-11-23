@@ -107,6 +107,9 @@ def main():
     ap.add_argument("--image", default=str(HERE / "build" / "switchboard.bin"))
     ap.add_argument("--mailbox", help="hex address where a lockstep launch leaves START's seed for the game's hook "
                                       "(default 06005FFC; the session seed goes in the word before it)")
+    ap.add_argument("--save", help="NAME:ADDR:MAX (hex): a lockstep session shares the host's backup RAM save NAME; "
+                                   "the switchboard leaves it at ADDR for the game's hook, at most MAX data bytes "
+                                   "(needs --mailbox)")
     a = ap.parse_args()
     if len(a.direct) > 4:
         raise SystemExit("at most four --direct numbers")
@@ -162,12 +165,17 @@ def main():
         return b
 
     direct = [field(d, 24) for d in a.direct] + [b""] * (4 - len(a.direct))
-    payload = struct.pack(PAYLOAD_FMT, b"FDP3" if a.mailbox else b"FDP2", game_id, match_id, dir_fid, track_no,
+    if a.save and not a.mailbox:
+        raise SystemExit("--save needs --mailbox")
+    payload = struct.pack(PAYLOAD_FMT, b"FDP4" if a.save else b"FDP3" if a.mailbox else b"FDP2", game_id, match_id, dir_fid, track_no,
                           len(a.direct), title.encode("ascii")[:31], field(a.dial, 24), field(a.wait, 24),
                           b"".join(d.ljust(24, b"\x00") for d in direct),
                           field(a.name.upper(), 13)[:12], len(lib), len(ip), len(fld))
     if a.mailbox:
         payload += struct.pack(">I", int(a.mailbox, 16))
+    if a.save:
+        sname, saddr, smax = a.save.split(":")
+        payload += field(sname, 12).ljust(12, b"\x00") + struct.pack(">IHH", int(saddr, 16), int(smax, 16), 0)
     image = Path(a.image).read_bytes()
     blob = pad4(image) + payload + pad4(lib) + pad4(ip) + pad4(fld)
     if len(blob) > xb_size:
@@ -207,6 +215,8 @@ def main():
     print("match id %08X (first game file %s)" % (match_id, first[1]))
     if a.mailbox:
         print("mailbox  %08X" % int(a.mailbox, 16))
+    if a.save:
+        print("save     %s" % a.save)
     print("files    %s %d B, %s %d B, FLD_KNL.BIN %d B" % (lib_name, len(lib), ip_name, len(ip), len(fld)))
     print("XBAND.BIN lba %d: %d -> %d bytes" % (xb_lba, xb_size, len(blob)))
     print("wrote    %s" % (out / (stem + ".cue")))

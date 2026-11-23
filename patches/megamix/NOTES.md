@@ -1,0 +1,111 @@
+# Fighters Megamix (USA): two-player versus online, with the host's save
+
+Disc: Fighters Megamix (USA) MK-81073 V1.004 (19970418), NAS `roms/sega/saturn/1_FIGHTING/Fighters Megamix/` (Track
+01 data, 41 CD-DA tracks); 1ST_READ.DAT md5 4daea65694c29511d9bef8af5ef8cbb9. No XBAND files on the stock disc.
+
+## Build
+
+```sh
+./build.sh                                                            # build/hook.bin (DIAG=1: the bench dump)
+/usr/bin/python3 -I mkfm.py "SRC.cue" OUT --name SBMEGA               # XBAND layout + hook, untouched audio
+/usr/bin/python3 -I ../../mkdisc.py OUT/SBMEGA.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
+    --save FIGHTERS_MM:06003A58:574
+```
+
+`--mailbox` and `--save` are required: the mailbox sits at the end of FMIP.BIN's tail, and `--save` makes the session
+share the host's save (below). mkfm.py --plain builds a disc that boots as the stock one with the hook in the system IP
+(no modem needed; the hook then plays as the stock game): for single-console probes. A session file names the disc's
+match id, the seats and `"pad": 2`; rooms give FIGHTERS MEGAMIX two lockstep seats, 2-byte pads, delay 6.
+
+## The disc
+
+mkgh.py's layout (`0` = LOADER.BIN, XBMAP.BIN, FLD_KNL.BIN, FMIP.BIN, FMINFO/, XBAND/), with one difference: the game's
+GFS_Init (0x060481C4 from 0x0602DDBE) reads at most 12 records of the root (its directory table 0x06094620), so the root
+lists `0`, then the 8 game files, then the XBAND entries. With the XBAND entries first its open of FMM_DATA.DAT failed
+and the game went back to the CD player (error 2 through the BIOS's 0x0600026C). FM/ lists the game files again,
+1ST_READ.DAT first (FLD_KNL loads the game directory's first file).
+
+## The hook (FMIP.BIN tail, 0x06002E40; shared save 0x06003A58-0x06003FF8; mailbox 0x06003FF8/0x06003FFC)
+
+- Boot (the IP's jmp literal 0xE28): takes START's seed (`4C53 <seats> 02`) and the session seed from the mailbox, zeroes
+  0x0609DD30-0x060FFC00 and low RAM (the game clears only 0x0608F820-0x0609DD30 and its stack page), enters 0x06004000.
+- Lockstep starts at the title's init (state table entry 1, 0x060272E4); before it each console boots on its own (Sega
+  logo, backup RAM, title fade). There the hook sets slRandom's state (0x060FFF3C) to the session seed and patches:
+  the title's countdown to the attract movie (0x06027516 bt -> bra: the title waits for START), the ABC+Start soft
+  reset (0x0602035A: it would replay the boot, which takes a console-dependent number of passes), slSynch's call to
+  slRandom (0x0605B630: blocking CD waits call slSynch a console-dependent number of times; the hook draws once per run
+  instead) and the play-time vblank callback (0x06034BC0 -> rts). A dropped call puts them back.
+- One run per pass of the main loop (0x0602007A): in place of its pad update 0x0602F168 the hook sends this console's
+  port-1 pad, waits for the run's bundle (interrupts on: nothing in them touches the UART, and the callbacks that would
+  differ are patched) and writes both ports' cur/edge/prev at 0x060948D0/0x060948E8 from it, type 2 (digital).
+- Port types (0x0602F0AC, three callers), the edgeless copy (0x0602F1B8) and port presence (0x0602F0FC, four callers;
+  forced both present) come from the bundles too: a console with no second pad plays P2 like any other.
+- Pads: SGL's digital bits active high, `R L D U St A C B | R X Y Z L 0 0 0`; the low 3 bits are never set, so a pad
+  never reads as the helper's FFFF / FFFE.
+
+## The shared save (user decision 2026-11-23)
+
+The save (BUP name FIGHTERS_MM, comment FI.MEGAMIX, 0x574 bytes, RAM image 0x0609FA00) holds the options (GAME TYPE at
++0x15C: 0 Fighting Vipers, 1 Virtua Fighter; key config) and the unlocks. In a session every console uses the host's:
+
+- Each switchboard on the disc reads its own FIGHTERS_MM straight from the internal backup RAM's blocks (bupraw.c;
+  reading only) and sends it to its helper (SAVE_PUT); the lockstep host's helper waits for it, then sends it with
+  LS_START / LS_SAVE; each seat's helper checks it (CRC-32) before its Saturn gets START; each switchboard asks for it
+  (SAVE?) before GO and leaves it at 0x06003A58 (`SAV1`, length, BupDir, data). notes/design.md has the messages.
+- The game's backup RAM calls (the SBL wrappers 0x06053618-0x060538CC, called from its save module 0x06034580-
+  0x060351CC) go through the hook: in a session they see one internal device holding exactly the shared save (cart
+  devices absent, fixed free space), a write lands in the RAM copy only (every console then reads back the same), and
+  the save's date stamp is the shared one rather than each console's clock. Nothing reaches the real backup RAM.
+  Verify (0x06053838) has no caller and is left alone.
+- A host with no save shares "none": every console plays as on a fresh one.
+
+## Game facts (stock disc)
+
+- Main loop 0x0602007A: CD status check 0x0602EC84, pad update 0x0602F168, port types 0x0602F0AC, soft-reset check
+  0x06020348, the state's function (table 0x0602069C, 16 bytes per state, init/run pairs; mode at 0x060E105C), then
+  slSynch 0x0605B62A (waits for the vblank flag, gbr+19; calls slRandom 0x0605B6F8 each time). 0x060E106C counts down
+  and 0x060E1070 up once per pass unless bit 5 of 0x060E1064 is set.
+- States seen: 0 boot, 1/2 title, 19/20 mode select, 7/9/10 VS setup, 8 fight (slRandom is reseeded at a fight's
+  start: two stock runs from different boots had equal state there).
+- Title (0x06027480): ignores pads for its first 128 passes (0x0609DB04), START on either pad leaves, the countdown
+  0x060E106C (512 from the init) runs into the attract movie (state 25).
+- Pads: SGL record pointer 0x0605C6F8 (port 2 at +0x168); game block 0x060948D0, 0x18 per player: type, id, cur,
+  edge, prev. Soft reset: P1 or P2 cur == 0x0F00 with a START edge.
+- vblank user callbacks (list 0x06069B94, run by 0x06006A90): 0x0600C152 (line-table DMA, counts 0x0606E774, which
+  nothing reads) and 0x06034BC0 (play time in the save image, 0x0609FA80-0x0609FA94).
+- Backup RAM: SBL BUP 1.21; the game's directory entry is built at 0x06094AE0, its write request at 0x06094B40; it
+  saves on leaving Options and after matches.
+
+## Bench (2026-11-23)
+
+MiSTer (seat 2, R11; NAS `Saturn/online/SBMEGA`, MGL `/media/fat/netlink-mgl/sb-mega.mgl`) and the Mac Beetle rig (no
+cart; seat 1 and host), delay 6, session file. Referents: desyncs compare a 6-bit fold of slRandom's state, the pass
+counter and the mode, sent by each Saturn every 4th run; digests are SHA-1 over the bundles, computed by each helper;
+held screenshots are MiSTer Main's and Beetle's own at one run (the host's hold file), compared by rig/pxdiff.py; RAM
+tables are the DIAG build's per-4 KB hashes of work RAM high, taken by each Saturn while held; backup RAM sums are the
+DIAG build's over the internal backup RAM at boot and while held, and the Mac's whole backup RAM read by the emulator
+(libretro save RAM) before and after.
+
+| What | Measured |
+|---|---|
+| step 1, Mac + one lsbots seat | boot, title, mode select, VS, 1P VS 2P, select (P2 by the bot), stage, fight; 60 frames/s, 361 B/s up 241 down, 1 stall, 0 rx errors |
+| MiSTer + Mac, no shared save | 0 desyncs over 23400 frames; bundles 0-23399 digest 3ec9b831a8d0de8c on both; Mac 2013 stalls (waiting for the MiSTer), MiSTer 5; 0 drops, 0 rx errors |
+| held RAM tables, title and fight | equal but for: BIOS work, the hook's own counters, SGL's pad records, the vblank-counted 0x06069C18/0x0606E774, CD status (0x0609DD1x), the save directory's date, stack pages, and 0x06080897-0x0608090B (event-list counters left from each console's boot) |
+| MiSTer + Mac, the Mac's save shared | the MiSTer has no save of its own (backup RAM sum 0); the Mac's sets GAME TYPE VIRTUA FIGHTER. Both Options screens held at run 1141 show VIRTUA FIGHTER, 0 of 157696 pixels differ |
+| the same session, VS fights | 0 desyncs over 17400 frames; bundles 0-17399 digest 99a49caec8059d98 on both; held fight frame: same fighters, poses, HP |
+| backup RAM, before and after | Mac: emulator save RAM md5 c7f5acf84a547684f8ebb46c3aa0d103 before and after (the session left Options, which on the stock game writes the save); DIAG sums Mac b160a444 / b160a444, MiSTer 00000000 / 00000000 |
+
+## Open
+
+- One early MiSTer + Mac run (before the shared save, both consoles with differing backup RAM: Beetle's formatted, the
+  MiSTer's blank) counted 2 isolated desyncs right after a K.O., and a later hold of the same run found the two at
+  different screens ("SELECT CPU FIGHTER": Grace vs Raxel / Grace vs Bahn). Not reproduced since: the shared save makes
+  every console's backup RAM calls answer alike, which a blank and a formatted device did not.
+- Held RAM tables in a fight also differ over 0x060E4000-0x060F8FFF (and once 0x060A6000) while screens, HP and hashes
+  agree; read as SGL's double-buffered VDP work, swapped by vblanks during the hold, not localised further.
+- The desync hash is weak in menus (slRandom is not drawn there). A state hash over the game's fight structures would
+  catch more; their addresses are not mapped yet.
+- Unlocks: shared with the rest of the save, but not shown on the bench (no save with unlocks was made); the options are.
+- Real Saturn: not run. A real NetLink keeps its pads and UART polled from the main loop only; loads (character and
+  stage) send nothing for seconds, which the helper tolerates.
+- The title's first 128 passes ignore START; a press then is lost (as on the stock game).

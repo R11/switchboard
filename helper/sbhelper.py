@@ -55,7 +55,8 @@ CAP_MENU = 0x80             # MY_GAMES and LOADING are taken; LOAD goes to a cli
 CAP_LOADS_DISCS = 0x100     # HELLO only: the client mounts images itself (a Satiator menu)
 CAP_ROOMS = 0x200           # ROOMS?, ROOM?, ROOM_DO and the STATE trailer's room gens; a client: it shows rooms
 CAP_LOBBY_DISC = 0x400      # WELCOME only: PICK of LOBBY_PICK loads the lobby disc here (a MiSTer with one)
-CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS
+CAP_SAVE = 0x800            # SAVE_PUT and SAVE? (a lockstep session's shared save); a client: it sends its SAVE_PUT
+CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE
 
 SYNC = 0xA5
 ESC = 0x7D
@@ -71,6 +72,7 @@ T_FIND, T_CANCEL_FIND, T_DROP = 0x20, 0x21, 0x22
 T_READY, T_UNREADY, T_START, T_GO, T_GO_ACK = 0x30, 0x31, 0x32, 0x33, 0x34
 T_ASK, T_ANSWER, T_ONLINE, T_LOAD = 0x35, 0x36, 0x37, 0x38
 T_ROOMS_Q, T_ROOMS, T_ROOM_Q, T_ROOM, T_ROOM_DO = 0x40, 0x41, 0x42, 0x43, 0x44
+T_SAVE_PUT, T_SAVE_Q, T_SAVE = 0x45, 0x46, 0x47
 T_OK, T_ERROR = 0x7E, 0x7F
 
 E_VERSION, E_BAD_NAME, E_NEED_HELLO, E_BAD_BODY, E_STORE, E_NO_PEER, E_NO_LINKS, E_FULL = 1, 2, 3, 4, 5, 6, 7, 8
@@ -105,6 +107,7 @@ D_LS_START, D_LS_IN, D_LS_BUNDLE, D_LS_END = 11, 12, 13, 14
 D_ROOM, D_ROOM_REQ, D_ROOM_NO = 15, 16, 17
 D_LS_HEALTH = 18            # the lockstep host to its seats: who it waits on (the browser companion shows it)
 D_LS_MAP, D_LS_SEAT = 19, 20    # the host's ports now; the room's host asks the lockstep host to seat them
+D_LS_SAVE = 21              # the lockstep host's shared save, in pieces, beside each LS_START
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
@@ -240,6 +243,10 @@ START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelle
 LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends
 LS_HEALTH_S = 2.0
 LS_UNKNOWN = 0xFFFF
+SAVE_MAX = 4096             # a disc's shared save (SBL BupDir, 36 bytes, then the data)
+SAVE_PIECE = 100            # bytes of it per SAVE frame to the Saturn
+LS_SAVE_PIECE = 512         # per D_LS_SAVE datagram
+LS_NO_SAVE = 0xFFFF         # LS_START: this host has no shared save for the session
 
 # rooms (notes/design.md, Rooms): the host's helper holds the room and sends it to every linked peer
 ROOM_S = 2.0
@@ -698,6 +705,9 @@ class Links:
         self.on_game_over = lambda game, why: None      # a game our Saturn was playing ended
         self.games_source = lambda: (0, [], True)   # (gen, [(id, title)], plain)
         self.ls = None                  # Lockstep, when a session file is given (or a room starts one)
+        self.my_save = None             # our Saturn's save for its disc (b"": it has none), from SAVE_PUT
+        self.my_save_game = 0
+        self.save_due = False           # our Saturn said it sends one (HELLO cap) and has not yet
         self.rooms_client = False       # our Saturn's program shows rooms
         self.rooms = Rooms(self)
 
@@ -1357,7 +1367,7 @@ class Links:
             self._on_games_q(p, body)
         elif dtype == D_GAMES:
             self._on_games(p, body)
-        elif (D_LS_START <= dtype <= D_LS_END or dtype in (D_LS_HEALTH, D_LS_MAP, D_LS_SEAT)) and self.ls:
+        elif (D_LS_START <= dtype <= D_LS_END or dtype in (D_LS_HEALTH, D_LS_MAP, D_LS_SEAT, D_LS_SAVE)) and self.ls:
             self.ls.on_datagram(dtype, p, body)
         elif dtype == D_ROOM:
             self.rooms._on_room(p, body)
@@ -2875,6 +2885,44 @@ class Lockstep:
         self.mark = None
         self.health = None              # the host's last report: dict(t, frame, fps, rows)
         self.next_health, self.health_mark = 0.0, None
+        self.shared = None              # the session's shared save (b"": the host has none); None: no shared save
+        self.save_buf = None            # a seat: the host's save as it arrives
+        self.save_got, self.save_crc = set(), 0
+
+    @property
+    def save_wait(self):
+        """A seat still receiving the host's save: no START for our Saturn, no LS_IN (the host keeps sending)."""
+        return self.save_buf is not None
+
+    def save_start(self):
+        """The LS_START tail: the shared save's length and CRC (LS_NO_SAVE: none)."""
+        if self.shared is None:
+            return struct.pack(">HI", LS_NO_SAVE, 0)
+        return struct.pack(">HI", len(self.shared), zlib.crc32(self.shared) & 0xFFFFFFFF)
+
+    def _send_save(self, p):
+        for off in range(0, len(self.shared or b""), LS_SAVE_PIECE):
+            self.L._send(D_LS_SAVE, struct.pack(">IHH", self.sid, len(self.shared), off) +
+                         self.shared[off:off + LS_SAVE_PIECE], p)
+
+    def _on_save(self, p, body):
+        if self.save_buf is None or len(body) < 8 or p.hid != self.host_hid:
+            return
+        sid, total, off = struct.unpack(">IHH", body[:8])
+        piece = body[8:]
+        if sid != self.sid or total != len(self.save_buf) or off + len(piece) > total or off in self.save_got:
+            return
+        self.save_buf[off:off + len(piece)] = piece
+        self.save_got.add(off)
+        if sum(min(LS_SAVE_PIECE, total - o) for o in self.save_got) < total:
+            return
+        if zlib.crc32(bytes(self.save_buf)) & 0xFFFFFFFF != self.save_crc:
+            log.info("lockstep %08X: the host's save failed its check; asking again", self.sid)
+            self.save_got = set()
+            return
+        self.shared, self.save_buf = bytes(self.save_buf), None
+        log.info("lockstep %08X: the host's save is here (%d bytes)", self.sid, len(self.shared))
+        self._send_in()
 
     def reload(self):
         if not self.path:
@@ -2985,6 +3033,8 @@ class Lockstep:
         self.srcs, self.ports = list(srcs), list(range(seats))
         self.host = host_hid == self.L.hid
         self.host_hid = host_hid
+        if self.host and self.L.my_save is not None and self.L.my_save_game == game:
+            self.shared = self.L.my_save
         self.feed = LsFeed(src, seats, delay, self.L.clock, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
         nm = ("%d PLAYERS" % seats).encode()
@@ -3178,7 +3228,7 @@ class Lockstep:
 
     def _send_in(self):
         p = self.L.peers.get(self.host_hid)
-        if p is None or not p.sess:
+        if p is None or not p.sess or self.save_wait:
             return
         for fr in [fr for fr in self.inputs if fr < self.host_next]:
             del self.inputs[fr]
@@ -3247,6 +3297,12 @@ class Lockstep:
             if self.sid is not None:
                 self.end("a new session", tell=False)
             self._begin(sid, game, seats, delay, seat, p.hid, width, srcs or self.cfg["seats"])
+            if len(body) >= 18:
+                total, crc = struct.unpack(">HI", body[12:18])
+                if total == 0:
+                    self.shared = b""
+                elif total != LS_NO_SAVE and total <= SAVE_MAX:
+                    self.save_buf, self.save_crc = bytearray(total), crc
         self._send_in()
 
     def on_datagram(self, dtype, p, body):
@@ -3262,6 +3318,8 @@ class Lockstep:
             self._on_map(p, body)
         elif dtype == D_LS_SEAT:
             self._on_seat(p, body)
+        elif dtype == D_LS_SAVE:
+            self._on_save(p, body)
         elif dtype == D_LS_END and len(body) >= 4 and struct.unpack(">I", body[:4])[0] == self.sid:
             if self.host:
                 src = self.recv.get(p.hid)
@@ -3381,7 +3439,7 @@ class Lockstep:
             log.info("lockstep: room session %08X lapsed before it started", c["sid"])
             self.rcfg = None
             return
-        if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == c["game"]):
+        if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == c["game"]) or L.save_due:
             return
         ready, waiting = {}, []
         srcs = c["plays"] + list(c["watchers"])
@@ -3414,7 +3472,7 @@ class Lockstep:
         if self.sid is not None or not cfg or self.my_seat() != 0 or now < self.next_start:
             return
         L = self.L
-        if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == cfg["game"]):
+        if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == cfg["game"]) or L.save_due:
             return
         peers = {}
         for i, name in enumerate(cfg["seats"][1:], 1):
@@ -3446,7 +3504,8 @@ class Lockstep:
                 for hid, seat in self.recv.items():
                     p = self.L.peers.get(hid)
                     if hid not in self.acked and p and p.sess:
-                        self.L._send(D_LS_START, body + bytes([seat, self.width]), p)
+                        self.L._send(D_LS_START, body + bytes([seat, self.width]) + self.save_start(), p)
+                        self._send_save(p)
             if now >= self.next_send:
                 self.next_send = now + LS_RESEND_S
                 for hid in self.recv:
@@ -4854,7 +4913,7 @@ def read_disc(cue):
             blob = b"".join(read(fb[1] + k) for k in range((fb[2] + SECTOR_USER - 1) // SECTOR_USER))[:fb[2]]
     except (OSError, struct.error, IndexError):
         return None
-    for magic, extra in ((b"FDP2", 0), (b"FDP3", 4)):     # FDP3: a mailbox address follows the sizes
+    for magic, extra in ((b"FDP2", 0), (b"FDP3", 4), (b"FDP4", 24)):     # FDP3: a mailbox follows the sizes; FDP4: then the save
         size = struct.calcsize(PAYLOAD_FMT)
         at = blob.find(magic)
         while at >= 0:
@@ -5128,7 +5187,8 @@ class Helper:
     """Control-mode answers; one instance outlives every local call."""
 
     KNOWN = (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE, T_TITLE_Q, T_FIND, T_CANCEL_FIND, T_DROP, T_READY, T_UNREADY, T_GO,
-             T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE, T_MY_GAMES, T_LOADING, T_ROOMS_Q, T_ROOM_Q, T_ROOM_DO)
+             T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE, T_MY_GAMES, T_LOADING, T_ROOMS_Q, T_ROOM_Q, T_ROOM_DO,
+             T_SAVE_PUT, T_SAVE_Q)
 
     def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None, lobby_return=True):
         self.player = PlayerFile(player_file)
@@ -5525,6 +5585,38 @@ class Helper:
             self.links.set_local(game=self.game, title=self.title)
         return True
 
+    def _save_put(self, call, seq, body):
+        """SAVE_PUT total u16, off u16, piece: our Saturn's save for its disc, in order (total 0: it has none)."""
+        if len(body) < 4:
+            return self._error(seq, E_BAD_BODY)
+        total, off = struct.unpack(">HH", body[:4])
+        piece = body[4:]
+        if total > SAVE_MAX or off + len(piece) > total:
+            return self._error(seq, E_BAD_BODY)
+        if off == 0:
+            call["save_in"] = bytearray(total)
+        buf = call.get("save_in")
+        if buf is None or len(buf) != total:
+            return self._error(seq, E_BAD_BODY)
+        buf[off:off + len(piece)] = piece
+        if off + len(piece) == total and self.links:
+            L = self.links
+            L.my_save, L.my_save_game, L.save_due = bytes(buf), self.game, False
+            log.info("SAVE_PUT: our Saturn's save for %08X: %s", self.game,
+                     "%d bytes" % total if total else "none")
+        return self._ok(seq)
+
+    def _save_q(self, seq, body):
+        """SAVE? off u16 -> SAVE has u8 (0: no shared save in this session), total u16, off u16, piece."""
+        if len(body) < 2:
+            return self._error(seq, E_BAD_BODY)
+        off = struct.unpack(">H", body[:2])[0]
+        ls = self.links.ls if self.links else None
+        blob = ls.shared if ls is not None and ls.sid is not None and not ls.save_wait else None
+        if blob is None:
+            return encode(T_SAVE, seq, struct.pack(">BHH", 0, 0, 0))
+        return encode(T_SAVE, seq, struct.pack(">BHH", 1, len(blob), off) + blob[off:off + SAVE_PIECE])
+
     def handle(self, call, ftype, seq, body):
         """Reply bytes for one request, or None."""
         if ftype == T_HELLO:
@@ -5556,6 +5648,7 @@ class Helper:
                 if L.ls and L.ls.active:
                     L.ls.end("our Saturn re-attached")
                 L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
+                L.my_save, L.save_due = None, bool(caps & CAP_SAVE)
                 L.set_local(name=name, where=W_SWITCHBOARD, partner=NO_HID)
                 L.set_present(True)
             if returning and not self.launch_lobby:
@@ -5582,6 +5675,10 @@ class Helper:
             return self._error(seq, E_NEED_HELLO)
         if self.links and (ftype != T_POLL or call["ver"] < LOBBY_SATURN_VERSION or (len(body) >= 2 and body[1] & 1)):
             self.links.touch()
+        if ftype == T_SAVE_PUT:
+            return self._save_put(call, seq, body)
+        if ftype == T_SAVE_Q:
+            return self._save_q(seq, body)
         if ftype == T_SET_NAME:
             raw, _ = _lenstr(body, 0, 12)
             name = _ascii(raw).strip() if raw is not None else ""
@@ -5609,7 +5706,7 @@ class Helper:
             return self._ok(seq)
         if ftype == T_POLL:
             start = self.links.start_body() if self.links else None
-            if self.links and self.links.ls and self.links.ls.pending:
+            if self.links and self.links.ls and self.links.ls.pending and not self.links.ls.save_wait:
                 start = self.links.ls.pending
             if start:
                 return encode(T_START, seq, start)

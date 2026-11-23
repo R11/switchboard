@@ -19,6 +19,7 @@
 #include "smpcpad.h"
 #include "ui.h"
 #include "xos_launch.h"
+#include "bupraw.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
 #define REG16(a) (*(volatile uint16_t*)(a))
@@ -28,7 +29,7 @@
 /* ---- payload appended by mkdisc.py (big-endian, layout shared with it) ---- */
 
 typedef struct {
-    char     magic[4];          /* "FDP2", or "FDP3": then the mailbox address follows fld_size */
+    char     magic[4];          /* "FDP2"; "FDP3": the mailbox address follows fld_size; "FDP4": then the save */
     uint32_t game_id;           /* GAMEINFO's, for the record */
     uint32_t match_id;          /* this disc's identity in SIOF and AT*NLG */
     uint16_t dir_fid;
@@ -47,6 +48,12 @@ static const fd_payload_t* P;
 static const uint8_t *g_lib, *g_ip, *g_fld;
 static uint32_t g_mailbox = XOS_LOCAL_SEED;
 static uint32_t g_session_seed;
+/* FDP4: a lockstep session shares the host's save of this name (the hook reads it at g_save_addr) */
+static char     g_save_name[12];
+static uint32_t g_save_addr;
+static uint16_t g_save_max;
+static uint8_t  g_save[BUPRAW_DIR + 0x1000];
+static int      g_save_len = -1;
 
 static uint32_t align4(uint32_t v) { return (v + 3u) & ~3u; }
 
@@ -54,9 +61,16 @@ static bool payload_ok(void)
 {
     P = (const fd_payload_t*)__payload;
     const uint8_t* end = __payload + sizeof(fd_payload_t);
-    if (memcmp(P->magic, "FDP3", 4) == 0) {
+    if (memcmp(P->magic, "FDP3", 4) == 0 || memcmp(P->magic, "FDP4", 4) == 0) {
         g_mailbox = (uint32_t)end[0] << 24 | (uint32_t)end[1] << 16 | (uint32_t)end[2] << 8 | end[3];
         end += 4;
+        if (P->magic[3] == '4') {
+            memcpy(g_save_name, end, 11);
+            g_save_addr = (uint32_t)end[12] << 24 | (uint32_t)end[13] << 16 | (uint32_t)end[14] << 8 | end[15];
+            g_save_max = (uint16_t)(end[16] << 8 | end[17]);
+            if (g_save_max > sizeof(g_save) - BUPRAW_DIR) return false;
+            end += 20;
+        }
     } else if (memcmp(P->magic, "FDP2", 4) != 0) {
         return false;
     }
@@ -459,6 +473,9 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
         .local_game = local_game,
         .mailbox = g_mailbox,
         .session_seed = g_session_seed,
+        .save_addr = g_save_addr,
+        .save = g_save_len >= 0 ? g_save : 0,
+        .save_len = g_save_len,
     };
     if (online && saturn_io_handover() != SATURN_IO_OK) { fail("HANDOVER FAILED", ""); return; }
     if (g_panel) screen_off();
@@ -678,9 +695,14 @@ static const char* my_title(void)
 static bool helper_hello(void)
 {
     char name[13];
-    if (!sbc_hello_as(SB_CAPS | PANEL_CAPS, 4, P->match_id, my_title(), name)) return false;
+    if (!sbc_hello_as(SB_CAPS | PANEL_CAPS | (g_save_addr ? SB_CAP_SAVE : 0), 4, P->match_id, my_title(), name))
+        return false;
     memcpy(g_me, name, sizeof(name));
     if (!sbc_my_game(P->match_id, my_title())) set_result("THE HELPER DID NOT TAKE THE GAME", 0);
+    if (g_save_addr && (sbc_helper_caps & SB_CAP_SAVE)) {
+        int n = bupraw_find(bupraw_internal, g_save_name, g_save, BUPRAW_DIR + g_save_max);
+        (void)sbc_save_put(g_save, n > 0 ? n : 0);   /* a broken one is shared as none */
+    }
     g_helper = true;
     g_games_want = (sbc_helper_caps & SB_CAP_GAMES) != 0;
     g_note[0] = '\0';
@@ -1121,6 +1143,9 @@ static void helper_start(const sb_start_t* s)
     sput(H_STATUS, C_CYAN, "  CONNECTING");
     present();
     const char* why = 0;
+    g_save_len = -1;
+    if (s->game == P->match_id && s->master == SB_LOCKSTEP && g_save_addr && (sbc_helper_caps & SB_CAP_SAVE))
+        g_save_len = sbc_save_get(g_save, BUPRAW_DIR + g_save_max);
     if (s->game != P->match_id) why = "OTHER GAME";
     else if (!sbc_go(s->idx, s->game)) why = sbc_error == SB_E_NO_MATCH ? "IT WAS CANCELLED" : "NO ANSWER";
     else if (s->master == SB_LOCKSTEP) {

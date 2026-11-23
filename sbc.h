@@ -18,6 +18,7 @@
 #define SB_CAP_LOADS_DISCS 0x00000100u /* client: mounts images itself (a Satiator menu); never in SB_CAPS */
 #define SB_CAP_ROOMS   0x00000200u    /* helper: ROOMS?, ROOM?, ROOM_DO; client: it shows rooms (never in SB_CAPS) */
 #define SB_CAP_LOBBY_DISC 0x00000400u /* helper: PICK of SB_PICK_LOBBY loads the lobby disc here */
+#define SB_CAP_SAVE    0x00000800u    /* SAVE_PUT and SAVE? (a lockstep session's shared save); client: it sends one */
 #define SB_PICK_LOBBY  0xFFFFFFFFu
 #define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY)
 
@@ -27,7 +28,7 @@ enum { SB_T_HELLO = 0x01, SB_T_WELCOME = 0x02, SB_T_BYE = 0x03, SB_T_SET_NAME = 
        SB_T_CANCEL_FIND = 0x21, SB_T_DROP = 0x22, SB_T_READY = 0x30, SB_T_UNREADY = 0x31, SB_T_START = 0x32,
        SB_T_GO = 0x33, SB_T_GO_ACK = 0x34, SB_T_ASK = 0x35, SB_T_ANSWER = 0x36, SB_T_ONLINE = 0x37,
        SB_T_LOAD = 0x38, SB_T_ROOMS_Q = 0x40, SB_T_ROOMS = 0x41, SB_T_ROOM_Q = 0x42, SB_T_ROOM = 0x43,
-       SB_T_ROOM_DO = 0x44,
+       SB_T_ROOM_DO = 0x44, SB_T_SAVE_PUT = 0x45, SB_T_SAVE_Q = 0x46, SB_T_SAVE = 0x47,
        SB_T_OK = 0x7E, SB_T_ERROR = 0x7F };
 
 enum { SB_E_NONE = 0, SB_E_VERSION = 1, SB_E_BAD_NAME = 2, SB_E_NEED_HELLO = 3, SB_E_BAD_BODY = 4,
@@ -210,6 +211,10 @@ extern uint8_t sbc_room_secs;         /* seconds our room's start has left (STAT
 bool sbc_rooms(sb_rooms_t* out);              /* every page of ROOMS */
 bool sbc_room(sb_room_t* out);                /* our room, every page */
 int  sbc_room_do(uint8_t op, uint8_t a, uint32_t b);     /* -1: refused (sbc_error); else OK's arg */
+/* Our save for this disc, in pieces (n 0: there is none). Helpers with SB_CAP_SAVE. */
+bool sbc_save_put(const uint8_t* save, int n);
+/* The session's shared save into out: its length, or -1 when the session has none (or no answer). */
+int  sbc_save_get(uint8_t* out, int max);
 /* GO -> GO_ACK: after true, the call is relayed raw to the peer. */
 bool sbc_go(uint8_t idx, uint32_t game);
 

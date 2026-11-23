@@ -500,7 +500,7 @@ def pad_of(seat):
     return lambda r: (seat * 37 + r * 11) & 0x3F | (0x80 if r % 7 == seat else 0)
 
 
-class Session(test_e2e.LobbyE2E):
+class SessionBase(test_e2e.LobbyE2E):
     distinct = False
 
     def players(self, names, delay=3, pad=None):
@@ -541,6 +541,8 @@ class Session(test_e2e.LobbyE2E):
         if errs:
             raise errs[0]
 
+
+class Session(SessionBase):
     def test_every_seat_gets_the_same_bundles_with_each_pad_in_its_seat(self):
         names = ["HOST", "SEAT2", "SEAT3"]
         out = self.players(names, delay=3)
@@ -639,6 +641,87 @@ class Session(test_e2e.LobbyE2E):
         while "seat 2 (" not in out[0][0].log() and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertIn("seat 2 (", out[0][0].log())
+
+
+
+class SaveSaturn(LsSaturn):
+    """A switchboard on a disc that shares the host's save: SAVE_PUT after HELLO, SAVE? after START, before GO."""
+    caps = LsSaturn.caps | sb.CAP_SAVE
+
+    def __init__(self, helper, save, game=BOMBERMAN, title=b"SATURN BOMBERMAN"):
+        self.my_save = save
+        super().__init__(helper, game, title)
+
+    def hello(self):
+        out = super().hello()
+        for off in range(0, max(1, len(self.my_save)), 100):
+            piece = self.my_save[off:off + 100]
+            t, _, _ = self.ask(sb.T_SAVE_PUT, struct.pack(">HH", len(self.my_save), off) + piece)
+            assert t == sb.T_OK
+        return out
+
+    def start(self, secs=60):
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            rows, tr = self.state()
+            if rows is None and "start" in tr:
+                self.shared = self.fetch()
+                return super().start(5)
+            time.sleep(0.3)
+        raise AssertionError("no lockstep START in %.0fs\n%s" % (secs, self.helper.log()[-3000:]))
+
+    def state(self, touched=True):
+        if getattr(self, "_held", None) is not None:
+            b, self._held = self._held, None
+            return None, {"start": b}
+        rows, tr = super().state(touched)
+        if rows is None and "start" in tr and not hasattr(self, "shared"):
+            self._held = tr["start"]
+        return rows, tr
+
+    def fetch(self):
+        """The session's shared save, or None."""
+        out, off = b"", 0
+        while True:
+            t, _, b = self.ask(sb.T_SAVE_Q, struct.pack(">H", off))
+            assert t == sb.T_SAVE, t
+            if not b[0]:
+                return None
+            total, at = struct.unpack(">HH", b[1:5])
+            assert at == off
+            out += b[5:]
+            off = len(out)
+            if off >= total:
+                return out
+
+
+class SharedSave(SessionBase):
+    def save_players(self, names, saves, delay=2):
+        path = session_file(self.dir, names, delay)
+        out = []
+        for i, nm in enumerate(names):
+            h = test_e2e.HelperProc("p%d" % i, self.dir, self.mm, self.stun, nm, ["--session", path] + self.lan,
+                                    udp=self.ports[i])
+            self.helpers.append(h)
+            s = SaveSaturn(h, saves[i])
+            self.saturns.append(s)
+            out.append((h, s))
+        return out
+
+    def test_every_console_gets_the_hosts_save_whatever_its_own(self):
+        host = bytes(range(256)) * 5 + b"HOST"              # 1284 bytes: three LS_SAVE pieces, 13 SAVE frames
+        out = self.save_players(["HOST", "SEAT2", "SEAT3"], [host, b"", b"SEAT3'S OWN SAVE" * 40])
+        self.start_all(out)
+        for _, s in out:
+            self.assertEqual(s.shared, host)
+        self.play(out, 20)
+        self.assertIn("the host's save is here (1284 bytes)", out[1][0].log())
+
+    def test_a_host_with_no_save_shares_none_and_every_console_plays_without_one(self):
+        out = self.save_players(["HOST", "SEAT2"], [b"", b"SEAT2'S OWN" * 30])
+        self.start_all(out)
+        for _, s in out:
+            self.assertEqual(s.shared, b"")
 
 
 if __name__ == "__main__":

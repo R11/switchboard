@@ -4,7 +4,8 @@
   SBDIAG_DIR (default /tmp/sbdiag): where it writes
     hashes.csv         every state hash the host gets: frame, seat, hash, monotonic time
     <sid>-r<run>-s<seat>-<time>.bin   work RAM high (1 MB) from our Saturn, sent by a DIAG hook build
-                       (patches/bomberman: DIAG=1 ./build.sh) once it has been held about 2 s at one run
+                       (patches/bomberman: DIAG=1 ./build.sh) once it has been held about 2 s at one run;
+                       a D7 x4 mark carries its own byte count (patches/megamix DIAG: 512 block hashes)
   SBDIAG_HOLD_ON_DESYNC=1, or a file DIR/hold-on-desync: at the first desync the host writes <session>.hold (needs
   --session; the file need not exist), so every console stops a few runs later and a DIAG build dumps there.
   A Beetle console sends its dump at the line rate (minutes); `macemu.py ctl peek` reads its RAM at once.
@@ -29,6 +30,7 @@ spec.loader.exec_module(sb)
 DIR = os.environ.get("SBDIAG_DIR", "/tmp/sbdiag")
 HOLD = os.environ.get("SBDIAG_HOLD_ON_DESYNC") == "1" or os.path.exists(os.path.join(DIR, "hold-on-desync"))
 MARK = b"\xd6" * 4
+MARK2 = b"\xd7" * 4            # then a byte count u32: a sized dump (patches/megamix DIAG: block hashes)
 SIZE = 0x100000
 os.makedirs(DIR, exist_ok=True)
 log = logging.getLogger("sbdiag")
@@ -67,20 +69,33 @@ def from_saturn(self, data):
                 d["f"] = None
                 log.info("sbdiag: wrote %s", d["name"])
             continue
+        held = d.pop("held", False)
         both = d["tail"] + data
         i = both.find(MARK)
+        j = both.find(MARK2)
+        size = SIZE
+        if j >= 0 and (i < 0 or j < i) and len(both) >= j + 8:
+            i, size = j, int.from_bytes(both[j + 4:j + 8], "big")
+            both = both[:j + 4] + both[j + 8:]
+        elif j >= 0 and (i < 0 or j < i):        # the byte count has not all arrived: keep the mark back
+            k = len(d["tail"])
+            if j > k:
+                _from_saturn(self, both[k:j])
+            d["tail"] = both[j:]
+            d["held"] = True
+            return
         if i < 0:
-            d["tail"] = both[-3:]
+            d["tail"] = both[-7:]
             _from_saturn(self, data)
             return
-        k = len(d["tail"])
+        k = 0 if held else len(d["tail"])
         if i > k:
             _from_saturn(self, both[k:i])
         d["tail"] = b""
         run = self.feed.run if self.feed else -1
         d["name"] = os.path.join(DIR, "%08X-r%d-s%s-%d.bin" % (self.sid or 0, run, self.seat, int(time.time())))
         d["f"] = open(d["name"], "wb")
-        d["left"] = SIZE
+        d["left"] = size
         log.info("sbdiag: our Saturn is dumping work RAM at run %d -> %s", run, d["name"])
         data = both[i + 4:]
 

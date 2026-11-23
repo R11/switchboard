@@ -183,11 +183,68 @@ static unsigned short local_pad(void)
     return (unsigned short)~(r[2] << 8 | r[3]) & 0xFFF8;
 }
 
+#ifdef DIAG
+/* Bench only: held about 2 s at one run, send D7 x4, a byte count, a byte per 4 KB block of work RAM high, then
+   the backup RAM's sum at boot and now (rig/sbdiag.py writes it to a file). */
+static void put(unsigned char b)
+{
+    while (!(rd(LSR) & 0x20))
+        ;
+    UART[THR] = b;
+    QUIRK = 0;
+}
+
+static unsigned long bup_boot;
+
+static unsigned long bup_sum(void)          /* the internal backup RAM, 32 KB on odd addresses */
+{
+    const volatile unsigned char *p = (const volatile unsigned char *)0x20180001;
+    unsigned long h = 0, n;
+
+    for (n = 0; n < 0x8000; n++)
+        h = ((h << 5) | (h >> 27)) ^ p[2 * n];
+    return h;
+}
+
+static void put32(unsigned long v)
+{
+    put(v >> 24);
+    put(v >> 16);
+    put(v >> 8);
+    put(v);
+}
+
+static void dump(void)
+{
+    const volatile unsigned long *p;
+    unsigned long h, n;
+    int i;
+
+    for (i = 0; i < 4; i++)
+        put(0xD7);
+    put(0);
+    put(0);
+    put((256 + 8) >> 8);
+    put((256 + 8) & 0xFF);
+    for (p = (const volatile unsigned long *)0x26000000; p < (const volatile unsigned long *)0x26100000;) {
+        for (h = 0, n = 0; n < 0x400; n++, p++)
+            h = ((h << 5) | (h >> 27)) ^ *p;
+        h ^= h >> 16;
+        put((unsigned char)(h ^ (h >> 8)));
+    }
+    put32(bup_boot);                        /* then the backup RAM's sum at boot and now */
+    put32(bup_sum());
+}
+#endif
+
 /* Sends this run's pad, then waits for its bundle. The rest of the game, interrupt work included, carries on
    meanwhile; the calls that would make it differ between consoles are patched for the session. */
 static void next_bundle(void)
 {
     unsigned short spins = 0;
+#ifdef DIAG
+    unsigned char held = 0;
+#endif
 
     if (S.sent == S.run) {
         send_up(0);
@@ -209,6 +266,10 @@ static void next_bundle(void)
         if (++spins == 0x2000) {
             spins = 0;
             send_up(STALL);
+#ifdef DIAG
+            if (++held == 64)
+                dump();
+#endif
         }
     }
 }
@@ -218,6 +279,156 @@ static void disarm(void)
     S.armed = 0;
     S.seats = 0;
     patch(1);
+}
+
+/* The shared save (a lockstep session): the switchboard leaves the host's save here, and the game's backup RAM
+   calls see one internal device holding exactly it. Nothing reaches the real backup RAM. */
+#define SAVE_MAGIC 0x53415631       /* "SAV1" */
+#define SAVE_MAX   0x574
+struct shared_save {
+    unsigned long magic;
+    unsigned short len, pad;        /* len 0: the host has no save */
+    unsigned char dir[36];          /* SBL BupDir: name 12, comment 11, language, date, datasize, blocksize */
+    unsigned char data[SAVE_MAX];
+};
+#define SAVE ((struct shared_save *)0x06003A58)      /* ends at the mailbox */
+#define BUP_NON 1
+#define BUP_NOT_FOUND 5
+typedef long (*bup4)(long, long, long, long);
+#define BUP_SELPART ((bup4)0x06053618)
+#define BUP_FORMAT  ((bup4)0x06053660)
+#define BUP_STAT    ((bup4)0x060536A0)
+#define BUP_WRITE   ((bup4)0x060536F0)
+#define BUP_READ    ((bup4)0x06053748)
+#define BUP_DELETE  ((bup4)0x06053798)
+#define BUP_DIR     ((bup4)0x060537E0)
+#define BUP_SETDATE ((unsigned long (*)(void *))0x060538CC)
+
+static int vbup(void)
+{
+    return S.seats && SAVE->magic == SAVE_MAGIC;
+}
+
+static int named(const unsigned char *want)
+{
+    int i;
+
+    if (!SAVE->len)
+        return 0;
+    for (i = 0; i < 11 && want[i]; i++)
+        if (want[i] != SAVE->dir[i])
+            return 0;
+    return 1;
+}
+
+static void copy(volatile unsigned char *d, const volatile unsigned char *s, int n)
+{
+    while (n--)
+        *d++ = *s++;
+}
+
+static unsigned long blocks(unsigned long size)      /* no divide: libgcc's would not fit */
+{
+    unsigned long n = 1;
+
+    for (size += 36; size > 30; size -= 60)
+        n++;
+    return n;
+}
+
+long hook_bup_selpart(long dev, long n)
+{
+    return vbup() ? (dev ? BUP_NON : 0) : BUP_SELPART(dev, n, 0, 0);
+}
+
+long hook_bup_format(long dev)
+{
+    return vbup() ? (dev ? BUP_NON : 0) : BUP_FORMAT(dev, 0, 0, 0);
+}
+
+long hook_bup_stat(long dev, unsigned long size, unsigned long *tb)
+{
+    unsigned long free;
+
+    if (!vbup())
+        return BUP_STAT(dev, size, (long)tb, 0);
+    if (dev)
+        return BUP_NON;
+    free = 0x1FE - (SAVE->len ? blocks(SAVE->len) : 0);
+    tb[0] = 0x8000;
+    tb[1] = 0x200;
+    tb[2] = 0x40;
+    tb[3] = free * 0x40;
+    tb[4] = free;
+    for (tb[5] = 0, size = size ? blocks(size) : free + 1; free >= size; free -= size)
+        tb[5]++;
+    return 0;
+}
+
+/* A write in a session lands in the shared copy only: every console then reads back the same bytes. */
+long hook_bup_write(long dev, const unsigned char *dir, const unsigned char *data, long witch)
+{
+    unsigned long size;
+
+    if (!vbup())
+        return BUP_WRITE(dev, (long)dir, (long)data, witch);
+    if (dev)
+        return BUP_NON;
+    size = (unsigned long)dir[28] << 24 | (unsigned long)dir[29] << 16 | dir[30] << 8 | dir[31];
+    if (size > SAVE_MAX)
+        return 4;
+    copy(SAVE->dir, dir, 36);
+    copy(SAVE->data, data, (int)size);
+    SAVE->len = (unsigned short)size;
+    return 0;
+}
+
+long hook_bup_read(long dev, const unsigned char *name, unsigned char *data)
+{
+    if (!vbup())
+        return BUP_READ(dev, (long)name, (long)data, 0);
+    if (dev)
+        return BUP_NON;
+    if (!named(name))
+        return BUP_NOT_FOUND;
+    copy(data, SAVE->data, SAVE->len);
+    return 0;
+}
+
+long hook_bup_delete(long dev, const unsigned char *name)
+{
+    if (!vbup())
+        return BUP_DELETE(dev, (long)name, 0, 0);
+    if (dev)
+        return BUP_NON;
+    if (!named(name))
+        return BUP_NOT_FOUND;
+    SAVE->len = 0;
+    return 0;
+}
+
+long hook_bup_dir(long dev, const unsigned char *name, long n, unsigned char *tb)
+{
+    if (!vbup())
+        return BUP_DIR(dev, (long)name, n, (long)tb);
+    if (dev)
+        return BUP_NON;
+    if (!named(name))
+        return 0;
+    if (n < 1)
+        return -1;
+    copy(tb, SAVE->dir, 36);
+    return 1;
+}
+
+/* The save's date stamp comes from each console's clock: in a session, the shared save's own. */
+unsigned long hook_bup_setdate(void *date)
+{
+    const unsigned char *d = SAVE->dir + 24;
+
+    if (!vbup())
+        return BUP_SETDATE(date);
+    return (unsigned long)d[0] << 24 | (unsigned long)d[1] << 16 | d[2] << 8 | d[3];
 }
 
 /* In place of the main loop's pad update 0x0602F168 (literal 0x06020124), once per main-loop pass. */
@@ -309,18 +520,6 @@ void hook_title_init(void)
 
 /* In place of the IP's jmp to 1ST_READ.DAT: zero the RAM the switchboard and the XBAND boot left, as a cold boot
    does, and take START's seed from the mailbox. The stack may be in low RAM (the LOADER's launch). */
-#ifdef DIAG
-static volatile unsigned long fatal[4];
-static void hook_fatal(unsigned long code)
-{
-    unsigned long pr;
-    __asm__ volatile("sts pr,%0" : "=r"(pr));
-    fatal[0] = 0xDEAD0000 | (code & 0xFFFF);
-    fatal[1] = pr;
-    for (;;)
-        ;
-}
-#endif
 
 void hook_boot(void)
 {
@@ -329,12 +528,12 @@ void hook_boot(void)
 
     if ((d >> 16) == 0x4C53 && (d & 0xFF) == 2 && n >= 1 && n <= PLAYERS) {
         S.seats = (unsigned char)n;
-        S.extra = (unsigned char)(0xFF << n);
+        S.extra = n == 1 ? 0xFE : 0xFC;
         S.seed = MAILBOX[0];
     }
     MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
 #ifdef DIAG
-    *(volatile unsigned long *)0x0600026C = (unsigned long)hook_fatal;
+    bup_boot = bup_sum();
 #endif
     __asm__ volatile("mov r15,%0" : "=r"(sp));
     if (sp >= 0x00200000 && sp < 0x00300000)
