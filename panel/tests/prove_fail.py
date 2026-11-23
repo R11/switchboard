@@ -144,6 +144,11 @@ MUTANTS = [
     ("polish: no owner offer", "            owner_offer(p);\n", "            if (0) owner_offer(p);\n"),
     ("polish: the name editor keeps blanks", "        while (len && p->edit[len - 1] == ' ') p->edit[--len] = '\\0';", ""),
     ("polish: no version in the footer", "        if (p->host->footer) {\n            int room", "        if (0) {\n            int room"),
+    ("round 6: an offline console is invited", "    if (p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT) return;", ""),
+    ("round 6: no next host mark", "    else if (m->idx == p->room.next)", "    else if (0 && m->idx == p->room.next)"),
+    ("round 6: invited players are not tagged", "    if (invited_here(p, q->idx))", "    if (0 && invited_here(p, q->idx))"),
+    ("round 6: the room does not say what we asked for", "        else if (me && (me->flags & SB_M_WANTS) && me->req != SB_SEAT_NONE) {",
+     "        else if (0) {"),
     ("polish: the room's game cut short", '        ps(&s, e->game ? panel_title(p, e->game) : "No game yet");', '        psn(&s, e->game ? panel_title(p, e->game) : "No game yet", 13);'),
 ]
 

@@ -435,6 +435,7 @@ bool sbc_room(sb_room_t* out)
             out->used = r[7];
             out->news_seq = 0;
             out->news[0] = '\0';
+            out->next = 0xFF;
         }
         int off = 14;
         for (int i = 0; i < r[13]; i++) {
@@ -451,6 +452,7 @@ bool sbc_room(sb_room_t* out)
         }
         if (off + 2 <= got) { out->phase = r[off]; out->used = r[off + 1] ? r[off + 1] : out->seats; }
         if (off + 4 <= got) { out->news_seq = r[off + 2]; get_str(out->news, SB_NEWS_MAX, r + off + 3, got - off - 3); }
+        if (off + 4 <= got && off + 5 + r[off + 3] <= got) out->next = r[off + 4 + r[off + 3]];   /* first page only */
         start += r[13];
         if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;
     }

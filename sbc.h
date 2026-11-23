@@ -148,6 +148,7 @@ typedef struct {
     uint8_t     phase, used;          /* the start (SB_PH_*); the seats the game uses (the rest sit out) */
     uint8_t     news_seq;             /* what just happened in the room ("R11 left - BOT6 is host now"); 0: none */
     char        news[SB_NEWS_MAX + 1];
+    uint8_t     next;                 /* the member who becomes host if the host leaves (peer idx; FF none) */
     uint32_t    game;
     int         n;
     sb_member_t row[SB_ROOM_ROWS];    /* seated in seat order, then watching, then invited */

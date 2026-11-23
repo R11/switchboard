@@ -151,8 +151,16 @@ static void where_text(panel_t* p, pb_t* s, const sb_peer_t* q)
     }
 }
 
-static const char* mark_text(const sb_peer_t* q)
+static int invited_here(const panel_t* p, uint8_t idx)
 {
+    for (int i = 0; my_room(p) && i < p->room.n; i++)
+        if (p->room.row[i].idx == idx && p->room.row[i].seat == SB_SEAT_INVITED) return 1;
+    return 0;
+}
+
+static const char* mark_text(const panel_t* p, const sb_peer_t* q)
+{
+    if (invited_here(p, q->idx)) return "INVITED";
     if (q->i_ready & SB_R_PARTNER) return "PARTNER";
     if (q->they_ready & SB_R_THEY_ASKED) return "ASKED YOU";
     if (q->i_ready & SB_R_ASKED) return "ASKED";
@@ -320,7 +328,7 @@ static void peer_rows(panel_t* p)
     for (int i = 0; p->have_st && i < p->st.n; i++) {
         const sb_peer_t* q = &p->st.peer[i];
         if (!listed(q) || in_a_room(p, q->idx)) continue;
-        const char* mark = mark_text(q);
+        const char* mark = mark_text(p, q);
         int room = PANEL_ROW_W - 1 - namew - (mark[0] ? (int)strlen(mark) + 1 : 0);
         char where[32];
         pb_t w;
@@ -419,7 +427,7 @@ static void player_rows(panel_t* p)
     line(p, R_BACK, 0, "Back");
 }
 
-static const char* member_mark(const sb_member_t* m, char* buf, int size)
+static const char* member_mark(const panel_t* p, const sb_member_t* m, char* buf, int size)
 {
     pb_t s;
     pb(&s, buf, size);
@@ -429,6 +437,7 @@ static const char* member_mark(const sb_member_t* m, char* buf, int size)
     else if (m->flags & SB_M_NO_GAME) ps(&s, "NO GAME");
     else if (m->flags & SB_M_LOST) ps(&s, "LOST");
     else if ((m->flags & SB_M_WANTS) && m->req != SB_SEAT_NONE) { ps(&s, "WANTS P"); pnum(&s, m->req + 1u); }
+    else if (m->idx == p->room.next) ps(&s, "NEXT HOST");
     return buf;
 }
 
@@ -439,7 +448,7 @@ static void member_row(panel_t* p, int kind, uint32_t arg, const char* lead, con
     ps(&s, lead);
     if (!m) { pc(&s, '-'); return; }
     ps(&s, mname(p, m));
-    if (member_mark(m, mark, sizeof(mark))[0]) { pto(&s, PANEL_ROW_W - (int)strlen(mark)); ps(&s, mark); }
+    if (member_mark(p, m, mark, sizeof(mark))[0]) { pto(&s, PANEL_ROW_W - (int)strlen(mark)); ps(&s, mark); }
     if (m->flags & SB_M_NO_GAME) grey_last(p);
 }
 
@@ -588,8 +597,13 @@ static void room_rows(panel_t* p)
     else if (playing) playing_rows(p);
     else if (news_up(p)) news_rows(p);
     else {
+        const sb_member_t* me = member(p, 0);
         s = add(p, R_INFO, 0);
         if (p->st.want) want_text(p, &s);
+        else if (me && (me->flags & SB_M_WANTS) && me->req != SB_SEAT_NONE) {
+            ps(&s, "Asked the host for P");
+            pnum(&s, me->req + 1u);
+        }
         else if (host && alone) ps(&s, "Waiting for players");
         else if (host) ps(&s, "You are the host");
         else { ps(&s, "Host: "); ps(&s, host_name(p)); }
@@ -1150,6 +1164,7 @@ static void prompt(panel_t* p, int kind, uint8_t arg)
 static void raise_asks(panel_t* p)
 {
     if (p->screen == PANEL_S_ASK && !prompt_stands(p)) back(p);
+    if (p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT) return;     /* nobody reaches us offline */
     for (int i = 0; p->have_st && i < p->st.n; i++) {
         const sb_peer_t* q = &p->st.peer[i];
         uint32_t bit = 1u << (q->idx & 31);
@@ -1379,12 +1394,7 @@ static int room_select(panel_t* p, const panel_row_t* r)
         }
         if (!m) { p->follow = 1; (void)room_do(p, SB_RO_SEAT, (uint8_t)r->arg, 0); return PANEL_EV_POLL; }
         if (m->idx == 0) return PANEL_EV_NONE;
-        if (room_do(p, SB_RO_REQUEST, (uint8_t)r->arg, 0) >= 0) {
-            ps(&s, "Asked the host for P");
-            pnum(&s, r->arg + 1u);
-            pc(&s, '.');
-            panel_message(p, "Online", msg);
-        }
+        (void)room_do(p, SB_RO_REQUEST, (uint8_t)r->arg, 0);     /* the room's status row says so */
         return PANEL_EV_POLL;
     }
     case R_MEMBER:

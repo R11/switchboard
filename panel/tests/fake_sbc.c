@@ -22,6 +22,7 @@ void fake_reset(void)
     memset(&fake, 0, sizeof(fake));
     fake.ok = 1;
     fake.room.my_seat = SB_SEAT_NONE;
+    fake.room.next = 0xFF;
     sbc_helper_caps = SB_CAPS | SB_CAP_MENU;
     sbc_rooms_gen = sbc_room_gen = 0;
     sbc_room_secs = 0xFF;

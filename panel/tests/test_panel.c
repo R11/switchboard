@@ -525,9 +525,24 @@ static void test_rooms_lobby_and_join(void)
     fake.log[0] = '\0';
     choose(" P1 PEER                   HOST");
     CHECK(strstr(fake.log, "do 9 0 0;") != 0, "an occupied seat is a request: %s", fake.log);
-    draw();
-    CHECK(P.screen == PANEL_S_MESSAGE && !strcmp(shot.text[1], "Asked the host for P1."), "said: '%s'", shot.text[1]);
-    press(PANEL_A);
+    CHECK(P.screen == PANEL_S_ROOM, "no message box over the room: screen %d", P.screen);
+    fake.room.row[1].flags = SB_M_WANTS;
+    fake.room.row[1].req = 0;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("Asked the host for P1") == 0, "the room's status row says what we asked");
+    CHECK(row_of(" P2 R11                WANTS P1") >= 0, "and our row");
+    fake.room.row[1].flags = 0;
+    fake.room.row[1].req = SB_SEAT_NONE;
+    fake.room.news_seq = 1;
+    snprintf(fake.room.news, sizeof(fake.room.news), "The host did not give you P1");
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("The host did not give you P1") == 0, "the helper's news when the host ignores it");
+    fake.room.news_seq = 0;
+    fake.room.news[0] = '\0';
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
     fake.log[0] = '\0';
     choose("Watch only");
     CHECK(strstr(fake.log, "do 8 255 0;") != 0, "detach: %s", fake.log);
@@ -916,7 +931,8 @@ static void test_room_invite_from_the_player(void)
     CHECK(row_of("Private room") == 2 && row_of("Invited") >= 0 && row_of("    MAC") >= 0, "MAC listed as invited");
     fake.room_ret = 1;
     press(PANEL_B);
-    choose(" MAC   In lobby");
+    CHECK(row_of(" MAC   In lobby         INVITED") >= 0, "the lobby list tags the invited");
+    choose(" MAC   In lobby         INVITED");
     CHECK(row_of("Invite to play") == 0, "MAC not in the room yet: still listed");
     fake.room_ret = 1;
     panel_input(&P, PANEL_A);
@@ -1427,6 +1443,40 @@ static void test_round5_cursors_and_rows(void)
     CHECK(shot.n_rows < 2 || strcmp(shot.rows[1].text, "You are the host"), "not twice");
 }
 
+static void test_round6(void)
+{
+    start("round 6: an offline console gets no invite; the next host is marked");
+    fake_rooms_on();
+    fake.st.lobby = SB_LB_OFFLINE;
+    fake_peer(2, "PEER", SB_W_MENU, 0);
+    fake_game(DH, SB_GAME_HERE | SB_GAME_PLAYABLE, "DIE HARD ARCADE");
+    fake_room(3, SB_RF_PRIVATE | SB_RF_INVITED, DH, 2, "PEER", 2);
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!panel_asking(&P), "offline: no invite pops up");
+    fake.st.lobby = SB_LB_IN;
+    CHECK(panel_poll(&P) == 1 && panel_asking(&P), "online again: it does");
+    press(PANEL_B);
+
+    start("round 6: the next host is marked");
+    fake_rooms_on();
+    fake.st.lobby = SB_LB_IN;
+    fake_peer(2, "PEER", SB_W_MENU, 0);
+    fake_peer(3, "MAC", SB_W_MENU, 0);
+    fake_game(BM, SB_GAME_HERE | SB_GAME_PLAYABLE, "SATURN BOMBERMAN");
+    fake_room(1, SB_RF_MINE | SB_RF_HOST, BM, 8, "R11", 0);
+    fake.room.handle = 1;
+    fake.room.flags = SB_RF_MINE | SB_RF_HOST;
+    fake.room.game = BM;
+    fake.room.seats = 8;
+    fake.room.host = 0;
+    fake.room.next = 3;
+    fake_member(0, 0, SB_M_HOST, "R11");
+    fake_member(3, 1, 0, "MAC");
+    fake_member(2, 2, 0, "PEER");
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of(" P2 MAC               NEXT HOST") >= 0 && row_of(" P3 PEER") >= 0, "MAC, joined first, is marked");
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -1459,6 +1509,7 @@ int main(void)
     test_leave_and_name();
     test_round4_cursors_and_words();
     test_round5_cursors_and_rows();
+    test_round6();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
