@@ -73,6 +73,8 @@ def from_saturn(self, data):
         both = d["tail"] + data
         i = both.find(MARK)
         j = both.find(MARK2)
+        while j >= 0 and both[j + 4:j + 5] == MARK2[:1]:    # a D7 just before the mark (a packet's check byte)
+            j += 1
         size = SIZE
         if j >= 0 and (i < 0 or j < i) and len(both) >= j + 8:
             i, size = j, int.from_bytes(both[j + 4:j + 8], "big")
