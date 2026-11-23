@@ -47,6 +47,16 @@ static const unsigned short patch_val[2][NPATCH] = {
     { 0x8911, 0x6441, 0xD41F, 0xB062, 0x6110, 0xD10B },
 };
 
+/* Literal pools holding SGL's vblank count (gbr+34), read by menu and select timing: in a session they point at a
+   count of input steps. 0x06014990 (a sound command's timeout) keeps the real one. */
+#define VBLANKS    0x060FFC22
+#define SYNCH      (*(volatile unsigned char *)0x060FFC12)     /* SGL's fields per frame */
+#define NVLIT 20
+static const unsigned short vlit[NVLIT] = {      /* (address - 0x06020000) / 4 */
+    0x008A, 0x0953, 0x288A, 0x28AD, 0x28D6, 0x28FA, 0x2951, 0x320D, 0x3458, 0x3490,
+    0x34CF, 0x5082, 0x50A3, 0x611D, 0x6168, 0x620E, 0x6C78, 0x7D6D, 0x852E, 0x9483,
+};
+
 /* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields first: SH-2
    reaches bytes only at displacements 0-15. */
 static struct {
@@ -55,6 +65,7 @@ static struct {
     unsigned short stalls, drops, rx_bad, local;
     unsigned long rx_next, sent, seed;                  /* sent: runs whose pad has gone up */
     unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS], now[PLAYERS];
+    unsigned short vblanks;                             /* what the game reads as SGL's vblank count */
 } S;
 
 static unsigned char rd(int r)
@@ -170,6 +181,8 @@ static void patch(int stock)
 
     for (i = 0; i < NPATCH; i++)
         *patch_at[i] = patch_val[stock][i];
+    for (i = 0; i < NVLIT; i++)
+        ((volatile unsigned long *)0x06020000)[vlit[i]] = stock ? VBLANKS : (unsigned long)&S.vblanks;
 }
 
 /* This console's pad: port 1's digital bits, active high (R L D U St A C B | R X Y Z L 0 0 0). */
@@ -461,6 +474,7 @@ void hook_pad(void)
         S.now[i] = b;
     }
     RNG_NEXT();
+    S.vblanks += SYNCH;
     S.run++;
 }
 

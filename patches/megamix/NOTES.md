@@ -40,6 +40,10 @@ and the game went back to the CD player (error 2 through the BIOS's 0x0600026C).
   differ are patched) and writes both ports' cur/edge/prev at 0x060948D0/0x060948E8 from it, type 2 (digital).
 - Port types (0x0602F0AC, three callers), the edgeless copy (0x0602F1B8) and port presence (0x0602F0FC, four callers;
   forced both present) come from the bundles too: a console with no second pad plays P2 like any other.
+- SGL's vblank count (gbr+34, 0x060FFC22) is read through 21 literal pools by menu and select timing (below). In a
+  session 20 of them point at the hook's own count, which advances by SGL's fields per frame (gbr+18) once per run,
+  so every console reads the same value at the same run. 0x06014990 keeps the real count: a sound command's 50-field
+  timeout (0x06014962), which must not stall when no run passes.
 - Pads: SGL's digital bits active high, `R L D U St A C B | R X Y Z L 0 0 0`; the low 3 bits are never set, so a pad
   never reads as the helper's FFFF / FFFE.
 
@@ -77,6 +81,13 @@ The save (BUP name FIGHTERS_MM, comment FI.MEGAMIX, 0x574 bytes, RAM image 0x060
   nothing reads) and 0x06034BC0 (play time in the save image, 0x0609FA80-0x0609FA94).
 - Backup RAM: SBL BUP 1.21; the game's directory entry is built at 0x06094AE0, its write request at 0x06094B40; it
   saves on leaving Options and after matches.
+- SGL's vblank-in handler counts every field at gbr+34 (0x060608A4); slSynch waits gbr+18 fields per frame (1 in a
+  fight, 2 in menus and select). The game tests bits of that count for blinking and pacing: the title (0x060201FE),
+  mode select (0x06038xxx), character select (0x0602A1CE-0x0602D2FA), and more. In character select a confirmed pick
+  blinks until a per-player count (P1 0x0609447B, P2 0x060944B1) reaches 8, counted only on passes where bit 2 of the
+  vblank count is set; then 0x06094478 starts an 8-pass fade (0x0602A96C, counter 0x06080E8C) and 0x0602AAE8 sets
+  the fight (mode 8). With the real count, two consoles that had spent different numbers of fields (stalls, loads)
+  reached the fight a few runs apart.
 
 ## Bench (2026-11-23)
 
