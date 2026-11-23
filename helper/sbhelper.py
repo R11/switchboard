@@ -77,6 +77,7 @@ E_VERSION, E_BAD_NAME, E_NEED_HELLO, E_BAD_BODY, E_STORE, E_NO_PEER, E_NO_LINKS,
 E_OTHER_GAME, E_BUSY, E_NO_MATCH, E_LAUNCH, E_NOT_PARTNER, E_NOT_PLAYABLE = 9, 10, 11, 12, 13, 14
 E_NOT_HOST, E_NO_ROOM, E_PRIVATE, E_PLAYING, E_NO_GAME, E_NOBODY, E_SEAT = 15, 16, 17, 18, 19, 20, 21
 E_STARTING = 22             # the room's game is starting: cancel the start first
+E_NOT_IN_GAME, E_PORT_OFF = 23, 24     # live seating: that player does not run this game; no pad in that port
 
 # STATE flags: a find in progress, and how the last one ended
 F_FINDING, F_ROOM_BUSY, F_FIND_NONE, F_FIND_ERROR, F_FIND_KNOWN, F_FIND_FOUND = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -103,6 +104,7 @@ D_DECLINE, D_GAMES_Q, D_GAMES = 8, 9, 10
 D_LS_START, D_LS_IN, D_LS_BUNDLE, D_LS_END = 11, 12, 13, 14
 D_ROOM, D_ROOM_REQ, D_ROOM_NO = 15, 16, 17
 D_LS_HEALTH = 18            # the lockstep host to its seats: who it waits on (the browser companion shows it)
+D_LS_MAP, D_LS_SEAT = 19, 20    # the host's ports now; the room's host asks the lockstep host to seat them
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
@@ -1354,7 +1356,7 @@ class Links:
             self._on_games_q(p, body)
         elif dtype == D_GAMES:
             self._on_games(p, body)
-        elif (D_LS_START <= dtype <= D_LS_END or dtype == D_LS_HEALTH) and self.ls:
+        elif (D_LS_START <= dtype <= D_LS_END or dtype in (D_LS_HEALTH, D_LS_MAP, D_LS_SEAT)) and self.ls:
             self.ls.on_datagram(dtype, p, body)
         elif dtype == D_ROOM:
             self.rooms._on_room(p, body)
@@ -2574,42 +2576,65 @@ class LsDownParser:
 
 
 class LsRelay:
-    """The host's collector: every seat's pad for a frame in, one bundle per frame out, the same for every seat."""
+    """The host's collector: every session console's pad for a frame in, one bundle per frame out, the same for every
+    seat. A source is a console in the session (a seat or a watcher); ports[p] is the source whose pad port p plays
+    (None: an idle pad), and may change between any two bundles."""
 
-    def __init__(self, seats, delay, clock=time.monotonic, width=1):
+    def __init__(self, seats, delay, clock=time.monotonic, width=1, sources=None):
         self.seats, self.delay, self.clock, self.width = seats, delay, clock, width
-        self.pads = {}                  # frame -> [pad or None per seat]
+        self.nsrc = max(seats, sources or 0)
+        self.ports = list(range(seats))
+        self.map_from = 0               # the first frame bundled with the current ports
+        self.pads = {}                  # frame -> [pad or None per source]
         self.next = 0                   # the next frame to bundle
         self.bundles = collections.OrderedDict()
-        self.dead = set()
-        self.heard = [clock()] * seats  # when each seat's helper last spoke on the session
-        self.hashes = {}                # frame -> {seat: hash}
-        self.consoles = set()           # seats a game console plays: they send state hashes
-        self.absent = set()             # seats with nobody at the start: their pad is unplugged
+        self.dead = set()               # sources given up on (they never hold a frame)
+        self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
+        self.hashes = {}                # frame -> {source: hash}
+        self.consoles = set()           # sources a game console plays: they send state hashes
+        self.absent = set()             # ports with nobody at the start: their pad is unplugged for the session
         self.desync = 0
         self.first_desync = None
         self.late = 0
-        self.last = [0] * seats         # frames each seat's pad was the last one in
+        self.last = [0] * self.nsrc     # frames each source's pad was the last one in
         self.hold = None                # bundle nothing from this frame on: every console stops at the same run
         self.first_t = {}               # frame -> when its first pad came in
-        self.late_sum, self.late_n, self.last_mark = [0.0] * seats, [0] * seats, [0] * seats
+        self.late_sum, self.late_n, self.last_mark = [0.0] * self.nsrc, [0] * self.nsrc, [0] * self.nsrc
         self.lined_up = False           # every seat has reached its first run: bundle 0 goes out
 
-    def put(self, seat, frame, pad):
-        if seat in self.dead or frame < self.next or frame >= self.next + LS_KEEP:
+    def remap(self, ports):
+        """Ports play these sources from the next frame bundled on (absent ports stay unplugged). Returns that frame,
+        or None when nothing changes."""
+        ports = [None if p in self.absent else s for p, s in enumerate(ports[:self.seats])]
+        ports += [None] * (self.seats - len(ports))
+        if ports == self.ports:
+            return None
+        self.ports, self.map_from = ports, self.next
+        return self.next
+
+    def _played(self):
+        return [s for p, s in enumerate(self.ports) if s is not None and p not in self.absent and s not in self.dead]
+
+    def put(self, src, frame, pad):
+        if src in self.dead or frame < self.next or frame >= self.next + LS_KEEP:
             self.late += frame < self.next
             return
         row = self.pads.get(frame)
         now = self.clock()
         if row is None:
-            row = self.pads[frame] = [None] * self.seats
+            row = self.pads[frame] = [None] * self.nsrc
             self.first_t[frame] = now
-        if row[seat] is None:
-            row[seat] = ls_pad(pad, self.width)
-            self.late_sum[seat] += now - self.first_t[frame]
-            self.late_n[seat] += 1
+        if row[src] is None:
+            row[src] = ls_pad(pad, self.width)
+            self.late_sum[src] += now - self.first_t[frame]
+            self.late_n[src] += 1
             if frame == self.next and not self.missing():
-                self.last[seat] += 1
+                self.last[src] += 1
+
+    def _watching(self):
+        """Consoles in the session that play no port: they must reach a sync point too, or their game splits off."""
+        played = set(self.ports)
+        return [s for s in sorted(self.consoles) if isinstance(s, int) and s not in played and s not in self.dead]
 
     def missing(self):
         if self.next < self.delay:
@@ -2617,25 +2642,42 @@ class LsRelay:
                 return []
             # a console that boots faster must not run into the intro movie alone: it would wait for the others
             # there, frozen, and a MiSTer does not come back from that
-            row = self.pads.get(self.delay, [None] * self.seats)
-            gone = [s for s in range(self.seats) if row[s] is None and s not in self.dead]
+            row = self.pads.get(self.delay, [None] * self.nsrc)
+            gone = [s for s in self._played() if row[s] is None]
             self.lined_up = not gone
             return gone
-        row = self.pads.get(self.next, [None] * self.seats)
-        return [s for s in range(self.seats) if row[s] is None and s not in self.dead]
+        row = self.pads.get(self.next, [None] * self.nsrc)
+        gone = [s for s in self._played() if row[s] is None]
+        if not gone and self._syncing(row):
+            gone = [s for s in self._watching() if row[s] is None]
+        return gone
+
+    def _syncing(self, row):
+        return any(row[s] == LS_SYNC[self.width] for s in self._played() if s in self.consoles)
 
     def emit(self):
         """Frames newly bundled, in order."""
         out = []
         while (self.hold is None or self.next < self.hold) and not self.missing():
             f = self.next
-            row = self.pads.pop(f, [None] * self.seats)
+            row = self.pads.pop(f, [None] * self.nsrc)
             self.first_t.pop(f, None)
-            pads = [LS_ABSENT[self.width] if s in self.absent else 0 if f < self.delay or s in self.dead or row[s] is None
-                    else row[s] for s in range(self.seats)]
-            if any(pads[s] == LS_SYNC[self.width] for s in self.consoles):
-                # a console waits at a sync point: every seat with no console (empty, or a bench player) is there too
-                pads = [pads[s] if s in self.consoles else LS_SYNC[self.width] for s in range(self.seats)]
+            sync = LS_SYNC[self.width]
+            pads = []
+            for p, s in enumerate(self.ports):
+                if p in self.absent:
+                    pads.append(LS_ABSENT[self.width])
+                elif f < self.delay or s is None or s in self.dead or row[s] is None:
+                    pads.append(0)
+                else:
+                    pads.append(row[s])
+            if f >= self.delay and self._syncing(row):
+                # a console waits at a sync point: every port with no console (empty, or a bench player) is there too
+                live = lambda p: self.ports[p] is not None and self.ports[p] in self.consoles and \
+                    self.ports[p] not in self.dead and p not in self.absent
+                pads = [pads[p] if live(p) else sync for p in range(self.seats)]
+                if any(row[s] != sync for s in self._watching()) and all(x == sync for x in pads):
+                    pads[0] = 0         # a watching console is not there yet: the wait goes on (a ready pad reads 0)
             self.bundles[f] = ls_row(pads, self.width)
             while len(self.bundles) > LS_KEEP:
                 self.bundles.popitem(last=False)
@@ -2643,31 +2685,36 @@ class LsRelay:
             out.append(f)
         return out
 
-    def heard_from(self, seat):
-        self.heard[seat] = self.clock()
+    def heard_from(self, src):
+        self.heard[src] = self.clock()
 
     def window(self):
-        """Per seat since the last call: (mean ms its pads came after the first pad of the same frame, or None; frames
-        the host held for it at the head, its pad the last one in)."""
-        out = [(self.late_sum[s] * 1000.0 / self.late_n[s] if self.late_n[s] else None, self.last[s] - self.last_mark[s])
-               for s in range(self.seats)]
-        self.late_sum, self.late_n, self.last_mark = [0.0] * self.seats, [0] * self.seats, list(self.last)
+        """Per port since the last call, of the source playing it: (mean ms its pads came after the first pad of the
+        same frame, or None; frames the host held for it at the head, its pad the last one in)."""
+        out = []
+        for s in self.ports:
+            if s is None:
+                out.append((None, 0))
+            else:
+                out.append((self.late_sum[s] * 1000.0 / self.late_n[s] if self.late_n[s] else None,
+                            self.last[s] - self.last_mark[s]))
+        self.late_sum, self.late_n, self.last_mark = [0.0] * self.nsrc, [0] * self.nsrc, list(self.last)
         return out
 
     def check_lost(self, own):
-        """Seats newly given up on: their helper has been silent LS_LOST_S (a loading console's helper is not)."""
+        """Sources newly given up on: their helper has been silent LS_LOST_S (a loading console's helper is not)."""
         now = self.clock()
-        gone = [s for s in range(self.seats) if s != own and s not in self.dead and now - self.heard[s] >= LS_LOST_S]
+        gone = [s for s in range(self.nsrc) if s != own and s not in self.dead and now - self.heard[s] >= LS_LOST_S]
         self.dead.update(gone)
         return gone
 
-    def put_hash(self, seat, frame, h):
-        if isinstance(seat, int):
-            self.consoles.add(seat)
+    def put_hash(self, src, frame, h):
+        if isinstance(src, int):
+            self.consoles.add(src)
         if frame < self.next - LS_KEEP:
             return
         row = self.hashes.setdefault(frame, {})
-        row[seat] = h
+        row[src] = h
         if len(set(row.values())) > 1 and not row.get("bad"):
             row["bad"] = True
             self.desync += 1
@@ -2803,7 +2850,10 @@ class Lockstep:
     def _reset(self):
         self.sid = None
         self.host = False
-        self.seat = self.seats = self.delay = 0
+        self.src = None                 # our Saturn's source: its pad goes in whichever port plays it
+        self.srcs = []                  # source -> helper id (a room's start) or name (a session file)
+        self.ports = []                 # port -> source now, as the host last said (None: an idle pad)
+        self.seats = self.delay = 0
         self.width = 1
         self.game = 0
         self.relay = None
@@ -2885,6 +2935,29 @@ class Lockstep:
         name = self.L.local["name"].upper()
         return self.cfg["seats"].index(name) if self.cfg and name in self.cfg["seats"] else None
 
+    def my_src(self):
+        if self.rcfg:
+            srcs = self.rcfg["plays"] + list(self.rcfg["watchers"])
+            return srcs.index(self.L.hid) if self.L.hid in srcs else None
+        return self.my_seat()
+
+    @property
+    def seat(self):
+        """Our Saturn's port now, or None while it plays none."""
+        ports = self.relay.ports if self.relay else self.ports
+        return ports.index(self.src) if self.src is not None and self.src in ports else None
+
+    def port_of(self, hid):
+        ports = self.relay.ports if self.relay else self.ports
+        s = self.srcs.index(hid) if hid is not None and hid in self.srcs else None
+        return ports.index(s) if s is not None and s in ports else None
+
+    def _src_name(self, s):
+        h = self.srcs[s] if s is not None and s < len(self.srcs) else None
+        if isinstance(h, bytes):
+            return self.L.rooms.name_of(h)
+        return h or ("P%d" % (s + 1) if s is not None and s < self.seats else "a watcher")
+
     def _in_room_session(self):
         return self.rcfg is not None and (self.L.hid in self.rcfg["plays"] or self.L.hid in self.rcfg["watchers"])
 
@@ -2904,20 +2977,21 @@ class Lockstep:
                 return p
         return None
 
-    def _begin(self, sid, game, seats, delay, seat, host_hid, width=1):
+    def _begin(self, sid, game, seats, delay, src, host_hid, width=1, srcs=()):
         self._reset()
-        self.sid, self.game, self.seats, self.delay, self.seat, self.width = sid, game, seats, delay, seat, width
+        self.sid, self.game, self.seats, self.delay, self.src, self.width = sid, game, seats, delay, src, width
+        self.srcs, self.ports = list(srcs), list(range(seats))
         self.host = host_hid == self.L.hid
         self.host_hid = host_hid
-        self.feed = LsFeed(seat, seats, delay, self.L.clock, width)
-        self.relay = LsRelay(seats, delay, self.L.clock, width) if self.host else None
+        self.feed = LsFeed(src, seats, delay, self.L.clock, width)
+        self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
         nm = ("%d PLAYERS" % seats).encode()
         # after the name: the session seed, the same on every seat (a switchboard that predates it ignores it)
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
             bytes(12 - len(nm)) + struct.pack(">I", ls_session_seed(sid))
         self.t0 = self.L.clock()
         log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
-                 "POLL", sid, "seat %d" % (seat + 1) if seat is not None else "watching", seats, delay, game, width,
+                 "POLL", sid, "seat %d" % (src + 1) if src < seats else "watching", seats, delay, game, width,
                  "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
 
     def go(self, game):
@@ -2955,9 +3029,9 @@ class Lockstep:
         self.L.rooms.on_session_end(sid, why)
 
     def _p1_name(self):
-        c = self.rcfg if self.rcfg and self.rcfg["sid"] == self.sid else None
-        h = c["plays"][0] if c and c["plays"] else None
-        return self.L.rooms.name_of(h) if h else (self.cfg["seats"][0] if self.cfg and not c else "")
+        ports = self.relay.ports if self.relay else self.ports
+        s = ports[0] if ports else None
+        return self._src_name(s) if s is not None and s < len(self.srcs) and self.srcs[s] else ""
 
     def title_prompt(self):
         """What our player waits for at a game's title, or None: P1's START (TITLE_START games, before P1 pressed it)."""
@@ -2974,13 +3048,14 @@ class Lockstep:
             return "Press START on your Saturn to begin"
         return "Waiting for %s to press START" % name
 
-    def seat_left(self, seat, why):
-        """Host: a seat's console left the game; the rest play on with an idle pad there."""
-        c = self.rcfg if self.rcfg and self.rcfg["sid"] == self.sid else None
-        h = c["plays"][seat] if c and seat < len(c["plays"]) else None
-        name = self.L.rooms.name_of(h) if h else self.cfg["seats"][seat] if self.cfg and not c and \
-            seat < len(self.cfg["seats"]) else "P%d" % (seat + 1)
-        log.info("lockstep %08X: seat %d (%s): %s at frame %d; it plays on as an idle pad", self.sid, seat + 1, name, why,
+    def seat_left(self, src, why):
+        """Host: a console left the game; the rest play on with an idle pad in its port, if it plays one."""
+        name = self._src_name(src)
+        port = self.relay.ports.index(src) if src in self.relay.ports else None
+        if port is None:
+            log.info("lockstep %08X: %s, watching: %s at frame %d", self.sid, name, why, self.relay.next)
+            return
+        log.info("lockstep %08X: seat %d (%s): %s at frame %d; it plays on as an idle pad", self.sid, port + 1, name, why,
                  self.relay.next)
         self.L.rooms.game_news("%s left - playing on as an idle pad" % name, "%s left: an idle pad now" % name)
 
@@ -2991,7 +3066,8 @@ class Lockstep:
         if r is None:
             rows = self.health["rows"] if self.health else []
             return seat < len(rows) and rows[seat]["gone"]
-        return seat in r.dead and seat not in r.absent
+        s = r.ports[seat] if seat < len(r.ports) else None
+        return s is not None and s in r.dead and seat not in r.absent
 
     def summary(self):
         f = self.feed
@@ -3018,20 +3094,20 @@ class Lockstep:
         if not f:
             return
         new = f.feed(data)
-        self.stats[self.seat if self.seat is not None else "host"] = dict(f.aux)
+        self.stats[self.src] = dict(f.aux)
         if self.host:
-            for frame, pad in new if self.seat is not None else ():
-                self.relay.put(self.seat, frame, pad)
+            for frame, pad in new:
+                self.relay.put(self.src, frame, pad)
             for fr, h in f.hashes:
-                self.relay.put_hash(self.seat if self.seat is not None else "host", fr, h)
+                self.relay.put_hash(self.src, fr, h)
             f.hashes = []
             self._emit()
         else:
-            for frame, pad in new if self.seat is not None else ():
+            for frame, pad in new:
                 self.inputs[frame] = pad
             if self.solo:
                 self._solo()
-            elif new and self.seat is not None:
+            elif new:
                 self._send_in()
         self.pump()
 
@@ -3063,9 +3139,9 @@ class Lockstep:
         """Bundles from first on (at most 32), or the newest one as a keepalive."""
         p = self.L.peers.get(hid)
         r = self.relay
-        seat = self.recv.get(hid)
+        src = self.recv.get(hid)
         first = min(max(first, next(iter(r.bundles), 0)), r.next - 1)
-        if p is None or not p.sess or first < 0 or (seat is not None and seat in r.dead):
+        if p is None or not p.sess or first < 0 or src in r.dead:
             return
         rows = [r.bundles[f] for f in range(first, min(r.next, first + 32))]
         self.L._send(D_LS_BUNDLE, struct.pack(">IIBB", self.sid, first, len(rows), r.seats) + b"".join(rows), p)
@@ -3074,15 +3150,11 @@ class Lockstep:
         if not self.host or len(body) < 18:
             return
         sid, seat, have, first, n = struct.unpack(">IBIIB", body[:14])
-        if sid != self.sid or p.hid not in self.recv or (self.recv[p.hid] if self.recv[p.hid] is not None
-                                                          else SEAT_NONE) != seat:
+        if sid != self.sid or self.recv.get(p.hid) != seat:
             return
         self.acked.add(p.hid)
         self.have[p.hid] = max(self.have.get(p.hid, 0), have)
-        if seat == SEAT_NONE:           # a watcher: its pads are never played and nobody waits for it
-            n, seat = 0, "w" + p.hid.hex()[:4]
-        else:
-            self.relay.heard_from(seat)
+        self.relay.heard_from(seat)     # every console's pads come in: a watcher's are played once a port takes it
         w = self.width
         if len(body) < 14 + n * w + 7:
             return
@@ -3113,9 +3185,7 @@ class Lockstep:
         f = self.feed
         hashes = f.hashes[-4:]
         f.hashes = f.hashes[-4:]
-        if self.seat is None:
-            frames = []
-        body = struct.pack(">IBIIB", self.sid, SEAT_NONE if self.seat is None else self.seat, f.have, first,
+        body = struct.pack(">IBIIB", self.sid, self.src, f.have, first,
                            len(frames)) + ls_row([x[1] for x in frames], self.width)
         body += struct.pack(">HHHB", f.aux["stalls"] & 0xFFFF, f.aux["drops"] & 0xFFFF, f.aux["rx_bad"] & 0xFFFF,
                             len(hashes)) + b"".join(struct.pack(">IB", fr, h) for fr, h in hashes)
@@ -3154,14 +3224,17 @@ class Lockstep:
             return
         sid, game, seats, delay, seat = struct.unpack(">IIBBB", body[:11])
         width = body[11] if len(body) > 11 else 1
+        srcs = ()
         if self.rcfg:
             c, mine = self.rcfg, self.my_seat()
+            # a watcher takes the source the host gave it: the watchers' order may still be settling here
+            ok = seat == mine if mine is not None else self.L.hid in c["watchers"] and len(c["plays"]) <= seat < SEAT_NONE
             if (p.hid != c["lshost"] or sid != c["sid"] or not self._in_room_session() or seats != len(c["plays"]) or
-                    width != c["pad"] or seat != (SEAT_NONE if mine is None else mine)):
+                    width != c["pad"] or not ok):
                 if sid != self.sid:
                     log.info("lockstep: START from %s does not match our room's start; ignored", p.label())
                 return
-            seat = mine
+            srcs = c["plays"] + list(c["watchers"])
         elif p.name.upper() != self.cfg["seats"][0] or seat != self.my_seat() or seats != len(self.cfg["seats"]) or \
                 width != self.cfg["pad"]:
             log.info("lockstep: START from %s does not match our session file; ignored", p.label())
@@ -3171,7 +3244,7 @@ class Lockstep:
                 return              # not ready for it: the host repeats it
             if self.sid is not None:
                 self.end("a new session", tell=False)
-            self._begin(sid, game, seats, delay, seat, p.hid, width)
+            self._begin(sid, game, seats, delay, seat, p.hid, width, srcs or self.cfg["seats"])
         self._send_in()
 
     def on_datagram(self, dtype, p, body):
@@ -3183,12 +3256,16 @@ class Lockstep:
             self._on_bundle(p, body)
         elif dtype == D_LS_HEALTH:
             self._on_health(p, body)
+        elif dtype == D_LS_MAP:
+            self._on_map(p, body)
+        elif dtype == D_LS_SEAT:
+            self._on_seat(p, body)
         elif dtype == D_LS_END and len(body) >= 4 and struct.unpack(">I", body[:4])[0] == self.sid:
             if self.host:
-                seat = self.recv.get(p.hid)
-                if seat is not None and seat not in self.relay.dead:
-                    self.relay.dead.add(seat)
-                    self.seat_left(seat, "left (%s)" % p.label())
+                src = self.recv.get(p.hid)
+                if src is not None and src not in self.relay.dead:
+                    self.relay.dead.add(src)
+                    self.seat_left(src, "left (%s)" % p.label())
                     self._emit()
             elif p.hid == self.host_hid and not self.solo:
                 if self.rcfg is not None and self.rcfg["sid"] == self.sid:
@@ -3205,8 +3282,8 @@ class Lockstep:
         self.health_mark = (now, r.next)
         rows = []
         for s, (late, held) in enumerate(r.window()):
-            st = self.stats.get(s)
-            rows.append(dict(late=late, held=held, gone=s in r.dead,
+            st = self.stats.get(r.ports[s])
+            rows.append(dict(late=late, held=held, gone=self.seat_gone(s),
                              stalls=st["stalls"] if st else None, drops=st["drops"] if st else None,
                              rx_bad=st["rx_bad"] if st else None))
         self.health = dict(t=now, frame=r.next, fps=fps, rows=rows)
@@ -3218,6 +3295,7 @@ class Lockstep:
             p = self.L.peers.get(hid)
             if p and p.sess:
                 self.L._send(D_LS_HEALTH, body, p)
+        self._send_map()
 
     def _on_health(self, p, body):
         if self.host or p.hid != self.host_hid or len(body) < 12:
@@ -3232,6 +3310,56 @@ class Lockstep:
             rows.append(dict(late=k(late), held=k(held), gone=bool(fl & 1), stalls=k(stalls), drops=k(drops),
                              rx_bad=k(rx_bad)))
         self.health = dict(t=self.L.clock(), frame=frame, fps=None if fps10 == LS_UNKNOWN else fps10 / 10.0, rows=rows)
+
+    # -- live seating: which console's pad each port plays --
+
+    def seat_ports(self, hids):
+        """Host: the ports play these helpers' pads from the next frame bundled (None, or a helper not in the session:
+        an idle pad; a port unplugged at the start stays so). Returns that frame, or None when nothing changes."""
+        r = self.relay
+        if r is None:
+            return None
+        f = r.remap([self.srcs.index(h) if h is not None and h in self.srcs else None for h in hids])
+        if f is None:
+            return None
+        log.info("lockstep %08X: ports from frame %d: %s", self.sid, f, ", ".join(
+            "P%d %s" % (p + 1, "-" if s is None else self._src_name(s)) for p, s in enumerate(r.ports) if p not in r.absent))
+        for _ in range(3):
+            self._send_map()
+        self._emit()
+        return f
+
+    def _send_map(self):
+        r = self.relay
+        body = struct.pack(">IIB", self.sid, r.map_from, r.seats) + bytes(0xFF if s is None else s for s in r.ports)
+        for hid in self.recv:
+            p = self.L.peers.get(hid)
+            if p and p.sess:
+                self.L._send(D_LS_MAP, body, p)
+
+    def _on_map(self, p, body):
+        if self.host or p.hid != self.host_hid or len(body) < 9:
+            return
+        sid, frame, n = struct.unpack(">IIB", body[:9])
+        if sid != self.sid or n != self.seats or len(body) < 9 + n:
+            return
+        ports = [None if s == 0xFF else s for s in body[9:9 + n]]
+        if ports != self.ports:
+            log.info("lockstep %08X: the host's ports from frame %d: %s", self.sid, frame,
+                     " ".join("-" if s is None else str(s) for s in ports))
+            self.ports = ports
+
+    def _on_seat(self, p, body):
+        """The room's host (not in the game, or not its lockstep host) asks us to seat these helpers."""
+        if not self.host or len(body) < 5:
+            return
+        sid, n = struct.unpack(">IB", body[:5])
+        r = self.L.rooms.room()
+        if sid != self.sid or len(body) < 5 + 8 * n or r is None or r.host != p.hid or not r.start or \
+                r.start["sid"] != sid:
+            return
+        hids, _ = _hids(body, 5, n)
+        self.seat_ports([None if h == NO_HID else h for h in hids])
 
     def _go_solo(self, why):
         log.info("lockstep %08X: %s; our Saturn plays on with its own pad alone", self.sid, why)
@@ -3254,12 +3382,13 @@ class Lockstep:
         if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == c["game"]):
             return
         ready, waiting = {}, []
-        for i, h in enumerate(c["plays"] + [None] + c["watchers"]):
+        srcs = c["plays"] + list(c["watchers"])
+        for i, h in enumerate(srcs):
             if h is None or h == L.hid:
                 continue
             p = L.peers.get(h)
             if p is not None and p.state == "linked" and p.sess and p.where == W_SWITCHBOARD and p.game == c["game"]:
-                ready[h] = i if i < len(c["plays"]) else None
+                ready[h] = i
             else:
                 waiting.append(h)
         if waiting and not c.get("go"):
@@ -3267,12 +3396,13 @@ class Lockstep:
         if waiting:
             log.info("lockstep: room session %08X starts without %s (not on the disc)", c["sid"],
                      ", ".join(L.rooms.name_of(h) for h in waiting))
-        self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_seat(), L.hid, c["pad"])
+        self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_src(), L.hid, c["pad"], srcs)
         self.recv = ready
-        for i, h in enumerate(c["plays"]):
+        for i, h in enumerate(srcs):
             if h is None or (h != L.hid and h not in ready):
                 self.relay.dead.add(i)
-                self.relay.absent.add(i)
+                if i < len(c["plays"]):
+                    self.relay.absent.add(i)
         self._emit()
 
     def _try_start(self, now):
@@ -3291,7 +3421,7 @@ class Lockstep:
                 return
             peers[i] = p.hid
         self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid,
-                    cfg["pad"])
+                    cfg["pad"], cfg["seats"])
         self.recv = {h: i for i, h in peers.items()}
         self._emit()
 
@@ -3314,13 +3444,13 @@ class Lockstep:
                 for hid, seat in self.recv.items():
                     p = self.L.peers.get(hid)
                     if hid not in self.acked and p and p.sess:
-                        self.L._send(D_LS_START, body + bytes([SEAT_NONE if seat is None else seat, self.width]), p)
+                        self.L._send(D_LS_START, body + bytes([seat, self.width]), p)
             if now >= self.next_send:
                 self.next_send = now + LS_RESEND_S
                 for hid in self.recv:
                     self._send_bundles(hid, self.have.get(hid, 0))
-            for seat in self.relay.check_lost(self.seat):
-                self.seat_left(seat, "its helper silent %.0f s" % LS_LOST_S)
+            for src in self.relay.check_lost(self.src):
+                self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
             self._emit()
             if now >= self.next_health:
                 self._report_health(now)
@@ -3896,6 +4026,61 @@ class Rooms:
         elif there and there[0] != hid:
             r.mflags[there[0]] = r.mflags.get(there[0], 0) | M_DETACHED
 
+    def _live_ports(self, r):
+        """While the room's lockstep game plays: (its start, the ports it has, the ports with no pad plugged in, the
+        members whose consoles run it)."""
+        st = r.start
+        if r.phase != PH_PLAYING or not st or st["kind"] != K_LOCKSTEP:
+            return None
+        ls = self.L.ls
+        if ls is not None and ls.sid == st["sid"] and ls.relay is not None:
+            off = set(ls.relay.absent)
+            ingame = {h for i, h in enumerate(ls.srcs) if h and i not in ls.relay.dead}
+        else:
+            off = {i for i, h in enumerate(st["plays"]) if h is None}
+            ingame = set(self._included(st))
+        return st, len(st["plays"]), off, ingame
+
+    def _port_hids(self, r, n, off):
+        return [r.seats[p][0] if p < len(r.seats) and r.seats[p] and p not in off else None for p in range(n)]
+
+    def _move_live(self, r, hid, seat, live):
+        """Host, while the room's lockstep game plays: the move (or swap, or watch) and the ports it changes, which
+        every console's game takes at the same frame."""
+        st, n, off, ingame = live
+        if seat is not None and seat < n and seat in off:
+            return E_PORT_OFF, 0
+        saved = (list(r.seats), dict(r.mflags))
+        before = self._port_hids(r, n, off)
+        self._move(r, hid, seat)
+        after = self._port_hids(r, n, off)
+        if any(h is not None and h not in ingame and h != before[p] for p, h in enumerate(after)):
+            r.seats, r.mflags = saved
+            return E_NOT_IN_GAME, 0
+        r.requests.pop(hid, None)
+        moves = []
+        for h in set(x for x in before + after if x):
+            a, b = (after.index(h) if h in after else None), (before.index(h) if h in before else None)
+            if a != b:
+                moves.append((n if a is None else a, "%s %s" % (self.name_of(h, r), "out" if a is None else "to P%d" % (a + 1))))
+        if moves:
+            self._send_ports(st, after)
+            self._say(r, "Now: " + ", ".join(t for _, t in sorted(moves)))
+        self._changed(r, "live: %s %s" % (self.name_of(hid, r), "to P%d" % (seat + 1) if seat is not None else "watches"))
+        return 0, 0
+
+    def _send_ports(self, st, hids):
+        L = self.L
+        if st["lshost"] == L.hid:
+            if L.ls is not None and L.ls.sid == st["sid"]:
+                L.ls.seat_ports(hids)
+            return
+        p = L.peers.get(st["lshost"])
+        if p is not None and p.sess:
+            body = struct.pack(">IB", st["sid"], len(hids)) + b"".join(h or NO_HID for h in hids)
+            for _ in range(3):
+                L._send(D_LS_SEAT, body, p)
+
     def _set_seats(self, r, n):
         if n < len(r.seats):
             r.seats = r.seats[:n]
@@ -4244,9 +4429,12 @@ class Rooms:
             return E_NO_ROOM, 0
         if hid not in r.members or (seat is not None and seat >= len(r.seats)):
             return E_SEAT, 0
+        me = self.L.hid
+        live = self._live_ports(r) if r.host == me else None
+        if live:
+            return self._move_live(r, hid, seat, live)
         if r.playing:
             return self._busy(r), 0
-        me = self.L.hid
         if r.host == me:
             self._move(r, hid, seat)
             r.requests.pop(hid, None)
@@ -4298,6 +4486,9 @@ class Rooms:
             return err, 0
         if hid not in r.requests:
             return E_NO_PEER, 0
+        live = self._live_ports(r)
+        if yes and live:
+            return self._move_live(r, hid, r.requests[hid], live)
         if yes and r.playing:
             return self._busy(r), 0
         seat = r.requests.pop(hid)
@@ -4322,7 +4513,9 @@ class Rooms:
         while kind == K_LOCKSTEP and len(plays) > 1 and plays[-1] is None:
             plays.pop()                 # the pads past the last seated player are not plugged in
         players = [h for h in plays if h]
-        watchers = [h for h in r.members if kind == K_LOCKSTEP and r.seat_of(h) is None and self._linked(h) and
+        # every other member with the game runs it too (seated past the game's ports or watching), so the host can
+        # seat it while it plays
+        watchers = [h for h in r.members if kind == K_LOCKSTEP and h not in players and self._linked(h) and
                     self.has_game(h, r.game)]
         if (kind == K_RELAY and len(players) != 2) or not players or len(set(players) | set(watchers)) < 2:
             return E_NOBODY, 0      # a host alone waits for someone
@@ -5590,7 +5783,9 @@ WEB_ERRORS = {E_NOT_HOST: "Only the host can do that.", E_NO_ROOM: "That room is
               E_PRIVATE: "That room is private: you need an invite.", E_PLAYING: "That room is playing a game.",
               E_NO_GAME: "Pick a game first.", E_NOBODY: "Not enough players with the game for it.",
               E_SEAT: "That seat is taken.", E_NO_PEER: "That player is not linked.", E_FULL: "That room is full.",
-              E_BUSY: "You are in a game.", E_STARTING: "The game is starting: cancel the start first."}
+              E_BUSY: "You are in a game.", E_STARTING: "The game is starting: cancel the start first.",
+              E_NOT_IN_GAME: "They are not in this game: they can play from the next one.",
+              E_PORT_OFF: "No pad is plugged in that port this game (a COM or OFF plays it)."}
 WHERE_TEXT = {W_WITH_ME: "Playing with you", W_AWAY: "Off", W_IDLE: "Idle", W_LOST: "Lost", W_GONE: "Gone"}
 MEMBER_FLAGS = ((M_HOST, "HOST"), (M_NO_GAME, "NO GAME"), (M_LOST, "LOST"), (M_OLD, "NO ROOMS ON ITS MENU"),
                 (M_LOADING, "LOADING"), (M_LOADED, "READY"))
@@ -5704,11 +5899,14 @@ class Companion:
         status = self._mine() if h == self.L.hid else (self._where(*self.L._row_where(p, True, True)) if p else "")
         if r.playing:
             fl &= ~M_OLD                # a game's own switchboard never shows rooms
-        if r.phase == PH_PLAYING and r.seat_of(h) is None and status.startswith("Playing"):
+        live = self.L.rooms._live_ports(r)
+        seat = r.seat_of(h)
+        if live and (seat is None or seat >= live[1] or seat in live[2]) and status.startswith("Playing"):
             status = "Watching " + r.title
         ls = self.L.ls
         c = ls.rcfg if ls is not None and ls.rcfg and ls.rcfg["sid"] == ls.sid else None
-        if c and h in c["plays"] and ls.seat_gone(c["plays"].index(h)):
+        port = ls.port_of(h) if c else None
+        if port is not None and ls.seat_gone(port):
             status = "Left - idle pad"
         if status == "In lobby":
             status = "In the room"     # on the menu, here
@@ -5723,9 +5921,12 @@ class Companion:
     def _room(self, r):
         L, R, me = self.L, self.L.rooms, self.L.hid
         host = r.host == me
+        live = R._live_ports(r)
         seats = []
         for i, s in enumerate(r.seats):
             seats.append(dict(self._member(r, s[0]), seat=i + 1) if s else {"seat": i + 1})
+            if live:
+                seats[-1]["port"] = "now" if i < live[1] and i not in live[2] else "off" if i < live[1] else "out"
         out = {"id": "%08x" % r.rid, "host": self._who(r.host, r), "i_host": host, "game": "%08x" % r.game,
                "title": r.title, "private": r.private, "playing": r.playing, "seats": seats,
                "watching": [self._member(r, h) for h in r.members if r.seat_of(h) is None],
@@ -5735,7 +5936,8 @@ class Companion:
                "my_request": r.requests[me] + 1 if me in r.requests else None, "games": [],
                "phase": ("idle", "loading", "waiting", "playing")[r.phase], "secs": R.countdown(),
                "used": game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX,
-               "not_loaded": [R.name_of(h, r) for h in (R.missing(r) if r.phase in (PH_LOADING, PH_WAITING) else [])]}
+               "not_loaded": [R.name_of(h, r) for h in (R.missing(r) if r.phase in (PH_LOADING, PH_WAITING) else [])],
+               "live": bool(live and host), "in_game": sorted(h.hex() for h in live[3]) if live else []}
         if host:
             for g, fl, t in self.H.room_rows():
                 if fl & GAME_HERE:
@@ -5748,9 +5950,8 @@ class Companion:
         L, ls = self.L, self.L.ls
         now = L.clock()
         if ls is not None and ls.sid is not None:
-            c = ls.rcfg if ls.rcfg and ls.rcfg["sid"] == ls.sid else None
-            names = [L.rooms.name_of(h) if h else "" for h in c["plays"]] if c else \
-                list(ls.cfg["seats"]) if ls.cfg else []
+            ports = ls.relay.ports if ls.relay else ls.ports
+            names = ["" if s is None or s >= len(ls.srcs) or not ls.srcs[s] else ls._src_name(s) for s in ports]
             names += ["P%d" % (i + 1) for i in range(len(names), ls.seats)]
             f = ls.feed
             out = {"kind": "lockstep", "title": self._title(ls.game), "delay": ls.delay, "seats": ls.seats,
@@ -6204,10 +6405,11 @@ function backHint() {
 function tags(x) {
   return x.tags.map((t) => chip(t, t === "HOST" || t === "READY" || t === "NEXT HOST" ? "acc" : "warn")).join("");
 }
+function movable(r) { return r.phase === "idle" || r.live; }
 function seatRow(r, s, host) {
-  const me = S.me.id, mine = s.id === me, filled = !!s.id, out = s.seat > r.used;
+  const me = S.me.id, mine = s.id === me, filled = !!s.id, out = s.seat > r.used || s.port === "out";
   let cls = "row", attrs = "";
-  const target = host && sel && r.phase === "idle" && s.id !== sel;
+  const target = host && sel && movable(r) && s.id !== sel && s.port !== "off";
   if (target) {
     cls += " target";
     const body = {op: "seat", player: sel, seat: s.seat};
@@ -6217,15 +6419,16 @@ function seatRow(r, s, host) {
   if (sel && s.id === sel) cls += " sel";
   let label = "";
   if (target) label = attrs;
-  else if (r.phase === "idle" && host && filled) label = ` data-sel="${esc(s.id)}"`;
+  else if (movable(r) && host && filled) label = ` data-sel="${esc(s.id)}"`;
   else if (r.phase === "idle" && !host && !filled) label = ` data-ask='${esc(JSON.stringify({q: "Take P" + s.seat + (out ? " (it sits out of " + (r.title || "this game") + ")" : "") + "?", yes: "Take", body: {op: "seat", player: me, seat: s.seat}}))}'`;
   let h = `<div class="${cls}">` + (label ? `<button class="seat"${label} aria-label="P${s.seat}">P${s.seat}</button>` : `<div class="seat">P${s.seat}</div>`) + `<div class="main">`;
   if (filled) {
-    const t = s.tags.includes("NO GAME") ? "" : out ? chip("SITS OUT") : "";
+    const t = s.tags.includes("NO GAME") ? "" : out ? chip("SITS OUT") : s.port === "off" ? chip("NO PAD") : "";
     h += `<div class="name">${esc(s.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(s.status)}${tags(s)}${t}${s.wants ? chip("ASKS FOR P" + s.wants, "acc") : ""}</div>`;
-  } else h += `<div class="name off">Open${out ? " (sits out)" : ""}</div>`;
+  } else h += `<div class="name off">${s.port === "off" ? "No pad (COM or OFF)" : "Open"}${out ? " (sits out)" : ""}</div>`;
   h += `</div><div class="btns">`;
   if (target) h += `<button class="pri"${attrs}>Here</button>`;
+  else if (r.live && host && filled && !sel) h += `<button data-sel="${esc(s.id)}">Move</button>`;
   else if (r.phase === "idle" && !(sel && host)) {
     if (host && filled) h += `<button data-sel="${esc(s.id)}">Move</button>`;
     else if (host) h += "";
@@ -6251,7 +6454,7 @@ function renderRoom(r) {
   if (r.phase === "playing") {
     const away = r.seats.filter((s) => s.id && /^Playing/.test(s.status || "")).map((s) => s.name).filter((n) => n !== S.me.name);
     const meIn = /^Playing/.test(S.me.status || "");
-    h += `<div class="hint"><span>Playing <b>${esc(r.title)}</b>.${!meIn && away.length ? " Waiting for " + esc(away.join(", ")) + " to come back" + (r.secs != null ? ` (${r.secs} s)` : "") + "." : " " + backHint()}</span></div>`;
+    h += `<div class="hint"><span>Playing <b>${esc(r.title)}</b>.${!meIn && away.length ? " Waiting for " + esc(away.join(", ")) + " to come back" + (r.secs != null ? ` (${r.secs} s)` : "") + "." : " " + backHint()}${r.live ? " Move a player to change ports now." : ""}</span></div>`;
     if (host) h += `<div class="bar">` + confirmBtn("End game - back to room", "End " + (r.title || "the game") + " for everyone and go back to the room?", {op: "end"}, "go") + `</div>`;
   }
   h += `<div class="row"><div class="main"><div class="sub">Game</div><div class="name">${esc(r.title || "No game picked yet")}</div></div>`;
@@ -6262,8 +6465,9 @@ function renderRoom(r) {
   }
   if (sel) {
     const who = [...r.seats, ...r.watching].find((x) => x.id === sel);
-    h += `<div class="hint"><span>Move <b>${esc(who ? who.name : "?")}</b>: tap a seat, or</span>` + btn("Watch", {op: "seat", player: sel, seat: null}) +
-      (sel !== me ? confirmBtn("Remove", "Remove " + (who ? who.name : "them") + " from the room?", {op: "kick", player: sel}, "no") : "") +
+    const now = r.live ? " (it takes effect now, on every console)" : "";
+    h += `<div class="hint"><span>Move <b>${esc(who ? who.name : "?")}</b>: tap a seat${r.watching.length ? " or a watcher to swap" : ""}${now}, or</span>` + btn("Watch", {op: "seat", player: sel, seat: null}) +
+      (sel !== me && !r.live ? confirmBtn("Remove", "Remove " + (who ? who.name : "them") + " from the room?", {op: "kick", player: sel}, "no") : "") +
       `<button data-ui="cancel" class="no">Cancel</button></div>`;
   }
   const taken = r.seats.filter((s) => s.id).length;
@@ -6279,10 +6483,14 @@ function renderRoom(r) {
   if (r.used < r.seats.length) h += `<div class="sub" style="margin-top:6px">P${r.used + 1}-P${r.seats.length} sit out in ${esc(r.title || "this game")}.</div>`;
   h += `<h2 style="margin-top:14px">Watching (${r.watching.length})</h2>`;
   if (!r.watching.length) h += `<div class="empty">Nobody. A player who watches sees the game but holds no seat.</div>`;
+  const selSeat = sel ? r.seats.find((x) => x.id === sel) : null;
   for (const w of r.watching) {
     const mine = w.id === me;
-    h += `<div class="row${sel === w.id ? " sel" : ""}"><div class="seat">&mdash;</div><div class="main"><div class="name">${esc(w.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(w.status)}${tags(w)}${w.wants ? chip("ASKS FOR P" + w.wants, "acc") : ""}</div></div><div class="btns">`;
-    if (host && r.phase === "idle" && !sel) h += `<button data-sel="${esc(w.id)}">Move</button>`;
+    const swap = host && movable(r) && selSeat && (!r.live || r.in_game.includes(w.id));
+    const body = swap ? {op: "seat", player: w.id, seat: selSeat.seat} : null;
+    h += `<div class="row${sel === w.id ? " sel" : ""}${swap ? " target" : ""}"><div class="seat">&mdash;</div><div class="main"><div class="name">${esc(w.name)}${mine ? " (you)" : ""}</div><div class="sub">${statusChip(w.status)}${tags(w)}${w.wants ? chip("ASKS FOR P" + w.wants, "acc") : ""}</div></div><div class="btns">`;
+    if (swap) h += btn("In for " + selSeat.name, body, "pri");
+    else if (host && movable(r) && !sel) h += `<button data-sel="${esc(w.id)}">Move</button>`;
     h += `</div></div>`;
   }
   if (r.requests.length) {

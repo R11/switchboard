@@ -58,7 +58,7 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   2, every other task runs), and once this console's stream is ready it sends pad 0xFF; the wait ends at the first
   bundle with 0xFF in every seat (the host puts 0xFF in every seat without a console, empty or a bench player, while
   any console sends it). Every console therefore plays the same runs with the same pads through the wait, however long
-  its own drive took. A seat that has said ready reads as no buttons until the wait ends. The game's own network mode
+  its own drive took (watching consoles too: the helper holds the bundle until they are ready). A seat that has said ready reads as no buttons until the wait ends. The game's own network mode
   syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
 - The title waits for START and START goes straight to Battle: the title's countdown to the attract demo
   (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at 0x06052F54) becomes a nop, and the two menus after it return
@@ -80,6 +80,11 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
 - A seat with nobody in it at the start (a gap between players, or a console the host started without) is pad 0xFE
   from the first bundle: the hook reports that tap port empty, and the game makes it a COM (or OFF), so character
   select never waits for it. Seats keep their numbers: room P3 is the game's player 3.
+
+- Live seating (notes/design.md, Rooms): the hook never knows whose pad a port carries, so a port changing owner
+  mid-round is only a new byte in the bundle and the game keeps reading it. A port unplugged at the start stays so
+  (the hook latches 0xFE at run 0 only; 0xFE later in a plugged port would read as every button but B), so the
+  helper never puts 0xFE in mid-game: a player put out leaves an idle pad there (a bomber that stands still).
 
 ## Game facts (stock disc)
 

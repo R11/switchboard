@@ -19,6 +19,7 @@ from test_lockstep import LsSaturn, pad_of, session_file
 
 sb = test_rooms.sb
 DH, BM = test_rooms.DH, test_rooms.BM
+BM_DELAY = test_rooms.BM_DELAY
 LAN_HOST = {"host": "192.168.1.20:7926"}
 POST = dict(LAN_HOST, **{"x-switchboard": "1", "content-type": "application/json"})
 
@@ -435,6 +436,197 @@ class Round6Polish(Page):
                 start += n
                 seen += n
             self.assertEqual(seen, 10)
+
+class LiveSwaps(Page):
+    """While a lockstep game plays, the host moves, swaps and benches players from the page and brings in a member who
+    watches: every console's game takes the change at the same frame, and the room shows it."""
+
+    def playing(self, names, sit_out=(), go_without=()):
+        ls, ws = self.pages(*names)
+        self.out = {}
+        for l in ls:
+            l.ls = sb.Lockstep(l)
+            buf = self.out[l.name] = bytearray()
+            l.ls.deliver = (lambda b: lambda data: b.extend(data) or True)(buf)
+        a, wa = ls[0], ws[0]
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(ws[1])["rooms"][0]["id"]
+        for w in ws[1:]:
+            self.do(w, op="join", room=rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == len(ls), 5, "joined")
+        for l, seat in sit_out:
+            self.assertEqual(self.do(wa, op="seat", player=l.hid.hex(), seat=seat)[0], 200)
+        self.assertEqual(self.do(wa, op="start")[0], 200)
+        for l in ls:
+            if l.name not in go_without:
+                l.set_local(game=BM, where=sb.W_SWITCHBOARD, title="SATURN BOMBERMAN")
+        self.advance(2.0)
+        if go_without:
+            self.advance(sb.START_LOAD_S, dt=1.0)
+            self.assertEqual(self.do(wa, op="decide", what="go")[0], 200)
+            self.advance(2.0)
+        self.on = [l for l in ls if l.name not in go_without]
+        for l in self.on:
+            self.assertTrue(l.ls.go(BM), l.name)
+        self.run = 0
+        return ls, ws
+
+    def runs(self, n):
+        for _ in range(n):
+            for i, l in enumerate(self.on):
+                l.ls.from_saturn(sb.ls_up(self.run, pad_of(i)(self.run)))
+            self.run += 1
+            self.advance(0.05, dt=0.05)
+
+    def bundles(self, l, seats):
+        return [row for _, row in sb.LsDownParser(seats).feed(bytes(self.out[l.name]))]
+
+    def test_a_member_seated_past_the_games_ports_runs_it_and_is_swapped_in_live(self):
+        names = ("A", "B", "C", "D")
+        ls, ws = self.pages(*names)
+        a, b, c, d = ls
+        wa, wb, wc, wd = ws
+        self.out = {}
+        for l in ls:
+            l.ls = sb.Lockstep(l)
+            buf = self.out[l.name] = bytearray()
+            l.ls.deliver = (lambda bb: lambda data: bb.extend(data) or True)(buf)
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(ws[1])["rooms"][0]["id"]
+        for w in ws[1:]:
+            self.do(w, op="join", room=rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 4, 5, "joined")
+        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=9)[0], 200)     # D in P9: sits out
+        self.do(wa, op="start")
+        self.advance(1.0)
+        st = a.rooms.room().start
+        self.assertEqual((st["plays"], st["watchers"]), ([a.hid, b.hid, c.hid], [d.hid]))
+        self.assertEqual(d.want, BM)                            # D's console loads the game too
+        for l in ls:
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD, title="SATURN BOMBERMAN")
+        self.advance(2.0)
+        for l in ls:
+            self.assertTrue(l.ls.go(BM), l.name)
+        self.on, self.run = ls, 0
+        self.runs(30)
+        self.advance(1.0)
+        self.assertEqual(self.get(wa)["room"]["seats"][8]["status"], "Watching SATURN BOMBERMAN")
+        state = self.get(wa)["room"]
+        self.assertTrue(state["live"])
+        self.assertEqual([x.get("port") for x in state["seats"][:4]], ["now", "now", "now", "out"])
+        # winner stays, next challenger in: B out, D in, in one move
+        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=2)[0], 200)
+        n = a.ls.relay.map_from
+        self.assertEqual(n, a.ls.relay.next)
+        self.runs(40)
+        self.advance(1.0)
+        self.assertEqual(self.seat_names(wa)[:3] + self.seat_names(wa)[8:9], ["A", "D", "C", "B"])
+        self.assertEqual(self.get(wa)["news"], "Now: D to P2, B out")
+        self.until(lambda: self.seat_names(wb)[1] == "D" and self.get(wd)["news"] == "Now: D to P2, B out", 5,
+                   "everyone sees the new seats")
+        self.until(lambda: d.ls.seat == 1 and b.ls.seat is None, 5, "the consoles know their ports")
+        rows = {l.name: self.bundles(l, 3) for l in ls}
+        k = min(len(v) for v in rows.values())
+        self.assertGreater(k, n + 20)
+        for name in "BCD":
+            self.assertEqual(rows[name][:k], rows["A"][:k], name)   # one game on every console
+        delay = BM_DELAY
+        for f in range(delay, k):
+            src = 3 if f >= n else 1                            # port 2 plays D from frame n, B before it
+            want = [sb.ls_pad(pad_of(s)(f - delay)) for s in (0, src, 2)]
+            self.assertEqual(list(rows["A"][f]), want, "frame %d" % f)
+        self.assertEqual(a.ls.relay.desync, 0)
+
+    def test_the_host_swaps_benches_and_brings_back_and_a_watcher_asks_and_is_given(self):
+        (a, b, c, d), (wa, wb, wc, wd) = self.playing(("A", "B", "C", "D"))
+        self.runs(20)
+        self.assertEqual(self.do(wa, op="seat", player=a.hid.hex(), seat=3)[0], 200)     # A and C swap
+        self.runs(10)
+        self.assertEqual(a.ls.relay.ports, [2, 1, 0, 3])
+        self.assertEqual(self.do(wa, op="seat", player=b.hid.hex(), seat=None)[0], 200)  # B watches: P2 idle
+        self.runs(10)
+        self.assertEqual(a.ls.relay.ports, [2, None, 0, 3])
+        self.until(lambda: b.ls.seat is None and a.ls.seat == 2 and c.ls.seat == 0, 5, "ports")
+        self.assertEqual(self.do(wb, op="request", seat=2)[0], 200)                       # B asks for P2 back
+        self.advance(1.0)
+        self.assertEqual(self.do(wa, op="grant", player=b.hid.hex(), yes=True)[0], 200)
+        self.runs(10)
+        self.assertEqual(a.ls.relay.ports, [2, 1, 0, 3])
+        self.assertEqual(self.seat_names(wa)[:3], ["C", "B", "A"])
+        ref = self.bundles(a, 4)
+        for l in (b, c, d):
+            got = self.bundles(l, 4)
+            self.assertEqual(got[:len(ref)], ref[:len(got)], l.name)
+        self.assertGreater(len(ref), 40)
+
+    def test_live_moves_into_an_unplugged_port_or_of_a_console_not_in_the_game_are_refused(self):
+        (a, b, c, d), (wa, wb, wc, wd) = self.playing(("A", "B", "C", "D"), go_without=())
+        self.runs(5)
+        self.assertEqual(self.do(wb, op="seat", player=d.hid.hex(), seat=1)[0], 403)     # only the host
+        self.assertEqual(self.do(wb, op="seat", player=b.hid.hex(), seat=None)[1]["error"],
+                         sb.WEB_ERRORS[sb.E_PLAYING])           # a guest's own moves wait for the game's end
+        before = self.seat_names(wa)
+        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=5)[0], 200)     # past the ports: sits out
+        self.assertEqual(a.ls.relay.ports, [0, 1, 2, None])
+        self.assertEqual(self.seat_names(wa)[4], "D")
+        self.assertEqual(before[:3], self.seat_names(wa)[:3])
+        self.assertEqual(self.get(wa)["news"], "Now: D out")
+
+    def test_a_port_with_no_pad_and_a_member_whose_console_is_not_in_the_game(self):
+        (a, b, c, d), (wa, wb, wc, wd) = self.playing(("A", "B", "C", "D"), go_without=("C",))
+        self.runs(5)
+        self.assertEqual(a.ls.relay.absent, {2})
+        st, err = self.do(wa, op="seat", player=d.hid.hex(), seat=3)
+        self.assertEqual((st, err["error"]), (409, sb.WEB_ERRORS[sb.E_PORT_OFF]))
+        st, err = self.do(wa, op="seat", player=c.hid.hex(), seat=2)
+        self.assertEqual((st, err["error"]), (409, sb.WEB_ERRORS[sb.E_NOT_IN_GAME]))
+        self.assertEqual(self.seat_names(wa)[:3], ["A", "B", "C"])
+        self.assertEqual(a.ls.relay.ports, [0, 1, 2, 3])
+        self.assertEqual([x.get("port") for x in self.get(wa)["room"]["seats"][:3]], ["now", "now", "off"])
+
+    def test_a_room_host_outside_the_game_asks_the_lockstep_host(self):
+        ls, ws = self.pages("A", "B", "C", "D")
+        a, b, c, d = ls
+        wa = ws[0]
+        test_rooms.lists(a, {DH: "DIE HARD ARCADE"})           # the room's host has no Bomberman
+        self.out = {}
+        for l in ls:
+            l.ls = sb.Lockstep(l)
+            buf = self.out[l.name] = bytearray()
+            l.ls.deliver = (lambda bb: lambda data: bb.extend(data) or True)(buf)
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(ws[1])["rooms"][0]["id"]
+        for w in ws[1:]:
+            self.do(w, op="join", room=rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 4, 5, "joined")
+        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=9)[0], 200)
+        self.do(wa, op="start")
+        self.advance(1.0)
+        st = a.rooms.room().start
+        self.assertEqual((st["plays"], st["watchers"], st["lshost"]), ([None, b.hid, c.hid], [d.hid], b.hid))
+        for l in (b, c, d):
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD, title="SATURN BOMBERMAN")
+        self.advance(2.0)
+        for l in (b, c, d):
+            self.assertTrue(l.ls.go(BM), l.name)
+        self.on, self.run = [b, c, d], 0
+        self.runs(20)
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=3)[0], 200)     # D in for C
+        self.runs(10)
+        self.assertEqual(b.ls.relay.ports, [None, 1, 3])
+        self.until(lambda: d.ls.seat == 2 and c.ls.seat is None, 5, "the consoles know their ports")
+
 
 class Others(Page):
     def setUp(self):

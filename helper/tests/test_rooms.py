@@ -327,7 +327,7 @@ class Start(Rooms):
             self.assertTrue(l.ls.pending, l.name)
             self.assertEqual(struct.unpack(">I", l.ls.pending[6:10])[0], sb.ls_start_seed(3, 1), l.name)
             self.assertTrue(l.ls.go(BM), l.name)
-        self.assertEqual(a.ls.recv, {b.hid: 1, c.hid: 2, d.hid: None})
+        self.assertEqual(a.ls.recv, {b.hid: 1, c.hid: 2, d.hid: 3})   # the watcher is a source, in no port
         self.assertEqual(a.ls.relay.dead, set())
         frames = {}
         for run in range(40):                                   # A, B and C play; D's Saturn sends nothing at all

@@ -423,7 +423,8 @@ member's disc changes.
   moves anyone (swapping with whoever is in the seat) or makes them watch, sets the game and public/private,
   invites, answers seat requests, and starts. Anyone else can watch, take an open seat, ask the host for a seat
   (shown on the host's screen and as a prompt; Give it or Ignore; an ignored request, or one unanswered for 30 s,
-  is withdrawn and the guest told), and leave. Seats change only between games.
+  is withdrawn and the guest told), and leave. A guest's own seat changes wait for the game's end; the host's do
+  not in a lockstep game (*Live seating* below).
 - **Public and private.** A public room takes anyone; a private one only the invited, who get Accept/Decline. The
   old one-to-one "play with me" is Invite to play: a private room with one invite. A player whose screen shows no
   rooms (a game disc's switchboard, an older menu: INFO lobby flag 40 clear) is asked to play the old way instead
@@ -465,8 +466,17 @@ member's disc changes.
   Saturn reset, its call ended) the room is IDLE at once and every seat's session ends (LS_END from the host ends a
   room session instead of playing on alone), so its consoles go back to the room (a MiSTer to the lobby disc) and
   the next Start works on the first press.
-- **Watchers** run the game in the session but send no pads: LS_START and LS_IN carry seat FF, the host sends them
-  the bundles from what they hold and never waits for them, so a slow or stalled watcher stalls nobody.
+- **Watchers** run the game in the session: in a lockstep game every member with the game that plays no port (watching,
+  or seated past the game's ports) is one. They send their pads like the seats, but the host waits for a watcher's
+  pad only once a port plays it, and at a sync point (below); otherwise a slow or stalled watcher stalls nobody.
+- **Live seating** (lockstep games). While the game plays, the host moves, swaps or benches anyone and gives a
+  request, as between games; the room's seats change and so do the ports. Each console in the session is a source
+  (the start's plays, then its watchers, in that order); the lockstep host's map says which source each port plays
+  (none: an idle pad), and a change applies from the next frame it bundles, so every console's game takes it at the
+  same input step. A port that had no pad at the start stays unplugged for the session (the game made it a COM or
+  OFF), so a move into it is refused (error 24), as is one that puts a member whose console is not in the session
+  into a port (error 23). Nobody joins the room while it plays. The room's host, when it is not the lockstep host,
+  sends LS_SEAT; the lockstep host sends LS_MAP to every console on a change and with each health report.
 
 Room entry (ROOMS): `handle u8, flags u8, game u32, seats u8, taken u8, members u8, host idx u8, k u8, k x member
 idx, host name len+bytes`. Handles are this helper's small numbers for rooms; idx 0 is us, FF a member we hold no
@@ -521,6 +531,8 @@ There is no login: identity is the helper the page came from.
   over the last 2 s, with each Saturn's own stall count. The lockstep host computes it and sends LS_HEALTH; the
   others show the copy. Relay: bytes each way, payloads lost, and when the partner was last heard.
 - No "up next" queue yet: it needs a field in the ROOM datagram.
+- Live seating: during a lockstep game the host's seat rows keep Move; a selected player's targets are the ports
+  (now) and the watchers ("In for X": the watcher takes that port, X watches), so winner-stays is two taps.
 
 ### Helper <-> helper datagrams
 
@@ -540,13 +552,15 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | BYE | reason u8: 0 hang-up (final), 1 helper stopping (relinked when it returns) |
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
-| LS_START (11) | session u32, game u32, seats u8, delay u8, your seat u8 (0-based; FF a watcher), pad u8: host to each seat and watcher, every 0.5 s until it answers |
-| LS_IN (12) | session u32, seat u8 (FF: a watcher, n 0), have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}: seat to host on every new pad and every 50 ms |
+| LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8: host to each seat and watcher, every 0.5 s until it answers |
+| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads: host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone) |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
 | ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
+| LS_MAP (19) | session u32, from frame u32, n u8, n x source u8 (FF: an idle pad): the lockstep host's ports, to every console on a change (three times) and every 2 s |
+| LS_SEAT (20) | session u32, n u8, n x helper id 8 (zero: nobody): the room's host asks the lockstep host to seat these from its next frame |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
 
 ### Lockstep sessions (patches/bomberman, patches/guardian-heroes)
@@ -572,7 +586,9 @@ with no session record (the library goes in as on the disc) and leaves both word
 The pad sampled at run n is played at run n + delay by every console: the host bundles frame f once every seat's
 pad for f is in (frames below the delay are idle pads, and bundle 0 waits until every seat has sent its run 0, so a
 console that boots faster does not wait for the others inside the intro movie), and every seat's helper feeds its Saturn the same bundles
-as deltas on the previous one. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
+as deltas on the previous one. At a sync point (a console's pad is FF: its game waits there for the others) every
+port with no console reads FF too, and the host also waits for every watching console's pad: until each is FF, port 1
+reads 0, so no console leaves the wait before a watcher reaches it. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles
 past its run, so the 16-byte FIFO, read once a field, never fills. A repeat for a bundle sent 0.4 s ago resends
 from there. A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host

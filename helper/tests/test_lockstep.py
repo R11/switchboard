@@ -247,6 +247,77 @@ class Relay(unittest.TestCase):
         self.assertEqual((self.r.desync, self.r.first_desync), (2, (8, {0: 5, 1: 5, 2: 6})))
 
 
+class LiveSeats(unittest.TestCase):
+    """A port plays whichever console the host says, from the next frame it bundles; bundles already made never change."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.r = sb.LsRelay(3, 2, self.clock, 1, 4)    # three ports, four consoles: source 3 watches
+        self.r.lined_up = True
+        self.r.emit()
+
+    def frame(self, f, pads):
+        for s, p in enumerate(pads):
+            if p is not None:
+                self.r.put(s, f, p)
+
+    def test_a_watcher_holds_nothing_until_a_port_plays_it_and_then_its_pad_is_that_ports(self):
+        self.frame(2, (1, 2, 3, None))
+        self.assertEqual(self.r.emit(), [2])                    # the watcher's pad is not waited for
+        self.assertEqual(self.r.remap([0, 3, 2]), 3)            # the watcher in for port 2, from frame 3
+        self.frame(3, (4, 5, 6, None))
+        self.assertEqual((self.r.emit(), self.r.missing()), ([], [3]))
+        self.frame(3, (None, None, None, 0x21))
+        self.frame(4, (7, 0x3F, 9, 0x22))                     # source 1 sits out: its pad is never played
+        self.assertEqual(self.r.emit(), [3, 4])
+        self.assertEqual([self.r.bundles[f] for f in (2, 3, 4)],
+                         [bytes([1, 2, 3]), bytes([4, 0x21, 6]), bytes([7, 0x22, 9])])
+
+    def test_ports_swap_and_a_port_put_out_plays_an_idle_pad(self):
+        self.assertEqual(self.r.remap([2, None, 0]), 2)
+        self.assertIsNone(self.r.remap([2, None, 0]))          # the same ports: nothing to change
+        self.frame(2, (0x10, 0x11, 0x12, 0x13))
+        self.assertEqual(self.r.emit(), [2])
+        self.assertEqual(self.r.bundles[2], bytes([0x12, 0, 0x10]))
+
+    def test_a_port_unplugged_at_the_start_stays_unplugged_and_no_other_port_is_ever_unplugged(self):
+        r = sb.LsRelay(3, 2, self.clock, 1, 4)
+        r.lined_up = True
+        r.dead.add(1)
+        r.absent.add(1)
+        r.emit()
+        self.assertEqual(r.remap([3, 0, 2]), 2)                 # the game made port 2 a COM: no pad goes in
+        self.assertEqual(r.ports, [3, None, 2])
+        r.remap([None, 0, 2])                                   # port 1 put out mid-game: an idle pad, not unplugged
+        for s, p in enumerate((5, 6, 7, 8)):
+            r.put(s, 2, p)
+        r.emit()
+        self.assertEqual(r.bundles[2], bytes([0, sb.LS_ABSENT[1], 7]))
+
+    def test_a_watching_console_reaches_a_sync_point_with_the_seats(self):
+        sync = sb.LS_SYNC[1]
+        for s in range(4):
+            self.r.put_hash(s, 0, 1)                            # every source is a console
+        self.frame(2, (sync, sync, sync, None))
+        self.assertEqual((self.r.emit(), self.r.missing()), ([], [3]))      # at a sync point the watcher is waited for
+        self.frame(2, (None, None, None, 0x01))                 # its drive is not ready yet
+        self.frame(3, (sync, sync, sync, sync))
+        self.assertEqual(self.r.emit(), [2, 3])
+        self.assertEqual(self.r.bundles[2], bytes([0, sync, sync]))         # not everyone is there: the wait goes on
+        self.assertEqual(self.r.bundles[3], bytes([sync] * 3))
+        self.frame(4, (1, 2, 3, None))
+        self.assertEqual(self.r.emit(), [4])                    # out of the wait, the watcher holds nothing again
+
+    def test_a_given_up_console_does_not_hold_a_sync_point(self):
+        sync = sb.LS_SYNC[1]
+        for s in range(3):
+            self.r.put_hash(s, 0, 1)
+        self.r.dead.add(2)
+        self.frame(2, (sync, sync, None, None))
+        self.assertEqual(self.r.emit(), [2])
+        self.assertEqual(self.r.bundles[2], bytes([sync] * 3))
+
+
 class Feed(unittest.TestCase):
     def feed(self, f, run, pad=0, info=0):
         return f.feed(sb.ls_up(run, pad, info))
