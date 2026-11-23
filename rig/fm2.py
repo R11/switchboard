@@ -4,7 +4,7 @@ lsbots seat or another real console. Waits are game steps read from the hook (it
 stalls waits as long in game terms.
 
   RIG=<kit> $RIG/.venv/bin/python rig/fm2.py [--port 7788] [--bots 7790] [--other CMD] [--tag fm]
-                                             [--shots 10] [--every 60] [--play SECS] [--no-flow]
+                                             [--shots 10] [--every 60] [--play SECS] [--no-flow] [--sym SYM]
 
 Starts at the title (lockstep starts there; before it each console boots on its own). --other: a shell command with
 {btn} (start, a, right, ...) run where the other real console presses for itself (MiSTer: ssh mister "echo 'press
@@ -54,9 +54,10 @@ def main():
     ap.add_argument("--every", type=int, default=120)
     ap.add_argument("--play", type=float, default=0, help="seconds of continuous play after the flow")
     ap.add_argument("--no-flow", action="store_true", help="already in a fight: only --play")
+    ap.add_argument("--sym", default=HOOK_SYM, help="the hook build's symbols (its S address)")
     a = ap.parse_args()
     ctl, bots = Ctl(a.port), Bots(a.bots)
-    s_addr = next(int(w[0], 16) for w in (l.split() for l in open(HOOK_SYM)) if w[2] == "_S")
+    s_addr = next(int(w[0], 16) for w in (l.split() for l in open(a.sym)) if w[2] == "_S")
 
     def state():
         """(armed, run): run is the game steps played in lockstep."""

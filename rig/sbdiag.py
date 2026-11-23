@@ -5,7 +5,7 @@
     hashes.csv         every state hash the host gets: frame, seat, hash, monotonic time
     <sid>-r<run>-s<seat>-<time>.bin   work RAM high (1 MB) from our Saturn, sent by a DIAG hook build
                        (patches/bomberman: DIAG=1 ./build.sh) once it has been held about 2 s at one run;
-                       a D7 x4 mark carries its own byte count (patches/megamix DIAG: 512 block hashes)
+                       a D7 x4 mark carries its own byte count (patches/megamix DIAG: work RAM high and two backup RAM sums)
   SBDIAG_HOLD_ON_DESYNC=1, or a file DIR/hold-on-desync: at the first desync the host writes <session>.hold (needs
   --session; the file need not exist), so every console stops a few runs later and a DIAG build dumps there.
   A Beetle console sends its dump at the line rate (minutes); `macemu.py ctl peek` reads its RAM at once.

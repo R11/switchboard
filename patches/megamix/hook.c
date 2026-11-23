@@ -197,8 +197,8 @@ static unsigned short local_pad(void)
 }
 
 #ifdef DIAG
-/* Bench only: held about 2 s at one run, send D7 x4, a byte count, a byte per 4 KB block of work RAM high, then
-   the backup RAM's sum at boot and now (rig/sbdiag.py writes it to a file). */
+/* Bench only: held about 2 s at one run, send D7 x4, a byte count, work RAM high, then the backup RAM's sum at
+   boot and now (rig/sbdiag.py writes it to a file). */
 static void put(unsigned char b)
 {
     while (!(rd(LSR) & 0x20))
@@ -229,23 +229,15 @@ static void put32(unsigned long v)
 
 static void dump(void)
 {
-    const volatile unsigned long *p;
-    unsigned long h, n;
+    const volatile unsigned char *p;
     int i;
 
     for (i = 0; i < 4; i++)
         put(0xD7);
-    put(0);
-    put(0);
-    put((256 + 8) >> 8);
-    put((256 + 8) & 0xFF);
-    for (p = (const volatile unsigned long *)0x26000000; p < (const volatile unsigned long *)0x26100000;) {
-        for (h = 0, n = 0; n < 0x400; n++, p++)
-            h = ((h << 5) | (h >> 27)) ^ *p;
-        h ^= h >> 16;
-        put((unsigned char)(h ^ (h >> 8)));
-    }
-    put32(bup_boot);                        /* then the backup RAM's sum at boot and now */
+    put32(0x100000 + 8);
+    for (p = (const volatile unsigned char *)0x26000000; p < (const volatile unsigned char *)0x26100000; p++)
+        put(*p);
+    put32(bup_boot);
     put32(bup_sum());
 }
 #endif
