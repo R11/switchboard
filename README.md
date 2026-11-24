@@ -53,6 +53,8 @@ python3 -I mkdisc.py "SRC.cue" OUTDIR [--dial '#123#' --wait '#023#'] [--direct 
 
 It reads XBMAP.BIN and the game's GAMEINFO.BIN from the source disc and appends the payload to the image. The matchmaking numbers default to the route in the disc's XBAND.BIN (`#1nn#` to dial, `#0nn#` to wait). The result goes over XBAND.BIN's extent in a new Track 01 (fresh EDC/ECC), and a new cue (`<stem> SWITCHBOARD.cue`) points at the untouched audio tracks. It never writes to the source disc.
 
+`mkonline.py GAME SRC.cue OUT` (or `all SRC_DIR OUT`) makes the installed online discs (SBDH ... SBMEGA) from their source images with the recorded arguments, checking each source's Track 01 md5 and the result against a reference; `rig/patchkit.sh DIR` packs it with the built images, hooks and the H2H files into a kit that needs only Python 3.
+
 `rig/nasdisc.sh` rebuilds, runs mkdisc and uploads Track 01 + cue to the NAS (`netlink-tests/<NAME>/<NAME>.cue`). The other `rig/` scripts drive the MiSTer and Mac Beetle test bench.
 
 ## Helper
