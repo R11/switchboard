@@ -2,7 +2,7 @@
 
 Disc: Guardian Heroes (USA) MK-81035 V1.002 (19960328), NAS `roms/sega/saturn/Guardian Heroes/` (Track 01 data, 23
 CD-DA tracks). No XBAND files on the stock disc. Final online disc: NAS `Saturn/online/SBGH/SBGH.cue` (match id
-37B3D52C, Track 01 md5 063f32baebeff5bc51a8d2eb671c7f54), MiSTer MGL `/media/fat/netlink-mgl/sb-gh.mgl`.
+17A6CE89, Track 01 md5 27fd9deefbd545958af1bc2bf1e0db77), MiSTer MGL `/media/fat/netlink-mgl/sb-gh.mgl`.
 
 ## Build
 
@@ -15,7 +15,7 @@ CD-DA tracks). No XBAND files on the stock disc. Final online disc: NAS `Saturn/
 
 `--mailbox 060033FC` is required: the game's first file covers the default 0x06005FFC (see the switchboard commit).
 A session file names the disc's match id, the seats and `"pad": 2`:
-`{"game": "37B3D52C", "seats": ["MAC", "R11", "BOT3", "BOT4", "BOT5", "BOT6"], "delay": 6, "pad": 2}`.
+`{"game": "17A6CE89", "seats": ["MAC", "R11", "BOT3", "BOT4", "BOT5", "BOT6"], "delay": 6, "pad": 2}`.
 
 ## The disc
 
@@ -152,8 +152,8 @@ story mode: the wait masks every interrupt, and the SCU keeps what arrived meanw
   vblank-out). It took a step: the pad step and the step count went one frame ahead of the main loop on that console
   only (0x0601DD68, the main loop's pass count, one apart at the same run), and the game states parted.
 
-Versus survived the same events on the bench; story co-op had the stalls (a continue holds one console waiting for the
-other) and the slave work to show it. The fix is the vblank handler bullet under The hook.
+The unfixed build also hung under jitter in the title menu (below), so neither is specific to story mode; why the
+versus benches showed neither is not established. The fix is the vblank handler bullet under The hook.
 
 Harness: Beetle in-process (`beetle_saturn_cart` None), a plain build of this disc (`mkgh.py --plain`) with the hook
 plus a scratch block that, in place of the UART, takes each run's two pads from a table the driver writes, logs every
@@ -162,10 +162,13 @@ for its bundle) and a busy loop up to B iterations there (a slow console). Both 
 indexed by runs (walk right, attacks, C through dialogue, Start for each "You Lost..."); the reference run records it
 and the jittered runs replay it. Logged every run: the RNG state, 0x0601D6B8, the run, the overlay, a hash of the
 globals 0x0601D6BC-0x0601DFC0, a hash of one 8 KB block of 0x06020000-0x06100000 and of low RAM (in turn). Referents:
-the runs of the run without jitter (the same build, the same script); the stalled fields are the scratch block's own
-count. The block hash also differs, alone, for 0x0602C000 (SBL's pad buffers) and 0x06046000 (the DMA list pointers)
-in every jittered run, and for 0x06064000 at four runs of player select (a CD buffer): never followed by any other
-difference.
+the same runs of the run without jitter (the same build, the same script); the stalled fields are the scratch block's
+own count. The block hash also differs, alone, for 0x0602C000 (not identified; the pad state ends just below it) and
+0x06046000 (the DMA list pointers) in every jittered run, and for 0x06064000 (inside the overlay area) at four runs of
+player select and, in the runs that reached it, at nearly every sample of the title and attract mode after the attract
+movie: never followed by any other difference. What it holds there is not identified. The scratch block's tables
+belong in the hook's bss: the attract movie wrote a canary at 0x06001C00-0x06001C3F (the master stack runs down from
+0x06002000).
 
 | Build, jitter | Measured |
 |---|---|
@@ -180,9 +183,16 @@ difference.
 
 The 130000 runs: title, player select (Han and Ginjirou), STAGE-01 Awakening (tavern, town), its EXP screen, the
 graveyard stages, the scene that ends in the branch choice ("Go to a nearby small village" / "Go to the forest and
-rest", run 69960), EXP, STAGE-05 Powerless Resistance to run 130000; 4 "You Lost..." answered (runs 16974, 30161, 63642,
-99062), 3 EXP screens (17078, 49157, 70513), 7 overlay loads. 2P played until about run 35000: the script's directions
-had moved one "You Lost..." cursor to GIVE UP before its Start.
+rest", run 69960), EXP, STAGE-05 Powerless Resistance to run 130000; 4 "You Lost..." answered, 3 EXP screens, 7
+overlay loads. 2P played until about run 35000: the script's directions had moved one "You Lost..." cursor to GIVE
+UP before its Start. From here on a "You Lost..." player sends nothing but Start until it is answered, and each run
+chose its presses from its own state (adaptive) rather than replaying the reference's; the recorded scripts then show
+they all pressed alike:
+
+| This build, the same three jitters | Measured |
+|---|---|
+| 130000 runs, co-op with continues as the game counts them | 0 runs differ in any of the six values, scripts byte-identical. Both players through STAGE-01, EXP, the graveyard and village stages, 9 continues, game over at run 86701 (OVER.BIN), SEGA/TRE screens, the title, the attract movie (DEMO.BIN, which runs its own vblank-in and the stock vblank-out: no steps for over 3000 fields, and a different number of vblank-outs in each run), the attract versus demo to 130000. 552024 / 395648 / 469237 fields for 158315 / 76638 / 91720 stalled |
+| 150000 runs, co-op, the scratch block sets the continues left (0x0601DBA4) to 9 at every step | 0 runs differ, scripts byte-identical. Both players throughout: STAGE-01, EXP, graveyard, village stages, 33 "You Lost..." answered, the three-way branch ("Approach castle from the forest" / "... from the town" / "Avoid the battle in town", run 130680), both EXP screens, STAGE-09 Den of Thieves to 150000; 566327 / 400031 / 482095 fields for 182486 / 88389 / 105630 stalled |
 
 Bench: MiSTer (R11, seat 2, NAS `online-test/SBGHT`, MGL `sb-ght.mgl`, both since removed; main's helper) and the Mac
 Beetle rig (MAC, seat 1, host, no cart, rig/sbdiag.py with hold on desync), delay 6, session file, this build (match id
@@ -200,6 +210,14 @@ Lost..." answered with that player's Start alone. Referents as in Bench (2026-11
 
 Each co-op session reached only the end of STAGE-01 in 25 minutes (the rig's play is slow); the later stages, the
 branch and stage loads after STAGE-01 are covered by the harness, not the bench.
+
+## Installed (2026-11-24)
+
+- NAS `Saturn/online/SBGH/`: Track 01 md5 27fd9deefbd545958af1bc2bf1e0db77 (match id 17A6CE89; byte for byte the
+  Track 01 benched as SBGHT), switchboard from this branch (main's). The one before (b64bbd37acb650277a5d0ec87f6acaf4,
+  match id 37B3D52C) and the cue are in `/volume1/games/sb-backup-ghcoop/`. The cue did not change. The MiSTer reads
+  the new Track 01 through its mount (same md5).
+- The helper did not change; nothing installed on the MiSTer or the DreamPi.
 
 ## Open
 
