@@ -2,7 +2,7 @@
 
 Disc: Guardian Heroes (USA) MK-81035 V1.002 (19960328), NAS `roms/sega/saturn/Guardian Heroes/` (Track 01 data, 23
 CD-DA tracks). No XBAND files on the stock disc. Final online disc: NAS `Saturn/online/SBGH/SBGH.cue` (match id
-17A6CE89, Track 01 md5 27fd9deefbd545958af1bc2bf1e0db77), MiSTer MGL `/media/fat/netlink-mgl/sb-gh.mgl`.
+A06F0BFF, Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a), MiSTer MGL `/media/fat/netlink-mgl/sb-gh.mgl`.
 
 ## Build
 
@@ -15,7 +15,7 @@ CD-DA tracks). No XBAND files on the stock disc. Final online disc: NAS `Saturn/
 
 `--mailbox 060033FC` is required: the game's first file covers the default 0x06005FFC (see the switchboard commit).
 A session file names the disc's match id, the seats and `"pad": 2`:
-`{"game": "17A6CE89", "seats": ["MAC", "R11", "BOT3", "BOT4", "BOT5", "BOT6"], "delay": 6, "pad": 2}`.
+`{"game": "A06F0BFF", "seats": ["MAC", "R11", "BOT3", "BOT4", "BOT5", "BOT6"], "delay": 6, "pad": 2}`.
 
 ## The disc
 
@@ -244,12 +244,13 @@ A06F0BFF, Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a), rig/gh6.py --boot. Ref
 | C1 4C0BC92F, story co-op, 10 min | 0 desyncs over 36959 frames; bundles 0-35999 digest e2f7c7d3173e2b9b on both; 60 frames/s; stalls / drops Mac 132 / 147, MiSTer 14 / 106; rx errors 0 / 0; held at run 36959 (STAGE-01, both fighting): 102 of 71680 pixels differ, all inside the two scaled fighters on equal poses, HP and positions |
 | V1 3D62EAE1, versus 2 seats, 10 min | 0 desyncs over 35002 frames; bundles 0-34199 digest df4f04b94c878816 on both; a battle (Han over Randy), then the versus score screens; 59 frames/s; stalls / drops Mac 103 / 627, MiSTer 89 / 582; rx errors 0 / 0; held at run 35002 (score table): 0 pixels differ |
 
-## Installed (2026-11-24)
+## Installed (2026-11-24, MACL)
 
-- NAS `Saturn/online/SBGH/`: Track 01 md5 27fd9deefbd545958af1bc2bf1e0db77 (match id 17A6CE89; byte for byte the
-  Track 01 benched as SBGHT), switchboard from this branch (main's). The one before (b64bbd37acb650277a5d0ec87f6acaf4,
-  match id 37B3D52C) and the cue are in `/volume1/games/sb-backup-ghcoop/`. The cue did not change. The MiSTer reads
-  the new Track 01 through its mount (same md5).
+- NAS `Saturn/online/SBGH/`: Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a (match id A06F0BFF, the `-mhitachi` hook;
+  byte for byte the Track 01 benched as SBGHM), switchboard from this branch (main's). The one before
+  (27fd9deefbd545958af1bc2bf1e0db77, match id 17A6CE89) and the cue are in `/volume1/games/sb-backup-macl/SBGH/`, the
+  one before that in `/volume1/games/sb-backup-ghcoop/`. The cue did not change. The MiSTer reads the new Track 01
+  through its mount (same md5).
 - The helper did not change; nothing installed on the MiSTer or the DreamPi.
 
 ## Open
