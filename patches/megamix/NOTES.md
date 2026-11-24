@@ -44,8 +44,17 @@ and the game went back to the CD player (error 2 through the BIOS's 0x0600026C).
   session 20 of them point at the hook's own count, which advances by SGL's fields per frame (gbr+18) once per run,
   so every console reads the same value at the same run. 0x06014990 keeps the real count: a sound command's 50-field
   timeout (0x06014962), which must not stall when no run passes.
-- Pads: SGL's digital bits active high, `R L D U St A C B | R X Y Z L 0 0 0`; the low 3 bits are never set, so a pad
-  never reads as the helper's FFFF / FFFE.
+- VDP1's end-of-frame status: the fight camera backs off while VDP1 overruns (game facts below), which is each
+  console's own timing. In a session the vblank callback stores the status in the hook (its literal 0x0603A45C), each
+  console sends "VDP1 had not finished at the last vblank" in bit 0 of its pad, and the getter (literal 0x0603A468)
+  reads "finished" only when no seat's bundle pad has that bit: every console's camera moves alike, a delay later.
+- CD read errors: the loader gives up after 7 failed reads in a row (code 0x102, to the CD player). In a session the
+  hook lets it retry up to 64 more times between two runs, each counted in the "drops" count the helper logs. The
+  other ways to the CD player are left alone: an open tray or disc change (GFS -23, DCHG) needs the disc
+  authenticated again before data reads work (Beetle: a tray opened and closed during a stage load gave 42401 failed
+  reads in a row with the exit suppressed), so leaving is still the right answer there.
+- Pads: SGL's digital bits active high, `R L D U St A C B | R X Y Z L 0 0 V`, V the VDP1 bit above (the hook strips it
+  before the game sees the pad); bits 1-2 are never set, so a pad never reads as the helper's FFFF / FFFE.
 
 ## The shared save (user decision 2026-11-23)
 
@@ -79,6 +88,22 @@ The save (BUP name FIGHTERS_MM, comment FI.MEGAMIX, 0x574 bytes, RAM image 0x060
   edge, prev. Soft reset: P1 or P2 cur == 0x0F00 with a START edge.
 - vblank user callbacks (list 0x06069B94, run by 0x06006A90): 0x0600C152 (line-table DMA, counts 0x0606E774, which
   nothing reads) and 0x06034BC0 (play time in the save image, 0x0609FA80-0x0609FA94).
+- VDP1 status: a one-shot vblank callback (0x0603A44C, registered each pass from 0x060258C8) stores EDSR
+  (0x25D00010) at 0x06095A38; the fight camera (0x06006E90, 0x0601A9D0) reads it through 0x0603A460 and adds 0x148
+  per pass to its distance (object +0x1A8, up to 0x18000-0x28000) while bit 1 (CEF, drawing finished) is clear, and
+  takes it back every 16 passes otherwise. In Beetle it read 3 (finished) at every fight run after the fight's first
+  4 (the load, before the first store). Forcing the getter to 0 for a whole run zoomed the camera out while every
+  logged value (slRandom, the pass counter, the mode, 0x060E1000-0x060E1100) stayed equal over 16000 runs, a match
+  end included: a picture difference, not (there) a state one.
+- CD: one file, FMM_DATA.DAT, opened at boot (0x0602DE3C) and read by the blocking loader 0x0602DF54 (GFS_Fread
+  0x0604922C; -23 = tray open -> CD player 0x101, any other failure retried, the 7th in a row -> 0x102). The CD-player
+  exit 0x0602EC54 (BIOS vector 0x0600026C) is also taken by the main loop's check 0x0602EC84 (codes 10/11: tray open,
+  HIRQ DCHG), the open loop 0x0602DE3C (3) and the GFS init (0); SGL's slSynch jumps to the vector itself when HIRQ
+  DCHG is set and gbr+180 is 0, which the main loop sets each pass. An async read queue (16 entries at 0x06094770,
+  pumped by 0x0602E0C0) runs only in the title and mode 13/14, not in VS.
+- Sound: 0x06014950 (stage loads, 0x06042B22) sends two commands and waits for the driver's FFFF at 0x25A03EFE with
+  the real vblank count (50 fields); on a timeout 0x060147D4 reloads the sound driver from the disc within the same
+  pass. By the code nothing outside sound reads what it sets (0x060E101A, 0x0606F300); not exercised.
 - Backup RAM: SBL BUP 1.21; the game's directory entry is built at 0x06094AE0, its write request at 0x06094B40; it
   saves on leaving Options and after matches.
 - SGL's vblank-in handler counts every field at gbr+34 (0x060608A4); slSynch waits gbr+18 fields per frame (1 in a
@@ -131,6 +156,32 @@ pressing (rig/fm2.py's moves, no peeks): 8ce293c 51.3 fields/s -> 38.0 runs/s; t
 without a shared save 52.3 -> 38.5; with fm2.py's peeks and screenshots 50.6 -> 37.4; pads idle at 59.6-60 fields/s
 -> 56-60 runs/s. MiSTer go-backs: 200 in 19658 frames (8ce293c), 243 in 61259 (the fix).
 
+### The camera, the CD exits, a CPU fighter (2026-11-23, night)
+
+Beetle, headless (/tmp scratch harness, the same as for the vblank fix: the hook makes its own bundles from a scripted
+pad table and logs slRandom's state, the pass counter, the mode, the countdown 0x060E106C and a hash of
+0x060E1000-0x060E1100 every run; two runs from one title state with the same pads must log the same values). Jitter:
+stalls of 1-N fields at random runs (a console waiting for its bundle) and a busy loop in the pad hook. "KO pads": P1
+walks in and attacks in turn, P2 picks; matches end by K.O., with the replay and the winner screen, about 5000 runs each.
+
+| Run (this build unless named) | Measured |
+|---|---|
+| VS, KO pads, 45000 runs: none against busy 20000 + stalls <=30 @20/256 (54194 stalled fields), busy 50000 + <=60 @40/256 (217454), busy 20000 + <=120 @8/256 (83539) | 0 of 45000 runs differ in slRandom, pass counter, mode or countdown, each; 8 fights, 7 matches ended by K.O. and replay, 7 selects and stage loads. The window hash differed for single runs (101 / 313 / 46; mostly select, 15 / 35 / 13 in fights), always back the next run |
+| VS, random pads (matches end on time): 30000 runs against the first two jitters, 60000 against the third | 0 differing runs; 4 and 8 fights |
+| 1P mode (against the CPU), KO pads, 20000 runs, busy 20000 + stalls <=30 @20/256 and <=120 @8/256 | 0 differing runs; one CPU fight with K.O.s and a replay, lost, then game over and the title |
+| VDP1: forcing this console's own status to "not finished" every frame | logs and screenshots equal to the run without it (16000 runs): the console's own VDP1 no longer reaches the camera |
+| VDP1: the bundle's bit set for every run | the camera backs off (screens differ from the run without it) with the logs equal: the bundle drives the camera |
+| VDP1, 29bcd79: the getter forced to 0 / 2 for a whole run | screens differ (the camera), every logged value equal |
+| Tray opened during a fight, closed 120 fields later | 29bcd79 left for the CD player at once (the harness's RAM wiped); with the DCHG exit suppressed (a scratch build) the fight played on and every logged value matched the run without the eject (7000 runs). Opened during the stage load: reads failed 42401 times in a row once closed, so the DCHG exits stay stock in this build |
+
+Bench: MiSTer (R11, seat 1, host) and the Mac Beetle rig (MAC, seat 2), delay 6, test disc SBMTEST (match id
+0A7D10A9, NAS `online-test/`, removed after), rig/fm2.py on both pads (the MiSTer's through rig/padd.py), release build.
+
+| Session | Measured |
+|---|---|
+| 9A5D156F | 0 desyncs over 135236 frames; 12 matches (P1's win count on both screens at the end); bundles 0-134999 digest 6f3fcf5321c7be61 on both; drops 0 on both (no CD read retried); MiSTer rx errors 321, go-backs 680; no CD-player drop |
+| 14A02F33 | 0 desyncs until frame 108504, then 5879 by 132336 (first sample: seat hashes 26/31); bundles 0-132599 digest 97b16f2782fcb064 on both; drops 0 on both; no CD-player drop. Before it the Mac's screen showed SELECT CPU FIGHTER (frame 103358: P1 picking a CPU opponent in VS mode) and then a fight against Jeffry; at the end the Mac was in B.M. vs Picky with 15 wins, the MiSTer in Kumachan vs Jeffry with 14. The session's VDP1 flag read "finished" in all 1870 samples (one per ~70 runs, fights and select) |
+
 ## Installed (2026-11-23)
 
 - NAS `Saturn/online/SBMEGA/` (SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin`, the other 41 tracks hard-linked
@@ -143,12 +194,20 @@ without a shared save 52.3 -> 38.5; with fm2.py's peeks and screenshots 50.6 -> 
 
 ## Open
 
-- One desync with the fix (EA8930B9 above): it began in a fight's last round, before the replay, with the same bundles
-  on both, no new rx errors and no go-backs. Beetle under stall, busy-loop and real-pad jitter, K.O.s and replays
-  included, has not reproduced it; a DIAG session with hold-on-desync ran 117229 frames without one.
-- In Beetle under stall jitter, 0x060E1040 (the costume bytes, P1 and P2) held an odd value (both bytes alike) at
-  about one run in thirty in character select, gone by the next run; the picks, the fights and every logged state
-  agreed. Not localised.
+- Desyncs in fights, game-side (equal digests, no new rx errors): EA8930B9 (frame 43220, a fight's last round before
+  its replay) and 14A02F33 (frame 108504, a VS fight that followed SELECT CPU FIGHTER). Not explained. Ruled out in
+  Beetle under jitter: K.O.s, replays, stage loads, selects (VS, 45000 runs x3) and a CPU fight in 1P mode. Found and
+  fixed on the way: the fight camera followed each console's own VDP1 timing (a picture difference only, there).
+  Leads: both bench desyncs and the early one below came with a CPU fighter or a K.O.; how SELECT CPU FIGHTER comes up
+  in VS mode with fm2.py's pads is not known; what MiSTer timing the game reads besides VDP1 is not known. A DIAG
+  session with hold-on-desync would dump both work RAMs at the first sample.
+- The MiSTer's drop to the CD player during a stage load (5A2FDC25): not reproduced (two sessions, 267572 frames, 27
+  matches, each with its stage load, no drop). The MiSTer's CIFS mount reported 0 failed reads and 0 reconnects. The exit is one
+  of: 7 failed reads in a row (now retried in a session and counted as drops, which stayed 0) or DCHG (an open tray or
+  a disc change as the CD block saw it; still leaves). The CD player showed TRACK 00.
+- The window 0x060E1000-0x060E1100 differs for single runs under stall jitter (above), in select (0x060E1040/41, the
+  costume bytes, both 0x80 at the start of select run 1047) and now also in fights; slRandom, the counters and the mode
+  stay equal and it is back the next run. Not localised.
 - The fight's frame rate on the bench is the Mac rig's (above). A MiSTer or real Saturn pair has not been measured.
 - One early MiSTer + Mac run (before the shared save, both consoles with differing backup RAM: Beetle's formatted, the
   MiSTer's blank) counted 2 isolated desyncs right after a K.O., and a later hold of the same run found the two at

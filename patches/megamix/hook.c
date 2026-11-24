@@ -24,6 +24,9 @@
 #define LSR 20
 #define MSR 24
 
+#define STALLS  1                   /* S.aux, sent in turn after the desync hash (helper LS_AUX) */
+#define DROPS   2
+#define RX_BAD  3
 #define SYNC    0xA5
 #define STALL   0x80
 #define VALID   0x40
@@ -57,15 +60,22 @@ static const unsigned short vlit[NVLIT] = {      /* (address - 0x06020000) / 4 *
     0x34CF, 0x5082, 0x50A3, 0x611D, 0x6168, 0x620E, 0x6C78, 0x7D6D, 0x852E, 0x9483,
 };
 
+/* VDP1's end-of-frame status, stored by a vblank callback and read by the fight camera: in a session each console
+   sends its own in pad bit 0 and the game reads the bundle's. */
+#define SLOW        0x0001              /* pad bit: this console's VDP1 had not finished at the last vblank */
+#define CD_EXIT     0x0602EC54          /* the game's way to the CD player (SGL's tray check in slSynch is another) */
+
 /* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields first: SH-2
    reaches bytes only at displacements 0-15. */
 static struct {
     unsigned long run;                                  /* first: rig scripts read it (and armed) */
     unsigned char seats, armed, st, rem, k, c, extra, gap;
-    unsigned short stalls, drops, rx_bad, local;
+    unsigned short aux[4], local;                       /* aux: the counts sent in turn, [0] unused */
     unsigned long rx_next, sent, seed;                  /* sent: runs whose pad has gone up */
     unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS], now[PLAYERS];
     unsigned short vblanks;                             /* what the game reads as SGL's vblank count */
+    unsigned short edsr_local, edsr_game;               /* VDP1 status: this console's, and the session's */
+    unsigned short cd_retries;                          /* failed reads let through since the last run */
 } S;
 
 static unsigned char rd(int r)
@@ -97,7 +107,7 @@ static void rx_byte(unsigned char b)
     } else if (S.st == 2) {
         S.st = 0;
         if (b & S.extra) {
-            S.rx_bad++;
+            S.aux[RX_BAD]++;
             return;
         }
         S.rem = b;
@@ -123,7 +133,7 @@ static void rx_byte(unsigned char b)
     } else {
         S.st = 0;
         if (b != S.c) {
-            S.rx_bad++;
+            S.aux[RX_BAD]++;
             return;
         }
         for (i = 0; i < PLAYERS; i++)
@@ -139,7 +149,7 @@ static void rx(void)
     unsigned char s;
     while (n-- && ((s = rd(LSR)) & 1)) {
         if (s & 2)
-            S.rx_bad++;
+            S.aux[RX_BAD]++;
         rx_byte(rd(RBR));
     }
 }
@@ -147,26 +157,23 @@ static void rx(void)
 static void send_up(unsigned char info)
 {
     unsigned char p[6];
-    unsigned long v;
+    unsigned long v = S.aux[S.run & 3];
     int i;
 
-    switch (S.run & 3) {
-    case 0:
+    if (!(S.run & 3)) {
         v = RNG_STATE ^ LOOPS ^ (MODE << 24);
         v ^= v >> 16;
         v ^= v >> 8;
         v ^= v >> 6;
-        break;
-    case 1: v = S.stalls; break;
-    case 2: v = S.drops; break;
-    default: v = S.rx_bad;
     }
     p[0] = SYNC;
     p[1] = (unsigned char)S.run;
     p[2] = (unsigned char)(S.local >> 8);
     p[3] = (unsigned char)S.local;
     p[4] = info | VALID | (v & 0x3F);
-    p[5] = chk(chk(chk(chk(0x5A, p[1]), p[2]), p[3]), p[4]);
+    p[5] = 0x5A;
+    for (i = 1; i < 5; i++)
+        p[5] = chk(p[5], p[i]);
     for (i = 20000; i && !(rd(LSR) & 0x20); i--)
         ;
     for (i = 0; i < 6; i++) {
@@ -174,6 +181,16 @@ static void send_up(unsigned char info)
         QUIRK = 0;
     }
 }
+
+void hook_cdexit(long code);
+
+/* Literals a session points elsewhere: where, stock value, session value. */
+#define NLIT 3
+static const unsigned long lit[NLIT][3] = {
+    { 0x0603A45C, 0x06095A38, (unsigned long)&S.edsr_local },  /* the EDSR vblank callback's store */
+    { 0x0603A468, 0x06095A38, (unsigned long)&S.edsr_game },   /* the EDSR getter */
+    { 0x0602E010, CD_EXIT, (unsigned long)hook_cdexit },       /* the loader's exits: tray open, reads failing */
+};
 
 static void patch(int stock)
 {
@@ -183,40 +200,45 @@ static void patch(int stock)
         *patch_at[i] = patch_val[stock][i];
     for (i = 0; i < NVLIT; i++)
         ((volatile unsigned long *)0x06020000)[vlit[i]] = stock ? VBLANKS : (unsigned long)&S.vblanks;
+    for (i = 0; i < NLIT; i++)
+        *(volatile unsigned long *)lit[i][0] = lit[i][stock ? 1 : 2];
+    S.edsr_local = S.edsr_game = 2;
 }
 
-/* This console's pad: port 1's digital bits, active high (R L D U St A C B | R X Y Z L 0 0 0). */
+/* The loader leaves for the CD player after 7 failed reads in a row (0x102); a session retries instead, up to
+   CD_RETRIES more since the last run. An open tray (0x101) still leaves: reads need the disc authenticated again. */
+#define CD_RETRIES 64
+void hook_cdexit(long code)
+{
+    if (S.armed && code == 0x102 && S.cd_retries < CD_RETRIES) {
+        S.cd_retries++;
+        S.aux[DROPS]++;
+        return;
+    }
+    ((void (*)(long))CD_EXIT)(code);
+}
+
+/* This console's pad: port 1's digital bits, active high (R L D U St A C B | R X Y Z L 0 0 SLOW). */
 static unsigned short local_pad(void)
 {
     const volatile unsigned char *r = SGL_PER;
     unsigned char id = r[0];
+    unsigned short slow = S.edsr_local & 2 ? 0 : SLOW;
 
     if (id == 0xFF || id == 0)
-        return 0;
-    return (unsigned short)~(r[2] << 8 | r[3]) & 0xFFF8;
+        return slow;
+    return ((unsigned short)~(r[2] << 8 | r[3]) & 0xFFF8) | slow;
 }
 
 #ifdef DIAG
-/* Bench only: held about 2 s at one run, send D7 x4, a byte count, work RAM high, then the backup RAM's sum at
-   boot and now (rig/sbdiag.py writes it to a file). */
+/* Bench only: held about 2 s at one run, send D7 x4, a byte count and work RAM high (rig/sbdiag.py writes it to a
+   file). */
 static void put(unsigned char b)
 {
     while (!(rd(LSR) & 0x20))
         ;
     UART[THR] = b;
     QUIRK = 0;
-}
-
-static unsigned long bup_boot;
-
-static unsigned long bup_sum(void)          /* the internal backup RAM, 32 KB on odd addresses */
-{
-    const volatile unsigned char *p = (const volatile unsigned char *)0x20180001;
-    unsigned long h = 0, n;
-
-    for (n = 0; n < 0x8000; n++)
-        h = ((h << 5) | (h >> 27)) ^ p[2 * n];
-    return h;
 }
 
 static void put32(unsigned long v)
@@ -234,11 +256,9 @@ static void dump(void)
 
     for (i = 0; i < 4; i++)
         put(0xD7);
-    put32(0x100000 + 8);
+    put32(0x100000);
     for (p = (const volatile unsigned char *)0x26000000; p < (const volatile unsigned char *)0x26100000; p++)
         put(*p);
-    put32(bup_boot);
-    put32(bup_sum());
 }
 #endif
 
@@ -258,7 +278,7 @@ static void next_bundle(void)
     rx();
     if (S.rx_next > S.run)
         return;
-    S.stalls++;
+    S.aux[STALLS]++;
     send_up(STALL);                         /* earns the helper's budget for this bundle */
     for (;;) {
         rx();
@@ -439,7 +459,7 @@ unsigned long hook_bup_setdate(void *date)
 void hook_pad(void)
 {
     volatile unsigned char *p;
-    unsigned short b, prev;
+    unsigned short b, prev, slow;
     int i;
 
     if (!S.armed) {
@@ -453,10 +473,13 @@ void hook_pad(void)
         PAD_UPDATE();
         return;
     }
+    slow = 0;
     for (i = 0; i < PLAYERS; i++) {
         b = S.q[S.run % QN][i];
         if (b == LS_SYNC || b == LS_ABSENT)
             b = 0;
+        slow |= b;
+        b &= 0xFFF8;
         p = PADS + 0x18 * i;
         prev = S.now[i];
         p[0] = 2;
@@ -465,6 +488,8 @@ void hook_pad(void)
         *(volatile unsigned short *)(p + 4) = (prev ^ b) & b;
         S.now[i] = b;
     }
+    S.edsr_game = slow & SLOW ? 0 : 2;
+    S.cd_retries = 0;
     RNG_NEXT();
     S.vblanks += SYNCH;
     S.run++;
@@ -537,9 +562,6 @@ void hook_boot(void)
         S.seed = MAILBOX[0];
     }
     MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
-#ifdef DIAG
-    bup_boot = bup_sum();
-#endif
     __asm__ volatile("mov r15,%0" : "=r"(sp));
     if (sp >= 0x00200000 && sp < 0x00300000)
         top = (unsigned long *)((sp - 0x400) & ~3UL);
