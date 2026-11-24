@@ -203,6 +203,18 @@ Bench: MiSTer (R11, seat 1, host) and the Mac Beetle rig (MAC, seat 2), delay 6,
   Leads: both bench desyncs and the early one below came with a CPU fighter or a K.O.; how SELECT CPU FIGHTER comes up
   in VS mode with fm2.py's pads is not known; what MiSTer timing the game reads besides VDP1 is not known. A DIAG
   session with hold-on-desync would dump both work RAMs at the first sample.
+- SELECT CPU FIGHTER in VS (investigation parked 2026-11-24, nothing changed in the hook). The GAME TYPE menu's
+  cursor is 0x0609441A: 0 "1P VS 2P", 1 "1P VS CPU" (shown "CPU VS 2P" when P2 opened the menu); up/down toggles it
+  (0x06029344). fm2.py's flow presses down then A, so every bench and Beetle VS session so far played type 1, where
+  the second player joins in. At the end of select (0x06029D0C), with type 1: winner (0x060941F0) 1 and P2's select
+  state (0x060944C7) nonzero sets 0x060E1001 = 1 (only P1 human: SELECT CPU FIGHTER); winner 2 and P1's
+  (0x06094421) sets 2; 3 is both human. The bench shots show SELECT CPU FIGHTER in 9A5D156F (no desync) and twice in
+  14A02F33 (the first, 4 wins, no desync; the second, 12 wins, before the desync): a CPU fight alone does not desync.
+  Which press reaches it is still not known: in Beetle, P2 idle after losing left P1 in select for 28000 runs, P2's
+  slot cycling states 0/2/3/1 about every 16 runs (0x0602D090-0x0602D232). The 21 literal pools holding SGL's vblank
+  count are all accounted for (20 patched, 0x06014990 kept); slRandom has 60 call sites, most in 0x0601D308-
+  0x0601F1FC. Not exercised: the DIAG raw work RAM dump; the MiSTer's helper is the stock sbhelper.py, so a MiSTer
+  dump also needs rig/sbdiag.py there.
 - The MiSTer's drop to the CD player during a stage load (5A2FDC25): not reproduced (two sessions, 267572 frames, 27
   matches, each with its stage load, no drop). The MiSTer's CIFS mount reported 0 failed reads and 0 reconnects. The exit is one
   of: 7 failed reads in a row (now retried in a session and counted as drops, which stayed 0) or DCHG (an open tray or
