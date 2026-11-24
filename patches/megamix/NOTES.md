@@ -182,6 +182,25 @@ Bench: MiSTer (R11, seat 1, host) and the Mac Beetle rig (MAC, seat 2), delay 6,
 | 9A5D156F | 0 desyncs over 135236 frames; 12 matches (P1's win count on both screens at the end); bundles 0-134999 digest 6f3fcf5321c7be61 on both; drops 0 on both (no CD read retried); MiSTer rx errors 321, go-backs 680; no CD-player drop |
 | 14A02F33 | 0 desyncs until frame 108504, then 5879 by 132336 (first sample: seat hashes 26/31); bundles 0-132599 digest 97b16f2782fcb064 on both; drops 0 on both; no CD-player drop. Before it the Mac's screen showed SELECT CPU FIGHTER (frame 103358: P1 picking a CPU opponent in VS mode) and then a fight against Jeffry; at the end the Mac was in B.M. vs Picky with 15 wins, the MiSTer in Kumachan vs Jeffry with 14. The session's VDP1 flag read "finished" in all 1870 samples (one per ~70 runs, fights and select) |
 
+### 1P VS 2P (2026-11-24)
+
+Every session above played GAME TYPE 1 (1P VS CPU): fm2.py pressed down before A. fm2.py now checks the cursor
+(0x0609441A) reads 0 before A; it read 0 in all three sessions, and the Mac's shot shows 1P VS 2P lit. Installed SBMEGA
+(MiSTer's Track 01 md5 7067455316a2fb5da11269e20b0b6f8a; the Mac's copy the same; the hook build byte for byte in it),
+release build, delay 6, fm2.py on both pads. Referents as above; matches are fm2.py's count of entries into a fight
+(mode 8), checked against the win counts on both screens; runs/s is runs between fm2.py's timed mode changes.
+
+| Session | Measured |
+|---|---|
+| 22BD3951: session file, MAC seat 1 host (sbdiag, hold on desync), R11 seat 2 | 0 desyncs over 100778 frames (31 min; the first 10 idle in select, the MiSTer pad not started); 8 matches ("8 WINS" on the Mac); bundles 0-100199 digest 44935617bec4577e on both; drops 0; rx errors MiSTer 2, Mac 0; MiSTer go-backs 3; 52 runs/s over play. Ended in the 9th stage load: the MiSTer stood at LOADING...PLEASE WAIT (run 100771) for 26 min, the Mac at ROUND 1; no CD player; CIFS 0 failed reads, 0 reconnects, no reads in 20 s |
+| 42266E23: the same setup | 0 desyncs over 124841 frames (44 min); 15 matches (13 + 2 wins on both screens); bundles 0-124799 digest 2ca189bf04c9170d on both; drops 0; rx errors 0 / 0; MiSTer go-backs 5; no stall, no CD player. Fights 55.6 runs/s (1652 s), between fights 26.9. Held at frame 124841: both at TIME OVER, 340 of 315392 pixels differ (scattered polygon-edge and dither pixels) |
+| 39667DA5: room, MACEMU (rig/macemu.py, host) P1, R11 P2, BOT3 (rig/botround.py) watching | 0 desyncs over 131620 frames (43 min); 16 matches (1, then 12 + 3 wins on both screens); bundles 0-131999 digest 2a63fe3119db50ba on all three helpers (also 0-21599, 0-24599, 0-51599 equal around the moves); drops 0; rx errors 0 / 0; no go-backs; fights 58.9 runs/s. 10 page moves (ports from frames 9635, 10722, 21470, 24053, 31854, 34423, 38005, 40588, 48172, 50724): BOT3 in for R11 at P2 and back three times, in for MACEMU at P1 and back twice |
+
+In 39667DA5 the first move put BOT3 into P2 in character select (frame 9635); at run 9709 the game left select for MODE
+SELECT on every console. fm2.py re-entered VS from there (--menu); later moves were made in fights only and the game
+stayed in select/fight. botround's pad is Bomberman's one byte, so in Megamix's 2-byte pad it lands on R X Y Z and
+bit 1. Not explained.
+
 ## Installed (2026-11-23)
 
 - NAS `Saturn/online/SBMEGA/` (SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin`, the other 41 tracks hard-linked
@@ -205,7 +224,7 @@ Bench: MiSTer (R11, seat 1, host) and the Mac Beetle rig (MAC, seat 2), delay 6,
   session with hold-on-desync would dump both work RAMs at the first sample.
 - SELECT CPU FIGHTER in VS (investigation parked 2026-11-24, nothing changed in the hook). The GAME TYPE menu's
   cursor is 0x0609441A: 0 "1P VS 2P", 1 "1P VS CPU" (shown "CPU VS 2P" when P2 opened the menu); up/down toggles it
-  (0x06029344). fm2.py's flow presses down then A, so every bench and Beetle VS session so far played type 1, where
+  (0x06029344). fm2.py's flow pressed down then A (fixed 2026-11-24), so every VS session before then played type 1, where
   the second player joins in. At the end of select (0x06029D0C), with type 1: winner (0x060941F0) 1 and P2's select
   state (0x060944C7) nonzero sets 0x060E1001 = 1 (only P1 human: SELECT CPU FIGHTER); winner 2 and P1's
   (0x06094421) sets 2; 3 is both human. The bench shots show SELECT CPU FIGHTER in 9A5D156F (no desync) and twice in
@@ -219,6 +238,10 @@ Bench: MiSTer (R11, seat 1, host) and the Mac Beetle rig (MAC, seat 2), delay 6,
   matches, each with its stage load, no drop). The MiSTer's CIFS mount reported 0 failed reads and 0 reconnects. The exit is one
   of: 7 failed reads in a row (now retried in a session and counted as drops, which stayed 0) or DCHG (an open tray or
   a disc change as the CD block saw it; still leaves). The CD player showed TRACK 00.
+- The MiSTer stuck in a stage load (22BD3951, 1P VS 2P): LOADING...PLEASE WAIT for 26 min at run 100771, the Mac at
+  ROUND 1; no CD player this time; CIFS 0 failed reads, no reads at all over 20 s. Same place as the 5A2FDC25 drop (the
+  MiSTer only, the load into a fight). Not explained; the next session (42266E23, 15 stage loads) did not repeat it.
+- The game left character select for MODE SELECT right after a page move put BOT3 into P2 (39667DA5, above).
 - The window 0x060E1000-0x060E1100 differs for single runs under stall jitter (above), in select (0x060E1040/41, the
   costume bytes, both 0x80 at the start of select run 1047) and now also in fights; slRandom, the counters and the mode
   stay equal and it is back the next run. Not localised.
