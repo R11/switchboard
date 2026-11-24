@@ -1,4 +1,4 @@
-# Saturn Bomberman (USA): 8 players online from the offline multitap battle
+# Saturn Bomberman (USA): 10 players online from the offline multitap battle
 
 Disc: Saturn Bomberman (USA) MK-81070 V1.003 (19970512), the Redump "(1S)" set on the NAS. The `6_NETLINK` copy
 has a modified XBAND/XBAND.BIN; its 0KRNL.BIN is the same file.
@@ -10,7 +10,12 @@ has a modified XBAND/XBAND.BIN; its 0KRNL.BIN is the same file.
 /usr/bin/python3 -I mkbomb.py "SRC.cue" OUT                 # OUT/BM8.cue: hook, LOADER, untouched audio tracks
 /usr/bin/python3 -I ../../mkdisc.py OUT/BM8.cue SB --dial '#199#' --wait '#099#'   # the switchboard in XBAND.BIN
 $RIG/.venv/bin/python run8.py OUT/BM8.cue SHOTS             # Beetle, no modem: stock offline play
+HARNESS=1 ./build.sh && BOMB_CUE=SRC.cue /usr/bin/python3 -m unittest test_hook          # the hook in Beetle, no switchboard
 ```
+
+`harness.py` runs one console's session in Beetle in process: the stock disc, a HARNESS=1 hook (a RAM mailbox at
+0x06005F00 in place of the UART) put in RAM once 0KRNL.BIN is loaded, and the helper's own relay and feed in place of
+the call; the other seats are scripted bots. Its default program plays from the title to a Wide-stage battle.
 
 mkdisc prints the disc's match id (it follows 0KRNL.BIN's bytes, so every hook build has a new one); a session
 file names it.
@@ -29,7 +34,8 @@ file names it.
 - Two 0KRNL.BIN literals (loaded at 0x06006000) point at the hook:
   - 0x06007514, SBL's per-get, called from the vblank-out pad read 0x06007454 (installed as vector 0x41 at
     0x06006486). The hook reads the real pad (this console's), drains the UART into its parser, and reports a
-    six-player tap on each port with `seats` pads, no buttons (every field, even one where SBL read nothing).
+    six-player tap on each port, as SBL reads two taps: 12 records, seats 1-10 pads with no buttons, the rest empty
+    connectors (`F0 0F 0000`), port counts 6 and 6 (every field, even one where SBL read nothing).
   - 0x060070D0, the input task's per-frame step 0x06029364 (raw pad tables to the logical set 0x06006070). The
     hook calls it, sends this run's pad up, and writes this run's bundle into the logical set (active high, pad
     byte in the high byte).
@@ -58,7 +64,7 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   2, every other task runs), and once this console's stream is ready it sends pad 0xFF; the wait ends at the first
   bundle with 0xFF in every seat (the host puts 0xFF in every seat without a console, empty or a bench player, while
   any console sends it). Every console therefore plays the same runs with the same pads through the wait, however long
-  its own drive took (watching consoles too: the helper holds the bundle until they are ready). A seat that has said ready reads as no buttons until the wait ends. The game's own network mode
+  its own drive took (watching consoles too: the helper holds the bundle until they are ready). A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
   syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
 - The title waits for START and START goes straight to Battle: the title's countdown to the attract demo
   (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at 0x06052F54) becomes a nop, and the two menus after it return
@@ -78,7 +84,7 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
 - A press shorter than an input step still counts: the pad sent up is every button held in any field since the last
   send, not the last field's.
 - A seat with nobody in it at the start (a gap between players, or a console the host started without) is pad 0xFE
-  from the first bundle: the hook reports that tap port empty, and the game makes it a COM (or OFF), so character
+  from the first bundle: the hook reports that connector empty, and the game makes it a COM (or OFF), so character
   select never waits for it. Seats keep their numbers: room P3 is the game's player 3.
 
 - Live seating (notes/design.md, Rooms): the hook never knows whose pad a port carries, so a port changing owner
@@ -94,6 +100,17 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
 - Game tables: 0x0600604A 12 words active high (0xFFFF = absent), 0x06006062 12 type bytes, 0x0600606E count;
   copied to the logical set 0x06006070 / 0x06006088 / 0x06006094 (count) / 0x06006096, OR of all at 0x060060AE.
 - Players in the setup screen: MAN for every connected pad, OFF for the rest. Stage Normal allows 8, Wide 10.
+- Ten players: two six-player taps, players 1-6 on port 1, 7-10 on port 2's first four connectors; port 2's last two
+  are never players. Stock in Beetle with 12 pads plugged (and with 10) reaches a 10-bomber Wide battle; SBL then
+  reports both ports as `10 06` and an empty connector as the record `F0 0F 0000`; the pad read (0x06007454) always
+  converts all 12 records and stores the two port counts' sum (12) at 0x0600606E.
+- The game is Hitachi SHC code: MACL is kept across calls, and an interrupt that changes it corrupts the code it
+  interrupted (the scheduler computes a slot as `muls.w` ... `sts macl` at 0x06006CE8-0x06006CF0). The hook is built
+  with `-mhitachi`, so every function of it that multiplies saves MACL. This was the 2026-11-22 crash with 12 pads
+  (BIOS exception loop 0x0600094E after Start): 12-byte queue rows made rx(), which runs in the vblank interrupt,
+  index them with `mul.l`, where the 8-pad build's 8-byte rows took shifts. Reproduced in harness.py with 10-byte
+  rows: a CPU address error at 0x06006D08 (`mov.l @(20,r14)`, r14 = 0x060BC1AE, not a slot) at run 88 with 9 seats,
+  run 241 with 1; with `-mhitachi` every seat count from 1 to 10 runs 2420 runs to the same point.
 - Title and setup menus answer pad 1 only; in character select each player picks with their own pad.
 - Title loop (0x06052E9A): polls the edges at 0x260060B0 every 2 ticks; any button reloads the countdown, START
   (0x0800) leaves; at 0 the attract demo runs. The next scene is the function pointer at 0x060C0FE8 (0x06052FFA: GAME
@@ -148,6 +165,27 @@ Results (2026-11-20; final disc `Saturn/online/SBBOMB`, match id BEA659FF):
 | | MiSTer in battle | 60 frames/s, 0 stalls, 0 drops; Saturn link 299 B/s up, 250 B/s down (MiSTer paces 830 B/s) |
 | | Mac rig in battle | 60 frames/s; 42 stalls in 600 frames, all waiting for the MiSTer's pads (seat 2 completed 4586 of the frames last) |
 
+Ten players (2026-11-24; disc `Saturn/online/SBBOMB`, match id 0B2E57F2; MiSTer R11 host on P1 with a virtual pad,
+MACEMU (Mac Beetle, no cartridge), BOT2-BOT9 from rig/botround.py; room on the MiSTer's companion API; delay 6):
+
+| Session | What | Measured |
+|---|---|---|
+| 4F140BF1, 10 seats | setup | Wide: players 1-10 MAN on both screens; ten picked at character select; ten bombers in battle |
+| | two full 3-win matches | results screens at frames ~29k and ~66k; 0 desyncs over 68,621 frames |
+| | live swaps | MACEMU P9 -> P3 with BOT8 to P9 (from frame 7105); BOT5 and BOT3 swap P4/P7 (from 12142) |
+| | consistency | bundles 0-67199 digest 31c36d77657005b9 on all 10 helpers |
+| | MiSTer | 55 frames/s median over 10 s windows (32-58); 7,862 stalls in 68,615 runs, mostly waiting for MACEMU's pads |
+| FC1D6553, 8 seats (R11, MACEMU, 6 bots) | one full 3-win match, Normal stage | players 1-8 MAN, 9-10 OFF; 0 desyncs over 45,959 frames; digest 0-45599 6901ba3c62292b35 on all 8 |
+| ADB5D99D, R11 P1, P2 empty, MACEMU P3 | one full 3-win match | players 1 MAN, 2 COM, 3 MAN, 4-5 COM; 0 desyncs over 76,601 frames; digest 0-76799 754ee6ac6cb8e860 on both |
+
+The first ten-seat sessions (match ids 714C66DE, F2DCFC84) found the stall bug above: at a round start the MiSTer's
+pads stayed 00 and MACEMU's alternated between 0xFF and its walk, so no bundle had 0xFF everywhere and both consoles
+waited at the same 3:00 for minutes (bundles kept flowing). harness.py `--jitter 0.3 --slow 60` (a second console
+that reaches every sync point 60 runs later) measures it: with the old hook 486 of 486 stall packets sent while ready
+carried the walk pad, and 1 of 1013 state hashes the helper took differed from the one the step computes; with the
+fix, 0 of 17 and 0 of 819. F2DCFC84 also logged one desync (frame 18,980, the title, hashes 14 and 15 a draw apart)
+that never repeated in 34,000 frames: the stall packet's hash.
+
 Referents: ticks are the game's own vblank-out count (0x26006038), input steps the hook's run count, 0x06006144 the
 game's own per-step counter; desyncs compare a 6-bit sum of the RNG state computed on each console; digests are
 SHA-1 over the bundles, computed independently by each helper; the pixel diff is of MiSTer Main's and Beetle's own
@@ -173,9 +211,6 @@ test_lockstep; not run on the bench).
 - Why VDP2's VBLANK flag did not serve as a timer on the MiSTer while waiting with interrupts masked.
 - Whether the offline RNG reset runs at boot only or per round (no desync seen, so not needed yet).
 - Real hardware: not run.
-- 12 pads (two full taps): a build with 12-byte queues and a second mask byte crashed into the BIOS's fatal
-  exception loop (0x0600094E) when Start was pressed at the title, in a 3-seat session in Beetle; the 8-pad build
-  with the same switchboard did not. Not found why. The helper's wire takes 12 seats; rooms give Bomberman 8.
 - Other real-time waits not yet behind a sync point: 0x06009EDA (stream busy) polled directly at 0x06056830,
   0x0605689A, 0x0608C018, 0x06090068; the ending's CD status poll (0x0606492C). Story mode (Normal Game) split once
   at a stage start before the sync point existed; it has not been run since.

@@ -417,7 +417,7 @@ member's disc changes.
 ```
 
 - **Seats.** Every room has 12 (two six-player multitaps). The game sets how many play: a title containing
-  BOMBERMAN 8 (lockstep, 1-byte pads; its hook does not take 12 yet, patches/bomberman/NOTES.md), GUARDIAN HEROES 6 (lockstep, 2-byte pads), any other game 2 (the XBAND
+  BOMBERMAN 10 (lockstep, 1-byte pads; the game's own maximum, patches/bomberman/NOTES.md), GUARDIAN HEROES 6 (lockstep, 2-byte pads), any other game 2 (the XBAND
   relay); members in the seats past that sit out (they stay in the room). A seat is (helper id, pad on that
   console): one console is one seat for now, and the pad byte is where multitap seats go. Joining takes the first
   open seat; members past 12 wait and take a seat when one opens, unless they chose to watch (detach). In a lockstep
@@ -569,8 +569,8 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 
 ### Lockstep sessions (patches/bomberman, patches/guardian-heroes, patches/megamix)
 
-A game patched to take every player's pad from the helper (Saturn Bomberman's offline 8-player battle, Guardian
-Heroes' six-player versus and story) runs as a session of up to 8 seats instead of a two-player relay. A room's
+A game patched to take every player's pad from the helper (Saturn Bomberman's offline 10-player battle, Guardian
+Heroes' six-player versus and story) runs as a session of up to 10 seats instead of a two-player relay. A room's
 start makes one (*Rooms*); benches can still give a session as a file (`sbhelper_session.json` beside the state file, or `--session`): `{"game": "<match id>",
 "seats": [names], "delay": frames, "pad": 1|2}` (`pad`: bytes per pad, default 1). The first seat's helper is the
 host. When every seat is in the switchboard on that disc, the host sends LS_START and every helper answers its

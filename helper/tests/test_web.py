@@ -125,7 +125,7 @@ class Host(Page):
         self.assertTrue(self.get(wb)["room"]["playing"])
         self.assertEqual(self.do(wa, op="start"), (200, {"ok": True, "arg": 3}))     # again: harmless
         room = self.get(wb)["room"]
-        self.assertEqual((room["phase"], sorted(room["not_loaded"]), room["used"]), ("loading", ["A", "B", "C"], 8))
+        self.assertEqual((room["phase"], sorted(room["not_loaded"]), room["used"]), ("loading", ["A", "B", "C"], 10))
         self.assertLessEqual(room["secs"], sb.START_LOAD_S)
         self.assertEqual(self.do(wb, op="decide", what="cancel")[0], 403)                 # the host's call
         self.assertEqual(self.do(wa, op="decide", what="maybe")[0], 400)
@@ -502,7 +502,7 @@ class LiveSwaps(Page):
             self.do(w, op="join", room=rid)
             self.advance(0.5)
         self.until(lambda: len(a.rooms.room().members) == 4, 5, "joined")
-        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=9)[0], 200)     # D in P9: sits out
+        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=11)[0], 200)    # D in P11: sits out
         self.do(wa, op="start")
         self.advance(1.0)
         st = a.rooms.room().start
@@ -516,7 +516,7 @@ class LiveSwaps(Page):
         self.on, self.run = ls, 0
         self.runs(30)
         self.advance(1.0)
-        self.assertEqual(self.get(wa)["room"]["seats"][8]["status"], "Watching SATURN BOMBERMAN")
+        self.assertEqual(self.get(wa)["room"]["seats"][10]["status"], "Watching SATURN BOMBERMAN")
         state = self.get(wa)["room"]
         self.assertTrue(state["live"])
         self.assertEqual([x.get("port") for x in state["seats"][:4]], ["now", "now", "now", "out"])
@@ -526,7 +526,7 @@ class LiveSwaps(Page):
         self.assertEqual(n, a.ls.relay.next)
         self.runs(40)
         self.advance(1.0)
-        self.assertEqual(self.seat_names(wa)[:3] + self.seat_names(wa)[8:9], ["A", "D", "C", "B"])
+        self.assertEqual(self.seat_names(wa)[:3] + self.seat_names(wa)[10:11], ["A", "D", "C", "B"])
         self.assertEqual(self.get(wa)["news"], "Now: D to P2, B out")
         self.until(lambda: self.seat_names(wb)[1] == "D" and self.get(wd)["news"] == "Now: D to P2, B out", 5,
                    "everyone sees the new seats")
@@ -608,7 +608,7 @@ class LiveSwaps(Page):
             self.do(w, op="join", room=rid)
             self.advance(0.5)
         self.until(lambda: len(a.rooms.room().members) == 4, 5, "joined")
-        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=9)[0], 200)
+        self.assertEqual(self.do(wa, op="seat", player=d.hid.hex(), seat=11)[0], 200)
         self.do(wa, op="start")
         self.advance(1.0)
         st = a.rooms.room().start

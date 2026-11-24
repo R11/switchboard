@@ -453,7 +453,7 @@ class StartFlow(Rooms):
         self.assertEqual(a.rooms.room().phase, sb.PH_WAITING)   # not quietly started without C
         self.assertIsNone(a.ls.sid)
         self.until(lambda: b.rooms.room().phase == sb.PH_WAITING, 5, "B sees the host deciding")
-        self.assertEqual(a.rooms.room_tail()[:2], bytes([sb.PH_WAITING, 8]))     # Bomberman: P9-P12 sit out
+        self.assertEqual(a.rooms.room_tail()[:2], bytes([sb.PH_WAITING, 10]))    # Bomberman: P11-P12 sit out
         self.assertEqual(a.rooms.decide(sb.DEC_WAIT), (0, 1))  # wait: loading again, a new minute
         self.assertEqual(a.rooms.room().phase, sb.PH_LOADING)
         self.advance(10, dt=1.0)
@@ -759,8 +759,8 @@ class RoomsC(Rooms):
         self.assertEqual(head, ["1", str(sb.RF_MINE), "%08X" % BM, "12", str(sb.SEAT_NONE), str(a_idx), "0", "14"])
         self.assertEqual(rows[1], "%d 0 %d 255 A" % (a_idx, sb.M_HOST))
         unknown = sb.M_NO_GAME | sb.M_LOST | sb.M_OLD      # a helper we know nothing of
-        self.assertEqual(rows[8], "255 7 %d 255 M10" % unknown)   # no game: past the game's 8 first
-        self.assertEqual(rows[12], "255 11 %d 255 M03" % unknown)      # P12: twelve seats
+        self.assertEqual(rows[8], "255 7 %d 255 M08" % unknown)   # no game: past the game's 10 first
+        self.assertEqual(rows[12], "255 11 %d 255 M01" % unknown)      # P12: twelve seats
         self.assertEqual(rows[13], "0 255 0 255 B")                   # us, watching: the seats are full
         self.assertEqual(rows[14], "255 254 0 255 PLAYER")             # invites carry no name: a peer we are not linked to
         self.assertEqual(c("do %d 0 0" % sb.RO_START), "-1")         # not the host

@@ -36,7 +36,7 @@ class Desc(C.Structure):
 
 
 class Saturn:
-    def __init__(self, cue, out, multitap=(False, False), cache="full"):
+    def __init__(self, cue, out, multitap=(False, False), cache="full", pads=12):
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.core = core = C.CDLL(str(KIT / "core-source/mednafen_saturn_libretro.dylib"))
@@ -44,7 +44,7 @@ class Saturn:
         self.opts = {}
         self.forced = {b"beetle_saturn_multitap_port1": b"enabled" if multitap[0] else b"disabled",
                        b"beetle_saturn_multitap_port2": b"enabled" if multitap[1] else b"disabled",
-                       b"beetle_saturn_cpucache_emumode": cache.encode()}
+                       b"beetle_saturn_cpucache_emumode": cache.encode(), b"beetle_saturn_cart": b"None"}
         self.frame = None
         self.fmt = 1
         self.pads = {}
@@ -69,7 +69,7 @@ class Saturn:
         info = Info(str(Path(cue).resolve()).encode(), None, 0, None)
         assert core.retro_load_game(C.byref(info)), "load failed"
         for p in range(12):
-            core.retro_set_controller_port_device(p, 1)
+            core.retro_set_controller_port_device(p, 1 if p < pads else 0)
         self.ram = core.retro_get_memory_data(2)
         (self.out / "core-options.json").write_text(json.dumps({k.decode(): v.decode() for k, v in self.opts.items()},
                                                                indent=1))
