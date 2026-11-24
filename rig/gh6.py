@@ -11,7 +11,8 @@ game steps read from the hook (its run count), so a console that stalls waits as
 --other: a shell command with {btn} (start, a, right, ...), run where the other real console presses for itself
 (MiSTer: ssh mister "echo 'press {btn}' > /tmp/padfifo", rig/padd.py running). Screenshots land in the rig's sat/
 directory as <tag>-<step>.png. --play: after the flow, both real consoles keep walking and attacking for SECS
-(a long-session bench), with a screenshot every --every steps."""
+(a long-session bench), with a screenshot every --every steps; in story a player's "You Lost..." gets their Start
+(CONTINUE)."""
 
 import argparse
 import json
@@ -129,11 +130,31 @@ def main():
             wait(a.every, "coop%03d" % ((i + 1) * a.every))
     print("flow done", flush=True)
     end, k, shot_at = time.monotonic() + a.play, 0, state()[1] + a.every
+    story = a.mode == "story"
+
+    def lost():
+        """Story: bit 2 / bit 3 while 1P / 2P sits at "You Lost..." (the game waits for that player)."""
+        return story and bytes.fromhex(ctl(raw={"peek": [["c", "0601DD6D", 1]]})["mem"]["c"])[0] & 0x0C
+
     while time.monotonic() < end:
+        dead = lost()
+        if dead:                                # Start = CONTINUE, before any direction moves the cursor
+            if dead & 4:
+                press("start", 40)
+            if dead & 8:
+                other("start")
+                wait(40)
+            continue
         d = ("right", "down", "right", "up", "left")[k % 5]
         other(d)
+        if lost():
+            continue
         ctl(frames=40, buttons=[BTN[d]])
+        if lost():
+            continue
         other(("a", "b", "x")[k % 3])
+        if lost():
+            continue
         press(d + "+" + ("a", "b", "c")[k % 3], 20)
         k += 1
         if state()[1] >= shot_at:

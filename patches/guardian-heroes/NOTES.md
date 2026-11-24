@@ -9,6 +9,7 @@ CD-DA tracks). No XBAND files on the stock disc. Final online disc: NAS `Saturn/
 ```sh
 ./build.sh                                                            # build/hook.bin (lobby-saturn-build image)
 /usr/bin/python3 -I mkgh.py "SRC.cue" OUT --name SBGH                 # XBAND layout + hook, untouched audio
+                                                                      # --plain: stock boot + hook, for one-console probes
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBGH.cue SB --dial '#199#' --wait '#099#' --mailbox 060033FC
 ```
 
@@ -30,7 +31,7 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
   LOADER looked for XBAND in the first batch only (sorted, it was record 490 and never started). The game finds its
   files by name.
 
-## The hook (GHIP.BIN tail, 0x06003400-0x06003BF4; mailbox 0x060033F8/0x060033FC)
+## The hook (GHIP.BIN tail, 0x06003400-0x06003C64; mailbox 0x060033F8/0x060033FC)
 
 - Boot (AIP jsr): zeroes 0x0601D6A4-0x06100000 and low RAM below the stack, as a cold boot leaves it; the game reads
   some RAM it never writes, and after a launch that RAM held the switchboard.
@@ -43,8 +44,11 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
 - Per game step: the next run's pad goes up (6 bytes) and its bundle is awaited in the vblank-out pad read, after
   the frame's step and before the main loop is released, with every interrupt masked; the pad step fills a
   six-player tap with `seats` pads, forces the key config and counts 0x0601D6B8.
-- A vblank-in taken with no completed main-loop frame since the last step (latched while a wait masked interrupts)
-  is not a step: no bundle, no pad step.
+- The gameplay vblank handlers (0x060042DA in, 0x0600432E out, through 0x060042B0's literals) go through the hook.
+  In a session they only alternate: a vblank-out releases a frame, and the first vblank-in after the main loop has
+  finished it is a step. What else the SCU delivers never reaches the game: a wait with every interrupt masked leaves
+  it holding a vblank-in and a vblank-out for the fields the wait spanned, and a vblank-in can land inside the
+  vblank-out (during or after the wait) while the main loop still waits on the frame before (Story co-op, below).
 - 0x0602BF35 (pad reads skipped after a PER init) and 0x0601D6B8 count steps in a session, not fields.
 - GFS_NwFread in the background read 0x06009262 completes before it returns in a session.
 - A lost call plays on with the real pads.
@@ -72,12 +76,23 @@ are sent; measured 240-285 B/s down.
   (VDP1 frame change), the pad step and 0x060095D8 (DMA) only when the main loop waits (bit 1 of 0x0601D6B4);
   otherwise it sets bit 7 (a drop). The vblank-out runs the frame's work (incl. GFS_NwExecServer 0x06012E7A and a
   slave job) and releases the main loop only after a step. Overlays end each frame with 0x060043DC (slave barrier
-  0x06005B74, VDP1 end wait 0x06005F76, then the wait on bit 1).
+  0x06005B74, VDP1 end wait 0x06005F76, then the wait on bit 1). The vblank-in's 0x060095D8 starts the frame's SCU
+  DMA lists and resets their pointers (0x06046BB8, 0x06046BBC).
+- Slave jobs: a queue of 16-byte entries (function, r4, r5, r6) from 0x2601DFD8, write pointer 0x0601DFD0, read
+  pointer 0x0601DFD4, each push rung through 0x21000000. The main loop pushes during its frame (sprites: 0x06010E68
+  copies their parameters to `*0x06046BBC` first) and the vblank-out pushes more (0x06005F8A); the frame-end barrier
+  pushes 0x0600A612, waits for the slave's reply in the master's FTCSR (0xFFFFFE11 bit 7) and resets both pointers.
+  The pushes are not atomic, so two pushers at once (the main loop and a vblank-out) corrupt an entry.
 - File loads: LOAD_FILE 0x06009124 blocks (no steps); 0x0600920C/0x06009262/0x060092C2 is a background read polled
   per step (VS, GAME, TVS, stage files). CD-DA play 0x06008714 and the sound bank load 0x06008A0C block.
 - RNG 0x06012336 (`x = 5x + 0x3573`, state 0x0601D6A0), seeded at boot from the RTC; called only from overlays.
 - 0x0601D6B8: stock, +1 per vblank-in (both handler sets, drops included); reset in VS (0x060631BC); read by the VS
   transition 0x06062754 (>= 48), HUD blinks in VS/GAME/TVS and ENDING 0x06060D54 (bit 5 moves an object).
+- Story (GAME.BIN): 0x0601DD68 counts main-loop passes; 0x0601DD6D bit 2 / bit 3 is set while 1P / 2P sits at
+  "You Lost..." (CONTINUE / TRY AGAIN / GIVE UP, the cursor wrapping, default CONTINUE; Start picks; the game waits
+  for that player with no time limit, and the screen ignores input for its first ~30 steps); continues left at
+  0x0601DBA4 (9). Between stages EXP.BIN (stat points) runs, and dialogue can end in a branch ("Go to a nearby small
+  village" / "Go to the forest and rest", before STAGE-05).
 
 ## Modes and menus
 
@@ -108,7 +123,7 @@ own, both consoles stopped at the same run by the host's hold file (`rig/hold.sh
 | held, co-op "You Lost..." | 1027 pixels, inside the scaled HUD portraits and the scaled "You Lost..." text |
 | long versus (2026-11-21, 6 seats, 38 min) | frames 0-132394, 0 desyncs, no seat given up; digest 0-131999 ebb7273ef438dc4d on all 6 helpers |
 | long versus, end held frame | 460 pixels, inside scaled sprites, as above |
-| long story co-op (2026-11-21) | desync at frame 56748 after a continue; the MiSTer stopped stepping at run 66311 (Open) |
+| long story co-op (2026-11-21) | desync at frame 56748 after a continue; the MiSTer stopped stepping at run 66311 (Story co-op, below) |
 
 The versus held frames are not pixel-identical. Every differing pixel is inside a VDP1-scaled sprite (the HUD
 portraits are scaled copies of the fighters; the same poses sampled differently), and everything else, HP numbers
@@ -122,6 +137,70 @@ Story co-op diverged at 0-43799: both helpers' lobbies hung up their links after
 the helper (461e614) and re-run: the 38-minute versus kept every lobby link, and with both consoles back in the
 switchboard untouched each showed the other IDLE and left the lobby 10:00 after its Saturn's HELLO.
 
+## Story co-op (2026-11-24)
+
+The 2026-11-21 story desync and the MiSTer's freeze on "You Lost..." had one cause, in the hook's wait rather than in
+story mode: the wait masks every interrupt, and the SCU keeps what arrived meanwhile.
+
+- A wait of a field or more in the vblank-out pad read leaves a vblank-out pending. When the handler returns it runs
+  again at once, with the main loop already released: its frame work runs a second time for one step, and its slave
+  pushes (0x06005F8A) land in the middle of the main loop's own. A corrupted queue entry sent the slave to a CPU
+  address error at 0x0601107E (the BIOS loop 0x0600094E) and the master waited at the frame-end barrier 0x06005B92
+  for ever, its vblank-outs taking the drop path and sending nothing: the bench freeze.
+- A vblank-in pending at the end of the wait, or one that falls due while the rest of the vblank-out runs, arrives
+  inside the vblank-out while the main loop still waits on the frame before (bit 1 is cleared only at the end of the
+  vblank-out). It took a step: the pad step and the step count went one frame ahead of the main loop on that console
+  only (0x0601DD68, the main loop's pass count, one apart at the same run), and the game states parted.
+
+Versus survived the same events on the bench; story co-op had the stalls (a continue holds one console waiting for the
+other) and the slave work to show it. The fix is the vblank handler bullet under The hook.
+
+Harness: Beetle in-process (`beetle_saturn_cart` None), a plain build of this disc (`mkgh.py --plain`) with the hook
+plus a scratch block that, in place of the UART, takes each run's two pads from a table the driver writes, logs every
+run and adds jitter: stalls of 1-N fields at random runs in the pad wait with every interrupt masked (a console waiting
+for its bundle) and a busy loop up to B iterations there (a slow console). Both players play from the title by a script
+indexed by runs (walk right, attacks, C through dialogue, Start for each "You Lost..."); the reference run records it
+and the jittered runs replay it. Logged every run: the RNG state, 0x0601D6B8, the run, the overlay, a hash of the
+globals 0x0601D6BC-0x0601DFC0, a hash of one 8 KB block of 0x06020000-0x06100000 and of low RAM (in turn). Referents:
+the runs of the run without jitter (the same build, the same script); the stalled fields are the scratch block's own
+count. The block hash also differs, alone, for 0x0602C000 (SBL's pad buffers) and 0x06046000 (the DMA list pointers)
+in every jittered run, and for 0x06064000 at four runs of player select (a CD buffer): never followed by any other
+difference.
+
+| Build, jitter | Measured |
+|---|---|
+| eefa48f, stalls <=30 fields at 20/256 of runs | hung at run 2822: slave at the BIOS's exception loop, master at 0x06005B92 |
+| eefa48f, busy 20000 + stalls <=4 at 60/256 | globals split at run 690 (GAME.BIN's first steps), RNG at 698; hung at 737 |
+| eefa48f, busy 50000 + stalls <=60 at 40/256 | hung at run 279 (title menu) |
+| eefa48f, the same as the second, 737 runs | non-drop vblank-outs per step: 1 at 563 steps, 2 at 149, 3 at 24 |
+| only the pending-vblank rule (no in_vbo), the second jitter | globals split at run 866, RNG at 2858 (20000 runs); stalls alone: 0 split in 20000 |
+| this build, 3 jitters as above, 20000 runs each | 0 runs differ in RNG, 0x0601D6B8, run, overlay, globals or low RAM |
+| this build, 130000 runs from the title: no jitter; stalls <=30 at 20/256 (158315 stalled fields); busy 20000 + stalls <=4 at 60/256 (76638); busy 50000 + stalls <=8 at 40/256 (91720) | 0 runs differ (all six values); the three replays' recorded scripts equal the reference's byte for byte; non-drop vblank-outs per step 1 at 129988 steps in every run, the reference included |
+| this build, booted 510 fields later (armed at field 1736, not 1226), busy 20000 + stalls <=4, 30000 runs | 0 runs differ from the reference |
+
+The 130000 runs: title, player select (Han and Ginjirou), STAGE-01 Awakening (tavern, town), its EXP screen, the
+graveyard stages, the scene that ends in the branch choice ("Go to a nearby small village" / "Go to the forest and
+rest", run 69960), EXP, STAGE-05 Powerless Resistance to run 130000; 4 "You Lost..." answered (runs 16974, 30161, 63642,
+99062), 3 EXP screens (17078, 49157, 70513), 7 overlay loads. 2P played until about run 35000: the script's directions
+had moved one "You Lost..." cursor to GIVE UP before its Start.
+
+Bench: MiSTer (R11, seat 2, NAS `online-test/SBGHT`, MGL `sb-ght.mgl`, both since removed; main's helper) and the Mac
+Beetle rig (MAC, seat 1, host, no cart, rig/sbdiag.py with hold on desync), delay 6, session file, this build (match id
+17A6CE89, Track 01 md5 27fd9deefbd545958af1bc2bf1e0db77). rig/gh6.py --boot: the Mac skips its movie, the MiSTer
+plays its own; story: 1P Han (Mac), 2P Ginjirou (MiSTer, its own Start), then both walk and attack, each "You
+Lost..." answered with that player's Start alone. Referents as in Bench (2026-11-21); continues used are 0x0601DBA4
+(9 at the start) read on the Mac at the end; frames/s is the host helper's own 10-second figure.
+
+| Session | Measured |
+|---|---|
+| C1 5F8D209F, story | 0 desyncs over 42914 frames; bundles 0-42599 digest 3b1c56fea8dabe0a on both; co-op to about frame 28000, when the rig's directions had moved both "You Lost..." cursors to GIVE UP (game over); then title and attract demo in lockstep; stalls / drops Mac 971 / 285, MiSTer 40 / 260; rx errors 0 / 2 |
+| C2 BC73D3D9, story, 25.6 min of frames | 0 desyncs over 92346 frames; bundles 0-92399 digest c38fb38251cf3c22 on both; STAGE-01 to its EXP screen, 7 continues; 60 frames/s in 135 of 176 ten-second samples (0 in 15: the MiSTer's movie, loads); stalls / drops Mac 496 / 664, MiSTer 52 / 502; rx errors 0 / 0; held at run 92346 (EXP screen): 0 of 71680 pixels differ |
+| V1 0B039963, versus 2 seats | Han vs Randy (the MiSTer, 2P by its own Start) in the Arena, then the result and player registration; 0 desyncs over 45777 frames; bundles 0-45599 digest 75b967c21d2bfbb4 on both; 60 frames/s in 64 of 95 samples; stalls / drops Mac 168 / 147, MiSTer 100 / 44; held (player registration): 0 pixels differ |
+| C3 8B388805, story, 25.7 min of frames | 0 desyncs over 92566 frames; bundles 0-92399 digest 278e3363a1a92381 on both; STAGE-01 to its EXP screen, 6 continues; 60 frames/s in 139 of 175 samples; stalls / drops Mac 378 / 433, MiSTer 40 / 257; rx errors 0 / 0; held at run 92566 (EXP): 0 pixels differ |
+
+Each co-op session reached only the end of STAGE-01 in 25 minutes (the rig's play is slow); the later stages, the
+branch and stage loads after STAGE-01 are covered by the harness, not the bench.
+
 ## Open
 
 - Saves still differ per console apart from the key config: options and unlocks (about 0x0601D7C0-0x0601DBD0, read at
@@ -129,11 +208,6 @@ switchboard untouched each showed the other IDLE and left the lobby 10:00 after 
   stores the forced key config.
 - The save-device prompt and movie are answered per console before lockstep; a console that never skips its movie
   holds everyone at the title until it ends.
-- Real Saturn: not run. The SCU latching a vblank-in across a masked wait, VDP1 scaling and CD timing are measured
-  only on Beetle and the MiSTer core.
-- Story co-op after a continue: in a 2-seat session (Mac Han, MiSTer Randy) the state hashes split at frame 56748,
-  between Randy's first continue (seat 2's Start near frame 47800) and his second "You Lost..." (on screen by 60813),
-  with equal bundles (digests equal to 0-65999); both consoles stalled more than usual in the 10 s before. A MiSTer
-  shot near frame 63000 still matched the Mac's 60813 (HP, cursor, continues). At run 66311 the MiSTer froze on
-  "You Lost..." sending nothing (not the hook's wait, which repeats its pad), holding the host. Not localised.
+- Real Saturn: not run. What the SCU holds across a masked wait (one vblank-in and one vblank-out, delivered when
+  the wait ends, the vblank-in first), VDP1 scaling and CD timing are measured only on Beetle and the MiSTer core.
 - Ten-minute idle: a relayed (two-player XBAND) game still drops its other lobby links after ten minutes.

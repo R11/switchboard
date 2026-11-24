@@ -11,6 +11,8 @@ typedef void (*step_fn)(void);
 typedef int (*load_fn)(const char *name, void *addr);
 #define SBL_GETPER ((getper_fn)0x060155C2)
 #define PAD_STEP   ((step_fn)0x0600731A)
+#define VBI_PLAY   ((step_fn)0x060042DA)
+#define VBO_PLAY   ((step_fn)0x0600432E)
 #define LOAD_FILE  ((load_fn)0x06009124)
 #define NW_FREAD   ((int (*)(void *, int, void *, int))0x06012B94)    /* GFS_NwFread(handle, sectors, buf, bytes) */
 #define NW_EXEC    ((int (*)(void *))0x06012E02)                      /* GFS_NwExecOne */
@@ -46,6 +48,7 @@ static struct {
     unsigned long run;                                           /* first: rig/gh6.py reads it (and armed) */
     unsigned char seats, armed, st, rem, k, c, extra, gap;     /* seats 0: play as the stock disc */
     unsigned char framed;                                        /* a main-loop frame completed since the last step */
+    unsigned char in_vbo;
     unsigned short stalls, drops, rx_bad, local;
     unsigned long rx_next, rtc_seed, spurious, sent;             /* sent: runs whose pad has gone up */
     const char *last_ovl;
@@ -287,6 +290,24 @@ void hook_step(void)
     if (PER_WAIT)
         PER_WAIT--;
     S.run++;
+}
+
+/* In place of the gameplay vblank handlers: in a session a vblank-out releases a frame and the next vblank-in is its
+   step; vblanks the SCU held across a masked wait, or a vblank-in inside the vblank-out, never reach the game. */
+void hook_vbi(void)
+{
+    if (S.armed && (S.in_vbo || (!S.framed && (FLAGS & 2))))
+        return;
+    VBI_PLAY();
+}
+
+void hook_vbo(void)
+{
+    if (S.armed && S.framed && !(FLAGS & 0x80))
+        return;
+    S.in_vbo = 1;
+    VBO_PLAY();
+    S.in_vbo = 0;
 }
 
 /* In place of the file load in the overlay dispatcher 0x0600443C. The movie player leaves timing-dependent buffers

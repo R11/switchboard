@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a copy of Guardian Heroes (USA) laid out as an XBAND disc, with the network pad hook.
 
-  mkgh.py SRC.cue OUTDIR [--hook build/hook.bin] [--name GH6] [--lib DIR]
+  mkgh.py SRC.cue OUTDIR [--hook build/hook.bin] [--name GH6] [--lib DIR] [--plain]
 
 The layout is Sega's (H2H library XBAND.SCR), as on the XBAND discs the switchboard already runs from:
 root `0` = XBAND LOADER.BIN (the IP's first read, 0x00280000), XBMAP.BIN, FLD_KNL.BIN, GHIP.BIN (the game's own IP
@@ -9,7 +9,8 @@ with the hook in its tail and its jsr to 0KRNL.BIN through the hook's RAM clear)
 XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT} and the game's files, still in the root (its GFS reads the root); GH/ holds
 0KRNL.BIN alone (FLD_KNL loads the game directory's first file). mkdisc.py --mailbox 060033FC then puts the
 switchboard in XBAND.BIN. New files and the new root go after the last game file; the postgap is rebuilt after them.
-Five 0KRNL.BIN literals point at the hook and both vblank-in handlers stop counting 0x0601D6B8. Never writes to SRC.
+Seven 0KRNL.BIN literals point at the hook and both vblank-in handlers stop counting 0x0601D6B8. Never writes to SRC.
+--plain keeps the stock boot and layout with the hook in the system IP's tail: for single-console probes.
 """
 
 import argparse
@@ -46,6 +47,8 @@ LITS = (                          # (literal, stock value, hook symbol)
     (0x06004110, 0x06012330, "_hook_srand"),    # srand(RTC) at boot, 0x06004094
     (0x0600447C, 0x06009124, "_hook_ovl"),      # file load in the overlay dispatcher 0x0600443C
     (0x06009384, 0x06012B94, "_hook_nwfread"),  # GFS_NwFread in the background read 0x06009262
+    (0x0600439C, 0x060042DA, "_hook_vbi"),      # the gameplay vblank-in handler, as 0x060042B0 installs it
+    (0x060043A0, 0x0600432E, "_hook_vbo"),      # the gameplay vblank-out handler
 )
 VBL_ADDS = (0x060041AC, 0x060042E0)             # `add #1,r3` on 0x0601D6B8 in both vblank-in handlers: the hook counts
 
@@ -88,6 +91,7 @@ def main():
     ap.add_argument("--hook", default=str(HERE / "build" / "hook.bin"))
     ap.add_argument("--name", default="GH6")
     ap.add_argument("--lib", default=str(LIB), help="Sega's H2H library directory (LOADER.BIN, FLD_KNL.BIN, ...)")
+    ap.add_argument("--plain", action="store_true", help="stock boot with the hook, no XBAND layout")
     a = ap.parse_args()
 
     src_cue = Path(a.cue).resolve()
@@ -125,8 +129,11 @@ def main():
         raise SystemExit("IP tail is not empty")
     ghip[HOOK_BASE - IP_BASE:HOOK_BASE - IP_BASE + len(hook)] = hook
     ghip[IP_JUMP_LIT:IP_JUMP_LIT + 4] = struct.pack(">I", sym["_hook_boot"])     # the AIP's jsr to 0KRNL.BIN
-    for off in (IP_FIRST_READ, IP_JUMP_LIT):
-        sysip[off:off + 4] = struct.pack(">I", LOADER_ADDR)
+    if a.plain:
+        sysip[:] = ghip
+    else:
+        for off in (IP_FIRST_READ, IP_JUMP_LIT):
+            sysip[off:off + 4] = struct.pack(">I", LOADER_ADDR)
     for n in range(IP_SIZE // USER):
         t1.write_user(n, bytes(sysip[n * USER:(n + 1) * USER]))
 
@@ -141,6 +148,17 @@ def main():
             raise SystemExit("%08X is not add #1,r3" % at)
         krnl[off + 1] = 0
     rewrite_file(t1, krec, bytes(krnl))
+    if a.plain:
+        out = Path(a.outdir)
+        out.mkdir(parents=True, exist_ok=True)
+        t1_name = "%s (Track 01).bin" % a.name
+        (out / t1_name).write_bytes(t1.data)
+        for f in files[1:]:
+            if not (out / f).exists():
+                link_or_copy(src_cue.parent / f, out / f)
+        (out / ("%s.cue" % a.name)).write_text(src_cue.read_text().replace('"%s"' % files[0], '"%s"' % t1_name, 1))
+        print("plain        hook %d bytes at %08X in the system IP, jsr -> %08X" % (len(hook), HOOK_BASE, sym["_hook_boot"]))
+        return
 
     lib = Path(a.lib)
     blobs = {}
