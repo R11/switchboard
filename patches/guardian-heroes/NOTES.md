@@ -52,6 +52,11 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
 - 0x0602BF35 (pad reads skipped after a PER init) and 0x0601D6B8 count steps in a session, not fields.
 - GFS_NwFread in the background read 0x06009262 completes before it returns in a session.
 - A lost call plays on with the real pads.
+- Built with `-mhitachi`. The game is Hitachi SHC code, which keeps MACL across calls and has multiply -> `sts macl`
+  windows throughout (0KRNL.BIN 417, GAME.BIN 790, VS.BIN and TVS.BIN 1408 each, by a scan of the files). The hook's
+  `rx()` (the bundle store indexes 12-byte queue rows with `mul.l`) runs in every vblank-out pad read, including a
+  dropped field's, when the main loop is mid-frame; `hook_step` multiplies in the vblank-in. With `-mhitachi` both save
+  MACL in their prologues (MACL section below).
 
 Key config: every step, before the pad step, the hook writes the identity mapping (button k to action k, 8 bytes
 for each of the 6 players at 0x0601DB2C), which is what the game's own initializer 0x06004C34 writes for a new
@@ -210,6 +215,34 @@ Lost..." answered with that player's Start alone. Referents as in Bench (2026-11
 
 Each co-op session reached only the end of STAGE-01 in 25 minutes (the rig's play is slow); the later stages, the
 branch and stage loads after STAGE-01 are covered by the harness, not the bench.
+
+## MACL (2026-11-24)
+
+Built without `-mhitachi` (every build up to 53d2c65), the hook's two `mul.l` (0x06003664 in `rx()`, 0x0600389E in
+`hook_step`) clobbered MACL inside the vblank interrupts with nothing saving it: the cause of the Bomberman 12-pad
+crash (patches/bomberman/NOTES.md). Here it bites only on a dropped field, when a bundle completes in that vblank-out's
+`rx()`; otherwise the main loop is parked in its frame-end wait. Not seen on any bench (drops 28-664 per session).
+
+Harness as in Story co-op above, with a probe: a multiply at the top of `rx()` (as its bundle store does), every
+vblank-out. 30000 runs each from the title through the story script, compared with a run without jitter (the runs
+without jitter, either build, with or without the probe, are equal in all six values); "drops" is the hook's own count
+(S.drops).
+
+| Build, jitter | Measured |
+|---|---|
+| no `-mhitachi`, probe, busy 20000 + stalls <=4 at 60/256 (7074 drops) | RNG split at run 7559, globals at 8679, low RAM at 19530, another overlay at 28330; 22440 runs differ in RNG |
+| `-mhitachi`, probe, the same jitter (5655 drops); stalls <=30 at 20/256 (1195); busy 50000 + stalls <=8 at 40/256 (9632) | 0 runs differ in RNG, 0x0601D6B8, run, overlay, globals or low RAM |
+| no `-mhitachi`, no probe, busy 20000 + stalls <=4 at 60/256 | 0 runs differ: the build's own multiplies did not hit a window in 30000 runs |
+| `-mhitachi`, no probe: no jitter; busy 20000 + stalls <=4 at 60/256; busy 50000 + stalls <=8 at 40/256 | 0 runs differ |
+
+Bench: MiSTer (R11, seat 2, NAS `online-test/SBGHM`, MGL `sb-ghm.mgl`, both since removed) and the Mac Beetle rig (MAC,
+seat 1, host, no cart, rig/sbdiag.py with hold on desync), delay 6, session file, the `-mhitachi` build (match id
+A06F0BFF, Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a), rig/gh6.py --boot. Referents as in Bench (2026-11-21).
+
+| Session | Measured |
+|---|---|
+| C1 4C0BC92F, story co-op, 10 min | 0 desyncs over 36959 frames; bundles 0-35999 digest e2f7c7d3173e2b9b on both; 60 frames/s; stalls / drops Mac 132 / 147, MiSTer 14 / 106; rx errors 0 / 0; held at run 36959 (STAGE-01, both fighting): 102 of 71680 pixels differ, all inside the two scaled fighters on equal poses, HP and positions |
+| V1 3D62EAE1, versus 2 seats, 10 min | 0 desyncs over 35002 frames; bundles 0-34199 digest df4f04b94c878816 on both; a battle (Han over Randy), then the versus score screens; 59 frames/s; stalls / drops Mac 103 / 627, MiSTer 89 / 582; rx errors 0 / 0; held at run 35002 (score table): 0 pixels differ |
 
 ## Installed (2026-11-24)
 

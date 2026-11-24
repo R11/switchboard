@@ -55,6 +55,13 @@ and the game went back to the CD player (error 2 through the BIOS's 0x0600026C).
   reads in a row with the exit suppressed), so leaving is still the right answer there.
 - Pads: SGL's digital bits active high, `R L D U St A C B | R X Y Z L 0 0 V`, V the VDP1 bit above (the hook strips it
   before the game sees the pad); bits 1-2 are never set, so a pad never reads as the helper's FFFF / FFFE.
+- MACL (checked 2026-11-24; the Bomberman 12-pad crash, patches/bomberman/NOTES.md): no hook code runs in an interrupt,
+  so the hook is built without `-mhitachi`. Its entries are reached only through the literals mkfm.py patches, loaded
+  in the main loop (0x06020094), select and mode code, the save module and the loader; the vblank callbacks
+  0x0600C152, 0x06034BC0 and 0x0603A44C call none of them. Its two multiplies (`patch`, `hook_bup_stat`) clobber
+  MACL across calls the game expects to keep it, but no caller reads MACL after them: 0x06020096 (main loop, no MACL
+  use), 0x06034688 and 0x060346CA (`sts macl` before the call, the next `mul.l` after), 0x0603502E (likewise). The
+  game has 2144 multiply -> `sts macl` windows, so hook code that ever runs from an interrupt needs `-mhitachi`.
 
 ## The shared save (user decision 2026-11-23)
 
@@ -219,6 +226,7 @@ bit 1. Not explained.
   its replay) and 14A02F33 (frame 108504, a VS fight that followed SELECT CPU FIGHTER). Not explained. Ruled out in
   Beetle under jitter: K.O.s, replays, stage loads, selects (VS, 45000 runs x3) and a CPU fight in 1P mode. Found and
   fixed on the way: the fight camera followed each console's own VDP1 timing (a picture difference only, there).
+  Not the hook's MACL (The hook, above: no hook code runs in an interrupt).
   Leads: both bench desyncs and the early one below came with a CPU fighter or a K.O.; how SELECT CPU FIGHTER comes up
   in VS mode with fm2.py's pads is not known; what MiSTer timing the game reads besides VDP1 is not known. A DIAG
   session with hold-on-desync would dump both work RAMs at the first sample.
