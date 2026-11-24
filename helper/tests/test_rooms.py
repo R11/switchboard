@@ -467,6 +467,24 @@ class StartFlow(Rooms):
         self.advance(1.0)
         self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
 
+    def test_idle_members_waiting_in_a_room_stay_in_its_start(self):
+        a, b = self.bm_room("A", "B")
+        self.on_disc(a, b)
+        a.touch()
+        b.touch()
+        self.advance(sb.IDLE_LEAVE_S + 60, dt=1.0)              # nobody presses anything for eleven minutes
+        self.assertEqual((a.lobby_state(), b.lobby_state()), (sb.LB_IN, sb.LB_IN))
+        self.assertEqual(self.row(a, "B")[0][0], sb.W_IDLE)     # still shown idle
+        self.assertEqual(sorted(self.seats(a)[:2]), ["A", "B"])
+        self.assertEqual(a.rooms.start(), (0, 2))               # the host starts from the page: both play
+        self.assertEqual(a.rooms.room().start["plays"], [a.hid, b.hid])
+        self.advance(2.0)
+        self.assertEqual(a.rooms.missing(a.rooms.room()), [])
+        self.assertTrue(a.ls.pending and b.ls.pending)
+        b.rooms.leave()                                         # out of the room, ten idle minutes have passed
+        self.advance(3.0, dt=1.0)
+        self.assertEqual(b.lobby_state(), sb.LB_IDLE_LEFT)
+
     def test_an_empty_seat_between_players_is_an_unplugged_pad(self):
         a, b = self.bm_room("A", "B")
         self.assertEqual(a.rooms.seat(b.hid, 2), (0, 0))       # B in P3: P2 has nobody

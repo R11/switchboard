@@ -185,7 +185,9 @@ MUTATIONS = [
      "        return"),
     (PY, "pick used again after a game", "self.want, self.want_until, self.want_launch = 0, None, False      # the "
      "pick is used up", "pass"),
-    (PY, "idle never leaves", "elif self.touch_counts and now - self.last_touch >= IDLE_LEAVE_S:", "elif False:"),
+    (PY, "idle never leaves", "elif self.touch_counts and now - self.last_touch >= IDLE_LEAVE_S and", "elif False and"),
+    (PY, "rooms: an idle member leaves its room", "now - self.last_touch >= IDLE_LEAVE_S and self.rooms.room() is None:",
+     "now - self.last_touch >= IDLE_LEAVE_S:"),
     (PY, "away never leaves", "now - self.absent_since >= GONE_LEAVE_S):", "now - self.absent_since >= 10 * "
      "GONE_LEAVE_S):"),
     (PY, "OFF not shown", "if self.lobby_on and where == W_SWITCHBOARD and not self.present:", "if False:"),

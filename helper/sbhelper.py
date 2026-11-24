@@ -2345,7 +2345,8 @@ class Links:
             why = None
             if not self.online:
                 why = "the player went offline"
-            elif self.touch_counts and now - self.last_touch >= IDLE_LEAVE_S:
+            elif self.touch_counts and now - self.last_touch >= IDLE_LEAVE_S and self.rooms.room() is None:
+                # a room member waiting for friends stays: idleness shows, it never drops a seat from a start
                 why, self.idle_left = "idle for %.0f minutes" % (IDLE_LEAVE_S / 60), True
             elif (not self.present and not self._playing() and self.absent_since is not None and
                   now - self.absent_since >= GONE_LEAVE_S):
