@@ -185,12 +185,14 @@ Bench: MiSTer (R11, seat 1, host) and the Mac Beetle rig (MAC, seat 2), delay 6,
 ## Installed (2026-11-23)
 
 - NAS `Saturn/online/SBMEGA/` (SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin`, the other 41 tracks hard-linked
-  from the NAS's own copy). Track 01 md5 c38a93ebcb48b35d54e19fac6361e229, match id CBE69D72 (the vblank fix);
-  the one before (c5d8356d09044c141363b64f95816155, match id 8D55D670) and its cue are in
-  `/volume1/games/sb-backup-megamix2/`.
+  from the NAS's own copy). Track 01 md5 7067455316a2fb5da11269e20b0b6f8a, match id 0A7D10A9 (the VDP1 flag and the
+  CD read retry; byte for byte the Track 01 benched as SBMTEST); the one before (c38a93ebcb48b35d54e19fac6361e229,
+  match id CBE69D72) and its cue are in `/volume1/games/sb-backup-megamix3/`, the one before that in
+  `/volume1/games/sb-backup-megamix2/`. The cue did not change.
 - MiSTer: `/media/fat/netlink-mgl/sb-mega.mgl`; this branch's helper in `.netlink/sbhelper/` (the earlier one and
   netlink.ini in `.netlink/backup-megamix-20261123/`).
 - DreamPi: this branch's helper (`/home/pi/sbhelper/sbhelper.py.bak-megamix-20261123` is the one before).
+- The helper did not change in this branch.
 
 ## Open
 
