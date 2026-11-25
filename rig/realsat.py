@@ -4,7 +4,7 @@ DreamPi (rig/dlink.py --drop-on-boot): a reset or an image boot drops the call, 
 until the helper ends it or the DreamPi notices (~22 s). Mac-only: a local matchmaker and STUN (rig/fakemm.py), links
 and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTer on the LAN never sees these players.
 
-  /usr/bin/python3 rig/realsat.py start OUT --menu MENU_CUE --media DIR [--helper2 PATH] [--stale 22]
+  /usr/bin/python3 rig/realsat.py start OUT --menu MENU_CUE --media DIR [--disc SBBOMB] [--helper2 PATH] [--stale 22]
   /usr/bin/python3 rig/realsat.py tap OUT N BTN...            presses on player N (1 or 2): A B C X Y Z L R START UP...
   /usr/bin/python3 rig/realsat.py hold OUT N BTN FRAMES
   /usr/bin/python3 rig/realsat.py shot OUT N LABEL            a screenshot; prints its path
@@ -13,7 +13,7 @@ and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTe
   /usr/bin/python3 rig/realsat.py reset OUT N                 the Reset button as a Satiator has it: the image boots again
   /usr/bin/python3 rig/realsat.py stop OUT
 
-MEDIA holds SBBOMB/ (a disc folder); each player's SD card gets Online/SBBOMB, and its m3u is [menu, SBBOMB] so a reset
+MEDIA holds DISC/ (--disc, default SBBOMB); each player's SD card gets Online/DISC, and its m3u is [menu, DISC] so a reset
 of a running image can boot that image again (the fake Satiator puts the menu back on reset; the real one does not).
 --helper2: another sbhelper for player 2 (an older one: a helper that never ends a call itself)."""
 
@@ -39,7 +39,7 @@ PLAYERS = {1: dict(name="SAT1", ctl=17801, tcp=21011, udp=21012, web=17931),
            2: dict(name="SAT2", ctl=17802, tcp=21021, udp=21022, web=17932)}
 
 
-def start(out, menu, media, stale, helper2):
+def start(out, menu, media, stale, helper2, disc="SBBOMB"):
     out = Path(out).resolve()
     out.mkdir(parents=True)
     k = kit()
@@ -51,12 +51,12 @@ def start(out, menu, media, stale, helper2):
     lan = ",".join(str(p["udp"]) for p in PLAYERS.values())
     for n, p in PLAYERS.items():
         d = out / p["name"]
-        sd = d / "sd" / "Online" / "SBBOMB"
+        sd = d / "sd" / "Online" / disc
         sd.mkdir(parents=True)
-        for f in (Path(media) / "SBBOMB").iterdir():
+        for f in (Path(media) / disc).iterdir():
             os.link(f, sd / f.name)
         m3u = d / "discs.m3u"
-        m3u.write_text("%s\n%s\n" % (Path(menu).resolve(), sd / "SBBOMB.cue"))
+        m3u.write_text("%s\n%s\n" % (Path(menu).resolve(), sd / (disc + ".cue")))
         mac = d / "mac"
         mac.mkdir()
         (mac / "netlink_player.txt").write_text(p["name"] + "\n")
@@ -135,7 +135,7 @@ def main():
     def opt(name, default=None):
         return a[a.index(name) + 1] if name in a else default
     if cmd == "start":
-        start(out, opt("--menu"), opt("--media"), float(opt("--stale", "22")), opt("--helper2"))
+        start(out, opt("--menu"), opt("--media"), float(opt("--stale", "22")), opt("--helper2"), opt("--disc", "SBBOMB"))
     elif cmd == "tap":
         tap(int(a[2]), a[3:])
     elif cmd == "hold":

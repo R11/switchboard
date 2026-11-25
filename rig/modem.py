@@ -30,3 +30,9 @@ class Modem(kit.Modem):
             if not self.tx:
                 self.thre_irq = True
             self.sent.append([due, b])
+
+    def mmio(self, a, op, value, ts):
+        if op == 5:                     # rig/smpccore.sh's core: an SMPC command (a), for the NetLink's power
+            self.trace.append([self.clock, "SMPC", a])
+            return 0
+        return kit.Modem.mmio(self, a, op, value, ts)

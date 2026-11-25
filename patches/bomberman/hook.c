@@ -370,6 +370,30 @@ static int tick_wanted(void)
     return 1;
 }
 
+/* H2HLIBUS's modem power cycle (SMPC NETLINKOFF, NETLINKON) and UART init (28800 bps) end a session's call: the game's
+ * library init runs both, so in a session they do nothing. */
+#define LIB_POWER_CYCLE ((void (*)(void))0x060038C4)
+#define LIB_UART_INIT   ((void (*)(void))0x06004880)
+
+static int in_session(void)
+{
+    unsigned long s = SEED;
+
+    return started ? S.seats != 0 : (s >> 16) == 0x4C53 && (s & 0xFF) == 1;
+}
+
+void hook_power_cycle(void)
+{
+    if (!in_session())
+        LIB_POWER_CYCLE();
+}
+
+void hook_uart_init(void)
+{
+    if (!in_session())
+        LIB_UART_INIT();
+}
+
 /* Called in place of SBL's per-get from the game's vblank-out pad read (0x06007454). */
 int hook_getper(per_rec **r, unsigned char **p)
 {

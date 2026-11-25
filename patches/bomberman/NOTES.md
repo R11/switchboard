@@ -44,6 +44,12 @@ file names it.
 - Without a seed at 0x06005FFC (the switchboard's lockstep START leaves `4C53 <seats> 01` there) the hook passes
   the stock per-get through and plays exactly as the stock disc. It clears the seed when it takes it.
 - If the call drops while it waits, it plays on as the stock disc (and puts back the code below).
+- H2HLIBUS.BIN's init (dispatch entry 1, 0x0600343C, which the game's boot calls at 0x06028FCC) power-cycles the
+  NetLink (SMPC NETLINKOFF, NETLINKON: 0x060038C4) and re-initialises the UART at 28800 bps (DLL 4: 0x06004880), and
+  entry 9 re-initialises it again. On a real NetLink either one ends the session's call (the switchboard's call runs
+  at 14400, DLL 8). mkbomb.py points the four literals that reach them (0x06004B1C, 0x06004B58, 0x06004634,
+  0x06004C10) at the hook, which does nothing in a session and calls through otherwise. XBAND OS avoided both by
+  stubbing entries 1-5; a lockstep launch keeps the library as it is.
 
 ## One game on every console
 
@@ -210,7 +216,8 @@ test_lockstep; not run on the bench).
 - The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate) is uncalibrated on hardware.
 - Why VDP2's VBLANK flag did not serve as a timer on the MiSTer while waiting with interrupts masked.
 - Whether the offline RNG reset runs at boot only or per round (no desync seen, so not needed yet).
-- Real hardware: not run.
+- Real hardware: a room start on a real Saturn (Satiator, NetLink, DreamPi) reaches GO; before the fix above the
+  call then dropped in the game's boot. With the fix: not yet run.
 - Other real-time waits not yet behind a sync point: 0x06009EDA (stream busy) polled directly at 0x06056830,
   0x0605689A, 0x0608C018, 0x06090068; the ending's CD status poll (0x0606492C). Story mode (Normal Game) split once
   at a stage start before the sync point existed; it has not been run since.

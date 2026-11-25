@@ -6,7 +6,7 @@
 Appends build/hook.bin to XBAND/H2HLIBUS.BIN (loaded at 0x06002F00; the hook links at 0x06005194) and moves the
 file to the extent of XBAND/THEME00/XBANDSET.BMP (an XBAND OS screen the switchboard never shows: H2HLIBUS's own
 5 sectors end at 0x06005700), and points two 0KRNL.BIN literals at it: SBL's per-get in the vblank pad
-read, and the input task's per-frame copy. The root's first file `0` (the US disc's NetLink launcher) becomes the
+read, and the input task's per-frame copy; H2HLIBUS's modem power cycle and UART init go through the hook too. The root's first file `0` (the US disc's NetLink launcher) becomes the
 XBAND LOADER.BIN of Sega's H2H library, and the IP's first-read address its 0x00280000, as on the other XBAND discs:
 with a modem the LOADER boots XBAND/XBAND.BIN (the switchboard after mkdisc.py), without one the game runs locally.
 New Track 01 with fresh EDC/ECC, new cue beside the untouched tracks. Never writes to SRC.
@@ -32,6 +32,9 @@ GETPER = 0x06098EA4
 GETPER_LIT = 0x06007514          # literal loaded by the vblank pad read at 0x06007478
 STEP = 0x06029364
 STEP_LIT = 0x060070D0            # literal loaded by the input task at 0x06007024
+POWER_CYCLE, UART_INIT = 0x060038C4, 0x06004880
+LIB_LITS = ((0x06004B1C, POWER_CYCLE, "_hook_power_cycle"), (0x06004B58, POWER_CYCLE, "_hook_power_cycle"),
+            (0x06004634, UART_INIT, "_hook_uart_init"), (0x06004C10, UART_INIT, "_hook_uart_init"))
 LOADER = Path("/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library/LOADER.BIN")
 LOADER_MD5 = "24302e3f9f63a0dcf94ac76704d980e5"
 LOADER_ADDR = 0x00280000
@@ -95,7 +98,13 @@ def main():
     sym = symbols(Path(a.hook).with_suffix(".sym"))
     if sym["_hook_getper"] != HOOK_BASE:
         raise SystemExit("hook_getper is not at %08X" % HOOK_BASE)
-    newlib = lib + b"\x00" * (HOOK_BASE - LIB_BASE - len(lib)) + hook
+    lib = bytearray(lib)
+    for lit, old, name in LIB_LITS:
+        off = lit - LIB_BASE
+        if struct.unpack(">I", lib[off:off + 4])[0] != old:
+            raise SystemExit("H2HLIBUS.BIN literal at %08X is not %08X" % (lit, old))
+        lib[off:off + 4] = struct.pack(">I", sym[name])
+    newlib = bytes(lib) + b"\x00" * (HOOK_BASE - LIB_BASE - len(lib)) + hook
     if LIB_BASE + len(newlib) > LIB_END:
         raise SystemExit("hook too big: ends at %08X, past %08X" % (LIB_BASE + len(newlib), LIB_END))
     th = find(t1, xb[2], xb[3], LIB_HOME[0])
@@ -143,6 +152,7 @@ def main():
     assert check.extent(*find(check, xb[2], xb[3], "H2HLIBUS.BIN")[2:4]) == newlib, "verify failed (lib)"
     assert check.extent(*find(check, bom[2], bom[3], "0KRNL.BIN")[2:4]) == bytes(krnl), "verify failed (krnl)"
     print("H2HLIBUS.BIN %d -> %d bytes, hook %d bytes at %08X" % (len(lib), len(newlib), len(hook), HOOK_BASE))
+    print("H2HLIBUS.BIN modem power cycle and UART init through the hook (%d literals)" % len(LIB_LITS))
     print("0KRNL.BIN    literals %08X -> %08X, %08X -> %08X" % (GETPER_LIT, HOOK_BASE, STEP_LIT, sym["_hook_step"]))
     print("0            XBAND LOADER.BIN (%d bytes), IP first read %08X" % (len(loader), LOADER_ADDR))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))

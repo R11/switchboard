@@ -11,7 +11,10 @@ netlink_bridge.py does. Without it the 7926 -> 127.0.0.1:20011 route is there bu
 The helper's peer links and LAN announces stay on 127.0.0.1 unless --real-lan (a bench with real peers).
 --drop-on-boot SECS: a real NetLink behind a DreamPi in place of the MiSTer's held call (class DreamPiLine): a reset or
 a Satiator image boot drops the Saturn's call, while the far end holds the dead call SECS more (the DreamPi measured
-~22 s) unless the helper ends it first; a dial meanwhile gets NO CARRIER after the modem's S7 (30 s).
+~22 s) unless the helper ends it first; a dial meanwhile gets NO CARRIER after the modem's S7 (30 s). The Saturn's modem also hangs up as a real one does: powered
+off (SMPC NETLINKOFF 0x0B, seen with a rig/smpccore.sh core in SIM_CORE), DTR low under &D2 (the power-on default; our
+init sets &D0), or +++ with 1 s guard times then ATH; and a UART divisor changed mid-call garbles every byte. The far end
+notices such a hang-up after --hangup-notice seconds.
 
 Control, one JSON object per line on 127.0.0.1:<control>:
   {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
@@ -96,9 +99,14 @@ class DreamPiLine:
     LISTEN_S = 1.5              # dreampi.py from "NO CARRIER" back to <LISTENING> (03:57:02.08 -> 03:57:03.44)
     S7_S = 31.0                 # the switchboard's init sets S7=30, X1 (blind dial)
 
-    def __init__(self, rig, stale):
-        self.rig, self.stale = rig, stale
+    GUARD_S = 1.0
+
+    def __init__(self, rig, stale, notice):
+        self.rig, self.stale, self.notice = rig, stale, notice
+        self.hold = stale
         self.cut_at = self.free_at = None
+        self.amp_d, self.mcr, self.call_div, self.garbled = 2, None, None, 0
+        self.plus, self.plus_at, self.last_tx, self.esc, self.esc_line = 0, 0.0, 0.0, False, bytearray()
         self.line, self.echo, self.dial_end = bytearray(), True, None
         self.out = collections.deque()
         self.escaped = 0
@@ -108,13 +116,93 @@ class DreamPiLine:
     def cut(self):
         return self.cut_at is not None
 
-    def drop(self, why):
+    def drop(self, why, hold=None):
         if self.cut:
             return
+        self.hold = self.stale if hold is None else hold
         self.cut_at, self.free_at, self.escaped = time.monotonic(), None, 0
         self.line.clear()
         self.echo, self.dial_end = True, None
-        self.rig.say("line: the Saturn's call drops (%s); the DreamPi holds it %.0f s" % (why, self.stale))
+        self.esc, self.plus, self.call_div = False, 0, None
+        self.rig.say("line: the Saturn's call drops (%s); the DreamPi holds it %.1f s" % (why, self.hold))
+
+    def settings(self, line):
+        """AT settings the Saturn's modem keeps: &D, reset to the power-on default by Z and &F."""
+        s = line.upper().replace(" ", "")
+        k = s.find("AT")
+        if k < 0:
+            return
+        s = s[k + 2:]
+        if "Z" in s or "&F" in s:
+            self.amp_d = 2
+        i = s.find("&D")
+        if i >= 0 and i + 2 < len(s) and s[i + 2].isdigit():
+            self.amp_d = int(s[i + 2])
+
+    def hangup(self, why):
+        self.rig.cut_line("the Saturn's modem hangs up: " + why, hold=self.notice)
+
+    def device(self, trace, div):
+        """The modem's view of the call from the UART and SMPC trace of one step."""
+        online = not self.cut and self.rig.modem.port._online
+        for ev in trace:
+            if ev[1] == "SMPC":
+                if ev[2] not in (0x10, 0x19, 0x1A):     # INTBACK, RESENAB, RESDISA: every field in some games
+                    self.rig.say("SMPC command %02X" % ev[2])
+                if ev[2] == 0x0B:
+                    self.amp_d = 2
+                    if online:
+                        self.hangup("NETLINKOFF powers it off")
+                        online = False
+            elif ev[1] == "MCR":
+                was, self.mcr = self.mcr, ev[2]
+                if was is not None and was & 1 and not ev[2] & 1 and online:
+                    self.rig.say("DTR low (MCR %02x) under &D%d" % (ev[2], self.amp_d))
+                    if self.amp_d == 2:
+                        self.hangup("DTR low under &D2")
+                        online = False
+                    elif self.amp_d == 1:
+                        self.esc = True
+        if online and self.call_div is None:
+            self.call_div = list(div)
+        elif not online:
+            self.call_div = None
+
+    def online_bytes(self, data):
+        """Bytes from the game in a call: an escape and its commands are the modem's; a wrong DTE rate garbles."""
+        now = time.monotonic()
+        out = bytearray()
+        for b in data:
+            if self.esc:
+                if b == 13:
+                    cmd = self.esc_line.decode("ascii", "ignore").upper()
+                    self.esc_line.clear()
+                    self.settings(cmd)
+                    if "ATH" in cmd:
+                        self.hangup("+++ then %r" % cmd)
+                        return b""
+                    if "ATO" in cmd:
+                        self.esc = False
+                        self.rig.say("line: back online (%r)" % cmd)
+                    else:
+                        self._result("OK")
+                elif b not in (10, 0):
+                    self.esc_line.append(b)
+                continue
+            if b == 0x2B and (self.plus or now - self.last_tx >= self.GUARD_S):
+                self.plus += 1
+                self.plus_at = now
+            else:
+                self.plus = 0
+            out.append(b)
+            self.last_tx = now
+        return bytes(out)
+
+    def escape_tick(self):
+        if self.plus == 3 and time.monotonic() - self.plus_at >= self.GUARD_S:
+            self.plus, self.esc = 0, True
+            self.rig.say("line: +++ escape: the Saturn's modem is in command mode")
+            self._result("OK")
 
     def from_game(self, data):
         for b in data:
@@ -125,6 +213,7 @@ class DreamPiLine:
             if self.echo:
                 self.out.append(b)
             if b == 13:
+                self.settings(self.line.decode("ascii", "ignore"))
                 self._command(self.line.decode("ascii", "ignore").upper())
                 self.line.clear()
             elif b not in (10, 0):
@@ -136,6 +225,7 @@ class DreamPiLine:
         for b in data:
             self.cmd_line.append(b)
             if b == 13:
+                self.settings(bytes(self.cmd_line).decode("ascii", "ignore"))
                 if b"*NL" in bytes(self.cmd_line).upper():
                     self.out.extend(bytes(self.cmd_line) if self.echo_nl else b"")
                     self._result("ERROR")
@@ -174,7 +264,7 @@ class DreamPiLine:
             if not port._online:
                 self.free_at = now + self.LISTEN_S
                 self.rig.say("line: the DreamPi's call ended %.1f s after the drop" % (now - self.cut_at))
-            elif now - self.cut_at >= self.stale and self.escaped == 0:
+            elif now - self.cut_at >= self.hold and self.escaped == 0:
                 self.escaped = 1
                 with self.rig.wire.lock:
                     self.rig.wire.from_game += b"+++"
@@ -192,7 +282,8 @@ class Worker:
     def __init__(self, disc, out):
         env = dict(os.environ, SIM_BIOS=str(RIG / "local/bios"), SIM_OUTPUT=str(out), SIM_ROLE="sat",
                    SIM_CACHE="full", SIM_RX_CAPACITY="16", SIM_RIG=str(HERE), KIT_RIG=str(RIG),
-                   SIM_CORE=str(RIG / "core-source/mednafen_saturn_libretro.dylib"), PYTHONDONTWRITEBYTECODE="1")
+                   SIM_CORE=os.environ.get("SIM_CORE") or str(RIG / "core-source/mednafen_saturn_libretro.dylib"),
+                   PYTHONDONTWRITEBYTECODE="1")
         self.p = subprocess.Popen([sys.executable, str(PROBE), disc], cwd=RIG, env=env, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=open(Path(out) / "worker-stderr.log", "w"), text=True)
         for line in self.p.stdout:
@@ -262,7 +353,7 @@ class Rig:
         self.rts = True
         self.honour_rts = False
         self.overrun = 0
-        self.dp = DreamPiLine(self, a.drop_on_boot) if a.drop_on_boot is not None else None
+        self.dp = DreamPiLine(self, a.drop_on_boot, a.hangup_notice) if a.drop_on_boot is not None else None
         self.stderr_log, self.stderr_pos, self.stderr_at = self.out / "worker-stderr.log", 0, 0.0
         self.force_off = False
 
@@ -298,10 +389,10 @@ class Rig:
             if ln.startswith("[satiator] emulate '") and not ln.startswith("[satiator] emulate ''"):
                 self.cut_line(ln.strip())
 
-    def cut_line(self, why):
+    def cut_line(self, why, hold=None):
         if not self.dp.cut:
             self.force_off = True
-        self.dp.drop(why)
+        self.dp.drop(why, hold)
 
     def step(self, frames=1, buttons=(), shot=None, extra=None):
         req = dict(extra or {}, frames=frames, buttons=list(buttons))
@@ -313,6 +404,7 @@ class Rig:
         if self.dp:
             self.watch_boots()
             self.dp.tick()
+            self.dp.escape_tick()
         if self.dp and self.dp.cut:
             self.wire.take(1 << 16)             # the old call's bytes never reach this Saturn
             inc = [self.dp.out.popleft() for _ in range(min(max(0, room), len(self.dp.out)))]
@@ -335,6 +427,8 @@ class Rig:
         self.clock = r.get("clock", self.clock)
         self.rx_level = r.get("rx", 0)
         regs = r.get("regs") or [0] * 8
+        if self.dp:
+            self.dp.device(r.get("trace") or [], r.get("div") or [0, 0])
         if regs[4] & 2 and not self.honour_rts:
             self.honour_rts = True
             self.say("game drives RTS (MCR %02x); honouring it" % regs[4])
@@ -347,6 +441,15 @@ class Rig:
             elif self.dp and not self.modem.port._online:
                 with self.wire.lock:
                     self.wire.from_game += self.dp.offline(data)
+            elif self.dp:
+                fwd = self.dp.online_bytes(data)
+                if fwd and self.dp.call_div and list(r.get("div") or []) != self.dp.call_div:
+                    self.dp.garbled += len(fwd)
+                    self.say("UART divisor %r, the call's %r: %d B garbled (%d in all)" %
+                             (r.get("div"), self.dp.call_div, len(fwd), self.dp.garbled))
+                    fwd = bytes(len(fwd))
+                with self.wire.lock:
+                    self.wire.from_game += fwd
             else:
                 with self.wire.lock:
                     self.wire.from_game += data
@@ -436,6 +539,8 @@ def main():
     ap.add_argument("--ini", help="netlink.ini with a [helper] section")
     ap.add_argument("--real-lan", action="store_true", help="the helper links and announces on the real network")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS", help="a real NetLink and DreamPi (see above)")
+    ap.add_argument("--hangup-notice", type=float, default=2.0, metavar="SECS",
+                    help="the far end's NO CARRIER after the Saturn's modem hangs up (assumed)")
     a = ap.parse_args()
     Rig(a).run(a.control)
 
