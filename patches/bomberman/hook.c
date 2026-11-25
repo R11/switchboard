@@ -64,6 +64,10 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define SYNC   0xA5                 /* a bundle (down) */
 #define SPAN   0xA7                 /* runs of bundles equal to the last one (down) */
 #define UPSYNC 0xA6                 /* our packets once a span of 0 said the helper takes A6 (v2) */
+#define RATE   0xA8                 /* the helper sets how often we send (down): A8 | frame | runs (1 or UPK) | chk */
+#define UPSYNC3 0xA4                /* our packets once a RATE came (v3): one more byte, LEAD, before the check */
+#define NONE   31                   /* LEAD: bundles held at a step, fewest since the last packet (NONE: no step) */
+#define EVERY  0x20                 /* LEAD: we send every run */
 #define STALL  0x80
 #define VALID  0x40
 #ifdef HARNESS
@@ -87,6 +91,7 @@ static struct {
     unsigned short rem, absent, stalls, drops, rx_bad;
     unsigned long run, rx_next, vbin_off, up_run;
     unsigned char v2;               /* the helper sent a span of 0: send rarely, as A6 (else as an older hook) */
+    unsigned char v3, every, rate, lo;  /* a RATE came: A4; it said every run; parsing one; LEAD's count */
     unsigned char q[QN][NP], last[NP], cur[NP];
     per_rec recs[12];
     unsigned char ports[4];
@@ -171,7 +176,8 @@ static void rx_byte(unsigned char b)
             S.c = chk(0x5A, b);
             S.st = S.st == 1 ? 2 : 7;
         } else {
-            S.st = b == SYNC ? 1 : b == SPAN ? 6 : 0;
+            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : 0;
+            S.rate = b == RATE;
         }
     } else if (S.st == 2 || S.st == 5) {     /* the mask: seats 1-8, then (past 8 seats) a byte for 9-10 */
         if (b & (S.st == 2 ? S.extra : S.extra_hi)) {
@@ -222,6 +228,9 @@ static void rx_byte(unsigned char b)
             for (i = 0; i < NP; i++)
                 S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
             S.rx_next++;
+        } else if (S.rate) {
+            S.v2 = S.v3 = 1;
+            S.every = S.k == 1;
         } else {
             if (!S.k)
                 S.v2 = 1;
@@ -248,19 +257,26 @@ static void rx(void)
 
 static void send_pkt(unsigned char run, unsigned char pad, unsigned char info)
 {
-    unsigned char p[5];
+    unsigned char p[6];
     unsigned long sr;
-    int i;
+    int i, n = 5;
 
-    p[0] = S.v2 ? UPSYNC : SYNC;
+    p[0] = S.v3 ? UPSYNC3 : S.v2 ? UPSYNC : SYNC;
     p[1] = run;
     p[2] = pad;
     p[3] = info;
     p[4] = chk(chk(chk(0x5A, p[1]), p[2]), p[3]);
+    if (S.v3) {
+        i = S.lo | (S.every ? EVERY : 0);
+        p[5] = chk(p[4], (unsigned char)i);
+        p[4] = (unsigned char)i;
+        S.lo = NONE;
+        n = 6;
+    }
     sr = mask_irq();
     for (i = 20000; i && !(rd(LSR) & 0x20); i--)
         ;
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < n; i++)
         wr(p[i]);
     restore_irq(sr);
     S.quiet = 0;
@@ -336,6 +352,7 @@ static void start(void)
     S.seats = (unsigned char)n;
     S.vbin_off = VBIN - TICKS;
     S.up_run = ~0UL;
+    S.lo = NONE;
     patch(0);
     S.extra = S.extra_hi = 0xFF;
     for (i = 0; i < n; i++) {
@@ -362,6 +379,7 @@ static void wait_bundle(void)
 #endif
 
     S.stalls++;
+    S.lo = 0;
     send_up(STALL);
     S.waited = 1;
     for (;;) {
@@ -467,6 +485,7 @@ void hook_step(void)
 {
     unsigned long sr;
     int i, all;
+    unsigned short bit;
     unsigned char b;
 
     GAME_STEP();
@@ -475,8 +494,11 @@ void hook_step(void)
     b = S.ready ? BARRIER : S.local;
     sr = mask_irq();
     rx();
+    if (S.rx_next - S.run < S.lo)
+        S.lo = S.rx_next - S.run;
     /* the helper plays a run we skip with the pad of the run before it */
-    if (!S.v2 || (S.up_run != S.run && (!S.run || b != S.up_pad || !(S.run % UPK) || S.waited || S.rx_next <= S.run)))
+    if (!S.v2 || (S.up_run != S.run &&
+                  (S.every || !S.run || b != S.up_pad || !(S.run % UPK) || S.waited || S.rx_next <= S.run)))
         send_up(0);
     S.local = S.now;
     if (S.rx_next <= S.run)
@@ -490,13 +512,13 @@ void hook_step(void)
             S.latch = 1;
         S.p1 = b;
     }
-    for (all = 1, i = 0; i < S.seats; i++) {
+    for (all = 1, i = 0, bit = 1; i < S.seats; i++, bit <<= 1) {
         b = S.q[S.run % QN][i];
         if (!S.run && b == ABSENT) {        /* an empty tap port for the whole session */
-            S.absent |= 1 << i;
+            S.absent |= bit;
             set_rec(i, 0);
         }
-        if (!(S.absent >> i & 1))
+        if (!(S.absent & bit))
             LOGICAL[i] = b == BARRIER ? 0 : (unsigned short)(b << 8);
         all &= b == BARRIER;
     }

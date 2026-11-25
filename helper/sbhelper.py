@@ -227,6 +227,14 @@ LS_DELAY = 4                # input delay in frames (a pad sampled at run n is p
 LS_QUEUE = 8                # bundles the Saturn can hold: never more than LS_QUEUE - 1 sent ahead of its run
 LS_QUEUE2 = 32              # a hook whose packets start A6 holds 32 and takes spans (LS_SPAN)
 LS_UPSYNC2 = 0xA6
+LS_UPSYNC3 = 0xA4           # a hook that took LS_RATE: A6's packet plus LEAD before the check
+LS_RATE = 0xA8              # how often the hook sends: A8, frame low byte, runs (1 or LS_UPK), check; older hooks ignore it
+LS_RATE_S = 0.5             # ... sent this often until the hook's LEAD says it took it
+LS_RATE_TRIES = 8           # a v2 hook that never answers with A4 is an older one: stop asking
+LS_LEAD_NONE = 31           # LEAD: fewest bundles the hook held at a step since its last packet (low 5 bits; 31: none)
+LS_LEAD_EVERY = 0x20        # LEAD: it sends every run
+LS_FAST_RTT = 0.3           # a round trip this short once (a 14400 line, not 2400): room for a packet every run
+LS_SLOW_RTT = 0.6           # sending every run, a round trip past this is a line it fills: back to rare for the session
 LS_SPAN = 0xA7              # bundles equal to the last one: A7, frame low byte, count, check
 LS_PROBE_S = 2.0            # a span of 0 asks the hook for v2 (A6) this often until it does; an older hook ignores it
 LS_FIELD_S = 1 / 60.0       # a hook that sends rarely (A6) earns its byte budget by time: a largest bundle a field
@@ -241,6 +249,11 @@ LS_RESEND_S = 0.05
 LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for was lost, not in flight
 LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
 LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
+LS_RTT_STALE_S = 10.0       # a wait this long after the last: the round trip restarts from the lower of the two
+LS_DELAY_MIN = 2
+LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches before it lowers the delay
+LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
+LS_LOWER_BACKOFF_S = (10.0, 80.0)  # no lowering this long after one was put back; doubles, and resets once one held
 LS_UPK = 5                  # a v2 hook sends an unchanged pad every LS_UPK runs: the host learns it that much later
 LS_START_S = 0.5
 LS_KEEP = 256               # bundles kept for go-back and late seats
@@ -2481,11 +2494,21 @@ def ls_chk(data):
     return c
 
 
-def ls_up(run, pad, info=0, width=1, v2=False):
+def ls_up(run, pad, info=0, width=1, v2=False, lead=None):
     """The Saturn's packet for one run of the game's input step: its pad as sampled then (high byte first). v2 (A6): the
-    hook sends a run only when its pad changed or every few runs; a run it skipped had the pad of the run before."""
+    hook sends a run only when its pad changed or every few runs; a run it skipped had the pad of the run before.
+    lead (A4, a hook that took LS_RATE): LEAD, the byte before the check."""
     body = bytes([run & 0xFF]) + (pad & ((1 << 8 * width) - 1)).to_bytes(width, "big") + bytes([info & 0xFF])
-    return bytes([LS_UPSYNC2 if v2 else SYNC]) + body + bytes([ls_chk(body)])
+    if lead is not None:
+        body += bytes([lead & 0xFF])
+    sync = LS_UPSYNC3 if lead is not None else LS_UPSYNC2 if v2 else SYNC
+    return bytes([sync]) + body + bytes([ls_chk(body)])
+
+
+def ls_rate(frame, runs):
+    """The hook sends a run every `runs` runs (1, or LS_UPK) and its packets start A4 from then on."""
+    body = bytes([frame & 0xFF, runs])
+    return bytes([LS_RATE]) + body + bytes([ls_chk(body)])
 
 
 def ls_span(frame, n):
@@ -2529,7 +2552,8 @@ def ls_session_seed(sid):
 
 
 class LsUpParser:
-    """Up packets from the Saturn's byte stream; resyncs on the next A5 or A6 after a bad one (v2: an A6 seen)."""
+    """Up packets from the Saturn's byte stream, (run low byte, pad, info, LEAD or None); resyncs on the next sync after
+    a bad one (v2: an A6 or A4 seen)."""
 
     def __init__(self, width=1):
         self.width = width
@@ -2541,17 +2565,20 @@ class LsUpParser:
         self.buf += data
         out = []
         while True:
-            i = next((k for k, b in enumerate(self.buf) if b in (SYNC, LS_UPSYNC2)), -1)
+            i = next((k for k, b in enumerate(self.buf) if b in (SYNC, LS_UPSYNC2, LS_UPSYNC3)), -1)
             if i < 0:
                 self.buf.clear()
                 return out
             del self.buf[:i]
-            n = 4 + self.width
+            v3 = self.buf[0] == LS_UPSYNC3
+            n = 4 + self.width + v3
             if len(self.buf) < n:
                 return out
             if ls_chk(self.buf[1:n - 1]) == self.buf[n - 1]:
-                self.v2 = self.v2 or self.buf[0] == LS_UPSYNC2
-                out.append((self.buf[1], int.from_bytes(self.buf[2:n - 2], "big"), self.buf[n - 2]))
+                self.v2 = self.v2 or self.buf[0] != SYNC
+                k = n - 2 - v3
+                out.append((self.buf[1], int.from_bytes(self.buf[2:k], "big"), self.buf[k],
+                            self.buf[n - 2] if v3 else None))
                 del self.buf[:n]
             else:
                 self.bad += 1
@@ -2568,6 +2595,8 @@ class LsDownParser:
         self.st, self.need, self.body = 0, 0, bytearray()
         self.bad = 0
         self.v2 = False                 # a span of 0 came: the helper takes A6
+        self.rate = None                # the runs of the last LS_RATE (a v3 hook then sends A4)
+        self.is_rate = False
         self.masks = 2 if seats > 8 else 1
 
     def feed(self, data):
@@ -2577,7 +2606,8 @@ class LsDownParser:
                 if self.st and b == self.next & 0xFF:
                     self.body, self.st = bytearray([b]), 2 if self.st == 1 else 7
                 else:
-                    self.st = 1 if b == SYNC else 6 if b == LS_SPAN else 0
+                    self.st = 1 if b == SYNC else 6 if b in (LS_SPAN, LS_RATE) else 0
+                    self.is_rate = b == LS_RATE
             elif self.st == 7:
                 self.body.append(b)
                 self.st = 8
@@ -2585,6 +2615,9 @@ class LsDownParser:
                 self.st = 0
                 if ls_chk(self.body) != b:
                     self.bad += 1
+                    continue
+                if self.is_rate:
+                    self.v2, self.rate = True, self.body[1]
                     continue
                 self.v2 = self.v2 or not self.body[1]
                 for _ in range(self.body[1]):
@@ -2637,8 +2670,10 @@ class LsRelay:
         self.pads = {}                  # pad frame (run + delay) -> [pad or None per source]
         self.next = 0                   # the next frame to bundle
         self.pnext = 0                  # the next pad frame to bundle: next - shift
-        self.shift = 0                  # frames of input delay added since the start, each a repeat of the bundle
+        self.shift = 0                  # input delay added since the start: + a bundle repeated, - a pad frame dropped
         self.repeat = 0                 # repeats still to add
+        self.lower = 0                  # pad frames still to drop, each equal to the bundle before it
+        self.changed = 0                # the last frame the delay changed at
         self.bundles = collections.OrderedDict()
         self.dead = set()               # sources given up on (they never hold a frame)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
@@ -2709,8 +2744,20 @@ class LsRelay:
 
     def add_delay(self, n):
         """Every console plays its pads n frames later from the next frame bundled: that many repeats of the last
-        bundle, the same on every seat."""
-        self.repeat += max(0, n)
+        bundle, the same on every seat. n < 0: that many frames sooner, each by leaving out a pad frame equal to the
+        bundle before it, so no press or release is lost."""
+        if n >= 0:
+            k = min(n, self.lower)
+            self.lower -= k
+            self.repeat += n - k
+        else:
+            k = min(-n, self.repeat)
+            self.repeat -= k
+            self.lower += -n - k
+
+    def delay_now(self):
+        """The input delay once every change asked for is made."""
+        return self.delay + self.shift + self.repeat - self.lower
 
     def emit(self):
         """Frames newly bundled, in order."""
@@ -2720,6 +2767,7 @@ class LsRelay:
                 self.bundles[self.next] = self.bundles[self.next - 1]
                 self.repeat -= 1
                 self.shift += 1
+                self.changed = self.next
                 self.next += 1
                 out.append(self.next - 1)
                 continue
@@ -2744,7 +2792,14 @@ class LsRelay:
                 pads = [pads[p] if live(p) else sync for p in range(self.seats)]
                 if any(row[s] != sync for s in self._watching()) and all(x == sync for x in pads):
                     pads[0] = 0         # a watching console is not there yet: the wait goes on (a ready pad reads 0)
-            self.bundles[self.next] = ls_row(pads, self.width)
+            b = ls_row(pads, self.width)
+            if self.lower and self.next and f >= self.delay and b == self.bundles.get(self.next - 1):
+                self.lower -= 1
+                self.shift -= 1
+                self.changed = self.next
+                self.pnext += 1
+                continue
+            self.bundles[self.next] = b
             while len(self.bundles) > LS_KEEP:
                 self.bundles.popitem(last=False)
             self.next += 1
@@ -2823,7 +2878,17 @@ class LsFeed:
         self.refill_t = clock()
         self.waiting = None             # the run our Saturn said it waits for
         self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it
+        self.rtt_t = 0.0                # when the last wait was measured
         self.need = 0                   # frames of input delay its round trip asks for (0: it has not waited)
+        self.waits = 0                  # waits measured: the host takes `need` afresh when this changes
+        self.wait_run = 0               # the run of the last one
+        self.v3 = False                 # its hook took a LS_RATE: its packets carry LEAD
+        self.every = False              # its hook says it sends every run
+        self.fast = False               # its round trip was short once: every run from then on, unless ...
+        self.slow_line = False          # ... sending every run filled its line: rare for the rest of the session
+        self.rate_t, self.rate_tries = None, 0
+        self.held = collections.deque()     # (run, fewest bundles its hook held at a step up to that run)
+        self.held_from = None           # the first run LEAD covers
         self.fps_mark = (clock(), 0)
         self.fps = 0.0
         self.nak_bad = 0                # its rx error count at the last go-back
@@ -2845,13 +2910,15 @@ class LsFeed:
             self.max_quiet = max(self.max_quiet, now - self.last_rx)
         self.last_rx = now
         out = []
-        for fr8, pad, info in self.parser.feed(data):
+        for fr8, pad, info, lead in self.parser.feed(data):
             self.packets += 1
             if self.parser.v2 and not self.v2:
                 self.v2, self.queue = True, self.queue_v2
             if not self.v2:
                 self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
+            if lead is not None:
+                self._lead(max(r, self.run), lead)
             if r < self.run:
                 self.keepalive = True
             if info & LS_STALL and r >= self.run and self.waiting is None:
@@ -2907,13 +2974,63 @@ class LsFeed:
         for f in [f for f in self.bundles if f < self.sent - LS_KEEP]:
             del self.bundles[f]
 
+    def _lead(self, run, lead):
+        if not self.v3:
+            log.info("lockstep: our Saturn's hook takes LS_RATE (A4)")
+        self.v3, self.every = True, bool(lead & LS_LEAD_EVERY)
+        if lead & LS_LEAD_NONE == LS_LEAD_NONE:
+            return
+        if self.held_from is None:
+            self.held_from = run
+        self.held.append((run, lead & LS_LEAD_NONE))
+        while self.held and self.held[0][0] < run - LS_LOWER_RUNS:
+            self.held.popleft()
+
+    def spare(self):
+        """(fewest bundles its hook held at a step, the first run that covers) over the last LS_LOWER_RUNS runs, or
+        None before it has that many."""
+        if not self.held or self.held[-1][0] - self.held_from < LS_LOWER_RUNS:
+            return None
+        return min(h for _, h in self.held), max(self.held_from, self.held[-1][0] - LS_LOWER_RUNS)
+
+    def link(self):
+        """What the host adapts the delay to: its hook's queue, its ask, waits measured and the last one's run, and
+        LEAD (fewest bundles held over the last LS_LOWER_RUNS runs, and the first run that covers; held None: unknown)."""
+        sp = self.spare()
+        return dict(queue=self.queue, need=self.need, waits=self.waits, wait_run=self.wait_run,
+                    held=None if sp is None else min(sp[0], 254), held_from=0 if sp is None else sp[1])
+
+    def hook_text(self):
+        if not self.v2:
+            return "A5"
+        if not self.v3:
+            return "A6 (queue %d)" % self.queue
+        h = sorted(x for _, x in self.held)
+        return "A4 (queue %d, %s, bundles held over the last %d runs: fewest %s, median %s, most %s)" % (
+            self.queue, "every run" if self.every else "every %d runs" % LS_UPK, LS_LOWER_RUNS,
+            *(("-",) * 3 if not h else (h[0], h[len(h) // 2], h[-1])))
+
+    def want_every(self):
+        return self.fast and not self.slow_line
+
     def _waited(self, now):
         """Our Saturn's wait for a bundle ended: a round trip from when we sent it (an A5 hook says so only with its next
         run, so the game's own time is in it)."""
         if self.waiting in self.sent_at:
             x = now - self.sent_at[self.waiting]
+            if self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
+                self.rtt = min(self.rtt, x)     # from a slower spell long gone, or this wait is the odd one
             self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
-            self.need = int(math.ceil(self.rtt * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * self.v2
+            self.rtt_t = now
+            self.fast = self.fast or self.rtt <= LS_FAST_RTT
+            rare = self.v2 and not self.every
+            self.need = int(math.ceil(self.rtt * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * rare
+            self.waits += 1
+            self.wait_run = self.waiting
+            if self.every and not self.slow_line and self.rtt > LS_SLOW_RTT:
+                self.slow_line = True
+                log.info("lockstep: round trip %.0f ms sending every run: back to every %d runs for the session",
+                         self.rtt * 1000, LS_UPK)
         self.waiting = None
 
     def nak_after(self):
@@ -2933,6 +3050,13 @@ class LsFeed:
         if not self.v2 and (self.probe_t is None or now - self.probe_t >= LS_PROBE_S):
             self.probe_t = now
             data += ls_span(self.sent, 0)
+        want = self.want_every()
+        if self.v2 and (self.v3 and self.every != want or not self.v3 and self.rate_tries < LS_RATE_TRIES) and \
+                (self.rate_t is None or now - self.rate_t >= LS_RATE_S) and self.credit >= 4:
+            self.rate_t = now
+            self.rate_tries += not self.v3
+            self.credit -= 4
+            data += ls_rate(self.sent, 1 if want else LS_UPK)
         end = self.run + self.queue          # first frame past the window
         while self.sent < self.have and self.sent < end:
             prev = self.bundles.get(self.sent - 1, idle) if self.sent else idle
@@ -2988,7 +3112,10 @@ class Lockstep:
         self.acked = set()
         self.have = {}                  # helper id -> bundles it holds below this frame (host)
         self.stats = {}                 # seat -> its Saturn's counters (host)
-        self.links_of = {}              # source -> (queue its hook holds, delay its round trip asks for) (host)
+        self.links_of = {}              # source -> its hook's queue, its ask, waits, LEAD (host; LsFeed.link)
+        self.asked = {}                 # source -> its waits count when its ask was last taken (host)
+        self.lowered = None             # (frame, frames) of the last lowering not yet put back (host)
+        self.lower_after, self.backoff = 0.0, LS_LOWER_BACKOFF_S[0]
         self.host_pnext = None          # the host's next pad frame, when it says (a seat)
         self.inputs = collections.OrderedDict()     # frame -> our pad, until the host's bundles cover it
         self.host_next = 0
@@ -3238,13 +3365,15 @@ class Lockstep:
         s = "frame %d" % (self.relay.next if self.relay else self.host_next)
         if self.relay:
             s += ", delay %d" % (self.delay + self.relay.shift)
+        elif self.health:
+            s += ", delay %d" % self.health["delay"]
         if f:
             s += "; our Saturn: run %d, %d packets, %d B up, %d B down, lead %.1f, %d runs began before their " \
                  "bundle was sent, %d go-backs (%d bundles resent), %d runs filled, %d bad packets, round trip %s, hook %s; its " \
                  "counts: stalls %d, drops %d, rx errors %d" % (
                      f.run, f.packets, f.up_bytes, f.down_bytes, f.lead_sum / max(1, f.lead_n), f.unsent, f.naks,
                      f.resent, f.gaps, f.parser.bad, "%.0f ms" % (f.rtt * 1000) if f.rtt else "unknown",
-                     "A6 (queue %d)" % f.queue if f.v2 else "A5", f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
+                     f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
         if self.relay:
             r = self.relay
             s += "; desyncs %d%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
@@ -3341,7 +3470,12 @@ class Lockstep:
             off += 5
         if off + 2 <= len(body):        # after the hashes: its hook's queue (A6: 32) and the delay it asks for
             fl, need = body[off], body[off + 1]
-            self.links_of[seat] = (LS_QUEUE2 if fl & 1 else LS_QUEUE, need)
+            link = dict(queue=LS_QUEUE2 if fl & 1 else LS_QUEUE, need=need, waits=None, wait_run=0, held=None,
+                        held_from=0)
+            if fl & 2 and off + 12 <= len(body):    # then its waits, the last one's run and its hook's LEAD
+                waits, wait_run, held, held_from = struct.unpack(">BIBI", body[off + 2:off + 12])
+                link.update(waits=waits, wait_run=wait_run, held=None if held == 0xFF else held, held_from=held_from)
+            self.links_of[seat] = link
         self._emit()
 
     # -- a seat --
@@ -3362,7 +3496,9 @@ class Lockstep:
                            len(frames)) + ls_row([x[1] for x in frames], self.width)
         body += struct.pack(">HHHB", f.aux["stalls"] & 0xFFFF, f.aux["drops"] & 0xFFFF, f.aux["rx_bad"] & 0xFFFF,
                             len(hashes)) + b"".join(struct.pack(">IB", fr, h) for fr, h in hashes)
-        body += bytes([int(f.v2), min(f.need, 255)])
+        lk = f.link()
+        body += bytes([int(f.v2) | 2, min(f.need, 255)]) + struct.pack(
+            ">BIBI", lk["waits"] & 0xFF, lk["wait_run"], 0xFF if lk["held"] is None else lk["held"], lk["held_from"])
         self.L._send(D_LS_IN, body, p)
         self.next_send = self.L.clock() + LS_RESEND_S
 
@@ -3458,22 +3594,50 @@ class Lockstep:
                     self._go_solo("the host ended the session")
 
     def _adapt_delay(self):
-        """Host: raise the input delay to what the slowest console's round trip asks for, within what every console's
-        hook can hold. Never lowered: a lower delay drops a frame of someone's input."""
+        """Host: the input delay every console needs. Raised to the largest new ask (a console waited: its round trip
+        in frames and a margin), within what every console's hook holds; put back after a lowering that a console
+        then waited on; lowered when every console's hook held more bundles than it needed for LS_LOWER_RUNS runs.
+        Every change is made in the bundles, so every console makes it at the same frame."""
         r, f = self.relay, self.feed
         links = dict(self.links_of)
         if f and self.src is not None:
-            links[self.src] = (f.queue, f.need)
+            links[self.src] = f.link()
         consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead]
         if not consoles or any(s not in links for s in consoles):
             return
-        cap = min(links[s][0] for s in consoles) - 2
-        want = min(max(links[s][1] for s in consoles), cap)
-        have = self.delay + r.shift + r.repeat
+        now = self.L.clock()
+        cap = min(links[s]["queue"] for s in consoles) - 2
+        fresh = [s for s in consoles if links[s]["waits"] is None or links[s]["waits"] != self.asked.get(s)]
+        for s in fresh:
+            self.asked[s] = links[s]["waits"]
+        have = r.delay_now()
+        want = min(max([links[s]["need"] for s in fresh] or [0]), cap)
+        asks = lambda: ", ".join("%s %d" % (self._src_name(s), links[s]["need"]) for s in consoles)
+        if self.lowered and any(links[s]["waits"] is not None and links[s]["wait_run"] >= self.lowered[0]
+                                for s in fresh):
+            want = max(want, min(have + self.lowered[1], cap))
+            self.lower_after, self.backoff = now + self.backoff, min(self.backoff * 2, LS_LOWER_BACKOFF_S[1])
+            self.lowered = None
         if want > have:
             r.add_delay(want - have)
-            log.info("lockstep %08X: input delay %d -> %d frames at frame %d (round trips: %s)", self.sid, have, want,
-                     r.next, ", ".join("%s %d" % (self._src_name(s), links[s][1]) for s in consoles))
+            log.info("lockstep %08X: input delay %d -> %d frames at frame %d (asks: %s)", self.sid, have, want, r.next,
+                     asks())
+            return
+        if r.repeat or r.lower or now < self.lower_after:
+            return
+        held = [links[s]["held"] for s in consoles]
+        if any(h is None for h in held) or any(links[s]["held_from"] < r.changed + LS_QUEUE2 for s in consoles):
+            return
+        k = min(min(held) - 1 - LS_LOWER_SPARE, have - LS_DELAY_MIN)
+        if k > 0:
+            if self.lowered:            # the last lowering was never put back
+                self.backoff = LS_LOWER_BACKOFF_S[0]
+            r.add_delay(-k)
+            self.lowered = (r.next, k)
+            r.changed = r.next
+            log.info("lockstep %08X: input delay %d -> %d frames from frame %d (fewest bundles held over %d runs: %s)",
+                     self.sid, have, have - k, r.next, LS_LOWER_RUNS,
+                     ", ".join("%s %d" % (self._src_name(s), links[s]["held"]) for s in consoles))
 
     def _report_health(self, now):
         """Host: each seat's lateness and holds over the last window, and its Saturn's own counts, to every seat."""
@@ -3488,9 +3652,9 @@ class Lockstep:
             rows.append(dict(late=late, held=held, gone=self.seat_gone(s),
                              stalls=st["stalls"] if st else None, drops=st["drops"] if st else None,
                              rx_bad=st["rx_bad"] if st else None))
-        self.health = dict(t=now, frame=r.next, fps=fps, rows=rows)
+        self.health = dict(t=now, frame=r.next, fps=fps, rows=rows, delay=r.delay_now())
         u = lambda v: LS_UNKNOWN if v is None else min(int(round(v)), LS_UNKNOWN - 1)
-        body = struct.pack(">IIHBB", self.sid, r.next, u(fps * 10), self.delay, len(rows)) + b"".join(
+        body = struct.pack(">IIHBB", self.sid, r.next, u(fps * 10), min(r.delay_now(), 255), len(rows)) + b"".join(
             struct.pack(">HHHHHB", u(x["late"]), u(x["held"]), u(x["stalls"]), u(x["drops"]), u(x["rx_bad"]),
                         int(x["gone"])) for x in rows)
         for hid in self.recv:
@@ -3502,7 +3666,7 @@ class Lockstep:
     def _on_health(self, p, body):
         if self.host or p.hid != self.host_hid or len(body) < 12:
             return
-        sid, frame, fps10, _, n = struct.unpack(">IIHBB", body[:12])
+        sid, frame, fps10, delay, n = struct.unpack(">IIHBB", body[:12])
         if sid != self.sid or len(body) < 12 + 11 * n:
             return
         k = lambda v: None if v == LS_UNKNOWN else v
@@ -3511,7 +3675,8 @@ class Lockstep:
             late, held, stalls, drops, rx_bad, fl = struct.unpack(">HHHHHB", body[12 + 11 * i:23 + 11 * i])
             rows.append(dict(late=k(late), held=k(held), gone=bool(fl & 1), stalls=k(stalls), drops=k(drops),
                              rx_bad=k(rx_bad)))
-        self.health = dict(t=self.L.clock(), frame=frame, fps=None if fps10 == LS_UNKNOWN else fps10 / 10.0, rows=rows)
+        self.health = dict(t=self.L.clock(), frame=frame, fps=None if fps10 == LS_UNKNOWN else fps10 / 10.0, rows=rows,
+                           delay=delay)
 
     # -- live seating: which console's pad each port plays --
 
@@ -6785,7 +6950,8 @@ class Companion:
             names = ["" if s is None or s >= len(ls.srcs) or not ls.srcs[s] else ls._src_name(s) for s in ports]
             names += ["P%d" % (i + 1) for i in range(len(names), ls.seats)]
             f = ls.feed
-            out = {"kind": "lockstep", "title": self._title(ls.game), "delay": ls.delay, "seats": ls.seats,
+            delay = ls.health["delay"] if ls.health else ls.delay
+            out = {"kind": "lockstep", "title": self._title(ls.game), "delay": delay, "seats": ls.seats,
                    "host": L.rooms.name_of(ls.host_hid), "you_host": ls.host, "started": ls.active,
                    "you": {"seat": None if ls.seat is None else ls.seat + 1, "stalls": f.aux["stalls"],
                            "drops": f.aux["drops"], "rx_bad": f.aux["rx_bad"], "runs": f.run + 1},

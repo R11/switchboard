@@ -101,7 +101,7 @@ class Harness:
         while self.tx != head:
             data += self.s.peek(self.TX + self.tx, 1)
             self.tx = (self.tx + 1) & 0x3F
-        for fr8, pad, info in self.up.feed(data):
+        for fr8, pad, info, _ in self.up.feed(data):
             r = self.feed._unwrap(fr8) if self.feed.run >= 0 else fr8     # a v2 hook skips runs: whole run numbers
             if r % 4 == 0:                  # the helper takes a run's first packet, its hash if it has one
                 if r not in self.first:
@@ -197,7 +197,8 @@ def main():
     st = h.state()
     st.update(fields=h.fields, count=h.s.peek(COUNT, 1)[0], types=h.s.peek(TYPES, 12).hex(),
               bundles=h.feed.have, digest=h.feed.digest.hexdigest()[:16], up_bad=h.feed.parser.bad,
-              ready_stalls=h.ready_stalls, ready_bad=h.ready_bad, hashes=h.hashes, hash_split=h.hash_split)
+              ready_stalls=h.ready_stalls, ready_bad=h.ready_bad, hashes=h.hashes, hash_split=h.hash_split,
+              v3=h.feed.v3, every=h.feed.every, spare=h.feed.spare(), rtt=h.feed.rtt, packets=h.feed.packets)
     print(json.dumps(st), flush=True)
 
 

@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""realsat.py: two real-Saturn players on the Mac, each the Satiator menu in Beetle with a real NetLink behind a
+"""realsat.py: two to five real-Saturn players on the Mac, each the Satiator menu in Beetle with a real NetLink behind a
 DreamPi (rig/dlink.py --drop-on-boot): a reset or an image boot drops the call, and the far end holds the dead call
 until the helper ends it or the DreamPi notices (~22 s). Mac-only: a local matchmaker and STUN (rig/fakemm.py), links
 and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTer on the LAN never sees these players.
 
   /usr/bin/python3 rig/realsat.py start OUT --menu MENU_CUE --media DIR [--disc SBBOMB] [--helper2 PATH] [--stale 22]
-                                  [--line1 BPS,MS] [--line2 BPS,MS] [--helper PATH]
-  /usr/bin/python3 rig/realsat.py tap OUT N BTN...            presses on player N (1 or 2): A B C X Y Z L R START UP...
+                                  [--players N] [--line BPS,MS] [--line1 BPS,MS] [--line2 BPS,MS] [--helper PATH]
+  /usr/bin/python3 rig/realsat.py tap OUT N BTN...            presses on player N (1 to 5): A B C X Y Z L R START UP...
   /usr/bin/python3 rig/realsat.py hold OUT N BTN FRAMES
   /usr/bin/python3 rig/realsat.py shot OUT N LABEL            a screenshot; prints its path
   /usr/bin/python3 rig/realsat.py api OUT N JSON              a companion-page action, e.g. '{"op":"create"}'
   /usr/bin/python3 rig/realsat.py state OUT N                 the companion page's state
   /usr/bin/python3 rig/realsat.py reset OUT N                 the Reset button as a Satiator has it: the image boots again
+  /usr/bin/python3 rig/realsat.py line OUT N BPS,MS           player N's line model from now on (started with a line)
   /usr/bin/python3 rig/realsat.py stop OUT
 
 MEDIA holds DISC/ (--disc, default SBBOMB); each player's SD card gets Online/DISC, and its m3u is [menu, DISC] so a reset
 of a running image can boot that image again (the fake Satiator puts the menu back on reset; the real one does not).
 --helper2: another sbhelper for player 2 (an older one: a helper that never ends a call itself).
---line1/--line2: that player's call as a modem line (dlink.py --line), e.g. 2400,120 for the measured DreamPi call.
+--players: 1 to 5 (default 2). --line: every player's call as a modem line (dlink.py --line), e.g. 2400,120 for the
+measured DreamPi call; --lineN: player N's.
 --helper: the sbhelper both players run (default this checkout's; --helper2 still overrides player 2's)."""
 
 import json
@@ -38,11 +40,11 @@ from kit import kit  # noqa: E402
 NLB = Path(os.environ.get("NLB", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/bridge"))
 BTN = dict(A=0, X=1, START=3, UP=4, DOWN=5, LEFT=6, RIGHT=7, B=8, Y=9, Z=10, C=11, L=12, R=13)
 MM_HTTP, MM_STUN = 18779, 18778
-PLAYERS = {1: dict(name="SAT1", ctl=17801, tcp=21011, udp=21012, web=17931),
-           2: dict(name="SAT2", ctl=17802, tcp=21021, udp=21022, web=17932)}
+PLAYERS = dict((n, dict(name="SAT%d" % n, ctl=17800 + n, tcp=21001 + 10 * n, udp=21002 + 10 * n, web=17930 + n))
+               for n in range(1, 6))
 
 
-def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=None):
+def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=None, players=2):
     out = Path(out).resolve()
     out.mkdir(parents=True)
     k = kit()
@@ -51,8 +53,9 @@ def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=N
                           stdout=open(out / "fakemm.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     pids.append(mm.pid)
     time.sleep(1)
-    lan = ",".join(str(p["udp"]) for p in PLAYERS.values())
-    for n, p in PLAYERS.items():
+    play = dict((n, PLAYERS[n]) for n in range(1, players + 1))
+    lan = ",".join(str(p["udp"]) for p in play.values())
+    for n, p in play.items():
         d = out / p["name"]
         sd = d / "sd" / "Online" / disc
         sd.mkdir(parents=True)
@@ -139,8 +142,9 @@ def main():
     def opt(name, default=None):
         return a[a.index(name) + 1] if name in a else default
     if cmd == "start":
+        n = int(opt("--players", "2"))
         start(out, opt("--menu"), opt("--media"), float(opt("--stale", "22")), opt("--helper2"), opt("--disc", "SBBOMB"),
-              {1: opt("--line1"), 2: opt("--line2")}, opt("--helper"))
+              dict((k, opt("--line%d" % k, opt("--line"))) for k in range(1, n + 1)), opt("--helper"), n)
     elif cmd == "tap":
         tap(int(a[2]), a[3:])
     elif cmd == "hold":
@@ -153,6 +157,8 @@ def main():
         print(json.dumps(api(int(a[2])), indent=1))
     elif cmd == "reset":
         reset(int(a[2]))
+    elif cmd == "line":
+        print(json.dumps(ctl(int(a[2]), dict(line=a[3]))))
     elif cmd == "stop":
         stop(out)
     else:

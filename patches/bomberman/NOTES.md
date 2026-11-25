@@ -199,7 +199,8 @@ screenshots. Stalls, drops and rx errors are the hook's counts (drops: runs that
 one ended; loads are longer and not counted).
 
 Input delay: 6 frames (100 ms) to start; the host raises it to what the slowest console's measured round trip asks
-for (notes/design.md, Lockstep sessions), up to 30 frames with this hook. On the Mac rig 4 stalled about 18% of battle runs: the rig steps whole frames and
+for and lowers it to what every console's hook was seen to hold (notes/design.md, Lockstep sessions), between 2 and 30
+frames with this hook. On the Mac rig 4 stalled about 18% of battle runs: the rig steps whole frames and
 injects bytes 8.7 ms into the next one, so a round trip is 3-4 frames; 6 gave none alone and 7% of runs with the
 MiSTer, where the faster console waits for the slower one (frozen, so it costs no game time). The MiSTer's own
 link is faster (its feed ran 5.5 bundles ahead); a session of MiSTers and real Saturns needs its own measurement,
@@ -214,6 +215,7 @@ test_lockstep; not run on the bench).
 
 - The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate; 16 of them in v2) is uncalibrated on
   hardware.
+- A packet every run (v3, a short round trip) on a real 14400 line: the rig's line model only.
 - Why VDP2's VBLANK flag did not serve as a timer on the MiSTer while waiting with interrupts masked.
 - Whether the offline RNG reset runs at boot only or per round (no desync seen, so not needed yet).
 - Real hardware: a room start on a real Saturn (Satiator, NetLink, DreamPi) reaches GO; before the fix above the

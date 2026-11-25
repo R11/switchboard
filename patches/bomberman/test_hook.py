@@ -41,6 +41,9 @@ class Hook(unittest.TestCase):
         self.assertEqual(peeks["%08x" % SETUP], "55")       # players 9 and 10 MAN
         self.assertGreater(st["run"], 4400)                 # still stepping in the battle: no freeze
         self.assertEqual((st["rx_bad"], st["up_bad"]), (0, 0))
+        self.assertTrue(st["v3"] and st["every"])           # took LS_RATE: A4, a packet every run, LEAD
+        self.assertGreaterEqual(st["packets"], st["run"])
+        self.assertIsNotNone(st["spare"])
 
     def test_no_seat_count_freezes_before_the_title(self):
         for seats in (1, 9):

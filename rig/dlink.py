@@ -23,6 +23,7 @@ Control, one JSON object per line on 127.0.0.1:<control>:
   {"raw":{"eject":true}} {"raw":{"disc":1}} {"raw":{"reset":true}}   disc control, straight to the worker
   {"raw":{"peek":[["rec","06002F00",128]]}}       work RAM only (and the worker's CPU registers) back in the reply
   {"status":true}                                 DCD and daemon state
+  {"line":"2400,120"}                             --line's model from now on (a call made with --line only)
 """
 
 import argparse
@@ -606,6 +607,15 @@ class Rig:
                     continue
                 r = self.w.ask(dict(req["raw"], frames=0))
                 box.update(mem=r.get("mem"), registers=r.get("registers"), cpu=r.get("cpu"))
+                done.set()
+                continue
+            elif "line" in req:
+                if self.line:
+                    bps, _, ms = str(req["line"]).partition(",")
+                    with self.line.lock:
+                        self.line.bps, self.line.owd = float(bps), float(ms or 0) / 1000.0
+                    self.say("line: now %s bps, %s ms one way" % (bps, ms or 0))
+                box.update(line=bool(self.line))
                 done.set()
                 continue
             elif req.get("status"):
