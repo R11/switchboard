@@ -30,6 +30,17 @@ an `online` folder (NAS `Saturn/online/SBLOBBY`). On a MiSTer the helper then lo
 checks that they catch broken panels. `rig/lobbydisc.py` drives the bench: the lobby disc on the MiSTer against
 the Satiator menu in the Mac rig. See notes/design.md, *The online panel and the lobby disc*.
 
+## The link test disc
+
+`linktest/` builds LINK TEST (`build/SBLINK`, NAS `Saturn/online/SBLINK`): the helper call as a measured link. It
+dials 7926 like the lobby disc, then sends packets of a chosen size (6-1024 B) and rate, up, down or both, free running
+or lockstep, to the helper and to the players picked on its screen, and shows the round trip, the round trip to each
+player, drift, throughput, loss, UART errors, the CONNECT line and its own cost. Modem settings (error correction,
+compression, modulation, the CONNECT report) apply by redialling; the default is the switchboard's own dial. A sweep
+steps the size, then the players, and records where the link breaks. The helper logs the same numbers from its side
+(`sbhelper_linktest.csv` beside its state file) and its companion page shows them and drives the knobs.
+`rig/linktest.py` runs it in the Mac rig behind modelled lines. notes/design.md, *Link test*.
+
 Rooms (a host, a game picked in the room, seats, invites, watchers; notes/design.md, *Rooms*) live in the helper and
 show in the panel when the helper has cap 0x200. `rig/roombots.py` runs headless room players (they join, watch, and
 play a lockstep start like `rig/lsbots.py`); `rig/roombench.py` steps the MiSTer and Mac panels by screenshot.

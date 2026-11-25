@@ -266,13 +266,15 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 45 | S->H | SAVE_PUT | total u16, off u16, piece (at most 100): this disc's save from our backup RAM, BupDir (36) then data, in order after WELCOME (total 0: none) -> OK |
 | 46 | S->H | SAVE? | off u16 -> SAVE |
 | 47 | H->S | SAVE | has u8 (0: this session shares no save), total u16, off u16, piece (at most 100): the session's shared save |
+| 50 | S->H | LT_GO | the link test disc: see *Link test* |
 | 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable; rooms: 15 not the host, 16 no room, 17 private, 18 playing, 19 no game, 20 nobody can play it, 21 seat taken or out of range) |
 
 Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby, 80 menu clients
 (helper only: takes MY_GAMES and LOADING, sends LOAD), 100 loads discs itself (client only: a Satiator
 menu), 200 rooms (helper: ROOMS?, ROOM?, ROOM_DO and two more STATE trailer bytes; client: its screen shows
 rooms, so an invite reaches it, and it is the lobby panel), 400 lobby disc (helper only: PICK FFFFFFFF loads the
-lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends a SAVE_PUT after WELCOME). Row flags for a
+lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends a SAVE_PUT after WELCOME), 1000 link test (helper:
+takes LT_GO; client: the link test disc). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -624,6 +626,89 @@ plays every backup RAM call of the session against that copy (patches/megamix/NO
 
 For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
 every console stops at the same run (each waits for that bundle) until the file goes.
+
+### Link test (linktest/, SBLINK)
+
+A disc with no game that turns the helper call into a measured link: packets of a chosen size and rate go up, the
+helper echoes each one, passes it to the peers the player picked, and both sides count. It dials 7926 exactly as the
+lobby disc does (or re-attaches to a call left up), says HELLO (version 5, caps `5F | 1000`, game `4C4E4B54`, title
+`LINK TEST`), then LT_GO; GO_ACK switches the call to the link test stream until BYE, a hang-up or a HELLO
+(re-attach, as in relay mode). A helper without caps 1000 is told apart on the screen; LT_GO is new, so an older disc
+or menu never sends it. lobby/mkdisc.py builds the disc with product `SB-LINK` and an XBAND/XBAND.BIN holding only a
+payload (FDP2, match `4C4E4B54`, no image), which is what the helper's game shelf and the Satiator menu's Online panel
+read, so both list it as LINK TEST.
+
+| Type | Dir | Name | Body |
+|---|---|---|---|
+| 50 | S->H | LT_GO | ver u8, CONNECT line len+bytes, dial settings len+bytes -> GO_ACK |
+
+The stream has no stuffing; every packet is `sync, length, head, pad, check`. Length is the whole packet (6-255), or
+0 then two bytes (256-1024). The check is the lockstep one (c = 5A; c = rol8(c) ^ b over every byte after the sync).
+Pad bytes are 30-6F, never a byte control framing stuffs.
+
+| Sync | Dir | Head |
+|---|---|---|
+| B1 up | S->H | seq u8, t u16 (the Saturn's field count when it was queued); from 8 bytes: ack u16 = the last echo's t (12 bits) << 4, fields since it came (0-14; 15: none) |
+| B2 echo | H->S | seq, t of the up packet; the test's size when the direction is down or both, else 6 bytes |
+| B3 peer | H->S | peer idx u8, seq u8, t u16, flags u8 (01: its helper bounced our own packet back, so t is ours); the sender's size, at least 8 |
+| B4 control | both | type u8, body |
+
+Control: S->H CFG 01 (run u8, size u16, rate u8, direction u8, mode u8 (0 free, k: lockstep window 0 2 4 8 16 30),
+ec, compression, modulation, report u8, n u8, n x peer idx; on a change and every 10 s), REPORT 02 (every 4 s: frames
+u32, field rate u8, round trip n/min/median/p90 in fields, up and down bytes and packets per second, bad, lost,
+resent, overruns, framing, CTS-low fields (FFFF: CTS never seen high), not sent, lockstep steps/s x10 (FFFF: free),
+stalled fields, the longest UART service gap in us, drawing us/s, control bytes/s up and down (u16 each); n u8, n x
+{peer idx, kind (1 its Saturn, 2 its helper's echo), our offset of it median and minimum u16, lost u8}), INFO 03,
+BYE 04 (the helper ends the call), SWEEP 05 (one step's result). H->S PEERS 10 (n, n x {idx, flags (01 picked, 02
+its Saturn sends, 04 its helper echoes, 08 lost), name len+bytes}; on a change, at most once a second, and every
+15 s), HREPORT 11 (every 4 s: up and down bytes/s, bad, lost, resent, its round trip n/min/median/p90 in ms; n x {idx,
+that peer's Saturn's offset of ours, median and minimum}), SET 12 (action u8 (1 redial, 2 sweep, 3 stop the sweep),
+then CFG's body: the companion page's knobs).
+
+Between helpers, D_LT (22): kind 1 DATA (flags: 01 from a Saturn, 02 bounce it if your Saturn does not take it; seq,
+t, size u16; the pad is not sent), 2 REFLECT (seq, t, size), 3 REPORT (n x {helper id 8, offset median, minimum}: the
+sender's Saturn's offsets of each peer, so each finds its own). A helper delivers DATA to its Saturn only when its
+Saturn is in a link test and picked the sender; otherwise it bounces it. An older helper ignores D_LT: that peer stays
+"no packets yet".
+
+How each number is made, and what it is measured against:
+
+- Round trip (Saturn): field count when the echo arrives less the t it carries. Counted in video fields of the
+  Saturn's own clock, 1 field resolution. The helper's round trip is a second path on another clock: echo sent to the
+  Saturn's next packet that acks it, less the fields the Saturn held it. Each side keeps its last 64 samples (the
+  helper only those from the last 10 s); both clear when a traffic setting changes.
+- Peer round trip: a bounced peer's offset is the round trip itself. Two Saturns' offsets of each other (ours of it,
+  its of ours, through the helpers' REPORTs) add up to it, because the two clocks cancel. Each Saturn computes it on
+  its own, from opposite halves.
+- Drift: how far our minimum offset of a peer moved, per minute, since the first 4 s window (after 20 s). The helper
+  computes the same from the Saturn's REPORTs on its own clock, and it measures its Saturn's field rate on that clock
+  over the whole run: two consoles' rates give the drift they should show. Under load the offset also carries the
+  queue's growth, so drift is a clock reading only on a link that is not filling up.
+- Lockstep: a step needs a credit from every picked peer that answers (from the echo when none is picked); each new
+  packet from it gives one back, up to window + 1. Steps/s is then about (window + 1) / one-way time.
+- The test's own cost: control bytes per second each way (shown and logged), the longest gap between two services of
+  the UART (SH-2 free-running timer at phi/128, calibrated against video fields), and the time spent redrawing.
+- UART: the program reads the 16550 itself, so LSR's overrun and framing bits are counted at the read that clears
+  them. It sends only while CTS is high, once CTS has been seen high.
+
+Modem settings apply by redialling: BYE, hang up, wait 2 s (a DreamPi listens again ~1.5 s after the line drops),
+then the dial. The default is the switchboard's own call (saturn-io's XBAND dial init and `ATS91=15S92=15DT7926`).
+Error correction swaps `\N3` in that init line (`\N0`, `\N2`). Compression `AT%C0`, modulation `AT+MS=V22B` (V32,
+V32B, V34; the numeric form 2, 9, 10, 11 when the name is refused) and `AT\V1` are each sent alone first, so one the
+modem refuses is recorded and left out instead of failing the call. Only `&Q`, `W` and `\N` are in Sega's own init
+(XBLIBUS.BIN); none of the rest is documented for the NetLink's modem. A call after any of these starts with `ATZ`.
+The CONNECT line is what saturn-io recorded.
+
+The sweep (Saturn-driven, also from the page): sizes up at the picked players, then players up (one linked peer at a
+time, in the helper's order) at the largest size that passed. Each step first waits until its own packets have all
+come back (at most 30 s), settles 3 s and measures 8 s. It fails a step on: no echo, a packet that could not be
+queued, any loss, or a round trip median over 2 x the first step's + 6 fields or p90 over 3 x + 10.
+
+Limits: 1024 bytes a packet (the Saturn's receive buffer); 6 at least (sync, length, seq, t, check; 8 with the ack).
+The Saturn's UART runs at 14400 bps, so 1440 B/s each way is a hard ceiling whatever the line. The send queue is 4 KB:
+past the UART's rate, packets are "not sent". Up to 20 players (the helper's links); the screen shows 4 rows at a time.
+The helper logs both sides' numbers every 4 s (`link test, Saturn's numbers` / `helper's numbers`) and appends them
+to `sbhelper_linktest.csv` beside its state file (8 MB, then one old copy).
 
 ### Asking, picking and the match rule (decision 4)
 

@@ -39,8 +39,13 @@ OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o
 LOBBY_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/lobby/,main.o screen.o) $(BUILDDIR)/panel.o $(BUILDDIR)/satret.o \
        $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o $(VDP1_OBJS)
 
+# The link test disc's program (linktest/): the helper call as a measured link, on VDP2 text.
+LINKTEST_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/linktest/,main.o lt.o screen.o) $(BUILDDIR)/satret.o \
+       $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
+       $(BUILDDIR)/font_8x8.o
+
 .PHONY: all clean
-all: $(BUILDDIR)/$(NAME).bin $(BUILDDIR)/$(NAME).lst $(BUILDDIR)/lobby.bin
+all: $(BUILDDIR)/$(NAME).bin $(BUILDDIR)/$(NAME).lst $(BUILDDIR)/lobby.bin $(BUILDDIR)/linktest.bin
 
 $(BUILDDIR):
 	mkdir -p $(BUILDDIR)
@@ -52,6 +57,9 @@ $(BUILDDIR)/%.o: %.c xos_launch.h bupraw.h nlc.h sbc.h sbframe.h ui.h smpcpad.h 
 $(BUILDDIR)/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILDDIR)/lobby/%.o: lobby/%.c lobby/screen.h panel/panel.h sbc.h nlc.h smpcpad.h | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
+$(BUILDDIR)/linktest/%.o: linktest/%.c linktest/lt.h linktest/screen.h sbc.h sbframe.h nlc.h smpcpad.h satret.h | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
 $(BUILDDIR)/vdp1/%.o: $(VDP1_ROOT)/core/%.c | $(BUILDDIR)
@@ -83,6 +91,13 @@ $(BUILDDIR)/$(NAME).elf: $(OBJS) switchboard.ld
 
 $(BUILDDIR)/lobby.elf: $(LOBBY_OBJS) lobby/lobby.ld
 	$(CC) -m2 -nostartfiles -T lobby/lobby.ld -Wl,--gc-sections -Wl,-Map,$(BUILDDIR)/lobby.map $(LOBBY_OBJS) -lc -lgcc -o $@
+
+$(BUILDDIR)/linktest.elf: $(LINKTEST_OBJS) lobby/lobby.ld
+	$(CC) -m2 -nostartfiles -T lobby/lobby.ld -Wl,--gc-sections -Wl,-Map,$(BUILDDIR)/linktest.map $(LINKTEST_OBJS) -lc -lgcc -o $@
+
+$(BUILDDIR)/linktest.bin: $(BUILDDIR)/linktest.elf
+	$(OBJCOPY) -O binary $< $@
+	$(NM) -n $< | grep -E ' (start|__bss_start|__bss_end)$$'
 
 $(BUILDDIR)/lobby.bin: $(BUILDDIR)/lobby.elf
 	$(OBJCOPY) -O binary $< $@

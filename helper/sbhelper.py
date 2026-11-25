@@ -57,7 +57,8 @@ CAP_LOADS_DISCS = 0x100     # HELLO only: the client mounts images itself (a Sat
 CAP_ROOMS = 0x200           # ROOMS?, ROOM?, ROOM_DO and the STATE trailer's room gens; a client: it shows rooms
 CAP_LOBBY_DISC = 0x400      # WELCOME only: PICK of LOBBY_PICK loads the lobby disc here (a MiSTer with one)
 CAP_SAVE = 0x800            # SAVE_PUT and SAVE? (a lockstep session's shared save); a client: it sends its SAVE_PUT
-CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE
+CAP_LINKTEST = 0x1000       # LT_GO: the link test disc's stream (notes/design.md, Link test)
+CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE | CAP_LINKTEST
 
 SYNC = 0xA5
 ESC = 0x7D
@@ -74,6 +75,7 @@ T_READY, T_UNREADY, T_START, T_GO, T_GO_ACK = 0x30, 0x31, 0x32, 0x33, 0x34
 T_ASK, T_ANSWER, T_ONLINE, T_LOAD = 0x35, 0x36, 0x37, 0x38
 T_ROOMS_Q, T_ROOMS, T_ROOM_Q, T_ROOM, T_ROOM_DO = 0x40, 0x41, 0x42, 0x43, 0x44
 T_SAVE_PUT, T_SAVE_Q, T_SAVE = 0x45, 0x46, 0x47
+T_LT_GO = 0x50              # the link test disc: switch the call to its stream (GO_ACK answers)
 T_OK, T_ERROR = 0x7E, 0x7F
 
 E_VERSION, E_BAD_NAME, E_NEED_HELLO, E_BAD_BODY, E_STORE, E_NO_PEER, E_NO_LINKS, E_FULL = 1, 2, 3, 4, 5, 6, 7, 8
@@ -109,6 +111,7 @@ D_ROOM, D_ROOM_REQ, D_ROOM_NO = 15, 16, 17
 D_LS_HEALTH = 18            # the lockstep host to its seats: who it waits on (the browser companion shows it)
 D_LS_MAP, D_LS_SEAT = 19, 20    # the host's ports now; the room's host asks the lockstep host to seat them
 D_LS_SAVE = 21              # the lockstep host's shared save, in pieces, beside each LS_START
+D_LT = 22                   # the link test: a Saturn's test packet, its reflection, or its offsets report
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
@@ -716,6 +719,7 @@ class Links:
         self.drop_line = lambda why: None               # end the local call (the Server's)
         self.games_source = lambda: (0, [], True)   # (gen, [(id, title)], plain)
         self.ls = None                  # Lockstep, when a session file is given (or a room starts one)
+        self.lt = None                  # the Helper's LinkTest
         self.my_save = None             # our Saturn's save for its disc (b"": it has none), from SAVE_PUT
         self.my_save_game = 0
         self.save_due = False           # our Saturn said it sends one (HELLO cap) and has not yet
@@ -1380,6 +1384,8 @@ class Links:
             self._on_games(p, body)
         elif (D_LS_START <= dtype <= D_LS_END or dtype in (D_LS_HEALTH, D_LS_MAP, D_LS_SEAT, D_LS_SAVE)) and self.ls:
             self.ls.on_datagram(dtype, p, body)
+        elif dtype == D_LT and self.lt:
+            self.lt.on_datagram(p, body)
         elif dtype == D_ROOM:
             self.rooms._on_room(p, body)
         elif dtype == D_ROOM_REQ:
@@ -5326,14 +5332,584 @@ class PlayerFile:
         os.replace(tmp, self.path)
 
 
+# ---- the link test (linktest/, notes/design.md "Link test") ----
+
+LT_UP, LT_ECHO, LT_PEER, LT_CTRL = 0xB1, 0xB2, 0xB3, 0xB4
+LT_SYNCS = (LT_UP, LT_ECHO, LT_PEER, LT_CTRL)
+LT_MIN = {LT_UP: 6, LT_ECHO: 6, LT_PEER: 8, LT_CTRL: 4}
+LT_MAX = 1024               # bytes in one packet: the Saturn's receive buffer (linktest/lt.h LT_MAX)
+LTC_CFG, LTC_REPORT, LTC_INFO, LTC_BYE, LTC_SWEEP = 0x01, 0x02, 0x03, 0x04, 0x05
+LTC_PEERS, LTC_HREPORT, LTC_SET = 0x10, 0x11, 0x12
+LTD_DATA, LTD_REFLECT, LTD_REPORT = 1, 2, 3
+LTD_SATURN, LTD_WANT_REFLECT = 0x01, 0x02
+LTP_IN, LTP_SATURN, LTP_REFLECTS, LTP_LOST = 0x01, 0x02, 0x04, 0x08     # PEERS row flags
+LT_REPORT_S = 4.0
+LT_PEERS_MIN_S = 1.0
+LT_PEERS_S = 15.0
+LT_FRESH_S = 15.0           # a peer's offsets, or its packets, older than this are unknown
+LT_SAMPLES = 64
+LT_SAMPLE_S = 10.0          # round trips older than this are left out: a setting's numbers are its own
+LT_MATCH = 0x4C4E4B54       # the link test disc's match id (linktest/mkdisc.py)
+LT_LOG = "sbhelper_linktest.csv"
+LT_LOG_MAX = 8 << 20
+LT_UNKNOWN = 0xFFFF
+LT_RATES = ("every frame", "every 2nd frame", "every 4th frame", "every 8th frame", "bursts of 8 every 30")
+LT_DIRS = ("up", "down", "both")
+LT_DELAYS = (0, 2, 4, 8, 16, 30)
+LT_EC = ("\\N3 (default)", "\\N0 off", "\\N2 required")
+LT_COMP = ("unchanged", "%C0 off")
+LT_MOD = ("unchanged", "+MS=V22B", "+MS=V32", "+MS=V32B", "+MS=V34")
+LT_REP = ("W2 (default)", "\\V1")
+LT_ACTIONS = {"redial": 1, "sweep": 2, "stop_sweep": 3}
+LT_VERDICT = ("ok", "round trip", "loss", "queue full", "no echo")
+LT_CSV = ("utc", "src", "connect", "size", "rate", "dir", "mode", "players", "rtt_n", "rtt_min", "rtt_med", "rtt_p90",
+          "rtt_unit", "up_Bps", "down_Bps", "up_pps", "down_pps", "bad", "gaps", "resends", "overruns", "framing",
+          "cts_low", "skipped", "steps_per_s", "stall_fields", "svc_gap_max_us", "draw_us_per_s", "ctl_up_Bps",
+          "ctl_down_Bps", "peers")
+
+
+def lt_pack(sync, head, total):
+    """One link test packet of `total` bytes (at least its header): sync, length (a 0 then 2 bytes past 255), head,
+    pad, check. The pad avoids the bytes control framing stuffs."""
+    total = max(total, len(head) + 3)
+    if total > 255:
+        total = max(total, len(head) + 5)
+    lenb = bytes([0, total >> 8, total & 0xFF]) if total > 255 else bytes([total])
+    npad = total - 2 - len(lenb) - len(head)
+    body = lenb + head + bytes(0x30 + ((i + head[0]) & 0x3F) for i in range(npad))
+    return bytes([sync]) + body + bytes([ls_chk(body)])
+
+
+class LtParser:
+    """Link test packets out of a byte stream: (sync, head after the length, total length). Bytes before a sync
+    byte (an A5 control frame) are skipped; a bad check drops one byte and hunts again."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.bad = self.junk = 0
+
+    def feed(self, data):
+        self.buf += data
+        out = []
+        while True:
+            i = next((k for k, b in enumerate(self.buf) if b in LT_SYNCS), -1)
+            if i < 0:
+                self.junk += len(self.buf)
+                self.buf.clear()
+                return out
+            if i:
+                self.junk += i
+                del self.buf[:i]
+            if len(self.buf) < 2:
+                return out
+            n, hl = self.buf[1], 2
+            if n == 0:
+                if len(self.buf) < 4:
+                    return out
+                n, hl = self.buf[2] << 8 | self.buf[3], 4
+                ok = 255 < n <= LT_MAX
+            else:
+                ok = n >= LT_MIN[self.buf[0]]
+            if not ok:
+                self.bad += 1
+                del self.buf[:1]
+                continue
+            if len(self.buf) < n:
+                return out
+            pkt = bytes(self.buf[:n])
+            if ls_chk(pkt[1:-1]) != pkt[-1]:
+                self.bad += 1
+                del self.buf[:1]
+                continue
+            del self.buf[:n]
+            out.append((pkt[0], pkt[hl:-1], n))
+
+
+def lt_stats(samples):
+    """(n, min, median, 90th percentile) of the samples; None for each when there are none."""
+    s = sorted(samples)
+    if not s:
+        return 0, None, None, None
+    return len(s), s[0], s[len(s) // 2], s[min(len(s) - 1, (len(s) * 9) // 10)]
+
+
+def _u16(v):
+    return LT_UNKNOWN if v is None else max(0, min(0xFFFE, int(round(v))))
+
+
+def _opt(v):
+    return None if v == LT_UNKNOWN else v
+
+
+class LinkTest:
+    """The link test disc's stream on the local call: echo its packets, pass them to the peers it picked (whose
+    helpers deliver them to their own Saturn, or bounce them back), and log both sides' numbers."""
+
+    def __init__(self, links=None, clock=time.monotonic, log_path=None):
+        self.L = links
+        self.clock = clock
+        self.log_path = log_path
+        self.deliver = None             # bytes to our Saturn, while the call is in link test mode
+        self.close_call = None
+        self.active = False
+        self.seen = False               # a link test has run since the helper started (the page keeps its numbers)
+        self._reset()
+
+    def _reset(self):
+        now = self.clock()
+        self.cfg = dict(run=0, size=16, rate=0, dir=2, mode=0, ec=0, comp=0, mod=0, rep=0, peers=[])
+        self.parser = LtParser()
+        self.connect = self.dial = ""
+        self.sat_ver = 0
+        self.since = self.win_t = now
+        self.ended = None
+        self.win = collections.Counter()
+        self.tot = collections.Counter()
+        self.last_seq = None
+        self.echo_t = {}
+        self.hrtt = collections.deque(maxlen=LT_SAMPLES)
+        self.fps, self.fps_mark, self.fps_first = None, None, None
+        self.sat, self.sat_t = None, None
+        self.helper_view = None
+        self.offs = {}                  # peer hid -> (median, minimum, t): its Saturn's offsets of ours
+        self.from_peer = {}             # peer hid -> (kind, t): 1 its Saturn's packets came, 2 its helper reflected ours
+        self.first_off = {}             # peer idx -> (t, kind, minimum offset): the drift's start, on our clock
+        self.reflected = 0
+        self.next_report = now + LT_REPORT_S
+        self.peers_sig, self.peers_at = None, 0.0
+        self.sweep = []
+
+    # -- the call --
+
+    def begin(self, body):
+        """LT_GO: ver u8, CONNECT string len+bytes, dial settings len+bytes."""
+        self._reset()
+        self.active = self.seen = True
+        self.sat_ver = body[0] if body else 0
+        raw, off = _lenstr(body, 1, 80)
+        self.connect = _ascii(raw) if raw is not None else ""
+        raw, _ = _lenstr(body, off, 80) if raw is not None else (None, 0)
+        self.dial = _ascii(raw) if raw is not None else ""
+        log.info("link test: begins (disc version %d); CONNECT %r; dial %r", self.sat_ver, self.connect or "unknown",
+                 self.dial or "unknown")
+        self._csv(dict(src="begin", connect=self.connect, peers=self.dial))
+
+    def end(self, why):
+        if not self.active:
+            return
+        self.active = False
+        self.ended = self.clock()
+        log.info("link test: ends (%s) after %.0f s; %s", why, self.clock() - self.since,
+                 " ".join("%s %d" % kv for kv in sorted(self.tot.items())))
+
+    def _to_saturn(self, pkt, ctl=False):
+        if self.active and self.deliver and self.deliver(pkt):
+            self.win["tx"] += len(pkt)
+            if ctl:
+                self.win["ctl_tx"] += len(pkt)
+            return True
+        return False
+
+    def _ctl_out(self, typ, body):
+        return self._to_saturn(lt_pack(LT_CTRL, bytes([typ]) + body, 0), True)
+
+    def from_saturn(self, data):
+        now = self.clock()
+        self.win["rx"] += len(data)
+        for sync, head, total in self.parser.feed(data):
+            if sync == LT_UP and len(head) >= 3:
+                self._up(head, total, now)
+            elif sync == LT_CTRL and head:
+                self.win["ctl_rx"] += total
+                self._ctrl(head[0], head[1:], now)
+            else:
+                self.tot["odd"] += 1
+        self.tot["bad"] = self.parser.bad
+
+    def _up(self, head, total, now):
+        seq, t = head[0], head[1] << 8 | head[2]
+        self.win["up_pkts"] += 1
+        if self.last_seq is not None:
+            d = (seq - self.last_seq) & 0xFF
+            if d == 0 or d >= 128:
+                self.tot["dups"] += 1
+            else:
+                self.tot["gaps"] += d - 1
+                self.last_seq = seq
+        else:
+            self.last_seq = seq
+        if len(head) >= 5:
+            ack = head[3] << 8 | head[4]
+            ts = self.echo_t.pop(ack >> 4, None) if ack & 0xF != 0xF else None
+            if ts is not None:
+                r = now - ts - (ack & 0xF) / (self.fps or 60.0)
+                if -0.05 <= r < 60.0:
+                    self.hrtt.append((now, max(0.0, r)))
+        size = self.cfg["size"] if self.cfg["dir"] in (1, 2) else 0
+        if self._to_saturn(lt_pack(LT_ECHO, bytes(head[:3]), size)):
+            self.echo_t[t & 0xFFF] = now
+            self.win["echoes"] += 1
+        if self.L:
+            body = bytes([LTD_DATA, LTD_SATURN | LTD_WANT_REFLECT, seq]) + struct.pack(">HH", t, total)
+            for idx in self.cfg["peers"]:
+                p = self.L._peer_by_idx(idx)
+                if p is not None and p.state == "linked":
+                    self.L._send(D_LT, body, p)
+
+    def _ctrl(self, typ, body, now):
+        if typ in (LTC_CFG, ) and len(body) >= 11:
+            self._take_cfg(body, "Saturn")
+        elif typ == LTC_REPORT:
+            self._report(body, now)
+        elif typ == LTC_INFO:
+            raw, off = _lenstr(body, 1, 80)
+            if raw is not None:
+                self.connect = _ascii(raw)
+                raw, _ = _lenstr(body, off, 80)
+                self.dial = _ascii(raw) if raw is not None else self.dial
+            log.info("link test: CONNECT %r; dial %r", self.connect, self.dial)
+        elif typ == LTC_SWEEP and len(body) >= 17:
+            ph, size, pl, med, p90, up, down, gaps, skip, verdict = struct.unpack(">BHBHHHHHHB", body[:17])
+            row = dict(phase="size" if ph == 1 else "players", size=size, players=pl, rtt_med=_opt(med),
+                       rtt_p90=_opt(p90), up_Bps=up, down_Bps=down, gaps=gaps, skipped=skip,
+                       verdict=LT_VERDICT[verdict] if verdict < len(LT_VERDICT) else str(verdict))
+            self.sweep.append(row)
+            log.info("link test sweep: %s step size %d B, %d players: round trip median %s p90 %s fields, up %d down "
+                     "%d B/s, %d lost, %d not sent: %s", row["phase"], size, pl, row["rtt_med"], row["rtt_p90"], up,
+                     down, gaps, skip, row["verdict"])
+            self._csv(dict(src="sweep", size=size, players=pl, rtt_med=row["rtt_med"], rtt_p90=row["rtt_p90"],
+                           rtt_unit="fields", up_Bps=up, down_Bps=down, gaps=gaps, skipped=skip,
+                           peers="verdict " + row["verdict"], rate=row["phase"]))
+        elif typ == LTC_BYE:
+            log.info("link test: the Saturn leaves (BYE %d)", body[0] if body else 0)
+            if self.close_call:
+                self.close_call("link test BYE: the Saturn hangs up")
+
+    def _take_cfg(self, body, who):
+        run, size, rate, d, mode, ec, comp, mod, rep, n = struct.unpack(">BHBBBBBBBB", body[:11])
+        peers = list(body[11:11 + n])
+        cfg = dict(run=run, size=size, rate=rate, dir=d, mode=mode, ec=ec, comp=comp, mod=mod, rep=rep, peers=peers)
+        if cfg != self.cfg:
+            if {k: v for k, v in cfg.items() if k != "run"} != {k: v for k, v in self.cfg.items() if k != "run"}:
+                self.hrtt.clear()
+            self.cfg = cfg
+            log.info("link test: %s set %s", who, self.cfg_text())
+            self._csv(dict(src="cfg", peers=self.cfg_text()))
+
+    def cfg_text(self):
+        c = self.cfg
+        mode = "free" if not c["mode"] else "lockstep window %d" % LT_DELAYS[min(c["mode"], len(LT_DELAYS)) - 1]
+        return "%s, %d B, %s, %s, %s, players %s" % (
+            "running" if c["run"] else "stopped", c["size"], LT_RATES[c["rate"]] if c["rate"] < len(LT_RATES) else "?",
+            LT_DIRS[c["dir"]] if c["dir"] < len(LT_DIRS) else "?", mode,
+            ",".join(self._name(i) for i in c["peers"]) or "none")
+
+    def _name(self, idx):
+        p = self.L._peer_by_idx(idx) if self.L else None
+        return p.name if p is not None and p.name else "#%d" % idx
+
+    def _report(self, b, now):
+        if len(b) < 48:
+            return
+        v = struct.unpack(">IB" + "H" * 21, b[:47])
+        frames, fps = v[0], v[1]
+        (rn, rmin, rmed, rp90, up, down, upp, dnp, bad, gaps, res, oe, fe, cts, skip, steps, stall, gapus, drawus,
+         cup, cdn) = v[2:]
+        if self.fps_mark is not None and now > self.fps_mark[0] + 1.0:
+            df = (frames - self.fps_mark[1]) & 0xFFFFFFFF
+            self.fps = df / (now - self.fps_mark[0])
+        self.fps_mark = (now, frames)
+        if self.fps_first is None:
+            self.fps_first = (now, frames)
+        n = b[47]
+        rows, off, out = [], 48, []
+        for _ in range(n):
+            if off + 7 > len(b):
+                break
+            idx, kind, med, mn, gp = struct.unpack(">BBHHB", b[off:off + 7])
+            off += 7
+            row = dict(idx=idx, kind=kind, off_med=_opt(med), off_min=_opt(mn), gaps=gp, drift=None)
+            first = self.first_off.get(idx)
+            if row["off_min"] is None or not kind:
+                self.first_off.pop(idx, None)
+            elif first is None or first[1] != kind:
+                self.first_off[idx] = (now, kind, row["off_min"])
+            elif now - first[0] >= 20.0:
+                d = ((row["off_min"] - first[2] + 0x8000) & 0xFFFF) - 0x8000
+                row["drift"] = round(d * 60.0 / (now - first[0]), 1)
+            rows.append(row)
+        self.sat = dict(frames=frames, fps=fps, rtt_n=rn, rtt_min=_opt(rmin), rtt_med=_opt(rmed), rtt_p90=_opt(rp90),
+                        up_Bps=up, down_Bps=down, up_pps=upp, down_pps=dnp, bad=bad, gaps=gaps, resends=res,
+                        overruns=oe, framing=fe, cts_low=_opt(cts), skipped=skip,
+                        steps_per_s=None if steps == LT_UNKNOWN else steps / 10.0, stall_fields=stall,
+                        svc_gap_max_us=_opt(gapus), draw_us_per_s=_opt(drawus), ctl_up_Bps=cup, ctl_down_Bps=cdn,
+                        peers=rows)
+        self.sat_t = now
+        if self.L:
+            for r in rows:
+                p = self.L._peer_by_idx(r["idx"])
+                r["name"] = p.name if p is not None else "#%d" % r["idx"]
+                if p is not None and r["off_med"] is not None:
+                    out.append(p.hid + struct.pack(">HH", r["off_med"], _u16(r["off_min"])))
+            body = bytes([LTD_REPORT, len(out)]) + b"".join(out)
+            for r in rows:
+                p = self.L._peer_by_idx(r["idx"])
+                if p is not None and p.state == "linked":
+                    self.L._send(D_LT, body, p)
+        ms = 1000.0 / (fps or 60)
+        log.info("link test, Saturn's numbers: round trip %s fields (min/med/p90, n %d; %s ms median), up %d B/s %d/s, "
+                 "down %d B/s %d/s, bad %d, lost %d, resent %d, overruns %d, framing %d, CTS low %s, not sent %d, "
+                 "steps %s/s, stalled %d fields, UART gap max %s us, drawing %s us/s, control %d/%d B/s; peers %s",
+                 "/".join("-" if x is None else str(x) for x in (self.sat["rtt_min"], self.sat["rtt_med"],
+                                                                  self.sat["rtt_p90"])), rn,
+                 "-" if self.sat["rtt_med"] is None else "%.0f" % (self.sat["rtt_med"] * ms), up, upp, down, dnp, bad,
+                 gaps, res, oe, fe, "unknown" if cts == LT_UNKNOWN else cts, skip,
+                 "-" if steps == LT_UNKNOWN else "%.1f" % (steps / 10.0), stall,
+                 "unknown" if gapus == LT_UNKNOWN else gapus, "unknown" if drawus == LT_UNKNOWN else drawus, cup, cdn,
+                 self._peer_text(rows) or "none")
+        row = dict(src="saturn", rtt_unit="fields", peers=self._peer_text(rows))
+        row.update({k: self.sat[k] for k in LT_CSV if k in self.sat and k != "peers"})
+        self._csv(row)
+
+    def _peer_text(self, rows):
+        out = []
+        for r in rows:
+            mine = self.offs.get(self._hid(r["idx"]))
+            rtt = self.peer_rtt(r, mine)
+            out.append("%s:%s med %s min %s rtt %s drift %s lost %d" % (
+                r.get("name") or "#%d" % r["idx"], ("-", "saturn", "echo")[min(r["kind"], 2)], r["off_med"],
+                r["off_min"], "-" if rtt is None else rtt, "-" if r.get("drift") is None else r["drift"], r["gaps"]))
+        return "; ".join(out)
+
+    def _hid(self, idx):
+        p = self.L._peer_by_idx(idx) if self.L else None
+        return p.hid if p is not None else None
+
+    def peer_rtt(self, row, theirs):
+        """Saturn-to-Saturn round trip in fields: a reflected peer's offset is the round trip itself; two Saturns'
+        offsets of each other add up to it (their clocks cancel). None when unknown."""
+        if row["off_med"] is None:
+            return None
+        if row["kind"] == 2:
+            return row["off_med"]
+        if row["kind"] == 1 and theirs and self.clock() - theirs[2] < LT_FRESH_S:
+            return ((row["off_med"] + theirs[0] + 0x8000) & 0xFFFF) - 0x8000
+        return None
+
+    # -- the peers --
+
+    def on_datagram(self, p, body):
+        if not body:
+            return
+        now = self.clock()
+        kind = body[0]
+        if kind == LTD_DATA and len(body) >= 7:
+            fl, seq = body[1], body[2]
+            t, n = struct.unpack(">HH", body[3:7])
+            if self.active and p.idx in self.cfg["peers"]:
+                self.from_peer[p.hid] = (1, now)
+                self._to_saturn(lt_pack(LT_PEER, bytes([p.idx, seq, t >> 8, t & 0xFF, 0]), max(8, min(n, LT_MAX))))
+                self.win["peer_pkts"] += 1
+            elif fl & LTD_WANT_REFLECT:
+                self.L._send(D_LT, bytes([LTD_REFLECT, seq]) + struct.pack(">HH", t, n), p)
+                self.reflected += 1
+        elif kind == LTD_REFLECT and len(body) >= 6:
+            seq = body[1]
+            t, n = struct.unpack(">HH", body[2:6])
+            if self.active and p.idx in self.cfg["peers"]:
+                self.from_peer[p.hid] = (2, now)
+                self._to_saturn(lt_pack(LT_PEER, bytes([p.idx, seq, t >> 8, t & 0xFF, 1]), max(8, min(n, LT_MAX))))
+                self.win["peer_pkts"] += 1
+        elif kind == LTD_REPORT and len(body) >= 2:
+            for k in range(body[1]):
+                row = body[2 + 12 * k:14 + 12 * k]
+                if len(row) == 12 and self.L and row[:8] == self.L.hid:
+                    med, mn = struct.unpack(">HH", row[8:])
+                    self.offs[p.hid] = (med, _opt(mn), now)
+
+    def _linked(self):
+        return sorted((p for p in self.L.peers.values() if p.state != "gone"), key=lambda p: p.idx) if self.L else []
+
+    def _peers_body(self):
+        rows = []
+        now = self.clock()
+        for p in self._linked():
+            fl = (LTP_IN if p.idx in self.cfg["peers"] else 0) | (LTP_LOST if p.state != "linked" else 0)
+            got = self.from_peer.get(p.hid)
+            if got and now - got[1] < LT_FRESH_S:
+                fl |= LTP_SATURN if got[0] == 1 else LTP_REFLECTS
+            nb = (p.name or "?").encode("ascii", "replace")[:12]
+            rows.append(bytes([p.idx, fl, len(nb)]) + nb)
+            if len(rows) == MAX_PEERS:
+                break
+        return bytes([len(rows)]) + b"".join(rows)
+
+    # -- every few seconds --
+
+    def next_due(self):
+        if not self.active:
+            return None
+        return max(0.0, min(self.next_report, self.peers_at + LT_PEERS_MIN_S) - self.clock())
+
+    def tick(self):
+        if not self.active:
+            return
+        now = self.clock()
+        if now >= self.peers_at + LT_PEERS_MIN_S:
+            body = self._peers_body()
+            if body != self.peers_sig or now >= self.peers_at + LT_PEERS_S:
+                self.peers_sig, self.peers_at = body, now
+                self._ctl_out(LTC_PEERS, body)
+        if now < self.next_report:
+            return
+        self.next_report = now + LT_REPORT_S
+        dt = max(1e-3, now - self.win_t)
+        w, self.win, self.win_t = self.win, collections.Counter(), now
+        n, mn, med, p90 = lt_stats([r for t, r in self.hrtt if now - t < LT_SAMPLE_S])
+        ms = (lambda x: None if x is None else x * 1000.0)
+        rows = []
+        for idx in self.cfg["peers"]:
+            p = self.L._peer_by_idx(idx) if self.L else None
+            o = self.offs.get(p.hid) if p is not None else None
+            if o and now - o[2] < LT_FRESH_S:
+                rows.append(bytes([idx]) + struct.pack(">HH", o[0], _u16(o[1])))
+        self.helper_view = dict(up_Bps=w["rx"] / dt, down_Bps=w["tx"] / dt, up_pps=w["up_pkts"] / dt,
+                                echoes_per_s=w["echoes"] / dt, peer_pkts_per_s=w["peer_pkts"] / dt,
+                                ctl_up_Bps=w["ctl_rx"] / dt, ctl_down_Bps=w["ctl_tx"] / dt, bad=self.tot["bad"],
+                                gaps=self.tot["gaps"], resends=self.tot["dups"], rtt_n=n, rtt_min=ms(mn),
+                                rtt_med=ms(med), rtt_p90=ms(p90), reflected=self.reflected,
+                                saturn_fps=None if self.fps is None else round(self.fps, 3),
+                                saturn_fps_run=self._fps_run(now))
+        h = self.helper_view
+        self._ctl_out(LTC_HREPORT, struct.pack(">HHHHHHHHH", _u16(h["up_Bps"]), _u16(h["down_Bps"]), _u16(h["bad"]),
+                                               _u16(h["gaps"]), _u16(h["resends"]), n, _u16(h["rtt_min"]),
+                                               _u16(h["rtt_med"]), _u16(h["rtt_p90"])) +
+                      bytes([len(rows)]) + b"".join(rows))
+        log.info("link test, helper's numbers: round trip %s ms (min/med/p90, n %d: echo sent -> the Saturn's next "
+                 "packet, less the fields it held it), from the Saturn %.0f B/s %.1f/s, to it %.0f B/s (%.1f echoes/s, "
+                 "%.1f peer packets/s), control %.0f/%.0f B/s, bad %d, lost %d, resent %d, reflected for peers %d, "
+                 "Saturn fields/s %s", "/".join("-" if x is None else "%.0f" % x for x in (h["rtt_min"], h["rtt_med"],
+                                                                                          h["rtt_p90"])), n,
+                 h["up_Bps"], h["up_pps"], h["down_Bps"], h["echoes_per_s"], h["peer_pkts_per_s"], h["ctl_up_Bps"],
+                 h["ctl_down_Bps"], h["bad"], h["gaps"], h["resends"], self.reflected,
+                 "unknown" if self.fps is None else "%.3f" % self.fps)
+        self._csv(dict(src="helper", connect=self.connect, rtt_n=n, rtt_min=h["rtt_min"], rtt_med=h["rtt_med"],
+                       rtt_p90=h["rtt_p90"], rtt_unit="ms", up_Bps=h["up_Bps"], down_Bps=h["down_Bps"],
+                       up_pps=h["up_pps"], down_pps=h["echoes_per_s"] + h["peer_pkts_per_s"], bad=h["bad"],
+                       gaps=h["gaps"], resends=h["resends"], ctl_up_Bps=h["ctl_up_Bps"],
+                       ctl_down_Bps=h["ctl_down_Bps"], peers="reflected %d" % self.reflected))
+
+    def _fps_run(self, now):
+        """The Saturn's video fields per second of our clock since its first REPORT (the drift's referent)."""
+        if self.fps_first is None or self.fps_mark is None or self.fps_mark[0] - self.fps_first[0] < 10.0:
+            return None
+        return round(((self.fps_mark[1] - self.fps_first[1]) & 0xFFFFFFFF) / (self.fps_mark[0] - self.fps_first[0]), 3)
+
+    # -- the log file and the page --
+
+    def _csv(self, row):
+        if not self.log_path:
+            return
+        c = self.cfg
+        base = dict(utc=time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".%03dZ" % (int(time.time() * 1000) % 1000),
+                    size=c["size"], rate=LT_RATES[c["rate"]] if c["rate"] < len(LT_RATES) else c["rate"],
+                    dir=LT_DIRS[c["dir"]] if c["dir"] < len(LT_DIRS) else c["dir"],
+                    mode="free" if not c["mode"] else "lockstep %d" % LT_DELAYS[min(c["mode"], len(LT_DELAYS)) - 1],
+                    players=len(c["peers"]))
+        base.update({k: v for k, v in row.items() if v is not None})
+        try:
+            if os.path.exists(self.log_path) and os.path.getsize(self.log_path) > LT_LOG_MAX:
+                os.replace(self.log_path, self.log_path + ".1")
+            new = not os.path.exists(self.log_path)
+            with open(self.log_path, "a") as f:
+                if new:
+                    f.write(",".join(LT_CSV) + "\n")
+                f.write(",".join(self._cell(base.get(k, "")) for k in LT_CSV) + "\n")
+        except OSError as e:
+            log.warning("link test log %s: %s", self.log_path, e)
+            self.log_path = None
+
+    @staticmethod
+    def _cell(v):
+        if isinstance(v, float):
+            v = "%.1f" % v
+        v = str(v)
+        return '"%s"' % v.replace('"', "'") if any(ch in v for ch in ',"\n') else v
+
+    def view(self):
+        """The page's link test section, or None before any has run."""
+        if not self.seen:
+            return None
+        now = self.clock()
+        c = self.cfg
+        players = []
+        for p in self._linked():
+            got = self.from_peer.get(p.hid)
+            kind = got[0] if got and now - got[1] < LT_FRESH_S else 0
+            players.append(dict(id=p.hid.hex(), name=p.name or "?", idx=p.idx, linked=p.state == "linked",
+                                selected=p.idx in c["peers"], kind=("", "Saturn", "helper echo")[kind]))
+        sat = dict(self.sat) if self.sat else None
+        if sat:
+            sat["peers"] = [dict(r, rtt=self.peer_rtt(r, self.offs.get(self._hid(r["idx"])))) for r in sat["peers"]]
+            sat["age"] = round(now - self.sat_t, 1)
+            sat["ms_per_field"] = round(1000.0 / (sat["fps"] or 60), 2)
+        return {"active": self.active, "seconds": round((self.ended or now) - self.since), "connect": self.connect or None,
+                "dial": self.dial or None, "cfg": dict(c, rate_text=LT_RATES[c["rate"]] if c["rate"] < len(LT_RATES)
+                                                     else "?", text=self.cfg_text()),
+                "options": {"sizes": [6, 8, 16, 32, 64, 128, 256, 512, 1024], "rates": list(LT_RATES),
+                            "dirs": list(LT_DIRS), "modes": ["free"] + ["lockstep %d" % d for d in LT_DELAYS],
+                            "ec": list(LT_EC), "comp": list(LT_COMP), "mod": list(LT_MOD), "rep": list(LT_REP)},
+                "players": players, "saturn": sat, "helper": self.helper_view, "sweep": self.sweep[-40:],
+                "log": self.log_path}
+
+    def set_from_page(self, req):
+        """(HTTP status, reply): knobs from the page, sent to the Saturn as SET; it applies them and its CFG follows."""
+        if not self.active:
+            return 409, {"ok": False, "error": "No link test is running on your Saturn."}
+        c = dict(self.cfg)
+        try:
+            for k, top in (("run", 1), ("rate", len(LT_RATES) - 1), ("dir", 2), ("mode", len(LT_DELAYS)),
+                           ("ec", len(LT_EC) - 1), ("comp", len(LT_COMP) - 1), ("mod", len(LT_MOD) - 1),
+                           ("rep", len(LT_REP) - 1)):
+                if k in req:
+                    v = int(req[k])
+                    if not 0 <= v <= top:
+                        raise ValueError(k)
+                    c[k] = v
+            if "size" in req:
+                c["size"] = int(req["size"])
+                if not 6 <= c["size"] <= LT_MAX:
+                    raise ValueError("size")
+            if "toggle" in req:
+                hid = bytes.fromhex(req["toggle"])
+                p = self.L.peers.get(hid) if self.L else None
+                if p is None:
+                    raise ValueError("player")
+                c["peers"] = [i for i in c["peers"] if i != p.idx] if p.idx in c["peers"] else c["peers"] + [p.idx]
+            action = LT_ACTIONS.get(req.get("action"), 0) if req.get("action") else 0
+            if req.get("action") and not action:
+                raise ValueError("action")
+        except (KeyError, ValueError, TypeError):
+            return 400, {"ok": False, "error": "Bad request."}
+        body = bytes([action]) + struct.pack(">BHBBBBBBBB", c["run"], c["size"], c["rate"], c["dir"], c["mode"],
+                                             c["ec"], c["comp"], c["mod"], c["rep"], len(c["peers"])) + \
+            bytes(c["peers"][:MAX_PEERS])
+        if not self._ctl_out(LTC_SET, body):
+            return 409, {"ok": False, "error": "The Saturn's call is not taking it."}
+        self.cfg = c                    # the Saturn's CFG confirms it a round trip later; the next action builds on this
+        log.info("link test: the page asks %s%s", json.dumps({k: v for k, v in req.items() if k != "op"}),
+                 " (applied by the Saturn; its CFG follows)")
+        return 200, {"ok": True}
+
+
 class Helper:
     """Control-mode answers; one instance outlives every local call."""
 
     KNOWN = (T_SET_NAME, T_MY_GAME, T_POLL, T_BYE, T_TITLE_Q, T_FIND, T_CANCEL_FIND, T_DROP, T_READY, T_UNREADY, T_GO,
              T_GAMES_Q, T_PICK, T_ASK, T_ANSWER, T_ONLINE, T_MY_GAMES, T_LOADING, T_ROOMS_Q, T_ROOM_Q, T_ROOM_DO,
-             T_SAVE_PUT, T_SAVE_Q)
+             T_SAVE_PUT, T_SAVE_Q, T_LT_GO)
 
-    def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None, lobby_return=True):
+    def __init__(self, player_file, links=None, shelf=None, launcher=None, clock=None, lobby_return=True, lt_log=None):
         self.player = PlayerFile(player_file)
         self.lobby_return = lobby_return
         self.launch_lobby = 0           # the game whose end the pending load_core (the lobby disc's) follows
@@ -5357,7 +5933,9 @@ class Helper:
         self.away_since = self.clock()
         self.list_key, self.list_gen = None, random.randrange(256)
         self.list_gens = Generations()
+        self.lt = LinkTest(links, self.clock, lt_log)
         if links:
+            links.lt = self.lt
             links.on_want = self._partner_pick
             links.rooms.on_start = lambda game: self._partner_pick(game, "the room's start")
             links.rooms.on_unstart = self._unstart
@@ -5497,10 +6075,14 @@ class Helper:
         due = [t for t in (self.launch_at, self.pick_until, self.loading_until) if t is not None]
         if self.client_games is not None and self.away_since is not None:
             due.append(self.away_since + GONE_LEAVE_S)
+        lt = self.lt.next_due()
+        if lt is not None:
+            due.append(self.clock() + lt)
         return max(0.0, min(due) - self.clock()) if due else None
 
     def tick(self):
         now = self.clock()
+        self.lt.tick()
         if self.launch_at is not None and now >= self.launch_at:
             self._launch(now)
         if self.pick_until is not None and now >= self.pick_until:
@@ -5625,6 +6207,7 @@ class Helper:
         return (L.want, p.name) if p is not None and L.want else None
 
     def call_ended(self, call):
+        self.lt.end("local call ended")
         if call.get("hello"):
             self.saturn_caps, self.load = 0, None
         if self.links and self.links.ls and self.links.ls.active:
@@ -5888,6 +6471,10 @@ class Helper:
             return self._my_games(seq, body)
         if ftype == T_LOADING:
             return self._loading(call, seq, body)
+        if ftype == T_LT_GO:
+            self.lt.begin(body)
+            call["lt_go"] = True
+            return encode(T_GO_ACK, seq)
         if not self.links:
             return self._error(seq, E_NO_LINKS)
         if ftype in (T_ROOMS_Q, T_ROOM_Q, T_ROOM_DO):
@@ -6092,7 +6679,7 @@ class Companion:
     """What the page shows and does: every action is this helper's player's, under the same rules as its Saturn."""
 
     OPS = ("create", "join", "leave", "answer", "invite", "game", "private", "seat", "request", "grant", "start",
-           "decide", "end", "kick")
+           "decide", "end", "kick", "lt_set")
     HOST_OPS = ("game", "private", "grant", "start", "decide", "end", "kick")
     DECIDE = {"go": DEC_GO, "wait": DEC_WAIT, "cancel": DEC_CANCEL}
 
@@ -6268,6 +6855,7 @@ class Companion:
               "mister": bool(self.H.launcher and self.H.launcher.available()),
               "where": where, "news": R.news_now()[1] or None,
               "rooms": rooms, "room": self._room(mine) if mine else None, "health": health,
+              "linktest": self.H.lt.view(),
               "note": WEB_ERRORS.get(code, "Refused (error %d)." % code) if code and L.clock() < until else None}
         self.cost_s += time.perf_counter() - t0
         self.builds += 1
@@ -6280,6 +6868,8 @@ class Companion:
         op = req.get("op") if isinstance(req, dict) else None
         if op not in self.OPS:
             return 400, {"ok": False, "error": "Unknown action."}
+        if op == "lt_set":
+            return self.H.lt.set_from_page(req)
         try:
             kw = {}
             if op in ("invite", "seat", "grant", "kick"):
@@ -6778,6 +7368,55 @@ function renderHealth(x, live) {
   return h + `</section>`;
 }
 
+function ltRow(label, key, opts, cur) {
+  return `<div class="bar"><span class="sub fit" style="flex:0 0 96px">${esc(label)}</span>` + opts.map((t, i) => {
+    const v = Array.isArray(t) ? t[1] : i, name = Array.isArray(t) ? t[0] : t;
+    return btn(name, {op: "lt_set", [key]: v}, (v === cur ? "pri " : "") + "fit");
+  }).join("") + `</div>`;
+}
+const unk = (v, unit) => v == null ? "unknown" : (typeof v === "number" ? Math.round(v * 10) / 10 : v) + (unit || "");
+function renderLinkTest(x) {
+  if (!x) return "";
+  const c = x.cfg, o = x.options, s = x.saturn, h = x.helper;
+  let t = `<section><h2>Link test ${x.active ? "- on your Saturn now" : "- ended"}</h2>`;
+  t += `<div class="sub">CONNECT <b>${esc(x.connect || "unknown")}</b> &middot; dial ${esc(x.dial || "unknown")} &middot; ${x.seconds} s &middot; ${esc(c.text)}</div>`;
+  if (x.active) {
+    t += `<div class="bar">` + btn(c.run ? "Stop traffic" : "Start traffic", {op: "lt_set", run: c.run ? 0 : 1}, c.run ? "no" : "pri") +
+      btn("Sweep", {op: "lt_set", action: "sweep"}) + btn("Stop sweep", {op: "lt_set", action: "stop_sweep"}, "no") + `</div>`;
+    t += ltRow("Size (B)", "size", o.sizes.map((v) => [String(v), v]), c.size);
+    t += ltRow("Rate", "rate", o.rates, c.rate) + ltRow("Direction", "dir", o.dirs, c.dir) + ltRow("Mode", "mode", o.modes, c.mode);
+    t += `<div class="bar"><span class="sub fit" style="flex:0 0 96px">Players</span>` + (x.players.length ? x.players.map((p) =>
+      btn(p.name + (p.kind ? " (" + p.kind + ")" : "") + (p.linked ? "" : " lost"), {op: "lt_set", toggle: p.id}, (p.selected ? "pri " : "") + "fit")).join("") : `<span class="sub">Nobody linked.</span>`) + `</div>`;
+    t += `<details><summary>Modem (applied by redialling)</summary>` + ltRow("Error corr.", "ec", o.ec, c.ec) + ltRow("Compression", "comp", o.comp, c.comp) +
+      ltRow("Modulation", "mod", o.mod, c.mod) + ltRow("Report", "rep", o.rep, c.rep) + `<div class="bar">` + btn("Redial now", {op: "lt_set", action: "redial"}, "fit") + `</div></details>`;
+  }
+  const f = s ? s.ms_per_field : 16.7;
+  const ms = (v) => v == null ? "" : " (" + Math.round(v * f) + " ms)";
+  t += `<table><tr><th></th><th>Saturn</th><th>Helper</th></tr>`;
+  if (s) {
+    t += `<tr><td>Round trip</td><td>min ${unk(s.rtt_min)} / med ${unk(s.rtt_med)}${ms(s.rtt_med)} / p90 ${unk(s.rtt_p90)} fields, n ${s.rtt_n}</td><td>${h ? `min ${unk(h.rtt_min)} / med ${unk(h.rtt_med)} / p90 ${unk(h.rtt_p90)} ms, n ${h.rtt_n}` : "unknown"}</td></tr>`;
+    t += `<tr><td>Up</td><td>${s.up_Bps} B/s, ${s.up_pps}/s</td><td>${h ? unk(h.up_Bps) + " B/s" : "unknown"}</td></tr>`;
+    t += `<tr><td>Down</td><td>${s.down_Bps} B/s, ${s.down_pps}/s</td><td>${h ? unk(h.down_Bps) + " B/s" : "unknown"}</td></tr>`;
+    t += `<tr><td>Loss</td><td>bad ${s.bad}, lost ${s.gaps}, resent ${s.resends}, not sent ${s.skipped}</td><td>${h ? `bad ${h.bad}, lost ${h.gaps}, resent ${h.resends}` : ""}</td></tr>`;
+    t += `<tr><td>UART</td><td>overruns ${s.overruns}, framing ${s.framing}, CTS low ${unk(s.cts_low)} fields</td><td>Saturn fields/s ${unk(h && h.saturn_fps)}</td></tr>`;
+    t += `<tr><td>Lockstep</td><td>${s.steps_per_s == null ? "free running" : s.steps_per_s + " steps/s, stalled " + s.stall_fields + " fields"}</td><td></td></tr>`;
+    t += `<tr><td>Test's cost</td><td>UART unserviced up to ${unk(s.svc_gap_max_us, " us")}, drawing ${unk(s.draw_us_per_s, " us/s")}, control ${s.ctl_up_Bps}/${s.ctl_down_Bps} B/s</td><td>${h ? "control " + unk(h.ctl_up_Bps) + "/" + unk(h.ctl_down_Bps) + " B/s" : ""}</td></tr>`;
+    t += `</table>`;
+    if (s.peers.length) {
+      t += `<table><tr><th>Player</th><th>Kind</th><th>Round trip</th><th>Offset (med/min)</th><th>Drift</th><th>Lost</th></tr>`;
+      for (const r of s.peers) t += `<tr><td>${esc(r.name || "#" + r.idx)}</td><td>${["no packets yet", "Saturn", "helper echo"][r.kind] || "?"}</td><td>${r.rtt == null ? "unknown" : r.rtt + " fields" + ms(r.rtt)}</td><td>${unk(r.off_med)} / ${unk(r.off_min)}</td><td>${r.drift == null ? "unknown" : r.drift + " fields/min"}</td><td>${r.gaps}</td></tr>`;
+      t += `</table>`;
+    }
+    t += `<div class="sub" style="margin-top:6px">Saturn: counted on the Saturn in video fields (${f} ms), report ${s.age} s old. Helper: its own clock; its round trip is echo sent to the Saturn's next packet, less the fields the Saturn held it. Log: ${esc(x.log || "none")}</div>`;
+  } else t += `<tr><td colspan="3" class="empty">No report from the Saturn yet.</td></tr></table>`;
+  if (x.sweep.length) {
+    t += `<h2 style="margin-top:14px">Sweep</h2><table><tr><th>Step</th><th>Size</th><th>Players</th><th>Round trip med/p90</th><th>Up/Down B/s</th><th>Lost</th><th>Result</th></tr>`;
+    for (const r of x.sweep) t += `<tr class="${r.verdict === "ok" ? "" : "off"}"><td>${esc(r.phase)}</td><td>${r.size}</td><td>${r.players}</td><td>${unk(r.rtt_med)} / ${unk(r.rtt_p90)}</td><td>${r.up_Bps}/${r.down_Bps}</td><td>${r.gaps}${r.skipped ? " +" + r.skipped + " unsent" : ""}</td><td>${esc(r.verdict)}</td></tr>`;
+    t += `</table>`;
+  }
+  return t + `</section>`;
+}
+
 function render(live) {
   const st = S;
   $("me").innerHTML = `<b>${esc(st.me.name || "PLAYER")}</b><br>${statusChip(st.me.status)}`;
@@ -6790,6 +7429,7 @@ function render(live) {
   for (const r of inv) {
     h += `<section style="border-color:var(--acc)"><div class="name">${esc(r.host.name)} invites you${r.title ? " to " + esc(r.title) : ""}</div>${st.room ? `<div class="sub">You'll leave ${esc(st.room.host.name)}'s room.</div>` : ""}<div class="bar">${btn("Accept", {op: "answer", room: r.id, yes: true}, "pri")}${btn("Decline", {op: "answer", room: r.id, yes: false}, "no")}</div></section>`;
   }
+  h += renderLinkTest(st.linktest);
   if (st.room) h += renderRoom(st.room);
   h += renderHealth(st.health, live);
   if (st.lobby === 4) {
@@ -6874,6 +7514,8 @@ class Server:
             self.links.drop_line = self._drop_line
             if self.links.ls:
                 self.links.ls.deliver = self._ls_to_saturn
+        helper.lt.deliver = self._lt_to_saturn
+        helper.lt.close_call = self._lt_close
         self.addr = self.lsock.getsockname()
         self.conn = None
         self.ncall = 0
@@ -6942,6 +7584,14 @@ class Server:
         c = self.conn
         return bool(c and c["mode"] == "lockstep" and self._send(c, data))
 
+    def _lt_to_saturn(self, data):
+        c = self.conn
+        return bool(c and c["mode"] == "linktest" and self._send(c, data))
+
+    def _lt_close(self, why):
+        if self.conn and self.conn["mode"] == "linktest":
+            self._close(why)
+
     def _read(self):
         c = self.conn
         try:
@@ -6956,6 +7606,8 @@ class Server:
             self._relay_in(c, data)
         elif c["mode"] == "lockstep":
             self._lockstep_in(c, data)
+        elif c["mode"] == "linktest":
+            self._linktest_in(c, data)
         else:
             c["last_rx"] = self.clock()
             self._control_in(c, data)
@@ -6977,6 +7629,12 @@ class Server:
                     self.links.flush_early()
                     if self.conn is c and i + 1 < len(data):
                         self._relay_in(c, data[i + 1:])
+                    return
+                if c["call"].pop("lt_go", False):
+                    c.update(mode="linktest", go=(seq, reply), go_until=self.clock() + GO_RETRY_S, lt_dec=Decoder())
+                    log.info("call %d: link test mode", c["n"])
+                    if self.conn is c and i + 1 < len(data):
+                        self._linktest_in(c, data[i + 1:])
                     return
                 if c["call"].pop("ls_go", False):
                     c.update(mode="lockstep", go=(seq, reply), go_until=self.clock() + GO_RETRY_S, ls_dec=Decoder())
@@ -7020,6 +7678,22 @@ class Server:
             return
         self.links.ls.from_saturn(data)
 
+    def _linktest_in(self, c, data):
+        """The link test disc's packets; its LT_GO again (our GO_ACK was lost) or a switchboard's HELLO."""
+        now = self.clock()
+        frames = c["lt_dec"].feed(data)
+        if now < c["go_until"] and any(t == T_LT_GO and q == c["go"][0] for t, q, _ in frames):
+            self._send(c, c["go"][1])
+            return
+        c["last_rx"] = now
+        if any(t == T_HELLO for t, _, _ in frames):
+            log.info("call %d: re-attach (HELLO in the link test stream); control mode", c["n"])
+            self.helper.lt.end("our Saturn re-attached")
+            c.update(mode="control", dec=Decoder())
+            self._control_in(c, data)
+            return
+        self.helper.lt.from_saturn(data)
+
     def _release(self, c):
         held, c["hold"] = bytes(c["hold"]), None
         self.links.relay_out(held)
@@ -7060,7 +7734,7 @@ class Server:
             self._drop_line("our Saturn, still in a game that ended, was reset: its line is free for its next call")
         c = self.conn
         self.helper.set_presence(bool(c and c["call"].get("hello") and
-                                      (c["mode"] in ("relay", "lockstep") or
+                                      (c["mode"] in ("relay", "lockstep", "linktest") or
                                        self.clock() - c["last_frame"] < PRESENT_S)))
         if self.links:
             self.links.tick()
@@ -7141,7 +7815,8 @@ def main(argv=None):
         links.lan_addr = a.lan_addr
         links.ls = Lockstep(links, a.session or os.path.join(os.path.dirname(os.path.abspath(state)),
                                                              LS_SESSION_FILE))
-        srv = Server(Helper(a.player_file, links, shelf, launcher, lobby_return=a.lobby_return == "on"), a.host, a.port,
+        srv = Server(Helper(a.player_file, links, shelf, launcher, lobby_return=a.lobby_return == "on",
+                            lt_log=os.path.join(os.path.dirname(os.path.abspath(state)), LT_LOG)), a.host, a.port,
                      web=(a.web_host, a.web_port, a.udp_host) if a.web_port else None)
     except OSError as e:
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
