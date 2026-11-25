@@ -83,6 +83,13 @@ nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max)
     return nlc_saw_no_carrier ? NLC_NO_CARRIER : NLC_NONE;
 }
 
+nlc_result_t nlc_modem_reset(bool* at_ok)
+{
+    bool ok = nlc_cmd("AT", 0, 0) == NLC_OK;
+    if (at_ok) *at_ok = ok;
+    return nlc_cmd("ATZ", 0, 0);
+}
+
 static uint32_t hex_field(const char** p)
 {
     uint32_t v = 0;

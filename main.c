@@ -776,6 +776,9 @@ static bool helper_dial(void)
     cfg.advanced.clock_ms = dial_clock;
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
     g_open = true;
+    /* open first: connect() alone would power-cycle the modem through the SMPC */
+    if (saturn_io_open() != SATURN_IO_OK) { link_close(); return false; }
+    (void)nlc_modem_reset(0);
     uint32_t t0 = dial_clock(0);
     if (saturn_io_connect() != SATURN_IO_OK) {
         /* the modem's own wait for carrier (S7) ran out: nothing answered. A quick refusal is a "no". */

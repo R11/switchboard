@@ -260,14 +260,18 @@ static void wait_fields(uint32_t n)
 
 static void draw(void);
 
+static const char* res_word(nlc_result_t r)
+{
+    return r == NLC_OK ? "ok" : r == NLC_ERROR ? "ERROR" : "no answer";
+}
+
 /* Each extra modem command alone, so one the modem refuses is recorded and left out instead of failing the init. */
 static void probe(const char* cmd, const char* alt, int* o)
 {
     nlc_result_t r = nlc_cmd(cmd, 0, 0);
     const char* used = cmd;
     if (r != NLC_OK && alt) { r = nlc_cmd(alt, 0, 0); used = alt; }
-    *o += fmt(s_dial + *o, (int)sizeof(s_dial) - *o, " %s %s", used + 2, r == NLC_OK ? "ok" : r == NLC_ERROR ?
-              "ERROR" : "no answer");
+    *o += fmt(s_dial + *o, (int)sizeof(s_dial) - *o, " %s %s", used + 2, res_word(r));
 }
 
 static bool dial(void)
@@ -281,15 +285,15 @@ static bool dial(void)
     draw();
     if (K.ec) fmt(init, sizeof(init), "AT &D0&Q6&S1E0V1&C1W2s7=30%sX1", k_ec_cmd[K.ec]);
     if (!link_init(SATURN_IO_MODE_DIAL, SB_HELPER_CODE, K.ec ? init : 0)) return false;
-    o = fmt(s_dial, sizeof(s_dial), "%s", plain && !s_modem_dirty ? "default" : k_ec_cmd[K.ec]);
-    if (!plain || s_modem_dirty) {
-        if (saturn_io_open() != SATURN_IO_OK) { say(C_RED, "The modem did not answer"); return false; }
-        if (nlc_cmd("AT", 0, 0) != NLC_OK) o += fmt(s_dial + o, (int)sizeof(s_dial) - o, " AT?");
-        if (s_modem_dirty) probe("ATZ", 0, &o);
-        if (K.comp) probe("AT%C0", 0, &o);
-        if (K.mod) probe(k_mod_cmd[K.mod][0], k_mod_cmd[K.mod][1], &o);
-        if (K.rep) probe("AT\\V1", 0, &o);
-    }
+    o = fmt(s_dial, sizeof(s_dial), "%s", k_ec_cmd[K.ec]);
+    if (saturn_io_open() != SATURN_IO_OK) { say(C_RED, "The modem did not answer"); return false; }
+    bool at_ok;
+    nlc_result_t z = nlc_modem_reset(&at_ok);
+    if (!at_ok) o += fmt(s_dial + o, (int)sizeof(s_dial) - o, " AT?");
+    o += fmt(s_dial + o, (int)sizeof(s_dial) - o, " Z %s", res_word(z));
+    if (K.comp) probe("AT%C0", 0, &o);
+    if (K.mod) probe(k_mod_cmd[K.mod][0], k_mod_cmd[K.mod][1], &o);
+    if (K.rep) probe("AT\\V1", 0, &o);
     if (saturn_io_connect() != SATURN_IO_OK) {
         int n = saturn_io_last_modem_response(s_connect, sizeof(s_connect));
         if (!n) fmt(s_connect, sizeof(s_connect), "no answer");

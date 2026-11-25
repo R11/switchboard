@@ -696,8 +696,13 @@ then the dial. The default is the switchboard's own call (saturn-io's XBAND dial
 Error correction swaps `\N3` in that init line (`\N0`, `\N2`). Compression `AT%C0`, modulation `AT+MS=V22B` (V32,
 V32B, V34; the numeric form 2, 9, 10, 11 when the name is refused) and `AT\V1` are each sent alone first, so one the
 modem refuses is recorded and left out instead of failing the call. Only `&Q`, `W` and `\N` are in Sega's own init
-(XBLIBUS.BIN); none of the rest is documented for the NetLink's modem. A call after any of these starts with `ATZ`.
+(XBLIBUS.BIN); none of the rest is documented for the NetLink's modem. Every call starts with `AT`, `ATZ` (below).
 The CONNECT line is what saturn-io recorded.
+
+Every dial of 7926 (the switchboard, the lobby disc, the link test; `nlc_modem_reset`) opens the modem without an SMPC
+power cycle, sends `AT` then `ATZ`, then saturn-io's own `at`, `ath0`, XBAND dial init and `ATS91=15S92=15DT7926`. On a
+real NetLink a dial without the `ATZ` connected at 2400 with an ~860 ms round trip, the same dial after it at 14400
+with ~100 ms. A game's own redial after carrier loss (XBAND OS, one init line) still has no `ATZ`.
 
 The sweep (Saturn-driven, also from the page): sizes up at the picked players, then players up (one linked peer at a
 time, in the helper's order) at the largest size that passed. Each step first waits until its own packets have all

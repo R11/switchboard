@@ -172,7 +172,12 @@ static void connect(void)
         }
         if (saturn_io_modem_dcd() == 1) hang_up();
     }
-    if (!link_init(SATURN_IO_MODE_DIAL, SB_HELPER_CODE) || saturn_io_connect() != SATURN_IO_OK) {
+    if (!link_init(SATURN_IO_MODE_DIAL, SB_HELPER_CODE) || saturn_io_open() != SATURN_IO_OK) {
+        down("The modem did not answer", true);
+        return;
+    }
+    (void)nlc_modem_reset(0);
+    if (saturn_io_connect() != SATURN_IO_OK) {
         down("No helper answered on " SB_HELPER_CODE, true);
         return;
     }
