@@ -564,8 +564,8 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
 | LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
-| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}: seat to host on every new pad and every 50 ms |
-| LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads: host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
+| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook) and the delay its round trip asks for u8: seat to host on every new pad and every 50 ms |
+| LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone) |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
@@ -593,6 +593,10 @@ with no session record (the library goes in as on the disc) and leaves both word
  info: 80 a repeat while waiting for bundle n, 40 aux valid, aux (6 bits) by n % 4: state hash, stalls, drops, rx errors
  chk: c = 5A; for each byte b after A5: c = rol8(c) ^ b
  pad 2: every pad is two bytes, high first (Guardian Heroes: R L D U St A C B | R X Y Z L 0 0 0, active high)
+ v2 hook (Bomberman): its packets start A6 instead of A5; it sends run n only when its pad changed, every 5th run, the
+   first run after a wait, or when it must wait (a run it skipped had the pad of the run before); a wait repeats every
+   ~0.5 s and ends with an info-0 packet for the same run. It holds 32 bundles and also takes
+ helper -> Saturn, frames g..g+k-1 equal to the bundle before g:  A7 | g & FF | k | chk
 ```
 
 The pad sampled at run n is played at run n + delay by every console: the host bundles frame f once every seat's
@@ -601,9 +605,13 @@ console that boots faster does not wait for the others inside the intro movie), 
 as deltas on the previous one. At a sync point (a console's pad is FF: its game waits there for the others) every
 port with no console reads FF too, and the host also waits for every watching console's pad: until each is FF, port 1
 reads 0, so no console leaves the wait before a watcher reaches it. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
-several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles
-past its run, so the 16-byte FIFO, read once a field, never fills. A repeat for a bundle sent 0.4 s ago resends
-from there. A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
+several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats; a v2 hook: 12 bytes a field) and
+never more than 7 bundles past its run (v2: 31), so the 16-byte FIFO, read once a field, never fills. A repeat for a
+bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trips ago (a modem line holds bundles
+longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
+Saturn's waits (bundle sent to the wait's end) and asks the host for round trip x frames/s + 3 frames of delay; the host
+raises the session's delay to the largest ask, within what every console's hook holds (A5: 6, v2: 30), by bundling the
+last frame again (every console gets the same repeat, so the games stay together); it never lowers it. A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.
 

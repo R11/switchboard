@@ -13,8 +13,8 @@ $RIG/.venv/bin/python run8.py OUT/BM8.cue SHOTS             # Beetle, no modem: 
 HARNESS=1 ./build.sh && BOMB_CUE=SRC.cue /usr/bin/python3 -m unittest test_hook          # the hook in Beetle, no switchboard
 ```
 
-`harness.py` runs one console's session in Beetle in process: the stock disc, a HARNESS=1 hook (a RAM mailbox at
-0x06005F00 in place of the UART) put in RAM once 0KRNL.BIN is loaded, and the helper's own relay and feed in place of
+`harness.py` runs one console's session in Beetle in process: the stock disc, a HARNESS=1 hook (a RAM mailbox, `_mb`
+in hook.sym, in place of the UART, and 8 bundles held, not 32) put in RAM once 0KRNL.BIN is loaded, and the helper's own relay and feed in place of
 the call; the other seats are scripted bots. Its default program plays from the title to a Wide-stage battle.
 
 mkdisc prints the disc's match id (it follows 0KRNL.BIN's bytes, so every hook build has a new one); a session
@@ -28,8 +28,8 @@ file names it.
   modem the LOADER boots XBAND/XBAND.BIN, the switchboard; without one it shows XBAND's "hit any button" screen.
 - Hook code is appended to `XBAND/H2HLIBUS.BIN` (loaded at 0x06002F00, 8850 bytes) at 0x06005194, and the file
   moves to the extent of `XBAND/THEME00/XBANDSET.BMP` (36 sectors; an XBAND OS screen the switchboard never shows),
-  since its own 5 sectors end at 0x06005700. The switchboard copies the whole file to 0x06002F00, so the hook may
-  reach 0x06005E00, where its state (`S`) sits: RAM the game never wrote from cold boot through battles (RAM dumps of
+  since its own 5 sectors end at 0x06005700. The switchboard copies the whole file to 0x06002F00; the hook's state
+  (`S`) follows its code, below the seed: RAM the game never wrote from cold boot through battles (RAM dumps of
   both consoles, 0x060057A0-0x06005FF7 all zero); the seed is at 0x06005FF8-0x06005FFF.
 - Two 0KRNL.BIN literals (loaded at 0x06006000) point at the hook:
   - 0x06007514, SBL's per-get, called from the vblank-out pad read 0x06007454 (installed as vector 0x41 at
@@ -198,7 +198,8 @@ SHA-1 over the bundles, computed independently by each helper; the pixel diff is
 screenshots. Stalls, drops and rx errors are the hook's counts (drops: runs that began 2-8 fields after the last
 one ended; loads are longer and not counted).
 
-Input delay: 6 frames (100 ms). On the Mac rig 4 stalled about 18% of battle runs: the rig steps whole frames and
+Input delay: 6 frames (100 ms) to start; the host raises it to what the slowest console's measured round trip asks
+for (notes/design.md, Lockstep sessions), up to 30 frames with this hook. On the Mac rig 4 stalled about 18% of battle runs: the rig steps whole frames and
 injects bytes 8.7 ms into the next one, so a round trip is 3-4 frames; 6 gave none alone and 7% of runs with the
 MiSTer, where the faster console waits for the slower one (frozen, so it costs no game time). The MiSTer's own
 link is faster (its feed ran 5.5 bundles ahead); a session of MiSTers and real Saturns needs its own measurement,
@@ -211,9 +212,8 @@ test_lockstep; not run on the bench).
 
 ## Open
 
-- The bench fixed the delay at 6 for the Mac rig. A MiSTer-only or real-Saturn session should measure its own
-  (the helpers log the lead and who completed each frame last).
-- The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate) is uncalibrated on hardware.
+- The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate; 16 of them in v2) is uncalibrated on
+  hardware.
 - Why VDP2's VBLANK flag did not serve as a timer on the MiSTer while waiting with interrupts masked.
 - Whether the offline RNG reset runs at boot only or per round (no desync seen, so not needed yet).
 - Real hardware: a room start on a real Saturn (Satiator, NetLink, DreamPi) reaches GO; before the fix above the

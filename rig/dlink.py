@@ -15,6 +15,8 @@ a Satiator image boot drops the Saturn's call, while the far end holds the dead 
 off (SMPC NETLINKOFF 0x0B, seen with a rig/smpccore.sh core in SIM_CORE), DTR low under &D2 (the power-on default; our
 init sets &D0), or +++ with 1 s guard times then ATH; and a UART divisor changed mid-call garbles every byte. The far end
 notices such a hang-up after --hangup-notice seconds.
+--line BPS,MS: the call as a modem pair (class ModemLine): LAPM frames of what each modem holds when its side of the
+line goes idle, at BPS, then MS one way. 2400,120 matches a real NetLink behind the DreamPi (rig/realsat.py --line1).
 
 Control, one JSON object per line on 127.0.0.1:<control>:
   {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
@@ -85,6 +87,12 @@ class Wire:
                 self.dcd_event = self.dcd
                 if not on:
                     self.to_game.clear()    # call data not yet delivered dies with the line, as on a modem
+
+    def drain(self):
+        with self.lock:
+            out = bytes(self.to_game)
+            self.to_game.clear()
+        return out
 
     def take(self, n):
         with self.lock:
@@ -278,6 +286,56 @@ class DreamPiLine:
             self.rig.say("line: the DreamPi listens again")
 
 
+class ModemLine:
+    """The call between the Saturn's modem and the DreamPi's (--line): in each direction V.42 LAPM frames of whatever
+    the modem holds when the line goes idle (up to N401 bytes, H bytes of HDLC each), at BPS, then OWD one way."""
+    N401, H = 128, 7
+
+    def __init__(self, bps, owd):
+        self.bps, self.owd = bps, owd
+        self.lock = threading.Lock()
+        self.dirs = {"up": self._dir(), "down": self._dir()}
+        self.sent = {"up": [0, 0], "down": [0, 0]}      # bytes, frames
+
+    @staticmethod
+    def _dir():
+        return dict(buf=collections.deque(), busy=0.0, air=collections.deque(), out=bytearray())
+
+    def push(self, d, data, now):
+        with self.lock:
+            self.dirs[d]["buf"].extend((now, b) for b in data)
+
+    def tick(self, now):
+        with self.lock:
+            for name, d in self.dirs.items():
+                while d["buf"]:
+                    start = max(d["busy"], d["buf"][0][0])
+                    if start > now:
+                        break
+                    n = 0
+                    frame = bytearray()
+                    while d["buf"] and n < self.N401 and d["buf"][0][0] <= start:
+                        frame.append(d["buf"].popleft()[1])
+                        n += 1
+                    d["busy"] = start + (n + self.H) * 8.0 / self.bps
+                    d["air"].append((d["busy"] + self.owd, bytes(frame)))
+                    self.sent[name][0] += n
+                    self.sent[name][1] += 1
+                while d["air"] and d["air"][0][0] <= now:
+                    d["out"] += d["air"].popleft()[1]
+
+    def take(self, d, n=1 << 20):
+        with self.lock:
+            out = self.dirs[d]["out"]
+            got = bytes(out[:n])
+            del out[:n]
+            return got
+
+    def clear(self):
+        with self.lock:
+            self.dirs = {"up": self._dir(), "down": self._dir()}
+
+
 class Worker:
     def __init__(self, disc, out):
         env = dict(os.environ, SIM_BIOS=str(RIG / "local/bios"), SIM_OUTPUT=str(out), SIM_ROLE="sat",
@@ -354,6 +412,15 @@ class Rig:
         self.honour_rts = False
         self.overrun = 0
         self.dp = DreamPiLine(self, a.drop_on_boot, a.hangup_notice) if a.drop_on_boot is not None else None
+        self.line = None
+        if a.line:
+            bps, _, ms = a.line.partition(",")
+            self.line = ModemLine(float(bps), float(ms or 0) / 1000.0)
+            self.say("line: %s bps, %s ms one way, LAPM frames of up to %d B + %d" % (
+                bps, ms or 0, ModemLine.N401, ModemLine.H))
+        self.line_report = time.monotonic() + 10
+        if self.line:       # the daemon's tick blocks for a whole call
+            threading.Thread(target=self.line_loop, daemon=True).start()
         self.stderr_log, self.stderr_pos, self.stderr_at = self.out / "worker-stderr.log", 0, 0.0
         self.force_off = False
 
@@ -371,6 +438,43 @@ class Rig:
             except Exception:
                 logging.getLogger("dlink").exception("daemon tick")
             time.sleep(0.001)
+
+    def online(self):
+        return self.modem.port._online and not (self.dp and self.dp.cut)
+
+    def line_loop(self):
+        while True:
+            try:
+                self.line_tick()
+            except Exception:
+                logging.getLogger("dlink").exception("line tick")
+            time.sleep(0.001)
+
+    def line_tick(self):
+        now = time.monotonic()
+        if not self.online():
+            self.line.clear()
+            return
+        data = self.wire.drain()
+        if data:
+            self.line.push("down", data, now)
+        self.line.tick(now)
+        up = self.line.take("up")
+        if up:
+            with self.wire.lock:
+                self.wire.from_game += up
+        if now >= self.line_report:
+            self.line_report = now + 10
+            s = self.line.sent
+            self.say("line: up %d B in %d frames, down %d B in %d frames" % (s["up"][0], s["up"][1], s["down"][0],
+                                                                           s["down"][1]))
+
+    def to_daemon(self, data):
+        if self.line and self.online():
+            self.line.push("up", data, time.monotonic())
+        else:
+            with self.wire.lock:
+                self.wire.from_game += data
 
     def watch_boots(self):
         """A Satiator image boot (the fake Satiator's "emulate" line) drops the call, as a reset does."""
@@ -412,6 +516,9 @@ class Rig:
             self.force_off = False
         elif self.dp and self.dp.out:
             inc, ev = [self.dp.out.popleft() for _ in range(min(max(0, room), len(self.dp.out)))], None
+        elif self.line and self.online():
+            _, ev = self.wire.take(0)
+            inc = list(self.line.take("down", max(0, room)))
         else:
             inc, ev = self.wire.take(max(0, room))
         if ev is not None:
@@ -448,11 +555,9 @@ class Rig:
                     self.say("UART divisor %r, the call's %r: %d B garbled (%d in all)" %
                              (r.get("div"), self.dp.call_div, len(fwd), self.dp.garbled))
                     fwd = bytes(len(fwd))
-                with self.wire.lock:
-                    self.wire.from_game += fwd
+                self.to_daemon(fwd)
             else:
-                with self.wire.lock:
-                    self.wire.from_game += data
+                self.to_daemon(data)
             self.say("from game %d B: %s |%s|" % (len(data), data[:64].hex(" "), printable(data[:64])))
         if r.get("overrun", 0) > self.overrun:
             self.say("UART overrun total %d" % r["overrun"])
@@ -539,6 +644,7 @@ def main():
     ap.add_argument("--ini", help="netlink.ini with a [helper] section")
     ap.add_argument("--real-lan", action="store_true", help="the helper links and announces on the real network")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS", help="a real NetLink and DreamPi (see above)")
+    ap.add_argument("--line", metavar="BPS[,MS]", help="the call as a modem line: LAPM frames at BPS, MS one way")
     ap.add_argument("--hangup-notice", type=float, default=2.0, metavar="SECS",
                     help="the far end's NO CARRIER after the Saturn's modem hangs up (assumed)")
     a = ap.parse_args()

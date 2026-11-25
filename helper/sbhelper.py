@@ -23,6 +23,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import logging
 import os
 import queue
@@ -221,6 +222,11 @@ LS_WIDTHS = (1, 2)          # bytes per pad, which is also the wire version in S
 LS_SEATS_MAX = 12           # two six-player multitaps
 LS_DELAY = 4                # input delay in frames (a pad sampled at run n is played at run n + delay)
 LS_QUEUE = 8                # bundles the Saturn can hold: never more than LS_QUEUE - 1 sent ahead of its run
+LS_QUEUE2 = 32              # a hook whose packets start A6 holds 32 and takes spans (LS_SPAN)
+LS_UPSYNC2 = 0xA6
+LS_SPAN = 0xA7              # bundles equal to the last one: A7, frame low byte, count, check
+LS_PROBE_S = 2.0            # a span of 0 asks the hook for v2 (A6) this often until it does; an older hook ignores it
+LS_FIELD_S = 1 / 60.0       # a hook that sends rarely (A6) earns its byte budget by time: a largest bundle a field
 LS_BURST = 12               # bytes earned per packet from the Saturn (one run): its 16-byte FIFO is read each field
 LS_BURST_MAX = 24           # packets that arrive together have each let the Saturn read its FIFO
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
@@ -230,6 +236,9 @@ TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX")    # games whose title waits for
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
 LS_RESEND_S = 0.05
 LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for was lost, not in flight
+LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
+LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
+LS_UPK = 5                  # a v2 hook sends an unchanged pad every LS_UPK runs: the host learns it that much later
 LS_START_S = 0.5
 LS_KEEP = 256               # bundles kept for go-back and late seats
 LS_REPORT_S = 10.0
@@ -2466,10 +2475,17 @@ def ls_chk(data):
     return c
 
 
-def ls_up(run, pad, info=0, width=1):
-    """The Saturn's packet for one run of the game's input step: its pad as sampled then (high byte first)."""
+def ls_up(run, pad, info=0, width=1, v2=False):
+    """The Saturn's packet for one run of the game's input step: its pad as sampled then (high byte first). v2 (A6): the
+    hook sends a run only when its pad changed or every few runs; a run it skipped had the pad of the run before."""
     body = bytes([run & 0xFF]) + (pad & ((1 << 8 * width) - 1)).to_bytes(width, "big") + bytes([info & 0xFF])
-    return bytes([SYNC]) + body + bytes([ls_chk(body)])
+    return bytes([LS_UPSYNC2 if v2 else SYNC]) + body + bytes([ls_chk(body)])
+
+
+def ls_span(frame, n):
+    """n bundles from frame on, each the same as the one before it (a v2 hook)."""
+    body = bytes([frame & 0xFF, n])
+    return bytes([LS_SPAN]) + body + bytes([ls_chk(body)])
 
 
 def ls_down(frame, prev, cur, width=1):
@@ -2507,18 +2523,19 @@ def ls_session_seed(sid):
 
 
 class LsUpParser:
-    """Up packets from the Saturn's byte stream; resyncs on the next A5 after a bad one."""
+    """Up packets from the Saturn's byte stream; resyncs on the next A5 or A6 after a bad one (v2: an A6 seen)."""
 
     def __init__(self, width=1):
         self.width = width
         self.buf = bytearray()
         self.bad = 0
+        self.v2 = False
 
     def feed(self, data):
         self.buf += data
         out = []
         while True:
-            i = self.buf.find(SYNC)
+            i = next((k for k, b in enumerate(self.buf) if b in (SYNC, LS_UPSYNC2)), -1)
             if i < 0:
                 self.buf.clear()
                 return out
@@ -2527,6 +2544,7 @@ class LsUpParser:
             if len(self.buf) < n:
                 return out
             if ls_chk(self.buf[1:n - 1]) == self.buf[n - 1]:
+                self.v2 = self.v2 or self.buf[0] == LS_UPSYNC2
                 out.append((self.buf[1], int.from_bytes(self.buf[2:n - 2], "big"), self.buf[n - 2]))
                 del self.buf[:n]
             else:
@@ -2543,18 +2561,29 @@ class LsDownParser:
         self.last = bytes(seats * width)
         self.st, self.need, self.body = 0, 0, bytearray()
         self.bad = 0
+        self.v2 = False                 # a span of 0 came: the helper takes A6
         self.masks = 2 if seats > 8 else 1
 
     def feed(self, data):
         out = []
         for b in data:
-            if self.st == 0:
-                self.st = 1 if b == SYNC else 0
-            elif self.st == 1:
-                if b == self.next & 0xFF:
-                    self.body, self.st = bytearray([b]), 2
-                elif b != SYNC:
-                    self.st = 0
+            if self.st in (0, 1, 6):
+                if self.st and b == self.next & 0xFF:
+                    self.body, self.st = bytearray([b]), 2 if self.st == 1 else 7
+                else:
+                    self.st = 1 if b == SYNC else 6 if b == LS_SPAN else 0
+            elif self.st == 7:
+                self.body.append(b)
+                self.st = 8
+            elif self.st == 8:
+                self.st = 0
+                if ls_chk(self.body) != b:
+                    self.bad += 1
+                    continue
+                self.v2 = self.v2 or not self.body[1]
+                for _ in range(self.body[1]):
+                    out.append((self.next, self.last))
+                    self.next += 1
             elif self.st in (2, 5):
                 lo = self.st == 2
                 if b >> (min(self.seats, 8) if lo else self.seats - 8):
@@ -2599,8 +2628,11 @@ class LsRelay:
         self.nsrc = max(seats, sources or 0)
         self.ports = list(range(seats))
         self.map_from = 0               # the first frame bundled with the current ports
-        self.pads = {}                  # frame -> [pad or None per source]
+        self.pads = {}                  # pad frame (run + delay) -> [pad or None per source]
         self.next = 0                   # the next frame to bundle
+        self.pnext = 0                  # the next pad frame to bundle: next - shift
+        self.shift = 0                  # frames of input delay added since the start, each a repeat of the bundle
+        self.repeat = 0                 # repeats still to add
         self.bundles = collections.OrderedDict()
         self.dead = set()               # sources given up on (they never hold a frame)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
@@ -2630,8 +2662,8 @@ class LsRelay:
         return [s for p, s in enumerate(self.ports) if s is not None and p not in self.absent and s not in self.dead]
 
     def put(self, src, frame, pad):
-        if src in self.dead or frame < self.next or frame >= self.next + LS_KEEP:
-            self.late += frame < self.next
+        if src in self.dead or frame < self.pnext or frame >= self.pnext + LS_KEEP:
+            self.late += frame < self.pnext
             return
         row = self.pads.get(frame)
         now = self.clock()
@@ -2642,7 +2674,7 @@ class LsRelay:
             row[src] = ls_pad(pad, self.width)
             self.late_sum[src] += now - self.first_t[frame]
             self.late_n[src] += 1
-            if frame == self.next and not self.missing():
+            if frame == self.pnext and not self.missing():
                 self.last[src] += 1
 
     def _watching(self):
@@ -2651,7 +2683,7 @@ class LsRelay:
         return [s for s in sorted(self.consoles) if isinstance(s, int) and s not in played and s not in self.dead]
 
     def missing(self):
-        if self.next < self.delay:
+        if self.pnext < self.delay:
             if self.lined_up:
                 return []
             # a console that boots faster must not run into the intro movie alone: it would wait for the others
@@ -2660,7 +2692,7 @@ class LsRelay:
             gone = [s for s in self._played() if row[s] is None]
             self.lined_up = not gone
             return gone
-        row = self.pads.get(self.next, [None] * self.nsrc)
+        row = self.pads.get(self.pnext, [None] * self.nsrc)
         gone = [s for s in self._played() if row[s] is None]
         if not gone and self._syncing(row):
             gone = [s for s in self._watching() if row[s] is None]
@@ -2669,11 +2701,25 @@ class LsRelay:
     def _syncing(self, row):
         return any(row[s] == LS_SYNC[self.width] for s in self._played() if s in self.consoles)
 
+    def add_delay(self, n):
+        """Every console plays its pads n frames later from the next frame bundled: that many repeats of the last
+        bundle, the same on every seat."""
+        self.repeat += max(0, n)
+
     def emit(self):
         """Frames newly bundled, in order."""
         out = []
-        while (self.hold is None or self.next < self.hold) and not self.missing():
-            f = self.next
+        while self.hold is None or self.next < self.hold:
+            if self.repeat and self.next and self.pnext >= self.delay:
+                self.bundles[self.next] = self.bundles[self.next - 1]
+                self.repeat -= 1
+                self.shift += 1
+                self.next += 1
+                out.append(self.next - 1)
+                continue
+            if self.missing():
+                break
+            f = self.pnext
             row = self.pads.pop(f, [None] * self.nsrc)
             self.first_t.pop(f, None)
             sync = LS_SYNC[self.width]
@@ -2692,11 +2738,12 @@ class LsRelay:
                 pads = [pads[p] if live(p) else sync for p in range(self.seats)]
                 if any(row[s] != sync for s in self._watching()) and all(x == sync for x in pads):
                     pads[0] = 0         # a watching console is not there yet: the wait goes on (a ready pad reads 0)
-            self.bundles[f] = ls_row(pads, self.width)
+            self.bundles[self.next] = ls_row(pads, self.width)
             while len(self.bundles) > LS_KEEP:
                 self.bundles.popitem(last=False)
             self.next += 1
-            out.append(f)
+            self.pnext += 1
+            out.append(self.next - 1)
         return out
 
     def heard_from(self, src):
@@ -2765,6 +2812,15 @@ class LsFeed:
         self.keepalive = False          # its hook sends an old run when it has sent nothing for a few fields
         self.max_quiet = 0.0            # the longest silence from our Saturn since its first keepalive
         self.p1_start = None            # the first frame P1's pad holds START
+        self.v2, self.queue, self.queue_v2 = False, LS_QUEUE, LS_QUEUE2
+        self.probe_t = None
+        self.refill_t = clock()
+        self.waiting = None             # the run our Saturn said it waits for
+        self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it
+        self.need = 0                   # frames of input delay its round trip asks for (0: it has not waited)
+        self.fps_mark = (clock(), 0)
+        self.fps = 0.0
+        self.nak_bad = 0                # its rx error count at the last go-back
 
     def _unwrap(self, fr8):
         base = self.run + 1
@@ -2785,21 +2841,35 @@ class LsFeed:
         out = []
         for fr8, pad, info in self.parser.feed(data):
             self.packets += 1
-            self.credit = min(self.credit + self.burst, self.burst_max)
+            if self.parser.v2 and not self.v2:
+                self.v2, self.queue = True, self.queue_v2
+            if not self.v2:
+                self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
             if r < self.run:
                 self.keepalive = True
+            if info & LS_STALL and r >= self.run and self.waiting is None:
+                self.waiting = r
             if r <= self.run:
+                if r == self.waiting and not info & LS_STALL:     # an A6 hook says its wait ended
+                    self._waited(now)
+                # a modem line holds bundles longer than LS_NAK_S: go back on a lost one, not a late one
                 if (info & LS_STALL and r == self.run and self.sent > r and
-                        self.clock() - self.sent_at.get(r, 0.0) >= LS_NAK_S):
+                        (now - self.sent_at.get(r, 0.0) >= self.nak_after() or self.aux["rx_bad"] > self.nak_bad)):
                     self.naks += 1
                     self.resent += self.sent - r
                     self.sent = r
+                    self.nak_bad = self.aux["rx_bad"]
                 continue
+            if self.waiting is not None and r > self.waiting:
+                self._waited(now)
             if self.run >= 0 and r > self.run + 1:
                 self.gaps += r - self.run - 1
                 out += [(q + self.delay, self.pad) for q in range(self.run + 1, r)]
             self.run, self.pad = r, pad
+            if now - self.fps_mark[0] >= 1.0:
+                self.fps = (r - self.fps_mark[1]) / (now - self.fps_mark[0])
+                self.fps_mark = (now, r)
             out.append((r + self.delay, pad))
             self.lead_sum += max(0, self.sent - r)
             self.lead_n += 1
@@ -2831,20 +2901,51 @@ class LsFeed:
         for f in [f for f in self.bundles if f < self.sent - LS_KEEP]:
             del self.bundles[f]
 
+    def _waited(self, now):
+        """Our Saturn's wait for a bundle ended: a round trip from when we sent it (an A5 hook says so only with its next
+        run, so the game's own time is in it)."""
+        if self.waiting in self.sent_at:
+            x = now - self.sent_at[self.waiting]
+            self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
+            self.need = int(math.ceil(self.rtt * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * self.v2
+        self.waiting = None
+
+    def nak_after(self):
+        return max(LS_NAK_S, LS_NAK_RTTS * self.rtt) if self.rtt else LS_NAK_S
+
     def out(self):
-        """Bytes for the Saturn now: a budget per packet it sent, never more than LS_QUEUE - 1 past its run."""
+        """Bytes for the Saturn now: never more than its queue - 1 past its run, within a budget earned per packet it
+        sent (A5) or per field (A6, which sends rarely and takes a span for bundles that repeat the last one)."""
         data = b""
         idle = bytes(self.seats * self.width)
-        while self.sent < self.have and self.sent <= self.run + LS_QUEUE - 1:
+        now = self.clock()
+        if self.v2:
+            self.credit = min(self.credit + (now - self.refill_t) / LS_FIELD_S * self.burst, self.burst_max)
+        self.refill_t = now
+        if self.run < 0:
+            return data
+        if not self.v2 and (self.probe_t is None or now - self.probe_t >= LS_PROBE_S):
+            self.probe_t = now
+            data += ls_span(self.sent, 0)
+        end = self.run + self.queue          # first frame past the window
+        while self.sent < self.have and self.sent < end:
             prev = self.bundles.get(self.sent - 1, idle) if self.sent else idle
-            pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
+            n = 1
+            if self.v2 and self.bundles[self.sent] == prev:
+                while (n < 255 and self.sent + n < min(self.have, end) and
+                       self.bundles[self.sent + n] == prev):
+                    n += 1
+                pkt = ls_span(self.sent, n)
+            else:
+                pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
             if len(pkt) > self.credit:
                 break
             data += pkt
             self.credit -= len(pkt)
-            self.sent_at[self.sent] = self.clock()
-            self.sent_at.pop(self.sent - LS_QUEUE, None)
-            self.sent += 1
+            for fr in range(self.sent, self.sent + n):
+                self.sent_at[fr] = now
+                self.sent_at.pop(fr - self.queue, None)
+            self.sent += n
         self.down_bytes += len(data)
         return data
 
@@ -2881,6 +2982,8 @@ class Lockstep:
         self.acked = set()
         self.have = {}                  # helper id -> bundles it holds below this frame (host)
         self.stats = {}                 # seat -> its Saturn's counters (host)
+        self.links_of = {}              # source -> (queue its hook holds, delay its round trip asks for) (host)
+        self.host_pnext = None          # the host's next pad frame, when it says (a seat)
         self.inputs = collections.OrderedDict()     # frame -> our pad, until the host's bundles cover it
         self.host_next = 0
         self.next_send = self.next_start = self.next_report = 0.0
@@ -3127,12 +3230,15 @@ class Lockstep:
     def summary(self):
         f = self.feed
         s = "frame %d" % (self.relay.next if self.relay else self.host_next)
+        if self.relay:
+            s += ", delay %d" % (self.delay + self.relay.shift)
         if f:
             s += "; our Saturn: run %d, %d packets, %d B up, %d B down, lead %.1f, %d runs began before their " \
-                 "bundle was sent, %d go-backs (%d bundles resent), %d runs filled, %d bad packets; its counts: stalls " \
-                 "%d, drops %d, rx errors %d" % (
+                 "bundle was sent, %d go-backs (%d bundles resent), %d runs filled, %d bad packets, round trip %s, hook %s; its " \
+                 "counts: stalls %d, drops %d, rx errors %d" % (
                      f.run, f.packets, f.up_bytes, f.down_bytes, f.lead_sum / max(1, f.lead_n), f.unsent, f.naks,
-                     f.resent, f.gaps, f.parser.bad, f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
+                     f.resent, f.gaps, f.parser.bad, "%.0f ms" % (f.rtt * 1000) if f.rtt else "unknown",
+                     "A6 (queue %d)" % f.queue if f.v2 else "A5", f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
         if self.relay:
             r = self.relay
             s += "; desyncs %d%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
@@ -3199,7 +3305,9 @@ class Lockstep:
         if p is None or not p.sess or first < 0 or src in r.dead:
             return
         rows = [r.bundles[f] for f in range(first, min(r.next, first + 32))]
-        self.L._send(D_LS_BUNDLE, struct.pack(">IIBB", self.sid, first, len(rows), r.seats) + b"".join(rows), p)
+        # after the rows: the next pad frame, which runs behind the bundles once the host has added delay
+        self.L._send(D_LS_BUNDLE, struct.pack(">IIBB", self.sid, first, len(rows), r.seats) + b"".join(rows) +
+                     struct.pack(">I", r.pnext), p)
 
     def _on_in(self, p, body):
         if not self.host or len(body) < 18:
@@ -3225,6 +3333,9 @@ class Lockstep:
             fr, h = struct.unpack(">IB", body[off:off + 5])
             self.relay.put_hash(seat, fr, h)
             off += 5
+        if off + 2 <= len(body):        # after the hashes: its hook's queue (A6: 32) and the delay it asks for
+            fl, need = body[off], body[off + 1]
+            self.links_of[seat] = (LS_QUEUE2 if fl & 1 else LS_QUEUE, need)
         self._emit()
 
     # -- a seat --
@@ -3233,7 +3344,8 @@ class Lockstep:
         p = self.L.peers.get(self.host_hid)
         if p is None or not p.sess or self.save_wait:
             return
-        for fr in [fr for fr in self.inputs if fr < self.host_next]:
+        done = self.host_next if self.host_pnext is None else self.host_pnext
+        for fr in [fr for fr in self.inputs if fr < done]:
             del self.inputs[fr]
         frames = list(self.inputs.items())[:64]
         first = frames[0][0] if frames else self.host_next
@@ -3244,6 +3356,7 @@ class Lockstep:
                            len(frames)) + ls_row([x[1] for x in frames], self.width)
         body += struct.pack(">HHHB", f.aux["stalls"] & 0xFFFF, f.aux["drops"] & 0xFFFF, f.aux["rx_bad"] & 0xFFFF,
                             len(hashes)) + b"".join(struct.pack(">IB", fr, h) for fr, h in hashes)
+        body += bytes([int(f.v2), min(f.need, 255)])
         self.L._send(D_LS_IN, body, p)
         self.next_send = self.L.clock() + LS_RESEND_S
 
@@ -3257,6 +3370,8 @@ class Lockstep:
         for i in range(n):
             self.feed.add(first + i, body[10 + i * row:10 + (i + 1) * row])
         self.host_next = max(self.host_next, first + n)
+        if len(body) >= 14 + n * row:
+            self.host_pnext = max(self.host_pnext or 0, struct.unpack(">I", body[10 + n * row:14 + n * row])[0])
         self.pump()
 
     def _solo(self):
@@ -3335,6 +3450,24 @@ class Lockstep:
                     self.end("the host ended the room's game", tell=False)     # everyone goes back to the room
                 else:
                     self._go_solo("the host ended the session")
+
+    def _adapt_delay(self):
+        """Host: raise the input delay to what the slowest console's round trip asks for, within what every console's
+        hook can hold. Never lowered: a lower delay drops a frame of someone's input."""
+        r, f = self.relay, self.feed
+        links = dict(self.links_of)
+        if f and self.src is not None:
+            links[self.src] = (f.queue, f.need)
+        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead]
+        if not consoles or any(s not in links for s in consoles):
+            return
+        cap = min(links[s][0] for s in consoles) - 2
+        want = min(max(links[s][1] for s in consoles), cap)
+        have = self.delay + r.shift + r.repeat
+        if want > have:
+            r.add_delay(want - have)
+            log.info("lockstep %08X: input delay %d -> %d frames at frame %d (round trips: %s)", self.sid, have, want,
+                     r.next, ", ".join("%s %d" % (self._src_name(s), links[s][1]) for s in consoles))
 
     def _report_health(self, now):
         """Host: each seat's lateness and holds over the last window, and its Saturn's own counts, to every seat."""
@@ -3515,6 +3648,7 @@ class Lockstep:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
+            self._adapt_delay()
             self._emit()
             if now >= self.next_health:
                 self._report_health(now)
@@ -3532,6 +3666,8 @@ class Lockstep:
             host = self.L.peers.get(self.host_hid)
             if self.active and not self.solo and (host is None or host.state != "linked"):
                 self._go_solo("the host's helper is lost")
+        if self.active and self.feed.v2:
+            self.pump()                 # an A6 hook's budget refills by time
         if self.active and now >= self.next_report:
             self.next_report = now + LS_REPORT_S
             f, (t, up, down, fr) = self.feed, self.mark
@@ -3544,6 +3680,9 @@ class Lockstep:
     def next_due(self):
         if self.sid is None:
             return None
+        f = self.feed
+        if self.active and f and f.v2 and f.sent < f.have:
+            return LS_FIELD_S
         return LS_RESEND_S
 
 

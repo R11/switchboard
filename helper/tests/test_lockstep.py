@@ -330,7 +330,8 @@ class Feed(unittest.TestCase):
         self.assertEqual(self.feed(f, 0, 0x11), [(3, 0x11)])
         got = sb.LsDownParser(2)
         data = f.out()
-        self.assertLessEqual(len(data), sb.LS_BURST)
+        self.assertEqual(data[:4], sb.ls_span(0, 0))    # asks whether the hook takes v2; an older one ignores it
+        self.assertLessEqual(len(data) - 4, sb.LS_BURST)
         self.assertEqual([x[0] for x in got.feed(data)], [0, 1])
         self.assertEqual(f.out(), b"")
         for _ in range(3):                              # packets in one read: budgets add, to a cap
@@ -437,6 +438,136 @@ class Feed(unittest.TestCase):
         self.assertEqual((f.hashes, f.aux["stalls"]), ([(0, 17)], 6))
 
 
+class FeedV2(unittest.TestCase):
+    """A hook whose packets start A6: it sends a run only when its pad changed or every few runs, holds 32 bundles,
+    and takes a span for bundles that repeat the last one."""
+
+    def feed(self, f, run, pad=0, info=0):
+        return f.feed(sb.ls_up(run, pad, info, v2=True))
+
+    def test_spans_carry_repeated_bundles_and_the_window_is_32(self):
+        clock = Clock()
+        f = sb.LsFeed(0, 2, 2, clock)
+        for fr in range(60):
+            f.add(fr, bytes([0, 0]) if fr < 20 or fr >= 22 else bytes([fr, 0]))
+        self.assertEqual(f.out(), b"")                  # nothing before the Saturn's first packet
+        self.assertEqual(self.feed(f, 0, 3), [(2, 3)])
+        self.assertTrue(f.v2)
+        self.assertEqual(f.queue, sb.LS_QUEUE2)
+        got = sb.LsDownParser(2)
+        rows = []
+        for _ in range(20):
+            clock.t += sb.LS_FIELD_S
+            rows += got.feed(f.out())
+        self.assertEqual(got.bad, 0)
+        self.assertEqual([fr for fr, _ in rows], list(range(sb.LS_QUEUE2)))     # run 0 + 31
+        self.assertEqual(rows[20][1], bytes([20, 0]))
+        self.assertEqual(rows[25][1], bytes([0, 0]))
+        self.assertLess(f.down_bytes, 30)               # spans, not 32 bundles of 4 bytes
+        self.assertEqual(f.sent, sb.LS_QUEUE2)
+
+    def test_the_budget_refills_by_time_not_by_packets(self):
+        clock = Clock()
+        f = sb.LsFeed(0, 2, 2, clock)
+        for fr in range(40):
+            f.add(fr, bytes([fr, fr]))                  # every pad changes: 6-byte bundles, no spans
+        self.feed(f, 0)
+        clock.t += 10.0
+        first = f.out()
+        self.assertLessEqual(len(first), sb.LS_BURST_MAX)
+        for _ in range(5):
+            self.feed(f, 0, 0, sb.LS_STALL)             # its packets earn nothing
+        self.assertEqual(f.out(), b"")
+        clock.t += sb.LS_FIELD_S
+        self.assertEqual(len(f.out()), 12)              # one field: LS_BURST, two bundles
+
+    def test_a_skipped_run_plays_the_pad_before_it(self):
+        f = sb.LsFeed(0, 1, 4)
+        self.assertEqual(self.feed(f, 0, 7), [(4, 7)])
+        self.assertEqual(self.feed(f, 5, 7), [(5, 7), (6, 7), (7, 7), (8, 7), (9, 7)])
+        self.assertEqual(self.feed(f, 6, 9), [(10, 9)])
+
+    def test_a_late_bundle_on_a_slow_line_is_not_sent_again_but_a_lost_one_is(self):
+        clock = Clock()
+        f = sb.LsFeed(0, 1, 2, clock)
+        for fr in range(40):
+            f.add(fr, bytes([fr]))
+        self.feed(f, 0)
+        clock.t += 1.0
+        f.out()
+        self.feed(f, 1, 0, sb.LS_STALL)                 # it waits for bundle 1, sent a second ago ...
+        clock.t += 0.7
+        self.feed(f, 2)                                 # ... which came: a 0.7 s round trip
+        self.assertAlmostEqual(f.rtt, 0.7, places=3)
+        f.out()                                         # bundles from here on are sent now
+        self.feed(f, f.sent - 1, 0, sb.LS_STALL)
+        r, sent = f.run, f.sent
+        clock.t += 1.0                                  # more than LS_NAK_S, less than 2.5 round trips
+        self.feed(f, r, 0, sb.LS_STALL)
+        self.assertEqual((f.naks, f.sent), (0, sent))
+        clock.t += 1.0
+        self.feed(f, r, 0, sb.LS_STALL)
+        self.assertEqual((f.naks, f.sent), (1, r))
+
+    def test_an_rx_error_goes_back_at_once(self):
+        clock = Clock()
+        f = sb.LsFeed(0, 1, 2, clock)
+        for fr in range(40):
+            f.add(fr, bytes([fr]))
+        self.feed(f, 0)
+        for _ in range(4):
+            clock.t += 1.0
+            f.out()
+        self.feed(f, 3, 0, sb.LS_VALID | 1)            # rx errors (run 3 carries that count) 1
+        self.feed(f, 7, 0, sb.LS_VALID | 2)            # ... 2: the count is the change since its first report
+        self.assertEqual(f.aux["rx_bad"], 1)
+        self.assertGreater(f.sent, 8)
+        f.rtt = 10.0                                    # time alone would not go back for 25 s
+        self.feed(f, 7, 0, sb.LS_STALL)
+        self.assertEqual((f.naks, f.sent), (1, 7))
+        f.out()
+        self.feed(f, 7, 0, sb.LS_STALL)                 # the same error count does not go back twice
+        self.assertEqual(f.naks, 1)
+
+    def test_a_wait_measures_the_round_trip_and_asks_for_a_delay(self):
+        clock = Clock()
+        f = sb.LsFeed(0, 1, 2, clock)
+        for fr in range(200):
+            f.add(fr, bytes([0]))
+        for r in range(0, 120, 2):                      # 60 runs a second
+            clock.t += 2 / 60.0
+            self.feed(f, r)
+            f.out()
+        self.assertEqual(f.need, 0)                     # it never waited
+        clock.t += 0.01
+        self.feed(f, 120, 0, sb.LS_STALL)
+        sent = f.sent_at[120]
+        clock.t = sent + 0.3
+        self.feed(f, 121)
+        self.assertAlmostEqual(f.fps, 60.0, delta=2.0)
+        self.assertEqual(f.need, int(-(-0.3 * f.fps // 1)) + sb.LS_DELAY_MARGIN + sb.LS_UPK - 1)
+
+
+class RelayDelay(unittest.TestCase):
+    def test_added_delay_repeats_the_last_bundle_and_drops_no_pad(self):
+        r = sb.LsRelay(2, 1, Clock())
+        r.lined_up = True
+        self.assertEqual(r.emit(), [0])
+        for fr in range(1, 4):
+            r.put(0, fr, fr)
+            r.put(1, fr, 0x10 + fr)
+        self.assertEqual(r.emit(), [1, 2, 3])
+        r.add_delay(2)
+        r.put(0, 4, 4)
+        r.put(1, 4, 0x14)
+        self.assertEqual(r.emit(), [4, 5, 6])
+        self.assertEqual([r.bundles[f] for f in (3, 4, 5, 6)],
+                         [bytes([3, 0x13]), bytes([3, 0x13]), bytes([3, 0x13]), bytes([4, 0x14])])
+        self.assertEqual((r.shift, r.pnext, r.next), (2, 5, 7))
+        r.put(0, 4, 9)                                  # a pad frame already bundled is late
+        self.assertEqual(r.late, 1)
+
+
 def session_file(d, seats, delay=3, game=BOMBERMAN, pad=None):
     path = os.path.join(d, "session.json")
     with open(path, "w") as f:
@@ -496,6 +627,47 @@ class LsSaturn(test_e2e.LobbySaturn):
         return stalls
 
 
+class LsSaturnV2(LsSaturn):
+    """The Bomberman hook since A6: once the helper sent a span of 0, a run goes up when its pad changed, every 5th
+    run or after a wait; a wait sends a stall packet, repeats it rarely, and ends with an info-0 packet for the same
+    run. Until then it sends every run, as A5."""
+
+    def run(self, n, pad, stall_s=0.5, secs=30):
+        stalls, end = 0, time.monotonic() + secs
+        for _ in range(n):
+            r = self.runs
+            p = pad(r)
+            v2 = self.down.v2
+            if not v2:
+                self.s.sendall(sb.ls_up(r, p, sb.LS_VALID | 0x15 if r % 4 == 0 else 0, self.width))
+            elif r == 0 or p != getattr(self, "up_pad", None) or r % 5 == 0 or getattr(self, "waited", False):
+                info = sb.LS_VALID | 0x15 if r % 4 == 0 else 0     # a state hash: the host counts it a console
+                self.s.sendall(sb.ls_up(r, p, info, self.width, v2=True))
+                self.up_pad, self.waited = p, False
+            waited, next_ask = False, 0.0
+            while len(self.bundles) <= r:
+                if time.monotonic() >= next_ask:
+                    next_ask = time.monotonic() + (stall_s if v2 else 0.033)
+                    self.s.sendall(sb.ls_up(r, p, sb.LS_STALL, self.width, v2=v2))
+                    waited = True
+                try:
+                    data = self.s.recv(4096)
+                    if not data:
+                        raise AssertionError("helper hung up")
+                    self.bundles += [b for _, b in self.down.feed(data)]
+                except socket.timeout:
+                    pass
+                if time.monotonic() > end:
+                    raise AssertionError("run %d: no bundle\n%s" % (r, self.helper.log()[-3000:]))
+            if waited and v2:
+                self.s.sendall(sb.ls_up(r, p, 0, self.width, v2=True))
+                self.waited = True
+            stalls += waited
+            self.runs += 1
+            time.sleep(1 / 60.0)
+        return stalls
+
+
 def pad_of(seat):
     return lambda r: (seat * 37 + r * 11) & 0x3F | (0x80 if r % 7 == seat else 0)
 
@@ -540,6 +712,34 @@ class SessionBase(test_e2e.LobbyE2E):
             t.join()
         if errs:
             raise errs[0]
+
+
+class SessionV2(SessionBase):
+    def test_a_v2_hook_gets_spans_and_the_host_raises_the_delay_without_losing_a_pad(self):
+        names = ["HOST", "SEAT2"]
+        path = session_file(self.dir, names, 3)
+        out = []
+        for i, nm in enumerate(names):
+            h = test_e2e.HelperProc("p%d" % i, self.dir, self.mm, self.stun, nm, ["--session", path] + self.lan,
+                                    udp=self.ports[i])
+            self.helpers.append(h)
+            sat = LsSaturnV2(h)
+            self.saturns.append(sat)
+            out.append((h, sat))
+        self.start_all(out)
+        pads = [lambda r, i=i: ((r // 3) * 5 + i) & 0x3F for i in range(2)]      # a new pad every third run
+        self.play(out, 240, pads)
+        ref = out[0][1].bundles[:240]
+        self.assertEqual(out[1][1].bundles[:240], ref)
+        log = out[0][0].log()
+        self.assertRegex(log, r"input delay 3 -> \d+ frames")
+        def changes(seq):
+            return [p for k, p in enumerate(seq) if k == 0 or p != seq[k - 1]]
+        for i in range(2):                               # every pad a seat sent is played, in order, none dropped
+            played = changes([row[i] for row in ref[3:]])
+            sent = changes([pads[i](r) for r in range(240)])
+            self.assertGreater(len(played), 30)
+            self.assertEqual(played, sent[:len(played)])
 
 
 class Session(SessionBase):

@@ -26,8 +26,6 @@ HOOK_BASE = 0x06005194
 GETPER, GETPER_LIT = 0x06098EA4, 0x06007514
 STEP, STEP_LIT = 0x06029364, 0x060070D0
 SEED = 0x06005FFC
-MB, RX, TX = 0x06005F00, 0x06005F10, 0x06005F90
-S = 0x06005E00                      # hook state: seats +0, run +24, rx_next +28, stalls +18, drops +20, rx_bad +22
 TICKS = 0x06006038
 COUNT, TYPES = 0x0600606E, 0x06006062
 DIRS = (0x80, 0x20, 0x40, 0x10)     # R D L U in the game's high byte
@@ -56,7 +54,9 @@ class Harness:
         self.relay.consoles = {0, 1} if slow else {0}
         self.slow, self.synced = slow, 0     # seat 2 a console that reaches each sync point `slow` runs after us
         self.relay.absent = set(absent)
-        self.feed = sb.LsFeed(0, seats, delay, clock=lambda: 0.0)
+        self.fields = 0
+        self.feed = sb.LsFeed(0, seats, delay, clock=lambda: self.fields * sb.LS_FIELD_S)
+        self.feed.queue_v2 = min(8, sb.LS_QUEUE2)       # a HARNESS=1 hook holds 8
         self.modes = ["idle"] * seats
         self.tx = 0
         self.bot_next = 0               # the next frame the bots have put a pad for
@@ -64,7 +64,9 @@ class Harness:
         sym = dict((l.split()[2], int(l.split()[0], 16)) for l in (hook.with_suffix(".sym")).read_text().splitlines()
                    if len(l.split()) == 3)
         assert sym["_hook_getper"] == HOOK_BASE
-        self.hook, self.step = hook.read_bytes(), sym["_hook_step"]
+        self.hook, self.step, self.S = hook.read_bytes(), sym["_hook_step"], sym["_S"]
+        self.MB = sym["_mb"]
+        self.RX, self.TX = self.MB + 0x10, self.MB + 0x90
         self.armed = False
         self.fields = 0
         self.jitter, self.rng = jitter, random.Random(1)
@@ -82,7 +84,7 @@ class Harness:
         """Once 0KRNL.BIN is in: the hook, the switchboard's START seed, then the two literals."""
         if self.u32(GETPER_LIT) != GETPER or self.u32(STEP_LIT) != STEP:
             return
-        self.s.poke(MB, bytes(0x100 - 8))
+        self.s.poke(self.MB, bytes(0xD0))
         self.s.poke(HOOK_BASE, self.hook)
         self.s.poke(SEED, sb.ls_start_seed(self.seats).to_bytes(4, "big"))
         self.s.poke(GETPER_LIT, HOOK_BASE.to_bytes(4, "big"))
@@ -93,21 +95,22 @@ class Harness:
         if not self.armed:
             self.arm()
             return
-        head = self.s.peek(MB + 2, 1)[0]
-        ready = self.s.peek(S + 8, 1)[0]
+        head = self.s.peek(self.MB + 2, 1)[0]
+        ready = self.s.peek(self.S + 8, 1)[0]
         data = b""
         while self.tx != head:
-            data += self.s.peek(TX + self.tx, 1)
+            data += self.s.peek(self.TX + self.tx, 1)
             self.tx = (self.tx + 1) & 0x3F
         for fr8, pad, info in self.up.feed(data):
-            if fr8 % 4 == 0:                # the helper takes a run's first packet, its hash if it has one
-                if fr8 not in self.first:
-                    self.first[fr8] = info
+            r = self.feed._unwrap(fr8) if self.feed.run >= 0 else fr8     # a v2 hook skips runs: whole run numbers
+            if r % 4 == 0:                  # the helper takes a run's first packet, its hash if it has one
+                if r not in self.first:
+                    self.first[r] = info
                     self.hashes += bool(info & sb.LS_VALID)
-                elif info & sb.LS_VALID and not info & sb.LS_STALL and self.first[fr8] & sb.LS_VALID:
-                    self.hash_split += (self.first.pop(fr8) & 0x3F) != (info & 0x3F)
-            if fr8 % 4 == 2:
-                self.first.pop((fr8 + 2) & 0xFF, None)
+                elif info & sb.LS_VALID and not info & sb.LS_STALL and self.first[r] & sb.LS_VALID:
+                    self.hash_split += (self.first.pop(r) & 0x3F) != (info & 0x3F)
+            for k in [k for k in self.first if k < r - 64]:
+                del self.first[k]
             if info & sb.LS_STALL and ready and self.ready:
                 self.ready_stalls += 1
                 self.ready_bad += pad != sb.LS_SYNC[1]
@@ -126,14 +129,14 @@ class Harness:
             self.feed.add(f, self.relay.bundles[f])
         if self.jitter and self.rng.random() < self.jitter:
             return                      # nothing for the Saturn this field: it waits in the next pad read
-        rh, rt = self.s.peek(MB, 2)
+        rh, rt = self.s.peek(self.MB, 2)
         room = (rt - rh - 1) & 0x7F
         out = self.feed.out()
         assert len(out) <= room, "rx ring full"
         for b in out:
-            self.s.poke(RX + rh, bytes([b]))
+            self.s.poke(self.RX + rh, bytes([b]))
             rh = (rh + 1) & 0x7F
-        self.s.poke(MB, bytes([rh]))
+        self.s.poke(self.MB, bytes([rh]))
 
     def field(self, pads=None):
         self.pump()
@@ -148,10 +151,10 @@ class Harness:
         self.wait(4, {0: buttons})
 
     def state(self):
-        b = self.s.peek(S, 36)
-        return dict(seats=b[0], run=int.from_bytes(b[24:28], "big"), rx_next=int.from_bytes(b[28:32], "big"),
-                    stalls=int.from_bytes(b[18:20], "big"), drops=int.from_bytes(b[20:22], "big"),
-                    rx_bad=int.from_bytes(b[22:24], "big"), absent=int.from_bytes(b[16:18], "big"))
+        b = self.s.peek(self.S, 36)     # hook.c's S: bytes 0-15, then rem, absent, stalls, drops, rx_bad, run, rx_next
+        return dict(seats=b[0], run=int.from_bytes(b[28:32], "big"), rx_next=int.from_bytes(b[32:36], "big"),
+                    stalls=int.from_bytes(b[20:22], "big"), drops=int.from_bytes(b[22:24], "big"),
+                    rx_bad=int.from_bytes(b[24:26], "big"), absent=int.from_bytes(b[18:20], "big"))
 
 
 def main():
@@ -169,7 +172,7 @@ def main():
     a = ap.parse_args()
     absent = [int(x) - 1 for x in a.absent.split(",") if x]
     if a.jitter:
-        sb.LS_QUEUE = 2
+        sb.LS_QUEUE = sb.LS_QUEUE2 = 2
     h = Harness(a.cue, a.out, a.seats, a.delay, absent, a.hook, a.jitter, a.slow)
     while not h.armed:
         h.field()

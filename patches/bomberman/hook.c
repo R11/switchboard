@@ -61,10 +61,17 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LSR 20
 #define MSR 24
 
-#define SYNC   0xA5
+#define SYNC   0xA5                 /* a bundle (down) */
+#define SPAN   0xA7                 /* runs of bundles equal to the last one (down) */
+#define UPSYNC 0xA6                 /* our packets once a span of 0 said the helper takes A6 (v2) */
 #define STALL  0x80
 #define VALID  0x40
-#define QN     8                    /* bundles held; the helper never sends one QN or more past our run */
+#ifdef HARNESS
+#define QN     8                    /* harness.py's mailbox needs the room (its feed holds 8 too) */
+#else
+#define QN     32                   /* bundles held; the helper never sends one QN or more past our run */
+#endif
+#define UPK    5                    /* an unchanged pad goes up every UPK runs (5: the info kinds take turns; helper LS_UPK) */
 #define NP     10                   /* the game's most players: a full tap on port 1, four pads on port 2 */
 
 /* Loaded with the file, so 0 at boot; S is not (hook.ld) and start() clears it. */
@@ -76,16 +83,20 @@ static struct {
     unsigned char wait, ready, go;  /* in a stream wait; our stream is ready; every seat said ready */
     unsigned char latch, p1, quiet; /* P1's START not yet seen by the title; P1's last pad; fields since we sent */
     unsigned char now;              /* this field's pad; local also keeps presses since the last send */
+    unsigned char up_pad, waited;   /* the pad of the last run we sent; we waited since then */
     unsigned short rem, absent, stalls, drops, rx_bad;
-    unsigned long run, rx_next, vbin_off;
+    unsigned long run, rx_next, vbin_off, up_run;
+    unsigned char v2;               /* the helper sent a span of 0: send rarely, as A6 (else as an older hook) */
     unsigned char q[QN][NP], last[NP], cur[NP];
     per_rec recs[12];
     unsigned char ports[4];
 } S;
 
 #ifdef HARNESS
-/* harness.py: a RAM mailbox in place of the UART. Rx head (driver), rx tail, tx head; rx ring +0x10, tx ring +0x90. */
-#define MB ((volatile unsigned char *)0x26005F00)
+/* harness.py: a RAM mailbox in place of the UART (it finds _mb in hook.sym). Rx head (driver), rx tail, tx head; rx
+ * ring +0x10, tx ring +0x90. */
+volatile unsigned char mb[0xD0];
+#define MB ((volatile unsigned char *)((unsigned long)mb | 0x20000000))
 static unsigned char __attribute__((noinline)) rd(int r)
 {
     unsigned char v;
@@ -155,14 +166,12 @@ static void rx_byte(unsigned char b)
 {
     int i;
 
-    if (S.st == 0) {
-        S.st = b == SYNC;
-    } else if (S.st == 1) {
-        if (b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
+    if (S.st == 0 || S.st == 1 || S.st == 6) {
+        if (S.st && b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
             S.c = chk(0x5A, b);
-            S.st = 2;
-        } else if (b != SYNC) {
-            S.st = 0;
+            S.st = S.st == 1 ? 2 : 7;
+        } else {
+            S.st = b == SYNC ? 1 : b == SPAN ? 6 : 0;
         }
     } else if (S.st == 2 || S.st == 5) {     /* the mask: seats 1-8, then (past 8 seats) a byte for 9-10 */
         if (b & (S.st == 2 ? S.extra : S.extra_hi)) {
@@ -196,7 +205,12 @@ static void rx_byte(unsigned char b)
         S.c = chk(S.c, b);
         if (!S.rem)
             S.st = 4;
+    } else if (S.st == 7) {                 /* a span's count */
+        S.k = b;
+        S.c = chk(S.c, b);
+        S.st = 8;
     } else {
+        i = S.st;
         S.st = 0;
         if (b != S.c) {
 #ifndef DIAG
@@ -204,9 +218,17 @@ static void rx_byte(unsigned char b)
 #endif
             return;
         }
-        for (i = 0; i < NP; i++)
-            S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
-        S.rx_next++;
+        if (i == 4) {
+            for (i = 0; i < NP; i++)
+                S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
+            S.rx_next++;
+        } else {
+            if (!S.k)
+                S.v2 = 1;
+            for (; S.k && S.rx_next - S.run < QN; S.k--, S.rx_next++)
+                for (i = 0; i < NP; i++)
+                    S.q[S.rx_next % QN][i] = S.last[i];
+        }
     }
 }
 
@@ -230,7 +252,7 @@ static void send_pkt(unsigned char run, unsigned char pad, unsigned char info)
     unsigned long sr;
     int i;
 
-    p[0] = SYNC;
+    p[0] = S.v2 ? UPSYNC : SYNC;
     p[1] = run;
     p[2] = pad;
     p[3] = info;
@@ -260,7 +282,13 @@ static void send_up(unsigned char info)
     case 2: v = S.drops; break;
     default: v = S.rx_bad;
     }
-    /* A stall in the pad read sends this run's pad before its step: the sync pad if ready, and no state hash. */
+    /* A stall in the pad read sends this run's pad before its step: the sync pad if ready, and no state hash. The
+     * helper takes a run's first packet only, so a later one for the same run must not change what we think it has. */
+    if (S.up_run != S.run) {
+        S.up_pad = S.ready ? BARRIER : S.local;
+        S.up_run = S.run;
+        S.waited = 0;
+    }
     send_pkt((unsigned char)S.run, S.ready ? BARRIER : S.local, info & STALL ? info : info | VALID | (v & 0x3F));
 }
 
@@ -307,6 +335,7 @@ static void start(void)
         return;
     S.seats = (unsigned char)n;
     S.vbin_off = VBIN - TICKS;
+    S.up_run = ~0UL;
     patch(0);
     S.extra = S.extra_hi = 0xFF;
     for (i = 0; i < n; i++) {
@@ -327,16 +356,21 @@ static void start(void)
 static void wait_bundle(void)
 {
     unsigned short spins = 0;
+    unsigned char reps = 0;
 #ifdef DIAG
     unsigned char held = 0;
 #endif
 
     S.stalls++;
-    send_up(STALL);                         /* earns the helper's budget for this bundle */
+    send_up(STALL);
+    S.waited = 1;
     for (;;) {
         rx();
-        if (S.rx_next > S.run)
+        if (S.rx_next > S.run) {
+            if (S.v2)
+                send_pkt((unsigned char)S.run, S.up_pad, 0);    /* the bundle came: the helper times its round trip */
             return;
+        }
 #ifndef DIAG
         if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
             S.seats = 0;
@@ -346,7 +380,8 @@ static void wait_bundle(void)
 #endif
         if (++spins == 0x2000) {            /* about 30 ms of A-bus polls; nothing else counts while masked */
             spins = 0;
-            send_up(STALL);
+            if (!S.v2 || !(++reps & 15))    /* v2: a repeat each half second, as every packet queues on a modem line */
+                send_up(STALL);
 #ifdef DIAG
             if (++held == 64)
                 dump();
@@ -415,7 +450,7 @@ int hook_getper(per_rec **r, unsigned char **p)
         wait_bundle();
         restore_irq(sr);
     }
-    if (++S.quiet >= 8 && S.run >= 2)        /* alive while it loads: an old run, which the helper ignores */
+    if (++S.quiet >= (S.v2 ? 30 : 8) && S.run >= 2)  /* alive while it loads: an old run the helper ignores */
         send_pkt((unsigned char)(S.run - 2), 0, 0);
     b = *r && (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;     /* no read this field: the game */
     S.now = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                           /* still gets every pad */
@@ -437,10 +472,13 @@ void hook_step(void)
     GAME_STEP();
     if (!S.seats)
         return;
-    send_up(0);
-    S.local = S.now;
+    b = S.ready ? BARRIER : S.local;
     sr = mask_irq();
     rx();
+    /* the helper plays a run we skip with the pad of the run before it */
+    if (!S.v2 || (S.up_run != S.run && (!S.run || b != S.up_pad || !(S.run % UPK) || S.waited || S.rx_next <= S.run)))
+        send_up(0);
+    S.local = S.now;
     if (S.rx_next <= S.run)
         wait_bundle();
     restore_irq(sr);

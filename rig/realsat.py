@@ -5,6 +5,7 @@ until the helper ends it or the DreamPi notices (~22 s). Mac-only: a local match
 and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTer on the LAN never sees these players.
 
   /usr/bin/python3 rig/realsat.py start OUT --menu MENU_CUE --media DIR [--disc SBBOMB] [--helper2 PATH] [--stale 22]
+                                  [--line1 BPS,MS] [--line2 BPS,MS] [--helper PATH]
   /usr/bin/python3 rig/realsat.py tap OUT N BTN...            presses on player N (1 or 2): A B C X Y Z L R START UP...
   /usr/bin/python3 rig/realsat.py hold OUT N BTN FRAMES
   /usr/bin/python3 rig/realsat.py shot OUT N LABEL            a screenshot; prints its path
@@ -15,7 +16,9 @@ and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTe
 
 MEDIA holds DISC/ (--disc, default SBBOMB); each player's SD card gets Online/DISC, and its m3u is [menu, DISC] so a reset
 of a running image can boot that image again (the fake Satiator puts the menu back on reset; the real one does not).
---helper2: another sbhelper for player 2 (an older one: a helper that never ends a call itself)."""
+--helper2: another sbhelper for player 2 (an older one: a helper that never ends a call itself).
+--line1/--line2: that player's call as a modem line (dlink.py --line), e.g. 2400,120 for the measured DreamPi call.
+--helper: the sbhelper both players run (default this checkout's; --helper2 still overrides player 2's)."""
 
 import json
 import os
@@ -39,7 +42,7 @@ PLAYERS = {1: dict(name="SAT1", ctl=17801, tcp=21011, udp=21012, web=17931),
            2: dict(name="SAT2", ctl=17802, tcp=21021, udp=21022, web=17932)}
 
 
-def start(out, menu, media, stale, helper2, disc="SBBOMB"):
+def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=None):
     out = Path(out).resolve()
     out.mkdir(parents=True)
     k = kit()
@@ -60,7 +63,7 @@ def start(out, menu, media, stale, helper2, disc="SBBOMB"):
         mac = d / "mac"
         mac.mkdir()
         (mac / "netlink_player.txt").write_text(p["name"] + "\n")
-        helper = helper2 if n == 2 and helper2 else SWB / "helper/sbhelper.py"
+        helper = helper2 if n == 2 and helper2 else helper1 or SWB / "helper/sbhelper.py"
         ini = d / "netlink.ini"
         ini.write_text("[helper]\ncode = 7926\nport = %d\npath = %s\nargs = --state-file %s --udp-port %d "
                        "--lan-ports %s --web-port %d --matchmaker http://127.0.0.1:%d/match_service.php "
@@ -68,7 +71,8 @@ def start(out, menu, media, stale, helper2, disc="SBBOMB"):
                                                   p["web"], MM_HTTP, MM_STUN))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(k), NLB=str(NLB), SS_SATIATOR_DIR=str(d / "sd"))
         q = subprocess.Popen([str(k / ".venv/bin/python"), str(HERE / "dlink.py"), str(m3u), "--out", str(mac),
-                              "--control", str(p["ctl"]), "--ini", str(ini), "--drop-on-boot", str(stale)],
+                              "--control", str(p["ctl"]), "--ini", str(ini), "--drop-on-boot", str(stale)] +
+                             (["--line", lines[n]] if lines and lines.get(n) else []),
                              stdout=open(mac / "stdout.log", "w"), stderr=subprocess.STDOUT, env=env,
                              start_new_session=True)
         pids.append(q.pid)
@@ -135,7 +139,8 @@ def main():
     def opt(name, default=None):
         return a[a.index(name) + 1] if name in a else default
     if cmd == "start":
-        start(out, opt("--menu"), opt("--media"), float(opt("--stale", "22")), opt("--helper2"), opt("--disc", "SBBOMB"))
+        start(out, opt("--menu"), opt("--media"), float(opt("--stale", "22")), opt("--helper2"), opt("--disc", "SBBOMB"),
+              {1: opt("--line1"), 2: opt("--line2")}, opt("--helper"))
     elif cmd == "tap":
         tap(int(a[2]), a[3:])
     elif cmd == "hold":

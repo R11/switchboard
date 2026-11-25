@@ -49,12 +49,13 @@ class Hook(unittest.TestCase):
             self.assertGreater(st["run"], 2400, "%d seats" % seats)
 
     def test_a_stall_in_the_pad_read_sends_the_sync_pad_and_no_hash(self):
-        st, _ = harness(10, None, "--jitter", "0.3", "--slow", "60")    # a slower console at every sync point
+        # a slower console at every sync point; a delay past the hook's unchanged-pad interval (helper LS_UPK)
+        st, _ = harness(10, None, "--jitter", "0.3", "--slow", "60", "--delay", "8")
         self.assertGreater(st["ready_stalls"], 0)
         self.assertEqual(st["ready_bad"], 0)
         self.assertGreater(st["hashes"], 0)
         self.assertEqual(st["hash_split"], 0)               # a hash the helper takes is the one the step computes
-        self.assertGreater(st["run"], 4000)
+        self.assertGreater(st["run"], 3500)                 # a 2-bundle window counts from the last run it sent
 
     def test_a_seat_empty_at_the_start_is_an_empty_connector(self):
         st, _ = harness(3, "w:1200", "--absent", "2")
