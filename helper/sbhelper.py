@@ -204,6 +204,7 @@ IDLE_S = 120.0
 IDLE_LEAVE_S = 600.0
 GONE_LEAVE_S = 120.0        # the Saturn has not been back on the helper call for this long
 PRESENT_S = 4.0             # a Saturn in control mode that sends nothing for this long is not in the switchboard
+LOADING_DROP_S = 3.0        # silent this long after LOADING: it is booting the disc, and a real modem's line is gone
 HOUSE_BLOCK_S = 150.0       # a household member whose Saturn left this recently may be in a stock wait (120 s)
 WANT_S = 300.0              # a picked game waits this long for both systems to load it
 DECLINED_S = 10.0
@@ -703,6 +704,7 @@ class Links:
         self.want_launch = False        # this helper is loading the wanted disc
         self.on_want = lambda game: None    # the partner picked a game: the Helper loads it if it can
         self.on_game_over = lambda game, why: None      # a game our Saturn was playing ended
+        self.drop_line = lambda why: None               # end the local call (the Server's)
         self.games_source = lambda: (0, [], True)   # (gen, [(id, title)], plain)
         self.ls = None                  # Lockstep, when a session file is given (or a room starts one)
         self.my_save = None             # our Saturn's save for its disc (b"": it has none), from SAVE_PUT
@@ -3523,6 +3525,7 @@ class Lockstep:
                          now - f.last_rx, f.run)
                 self.end("our Saturn went quiet", over=False)
                 self.L.set_local(where=W_AWAY, partner=NO_HID)
+                self.L.drop_line("our Saturn was reset: its line is free for its next call")
                 return
             if not self.solo and now >= self.next_send:
                 self._send_in()
@@ -5542,7 +5545,7 @@ class Helper:
                      "".join("\n  %08X %s" % kv for kv in sorted(self.client_games.items())))
         return encode(T_OK, seq, bytes([0, min(got, 255)]))
 
-    def _loading(self, seq, body):
+    def _loading(self, call, seq, body):
         if len(body) < 5:
             return self._error(seq, E_BAD_BODY)
         game, status = struct.unpack(">IB", body[:5])
@@ -5557,6 +5560,7 @@ class Helper:
                 self._set_pick(0)
             return self._ok(seq)
         log.info("LOADING %08X %s", game, (self.client_games or {}).get(game, ""))
+        call["loading"] = True
         self.launch_at = None
         self.loading_until = self.clock() + PICK_S
         if L:
@@ -5728,6 +5732,7 @@ class Helper:
             return encode(T_TITLE, seq, body[:4] + _pack_str(title, TITLE_MAX))
         if ftype == T_BYE:
             log.info("BYE reason %d", body[0] if body else 0)
+            call["close"] = "BYE: the Saturn hangs up"
             return self._ok(seq)
         if ftype == T_GAMES_Q:
             busy = self._games_busy()
@@ -5743,7 +5748,7 @@ class Helper:
         if ftype == T_MY_GAMES:
             return self._my_games(seq, body)
         if ftype == T_LOADING:
-            return self._loading(seq, body)
+            return self._loading(call, seq, body)
         if not self.links:
             return self._error(seq, E_NO_LINKS)
         if ftype in (T_ROOMS_Q, T_ROOM_Q, T_ROOM_DO):
@@ -6727,6 +6732,7 @@ class Server:
             self.sel.register(self.links.wake_r, selectors.EVENT_READ)
             self.links.deliver = self._to_saturn
             self.links.hangup = self._hangup
+            self.links.drop_line = self._drop_line
             if self.links.ls:
                 self.links.ls.deliver = self._ls_to_saturn
         self.addr = self.lsock.getsockname()
@@ -6768,6 +6774,19 @@ class Server:
         if self.conn and self.conn["mode"] == "relay":
             self._close("hung up: the game's partner is gone")
 
+    def _after_game(self, c):
+        """A lockstep call whose session is over, on a line a reset drops: the game waits on, alive, until reset."""
+        launcher = self.helper.launcher
+        return bool(c and c["mode"] == "lockstep" and not (self.links and self.links.ls and self.links.ls.active) and
+                    not (launcher and launcher.available()))
+
+    def _drop_line(self, why):
+        """Our Saturn was reset: a modem line (a DreamPi's) is gone with it, so end ours now and the line is free
+        for its redial. A MiSTer's daemon keeps the call across a reset (the launcher marks one)."""
+        launcher = self.helper.launcher
+        if self.conn and not (launcher and launcher.available()):
+            self._close(why)
+
     def _send(self, c, data):
         try:
             c["sock"].sendall(data)
@@ -6808,6 +6827,10 @@ class Server:
                 c["last_frame"] = self.clock()
                 reply = self.helper.handle(c["call"], ftype, seq, body)
                 if reply and not self._send(c, reply):
+                    return
+                why = c["call"].pop("close", None)
+                if why:
+                    self._close(why)
                     return
                 if c["call"].pop("go", False):
                     c.update(mode="relay", go=(seq, reply), go_until=self.clock() + GO_RETRY_S)
@@ -6871,6 +6894,12 @@ class Server:
         if c and c["hold"] is not None:
             due = max(0.0, c["hold_until"] - self.clock())
             timeout = due if timeout is None else min(timeout, due)
+        if c and c["mode"] == "control" and c["call"].get("loading"):
+            due = max(0.0, c["last_rx"] + LOADING_DROP_S - self.clock())
+            timeout = due if timeout is None else min(timeout, due)
+        if self._after_game(c):
+            due = max(0.0, c["last_rx"] + LS_QUIET_S - self.clock())
+            timeout = due if timeout is None else min(timeout, due)
         for key, mask in self.sel.select(timeout):
             if key.data and key.data[0] == "web":
                 self.web.on_event(key, mask)
@@ -6884,6 +6913,12 @@ class Server:
         c = self.conn
         if c and c["hold"] is not None and self.clock() >= c["hold_until"]:
             self._release(c)
+        c = self.conn
+        if c and c["mode"] == "control" and c["call"].get("loading") and self.clock() - c["last_rx"] >= LOADING_DROP_S:
+            self._close("our Saturn is booting the disc: its line is free for the disc's call")
+        c = self.conn
+        if self._after_game(c) and self.clock() - c["last_rx"] >= LS_QUIET_S:
+            self._drop_line("our Saturn, still in a game that ended, was reset: its line is free for its next call")
         c = self.conn
         self.helper.set_presence(bool(c and c["call"].get("hello") and
                                       (c["mode"] in ("relay", "lockstep") or

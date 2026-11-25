@@ -284,6 +284,28 @@ class Socket(unittest.TestCase):
         self.assertEqual(body[6:6 + body[5]], b"ATH0")
         s.close()
 
+    def test_bye_ends_the_call(self):
+        s, d = self.connect()
+        s.sendall(sb.encode(0x01, 1, hello_body()))
+        self.assertEqual(self.recv_frame(s, d)[0], sb.T_WELCOME)
+        s.sendall(sb.encode(sb.T_BYE, 2, b"\x00"))
+        self.assertEqual(self.recv_frame(s, d)[:2], (sb.T_OK, 2))
+        s.settimeout(2)
+        self.assertEqual(s.recv(10), b"")          # a DreamPi then hangs up at once and listens again
+        s.close()
+
+    def test_silence_after_loading_ends_the_call(self):
+        s, d = self.connect()
+        s.sendall(sb.encode(0x01, 1, hello_body(ver=5)))
+        self.assertEqual(self.recv_frame(s, d)[0], sb.T_WELCOME)
+        s.sendall(sb.encode(sb.T_LOADING, 2, struct.pack(">IB", GAME, 0)))
+        self.assertEqual(self.recv_frame(s, d)[:2], (sb.T_OK, 2))
+        t = time.monotonic()
+        s.settimeout(sb.LOADING_DROP_S + 2)
+        self.assertEqual(s.recv(10), b"")
+        self.assertGreaterEqual(time.monotonic() - t, sb.LOADING_DROP_S - 0.1)
+        s.close()
+
     def test_new_call_replaces_old(self):
         a, _ = self.connect()
         b, d = self.connect()

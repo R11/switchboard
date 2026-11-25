@@ -84,10 +84,18 @@ One local call, two modes, switched by the helper:
   guard-time idea with a marker the real modem does not eat (`+++` would never leave the Saturn).
 - **Call dropped.** On boot with DCD low, the switchboard dials the helper code. The helper treats
   the new TCP connection as the same Saturn and resumes: name, peers and state are all still
-  there.
+  there. On a real Saturn this is the normal case: the call does not survive a Satiator image boot
+  or Reset (2026-11-25), and the DreamPi notices the dead call only ~22 s later. So on a line a
+  reset drops (no MiSTer launcher) the helper ends the call itself when that is known to come:
+  BYE, 3 s of silence after LOADING, and a reset (silence) while the game waits in a lockstep call.
+  The DreamPi then listens again within ~1.5 s. A dial that nobody answers (S7 ran out) is tried
+  again, up to four times, and "A" on the role menu calls the helper while one is expected.
 - **DCD high but no helper answers** (for example a stock game's call left up). Try re-attach
-  twice. If neither works, do a local `+++`/`ATH0` (with guard times; the real modem and SaturnPort
-  both act on it locally), then dial the helper.
+  twice. If neither works and no AT*NL daemon holds it, do a local `+++`/`ATH0` (with guard times;
+  the real modem and SaturnPort both act on it locally), then dial the helper.
+- **Back to the Satiator menu.** A Satiator boots the same image again on Reset, so a game disc's
+  panel has "Back to the Satiator menu" (not on a MiSTer): BYE (the helper ends the call), then
+  libsatiator's `s_reset_to_satiator` with bounded waits (`satret.c`). The menu dials the helper.
 - **Game redial.** The record's redial pointers (+0x1C master, +0x2C slave) get
   `ATS91=15S92=15DT<code>` / the wait init plus `DT<code>`. A driver that loses carrier mid-game
   then redials the helper. A local call that drops mid-game holds the patch (150 s) and the peer's

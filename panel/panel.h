@@ -51,6 +51,7 @@ typedef struct {
     uint8_t     can_leave;                            /* a Back row and B close the panel */
     uint8_t     back_to_lobby;                        /* a game disc: "Back to lobby" when the helper has the disc */
     uint8_t     can_rename;                           /* "Change your name": 1 PANEL_EV_RENAME, 2 the panel's own editor */
+    const char* exit_row;                             /* a row that leaves this program (PANEL_EV_EXIT) off a MiSTer */
 } panel_host_t;
 
 enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY,
@@ -70,7 +71,8 @@ enum { PANEL_EV_NONE = 0,
        PANEL_EV_LOADING,      /* the helper is loading panel_loading()'s disc: this console resets */
        PANEL_EV_ACCEPTED,     /* we accepted an ask: open the panel if it is closed */
        PANEL_EV_RENAME,       /* "Change your name": the program asks for one, then panel_set_online */
-       PANEL_EV_NAMED };      /* the panel's own editor: set panel_name(); then panel_set_online */
+       PANEL_EV_NAMED,        /* the panel's own editor: set panel_name(); then panel_set_online */
+       PANEL_EV_EXIT };       /* host->exit_row */
 
 typedef struct {
     const panel_host_t* host;

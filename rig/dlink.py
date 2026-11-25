@@ -9,6 +9,9 @@ Disc control comes from worker_probe.py (PROBE); rig/modem.py makes the kit's UA
 --ini: the daemon's netlink.ini; its [helper] section routes the code and launches the helper as
 netlink_bridge.py does. Without it the 7926 -> 127.0.0.1:20011 route is there but nothing is launched.
 The helper's peer links and LAN announces stay on 127.0.0.1 unless --real-lan (a bench with real peers).
+--drop-on-boot SECS: a real NetLink behind a DreamPi in place of the MiSTer's held call (class DreamPiLine): a reset or
+a Satiator image boot drops the Saturn's call, while the far end holds the dead call SECS more (the DreamPi measured
+~22 s) unless the helper ends it first; a dial meanwhile gets NO CARRIER after the modem's S7 (30 s).
 
 Control, one JSON object per line on 127.0.0.1:<control>:
   {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
@@ -87,6 +90,104 @@ class Wire:
         return out, ev
 
 
+class DreamPiLine:
+    """The Saturn's own modem while its call is cut: answers AT itself, a dial never connects. The daemon (the DreamPi
+    side) keeps the old call until the helper closes it or `stale` runs out, then needs LISTEN_S to listen again."""
+    LISTEN_S = 1.5              # dreampi.py from "NO CARRIER" back to <LISTENING> (03:57:02.08 -> 03:57:03.44)
+    S7_S = 31.0                 # the switchboard's init sets S7=30, X1 (blind dial)
+
+    def __init__(self, rig, stale):
+        self.rig, self.stale = rig, stale
+        self.cut_at = self.free_at = None
+        self.line, self.echo, self.dial_end = bytearray(), True, None
+        self.out = collections.deque()
+        self.escaped = 0
+        self.cmd_line, self.echo_nl = bytearray(), False
+
+    @property
+    def cut(self):
+        return self.cut_at is not None
+
+    def drop(self, why):
+        if self.cut:
+            return
+        self.cut_at, self.free_at, self.escaped = time.monotonic(), None, 0
+        self.line.clear()
+        self.echo, self.dial_end = True, None
+        self.rig.say("line: the Saturn's call drops (%s); the DreamPi holds it %.0f s" % (why, self.stale))
+
+    def from_game(self, data):
+        for b in data:
+            if self.dial_end is not None:           # any key aborts a dial
+                self.dial_end = None
+                self._result("NO CARRIER")
+                continue
+            if self.echo:
+                self.out.append(b)
+            if b == 13:
+                self._command(self.line.decode("ascii", "ignore").upper())
+                self.line.clear()
+            elif b not in (10, 0):
+                self.line.append(b)
+
+    def offline(self, data):
+        """Command state on the uncut line: whole lines to the daemon, but a real modem answers AT*NL with ERROR."""
+        fwd = bytearray()
+        for b in data:
+            self.cmd_line.append(b)
+            if b == 13:
+                if b"*NL" in bytes(self.cmd_line).upper():
+                    self.out.extend(bytes(self.cmd_line) if self.echo_nl else b"")
+                    self._result("ERROR")
+                else:
+                    fwd += self.cmd_line
+                self.cmd_line.clear()
+        return bytes(fwd)
+
+    def _command(self, s):
+        k = s.find("AT")
+        if k < 0:
+            return
+        s = s[k + 2:]
+        if "E0" in s:
+            self.echo = False
+        if "Z" in s:
+            self.echo = True
+        if "D" in s.replace("&D", ""):
+            self.dial_end = time.monotonic() + self.S7_S
+            self.rig.say("line: the Saturn dials %r into a line nobody answers" % s)
+            return
+        self._result("OK")
+
+    def _result(self, word):
+        self.out.extend(("\r\n%s\r\n" % word).encode())
+
+    def tick(self):
+        if not self.cut:
+            return
+        now = time.monotonic()
+        if self.dial_end is not None and now >= self.dial_end:
+            self.dial_end = None
+            self._result("NO CARRIER")
+        port = self.rig.modem.port
+        if self.free_at is None:
+            if not port._online:
+                self.free_at = now + self.LISTEN_S
+                self.rig.say("line: the DreamPi's call ended %.1f s after the drop" % (now - self.cut_at))
+            elif now - self.cut_at >= self.stale and self.escaped == 0:
+                self.escaped = 1
+                with self.rig.wire.lock:
+                    self.rig.wire.from_game += b"+++"
+                self.esc_at = now
+            elif self.escaped == 1 and now - self.esc_at >= 1.2:
+                self.escaped = 2
+                with self.rig.wire.lock:
+                    self.rig.wire.from_game += b"ATH0\r"
+        elif now >= self.free_at and self.dial_end is None:
+            self.cut_at = None
+            self.rig.say("line: the DreamPi listens again")
+
+
 class Worker:
     def __init__(self, disc, out):
         env = dict(os.environ, SIM_BIOS=str(RIG / "local/bios"), SIM_OUTPUT=str(out), SIM_ROLE="sat",
@@ -161,6 +262,9 @@ class Rig:
         self.rts = True
         self.honour_rts = False
         self.overrun = 0
+        self.dp = DreamPiLine(self, a.drop_on_boot) if a.drop_on_boot is not None else None
+        self.stderr_log, self.stderr_pos, self.stderr_at = self.out / "worker-stderr.log", 0, 0.0
+        self.force_off = False
 
     def say(self, msg):
         line = "%s %s" % (time.strftime("%H:%M:%S"), msg)
@@ -177,6 +281,28 @@ class Rig:
                 logging.getLogger("dlink").exception("daemon tick")
             time.sleep(0.001)
 
+    def watch_boots(self):
+        """A Satiator image boot (the fake Satiator's "emulate" line) drops the call, as a reset does."""
+        now = time.monotonic()
+        if now < self.stderr_at:
+            return
+        self.stderr_at = now + 0.25
+        try:
+            with open(self.stderr_log, "rb") as f:
+                f.seek(self.stderr_pos)
+                new = f.read()
+        except OSError:
+            return
+        self.stderr_pos += len(new)
+        for ln in new.decode("latin-1").splitlines():
+            if ln.startswith("[satiator] emulate '") and not ln.startswith("[satiator] emulate ''"):
+                self.cut_line(ln.strip())
+
+    def cut_line(self, why):
+        if not self.dp.cut:
+            self.force_off = True
+        self.dp.drop(why)
+
     def step(self, frames=1, buttons=(), shot=None, extra=None):
         req = dict(extra or {}, frames=frames, buttons=list(buttons))
         if shot:
@@ -184,7 +310,18 @@ class Rig:
         while self.inflight and self.inflight[0] <= self.clock:
             self.inflight.popleft()
         room = 16 - self.rx_level - len(self.inflight) if self.rts else 0
-        inc, ev = self.wire.take(max(0, room))
+        if self.dp:
+            self.watch_boots()
+            self.dp.tick()
+        if self.dp and self.dp.cut:
+            self.wire.take(1 << 16)             # the old call's bytes never reach this Saturn
+            inc = [self.dp.out.popleft() for _ in range(min(max(0, room), len(self.dp.out)))]
+            ev = False if self.force_off else None
+            self.force_off = False
+        elif self.dp and self.dp.out:
+            inc, ev = [self.dp.out.popleft() for _ in range(min(max(0, room), len(self.dp.out)))], None
+        else:
+            inc, ev = self.wire.take(max(0, room))
         if ev is not None:
             req["connect" if ev else "disconnect"] = True
             self.say("DCD %s" % ("on" if ev else "off"))
@@ -205,8 +342,14 @@ class Rig:
         sent = r.get("sent", [])
         if sent:
             data = bytes(b for _, b in sent)
-            with self.wire.lock:
-                self.wire.from_game += data
+            if self.dp and self.dp.cut:
+                self.dp.from_game(data)
+            elif self.dp and not self.modem.port._online:
+                with self.wire.lock:
+                    self.wire.from_game += self.dp.offline(data)
+            else:
+                with self.wire.lock:
+                    self.wire.from_game += data
             self.say("from game %d B: %s |%s|" % (len(data), data[:64].hex(" "), printable(data[:64])))
         if r.get("overrun", 0) > self.overrun:
             self.say("UART overrun total %d" % r["overrun"])
@@ -246,6 +389,8 @@ class Rig:
                 self.step(1)
             elif "raw" in req:
                 self.say("control %s" % json.dumps(req["raw"]))
+                if self.dp and req["raw"].get("reset"):
+                    self.cut_line("reset")
                 bad = [p for p in req["raw"].get("peek", []) if not ram_range(int(p[1], 16), int(p[2]))]
                 if bad:     # the worker maps any address into host memory unchecked: the core segfaults
                     box.update(error="peek outside work RAM: %r" % bad)
@@ -290,6 +435,7 @@ def main():
     ap.add_argument("--log-level", default="info")
     ap.add_argument("--ini", help="netlink.ini with a [helper] section")
     ap.add_argument("--real-lan", action="store_true", help="the helper links and announces on the real network")
+    ap.add_argument("--drop-on-boot", type=float, metavar="SECS", help="a real NetLink and DreamPi (see above)")
     a = ap.parse_args()
     Rig(a).run(a.control)
 

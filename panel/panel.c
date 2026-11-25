@@ -22,7 +22,7 @@ static void pnum(pb_t* s, unsigned v)
 }
 
 enum { R_INFO, R_PEER, R_GAME, R_ONLINE, R_RESCAN, R_CALL, R_LEAVE, R_ACCEPT, R_DECLINE, R_ASK, R_UNASK, R_BACK,
-       R_LOBBY, R_RENAME,
+       R_LOBBY, R_RENAME, R_EXIT,
        R_ROOM, R_CREATE, R_RGAME, R_RPRIV, R_SEAT, R_MEMBER, R_START, R_RINVITE, R_WATCH, R_RLEAVE, R_JOIN, R_JWATCH,
        R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE, R_DGO, R_DWAIT, R_DCANCEL,
        R_OPEN, R_SEATOWN, R_END, R_KICK, R_SITOUT, R_TAKE, R_CYES, R_CNO };
@@ -385,6 +385,11 @@ static void game_rows(panel_t* p)
     if (!shown) line(p, R_INFO, 0, pt ? " None" : p->host->no_games ? p->host->no_games : " None");
 }
 
+static void exit_row(panel_t* p)
+{
+    if (p->host->exit_row && !(sbc_helper_caps & SB_CAP_LAUNCH)) line(p, R_EXIT, 0, p->host->exit_row);
+}
+
 static void lobby_rows(panel_t* p)
 {
     int off = p->online && (p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT);
@@ -392,6 +397,7 @@ static void lobby_rows(panel_t* p)
     else { pb_t s = add(p, R_INFO, 0); lobby_text(p, &s); }
     if (!p->online) {
         line(p, R_CALL, 0, "Call the helper again");
+        exit_row(p);
         if (p->host->can_leave) line(p, R_LEAVE, 0, "Back");
         return;
     }
@@ -403,6 +409,7 @@ static void lobby_rows(panel_t* p)
     }
     if (p->host->can_rename) line(p, R_RENAME, 0, "Change your name");
     if (p->host->back_to_lobby && (sbc_helper_caps & SB_CAP_LOBBY_DISC)) line(p, R_LOBBY, 0, "Load the lobby disc");
+    exit_row(p);
     if (p->host->rescan) line(p, R_RESCAN, 0, "Look for games again");
     if (p->host->can_leave) line(p, R_LEAVE, 0, "Back");
     if (!off) line(p, R_ONLINE, 0, "Go offline");
@@ -1566,6 +1573,8 @@ static int select_row(panel_t* p, const panel_row_t* r)
         return PANEL_EV_CALL;
     case R_LEAVE:
         return PANEL_EV_LEAVE;
+    case R_EXIT:
+        return PANEL_EV_EXIT;
     case R_RENAME:
         if (p->host->can_rename != 2) return PANEL_EV_RENAME;
         set_text(p->edit, sizeof(p->edit), p->me, 0);

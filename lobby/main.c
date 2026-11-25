@@ -12,6 +12,7 @@
 #include "sbc.h"
 #include "screen.h"
 #include "smpcpad.h"
+#include "satret.h"
 
 #define TITLE   "SATURN ONLINE"
 #define TVSTAT  (*(volatile uint16_t*)0x25F80004u)
@@ -88,7 +89,8 @@ static unsigned pad_presses(void)
 /* ---- the call to the helper ---- */
 
 static panel_t P;
-static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", "v" LOBBY_VERSION, 0, 0, 0, 2 };
+static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", "v" LOBBY_VERSION, 0, 0, 0, 2,
+                                     "Back to the Satiator menu" };
 static bool g_open, g_on;
 static int g_misses, g_retries;
 static uint32_t g_retry_at, g_next_poll, g_loading_until;
@@ -202,6 +204,15 @@ int main(void)
         next_frame();
         int ev = panel_input(&P, pad_presses());
         if (ev == PANEL_EV_CALL) { g_retries = 0; connect(); }
+        if (ev == PANEL_EV_EXIT) {             /* the helper ends the call on BYE: the menu's own call finds the line free */
+            if (g_on) { sbc_bye(0); hang_up(); }
+            link_close();
+            g_on = false;
+            int r = satiator_return();
+            g_retries = 0;
+            connect();
+            panel_message(&P, "Online", r == -1 || r == -3 ? "No Satiator answered." : "The Satiator menu did not load.");
+        }
         if (ev == PANEL_EV_NAMED && g_on) {
             if (sbc_set_name(panel_name(&P))) panel_set_online(&P, 1, 0, panel_name(&P));
             else panel_message(&P, "Online", "The helper did not take that name.");

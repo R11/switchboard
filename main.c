@@ -20,6 +20,7 @@
 #include "ui.h"
 #include "xos_launch.h"
 #include "bupraw.h"
+#include "satret.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
 #define REG16(a) (*(volatile uint16_t*)(a))
@@ -535,21 +536,34 @@ static void legacy_session(bool master, const char* number)
     saturn_io_shutdown();
 }
 
+/* Set when a helper dial found a line that never answered, or a call left up was not the helper's: a helper may be
+ * there, its line still taken by the call a reset dropped (a DreamPi notices that only ~20 s later). */
+static bool g_helper_expected;
+static bool helper_call_again(int tries);
+static bool to_satiator(void);
+static void __attribute__((noreturn)) helper_main(void);
+
 static void show_menu(void)
 {
     line_t l = { .n = 0 };
     sput(R_TITLE, C_CYAN, "SWITCHBOARD");
     ls(&l, "GAME "); lsn(&l, P->title, 32);
     lput(R_GAME, C_WHITE, &l);
-    l.n = 0; ls(&l, "A  DIAL "); lsn(&l, P->dial, 24); lput(R_OPT0, C_WHITE, &l);
+    l.n = 0;
+    if (g_helper_expected) ls(&l, "A  CALL THE HELPER " SB_HELPER_CODE);
+    else { ls(&l, "A  DIAL "); lsn(&l, P->dial, 24); }
+    lput(R_OPT0, C_WHITE, &l);
     l.n = 0; ls(&l, "B  WAIT "); lsn(&l, P->wait, 24); lput(R_OPT1, C_WHITE, &l);
     for (int i = 0; i < 4; i++) {
         l.n = 0;
         if (i < P->n_direct) {
             ls(&l, k_direct_lbl[i]); ls(&l, "  DIAL "); lsn(&l, P->direct[i], 24);
+        } else if (i == P->n_direct && g_helper_expected) {
+            ls(&l, k_direct_lbl[i]); ls(&l, "  DIAL "); lsn(&l, P->dial, 24);
         }
         lput(R_OPT2 + i, C_WHITE, &l);
     }
+    sput(R_BLANK2, C_WHITE, "R  BACK TO THE SATIATOR MENU");
 }
 
 static void __attribute__((noreturn)) legacy_menu(void)
@@ -567,9 +581,20 @@ static void __attribute__((noreturn)) legacy_menu(void)
         uint16_t now = pad_read();
         uint16_t pressed = (uint16_t)(now & ~prev);
         prev = now;
-        if (pressed & PAD_A) legacy_session(true, P->dial);
+        int stock = g_helper_expected && P->n_direct < 4 ? P->n_direct : -1;
+        if (pressed & PAD_A) {
+            if (!g_helper_expected) legacy_session(true, P->dial);
+            else if (helper_call_again(1)) helper_main();
+            else { sput(R_RESULT, C_RED, "  NO HELPER ANSWERED ON " SB_HELPER_CODE); show_menu(); }
+        }
         else if (pressed & PAD_B) legacy_session(false, P->wait);
+        else if (pressed & PAD_R) {
+            bool sat = to_satiator();
+            show_menu();
+            sput(R_RESULT, C_RED, sat ? "  THE SATIATOR MENU DID NOT LOAD" : "  NO SATIATOR ANSWERED");
+        }
         else if (pressed & PAD_START) launch(true, P->dial, 1, "NO CALL", false, false, false);   /* launch test */
+        else if (stock >= 0 && (pressed & k_direct_btn[stock])) legacy_session(true, P->dial);
         else for (int i = 0; i < P->n_direct; i++)
             if (pressed & k_direct_btn[i]) { legacy_session(true, P->direct[i]); break; }
         if (pressed) { prev = 0xFFFF; sput(R_STATUS, C_GREY, "  CHOOSE A ROLE"); }
@@ -723,6 +748,18 @@ static void helper_hang_up(void)
     while (before(end) && saturn_io_modem_dcd() == 1) { tick_quiet(); nlc_drain(); }
 }
 
+static uint32_t g_dial_fields;
+static bool g_dial_vb;
+
+static uint32_t dial_clock(void* u)
+{
+    (void)u;
+    bool vb = (TVSTAT & 0x0008) != 0;
+    if (vb && !g_dial_vb) g_dial_fields++;
+    g_dial_vb = vb;
+    return g_dial_fields * 1000u / g_fps;
+}
+
 /* Dial the helper's code; false leaves no call up and the library released. */
 static bool helper_dial(void)
 {
@@ -736,9 +773,16 @@ static bool helper_dial(void)
     cfg.dial_number = SB_HELPER_CODE;
     cfg.dial_timeout_secs = 30;
     cfg.advanced.use_irq = false;
+    cfg.advanced.clock_ms = dial_clock;
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
     g_open = true;
-    if (saturn_io_connect() != SATURN_IO_OK) { link_close(); return false; }
+    uint32_t t0 = dial_clock(0);
+    if (saturn_io_connect() != SATURN_IO_OK) {
+        /* the modem's own wait for carrier (S7) ran out: nothing answered. A quick refusal is a "no". */
+        if (dial_clock(0) - t0 >= 10000u) g_helper_expected = true;
+        link_close();
+        return false;
+    }
     if (helper_hello()) return true;
     if (saturn_io_modem_dcd() == 1) helper_hang_up();
     link_close();
@@ -758,9 +802,27 @@ static bool helper_boot(void)
             if (helper_hello()) return true;
             if (sbc_error == SB_E_CALL_ENDED) break;
         }
-        if (saturn_io_modem_dcd() == 1) return false;
+        if (saturn_io_modem_dcd() == 1) { g_helper_expected = true; return false; }   /* probe() may own it */
     }
     return helper_dial();
+}
+
+/* The helper's line may still hold the call a reset dropped: call again until it answers, B stops. */
+static bool helper_call_again(int tries)
+{
+    for (int i = 0; i < tries && g_helper_expected; i++) {
+        line_t l = { .n = 0 };
+        ls(&l, "  NO ANSWER: CALLING AGAIN (B: STOP)");
+        lput(H_STATUS, C_YELLOW, &l);
+        present();
+        g_pad_edges = 0;
+        uint32_t end = g_frames + 3u * g_fps;
+        while (before(end)) tick();
+        if (g_pad_edges & PAD_B) break;
+        g_helper_expected = false;
+        if (helper_boot()) return true;
+    }
+    return false;
 }
 
 static void helper_leave(void)
@@ -770,6 +832,17 @@ static void helper_leave(void)
     sbc_bye(0);
     helper_hang_up();
     link_close();
+}
+
+/* Back to the Satiator menu; returns only if there is none, false: no Satiator answered. The helper ends the call on
+ * BYE, so the menu's own call finds the line free. */
+static bool to_satiator(void)
+{
+    if (g_helper) helper_leave();
+    else if (g_open && saturn_io_modem_dcd() == 1) helper_hang_up();
+    link_close();
+    int r = satiator_return();
+    return r != -1 && r != -3;
 }
 
 static bool set_name(const char* t)
@@ -2166,7 +2239,8 @@ static char    g_pn_footer[40];
 
 static const char* pn_title(void* u, uint32_t id) { (void)u; return id == P->match_id ? my_title() : 0; }
 
-static panel_host_t g_pn_host = { 0, pn_title, 0, 0, " None in the online folder", g_pn_footer, 0, 0, 1, 1 };
+static panel_host_t g_pn_host = { 0, pn_title, 0, 0, " None in the online folder", g_pn_footer, 0, 0, 1, 1,
+                                   "Back to the Satiator menu" };
 
 static void pn_show(void) { panel_draw(&PN, &screen_ops); }
 
@@ -2282,6 +2356,16 @@ static void __attribute__((noreturn)) panel_ui(void)
         int ev = panel_input(&PN, in);
         if (ev == PANEL_EV_RENAME) (void)pn_rename(true);
         if (ev == PANEL_EV_CALL) { backoff = 0; retry_at = g_frames; }
+        if (ev == PANEL_EV_EXIT) {
+            panel_busy(&PN, "Back to the Satiator menu...");
+            pn_show();
+            bool sat = to_satiator();
+            panel_busy(&PN, 0);
+            pn_online();
+            panel_message(&PN, "Online", sat ? "The Satiator menu did not load." : "No Satiator answered.");
+            backoff = 0;
+            retry_at = g_frames;
+        }
         if (ev == PANEL_EV_POLL) next_poll = g_frames;
         if (!g_helper && retry_at && !before(retry_at)) {
             panel_busy(&PN, "Connecting...");
@@ -2317,6 +2401,19 @@ static void __attribute__((noreturn)) panel_ui(void)
         }
         if (PN.dirty) pn_show();
     }
+}
+
+static void __attribute__((noreturn)) helper_main(void)
+{
+    r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
+    g_pad_tick = true;
+    if (lobby() && helper_peers()) {
+        if (!g_panel) { g_panel = true; screen_init(); }
+        panel_ui();
+    }
+    text_again();
+    if (helper_peers()) helper_ui();
+    switchboard();
 }
 
 /* Contract flows A1 and B: true if the daemon speaks AT*NL v2. *held: a held call is up. */
@@ -2371,16 +2468,14 @@ int main(void)
     panel_init(&PN, &g_pn_host);
     panel_busy(&PN, "Connecting...");
     pn_show();
-    if (helper_boot()) {
-        r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
-        g_pad_tick = true;
-        if (lobby() && helper_peers()) panel_ui();
-        text_again();
-        if (helper_peers()) helper_ui();
-        switchboard();
-    }
+    if (helper_boot()) helper_main();
     text_again();
-    if (!probe(&held)) legacy_menu();
+    bool v2 = probe(&held);
+    if (!v2 && g_helper_expected) {
+        g_pad_tick = true;
+        if (helper_call_again(4)) helper_main();
+    }
+    if (!v2) legacy_menu();
 
     r_status = H_STATUS; r_result = H_RESULT; r_peer = H_STATUS - 1;
     g_pad_tick = true;
