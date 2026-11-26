@@ -21,7 +21,7 @@ The screens are built as saturn-app `lobby_scene_t` scenes with saturn-app's key
 
 ## The lobby disc and the shared panel
 
-`panel/` is the online panel (players, asks, the pair's games) as a portable module on `sbc.c`, drawn through a
+`panel/` is the online panel (rooms first, then players, games and asks) as a portable module on `sbc.c`, drawn through a
 small interface; the Satiator menu's Online panel is its origin and is meant to adopt it. `lobby/` builds
 SATURN ONLINE, a disc with no game that runs the panel full screen (VDP1 text from saturn-libs, the Satiator
 menu's window and cursor). `./build.sh` also writes `build/SBLOBBY/SBLOBBY.cue` + `.bin`; put that folder in

@@ -54,8 +54,10 @@ typedef struct {
     const char* exit_row;                             /* a row that leaves this program (PANEL_EV_EXIT) off a MiSTer */
 } panel_host_t;
 
+/* PANEL_S_LOBBY is the first screen: with rooms, the room list; Players, Games and More open from it. */
 enum { PANEL_S_LOBBY, PANEL_S_PLAYER, PANEL_S_ASK, PANEL_S_MESSAGE, PANEL_S_BUSY,
-       PANEL_S_ROOM, PANEL_S_RJOIN, PANEL_S_RGAMES, PANEL_S_MEMBER, PANEL_S_INVITE, PANEL_S_CONFIRM, PANEL_S_NAME };
+       PANEL_S_ROOM, PANEL_S_RJOIN, PANEL_S_RGAMES, PANEL_S_MEMBER, PANEL_S_INVITE, PANEL_S_CONFIRM, PANEL_S_NAME,
+       PANEL_S_PLAYERS, PANEL_S_GAMES, PANEL_S_MORE };
 
 /* What the Accept/Decline prompt (PANEL_S_ASK) answers. */
 enum { PANEL_P_ASK, PANEL_P_INVITE, PANEL_P_REQUEST, PANEL_P_STUCK };

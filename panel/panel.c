@@ -22,10 +22,12 @@ static void pnum(pb_t* s, unsigned v)
 }
 
 enum { R_INFO, R_PEER, R_GAME, R_ONLINE, R_RESCAN, R_CALL, R_LEAVE, R_ACCEPT, R_DECLINE, R_ASK, R_UNASK, R_BACK,
-       R_LOBBY, R_RENAME, R_EXIT,
+       R_LOBBY, R_RENAME, R_EXIT, R_PLAYERS, R_GAMES, R_MORE, R_LINKTEST, R_OFFLINE,
        R_ROOM, R_CREATE, R_RGAME, R_RPRIV, R_SEAT, R_MEMBER, R_START, R_RINVITE, R_WATCH, R_RLEAVE, R_JOIN, R_JWATCH,
        R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE, R_DGO, R_DWAIT, R_DCANCEL,
        R_OPEN, R_SEATOWN, R_END, R_KICK, R_SITOUT, R_TAKE, R_CYES, R_CNO };
+
+#define LINK_TEST 0x4C4E4B54u          /* the link test disc (linktest/): it needs no other players, so no room */
 
 static const char* pname(const sb_peer_t* p) { return p->name[0] ? p->name : "PLAYER"; }
 static int listed(const sb_peer_t* p) { return p->idx && p->where != SB_W_GONE; }
@@ -218,6 +220,8 @@ static const char* back_text(void)
     return "To come back: press Reset";
 }
 
+static int lobby_off(const panel_t* p) { return p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT; }
+
 static int news_up(const panel_t* p) { return p->rooms_on && p->have_room && p->room.news_seq && p->room.news[0]; }
 
 /* The room's news in place of a status row: one row, or two cut at a space. */
@@ -272,7 +276,6 @@ static const char* room_mark(const sb_room_entry_t* e)
     if (e->flags & SB_RF_MINE) return "YOURS";
     if (e->flags & SB_RF_INVITED) return "INVITED";
     if (e->flags & SB_RF_PLAYING) return "PLAYING";
-    if (e->flags & SB_RF_PRIVATE) return "PRIVATE";
     return "";
 }
 
@@ -281,59 +284,77 @@ static const char* room_host(const panel_t* p, const sb_room_entry_t* e)
     return e->host == 0 && p->me[0] ? p->me : e->host_name[0] ? e->host_name : "PLAYER";
 }
 
-/* Two rows a room: " HOST's room     3/12 MARK", then its game in full. */
-static void room_list_rows(panel_t* p)
+/* A label with its count in the right-hand column. */
+static void count_row(panel_t* p, int kind, const char* label, unsigned n)
 {
-    if (p->rooms.n) {
-        pb_t s = add(p, R_INFO, 0);
-        ps(&s, "Rooms ");
-        pnum(&s, (unsigned)p->rooms.n);
-    }
-    for (int i = 0; i < p->rooms.n; i++) {
-        const sb_room_entry_t* e = &p->rooms.room[i];
-        char tail[16];
-        pb_t t;
-        pb(&t, tail, sizeof(tail));
-        pnum(&t, e->taken);
-        pc(&t, '/');
-        pnum(&t, e->seats);
-        if (room_mark(e)[0]) { pc(&t, ' '); ps(&t, room_mark(e)); }
-        pb_t s = add(p, R_ROOM, e->handle);
-        pc(&s, ' ');
-        psn(&s, room_host(p, e), PANEL_ROW_W - 8 - t.n);
-        ps(&s, "'s room");
-        pto(&s, PANEL_ROW_W - t.n);
-        ps(&s, tail);
-        s = add(p, R_INFO, 0);
-        ps(&s, "   ");
-        ps(&s, e->game ? panel_title(p, e->game) : "No game yet");
-    }
-    if (!my_room(p)) line(p, R_CREATE, 0, "Create a room");
+    char num[8];
+    pb_t t, s = add(p, kind, 0);
+    pb(&t, num, sizeof(num));
+    pnum(&t, n);
+    psn(&s, label, PANEL_ROW_W - 1 - t.n);
+    pto(&s, PANEL_ROW_W - t.n);
+    ps(&s, num);
 }
 
+static int room_rank(const sb_room_entry_t* e)
+{
+    return (e->flags & SB_RF_MINE) ? 0 : (e->flags & SB_RF_INVITED) ? 1 : 2;
+}
+
+/* Two rows a room, ours first: " HOST's room   3/12 PUBLIC", then its game and what the room is to us. */
+static void room_list_rows(panel_t* p)
+{
+    pb_t s;
+    count_row(p, R_INFO, "Rooms", (unsigned)p->rooms.n);
+    if (!p->rooms.n) { line(p, R_INFO, 0, " None yet"); grey_last(p); return; }
+    for (int rank = 0; rank < 3; rank++)
+        for (int i = 0; i < p->rooms.n; i++) {
+            const sb_room_entry_t* e = &p->rooms.room[i];
+            if (room_rank(e) != rank) continue;
+            char tail[16];
+            pb_t t;
+            pb(&t, tail, sizeof(tail));
+            pnum(&t, e->taken);
+            pc(&t, '/');
+            pnum(&t, e->seats);
+            ps(&t, e->flags & SB_RF_PRIVATE ? " PRIVATE" : " PUBLIC");
+            s = add(p, R_ROOM, e->handle);
+            pc(&s, ' ');
+            psn(&s, room_host(p, e), PANEL_ROW_W - 9 - t.n);
+            ps(&s, "'s room");
+            pto(&s, PANEL_ROW_W - t.n);
+            ps(&s, tail);
+            const char* mark = room_mark(e);
+            s = add(p, R_INFO, 0);
+            ps(&s, "   ");
+            psn(&s, e->game ? panel_title(p, e->game) : "No game yet", mark[0] ? PANEL_ROW_W - 4 - (int)strlen(mark) : 28);
+            if (mark[0]) { pto(&s, PANEL_ROW_W - (int)strlen(mark)); ps(&s, mark); }
+        }
+}
+
+static void player_where(panel_t* p, pb_t* s, const sb_peer_t* q);
+static void players_text(panel_t* p, pb_t* s);
+
+/* "Players here", then everyone with where they are (with rooms: which room). */
 static void peer_rows(panel_t* p)
 {
-    int namew = 6, all = 0;
-    for (int i = 0; p->have_st && i < p->st.n; i++) {
-        all += listed(&p->st.peer[i]);
-        if (listed(&p->st.peer[i]) && !in_a_room(p, p->st.peer[i].idx)) {
+    int namew = 6;
+    for (int i = 0; p->have_st && i < p->st.n; i++)
+        if (listed(&p->st.peer[i])) {
             int w = (int)strlen(pname(&p->st.peer[i])) + 1;
             if (w > namew) namew = w;
         }
-    }
     pb_t s = add(p, R_INFO, 0);
-    ps(&s, "Players here: ");
-    if (all) { ps(&s, "you + "); pnum(&s, (unsigned)all); }
-    else ps(&s, "just you");
+    players_text(p, &s);
     for (int i = 0; p->have_st && i < p->st.n; i++) {
         const sb_peer_t* q = &p->st.peer[i];
-        if (!listed(q) || in_a_room(p, q->idx)) continue;
+        if (!listed(q)) continue;
         const char* mark = mark_text(p, q);
         int room = PANEL_ROW_W - 1 - namew - (mark[0] ? (int)strlen(mark) + 1 : 0);
         char where[32];
         pb_t w;
         pb(&w, where, room > 0 ? (room < (int)sizeof(where) ? room + 1 : (int)sizeof(where)) : 1);
-        where_text(p, &w, q);
+        player_where(p, &w, q);
         s = add(p, R_PEER, q->idx);
         pc(&s, ' ');
         ps(&s, pname(q));
@@ -390,9 +411,19 @@ static void exit_row(panel_t* p)
     if (p->host->exit_row && !(sbc_helper_caps & SB_CAP_LAUNCH)) line(p, R_EXIT, 0, p->host->exit_row);
 }
 
+/* The ways out: the lobby disc (from a game disc's panel), then the program's own exit. */
+static void exit_rows(panel_t* p)
+{
+    if (p->host->back_to_lobby && (sbc_helper_caps & SB_CAP_LOBBY_DISC)) line(p, R_LOBBY, 0, "Load the lobby disc");
+    exit_row(p);
+}
+
+static void home_rows(panel_t* p);
+static int more_count(const panel_t* p);
+
 static void lobby_rows(panel_t* p)
 {
-    int off = p->online && (p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT);
+    int off = p->online && lobby_off(p);
     if (p->online && !off && news_up(p) && !p->st.want) news_rows(p);
     else { pb_t s = add(p, R_INFO, 0); lobby_text(p, &s); }
     if (!p->online) {
@@ -402,17 +433,27 @@ static void lobby_rows(panel_t* p)
         return;
     }
     if (off) line(p, R_ONLINE, 0, "Go online");
+    if (p->rooms_on) {                      /* rooms first: players, games and settings are a screen each */
+        if (!off) home_rows(p);
+        exit_rows(p);
+        if (more_count(p)) {
+            pb_t s = add(p, R_MORE, 0);
+            ps(&s, "More");
+            if (p->host->can_rename) ps(&s, ": your name");
+            if (!off) ps(&s, p->host->can_rename ? ", go offline" : ": go offline");
+        }
+        if (p->host->can_leave) line(p, R_LEAVE, 0, "Back");
+        return;
+    }
     if (!off) {                             /* offline: nobody is listed, and nobody sees us */
         peer_rows(p);
-        if (p->rooms_on) room_list_rows(p);
-        if (!my_room(p)) game_rows(p);
+        game_rows(p);
     }
     if (p->host->can_rename) line(p, R_RENAME, 0, "Change your name");
-    if (p->host->back_to_lobby && (sbc_helper_caps & SB_CAP_LOBBY_DISC)) line(p, R_LOBBY, 0, "Load the lobby disc");
-    exit_row(p);
+    exit_rows(p);
     if (p->host->rescan) line(p, R_RESCAN, 0, "Look for games again");
     if (p->host->can_leave) line(p, R_LEAVE, 0, "Back");
-    if (!off) line(p, R_ONLINE, 0, "Go offline");
+    if (!off) line(p, R_OFFLINE, 0, "Go offline");
 }
 
 static void player_rows(panel_t* p)
@@ -426,6 +467,8 @@ static void player_rows(panel_t* p)
         line(p, R_UNASK, q->idx, "Stop playing together");
     } else if (q->i_ready & SB_R_ASKED) {
         line(p, R_UNASK, q->idx, "Cancel the ask");
+    } else if (p->rooms_on && member(p, q->idx)) {
+        line(p, R_INFO, 0, "In your room");
     } else if (p->rooms_on) {
         line(p, R_INVITEE, q->idx, "Invite to play");
     } else {
@@ -733,20 +776,27 @@ static void join_rows(panel_t* p)
     line(p, R_BACK, 0, "Back");
 }
 
-/* Every game here in title order, so a row never moves with who has what; grey: not everyone has it. */
-static void rgame_rows(panel_t* p)
+/* Our games but the link test, in title order (a row never moves with who has what); the count. */
+static int games_in_order(panel_t* p, int* order)
 {
-    int order[SB_MAX_GAMES], n = 0, grey = 0;
+    int n = 0;
     for (int i = 0; i < p->games.n && n < SB_MAX_GAMES; i++) {
-        if (!(p->games.game[i].flags & SB_GAME_HERE)) continue;
+        if (!(p->games.game[i].flags & SB_GAME_HERE) || p->games.game[i].id == LINK_TEST) continue;
         int k = n++;
         while (k && strcmp(panel_title(p, p->games.game[order[k - 1]].id), panel_title(p, p->games.game[i].id)) > 0) {
             order[k] = order[k - 1];
             k--;
         }
         order[k] = i;
-        grey |= !(p->games.game[i].flags & SB_GAME_PLAYABLE);
     }
+    return n;
+}
+
+/* Grey: not everyone in the room has it. */
+static void rgame_rows(panel_t* p)
+{
+    int order[SB_MAX_GAMES], n = games_in_order(p, order), grey = 0;
+    for (int k = 0; k < n; k++) grey |= !(p->games.game[order[k]].flags & SB_GAME_PLAYABLE);
     line(p, R_INFO, 0, "The room's game");
     for (int k = 0; k < n; k++) {
         const sb_game_t* g = &p->games.game[order[k]];
@@ -833,6 +883,91 @@ static void invite_rows(panel_t* p)
     line(p, R_BACK, 0, "Back");
 }
 
+static int have_game(const panel_t* p, uint32_t id)
+{
+    for (int i = 0; i < p->games.n; i++)
+        if (p->games.game[i].id == id && (p->games.game[i].flags & SB_GAME_HERE)) return 1;
+    return p->host->missing && !p->host->missing(p->host->user, id);
+}
+
+static int peers_here(const panel_t* p)
+{
+    int n = 0;
+    for (int i = 0; p->have_st && i < p->st.n; i++) n += listed(&p->st.peer[i]);
+    return n;
+}
+
+static void players_text(panel_t* p, pb_t* s)
+{
+    int all = peers_here(p);
+    ps(s, "Players here: ");
+    if (all) { ps(s, "you + "); pnum(s, (unsigned)all); }
+    else ps(s, "just you");
+}
+
+/* The first screen with rooms: Create, the rooms, then a row each for the players, the games and the link test. */
+static void home_rows(panel_t* p)
+{
+    if (!my_room(p)) line(p, R_CREATE, 0, "Create a room");
+    room_list_rows(p);
+    count_row(p, R_PLAYERS, "Players", (unsigned)peers_here(p));
+    int order[SB_MAX_GAMES], n = games_in_order(p, order);
+    const sb_peer_t* pt = partner(p);
+    char label[24];
+    pb_t s;
+    pb(&s, label, sizeof(label));
+    ps(&s, "Games");
+    if (pt) {                                   /* the pair's list: the ones both can play */
+        n = 0;
+        for (int i = 0; i < p->games.n; i++) n += (p->games.game[i].flags & SB_GAME_PLAYABLE) != 0;
+        ps(&s, " with ");
+        ps(&s, pname(pt));
+    }
+    count_row(p, R_GAMES, label, (unsigned)n);
+    if (have_game(p, LINK_TEST)) line(p, R_LINKTEST, 0, "Link test (no players needed)");
+}
+
+static void players_rows(panel_t* p)
+{
+    peer_rows(p);
+    if (!peers_here(p)) { line(p, R_INFO, 0, " Nobody else here yet"); grey_last(p); }
+    line(p, R_BACK, 0, "Back");
+}
+
+/* Our games: picked alone, one opens a room for it; in a room, the host's pick is the room's game. */
+static void games_rows(panel_t* p)
+{
+    int mine = my_room(p), host = i_host(p), order[SB_MAX_GAMES], n = games_in_order(p, order), grey = 0;
+    if (!mine && partner(p)) { game_rows(p); line(p, R_BACK, 0, "Back"); return; }     /* a 1:1 ask from an older client */
+    line(p, R_INFO, 0, !mine ? "Your online games" : host ? "Pick the room's game" : "Games in this room");
+    for (int k = 0; k < n; k++) {
+        const sb_game_t* g = &p->games.game[order[k]];
+        int on = mine ? 0 : players_on(p, g->id);
+        pb_t s = add(p, !mine ? R_GAME : host ? R_RPICK : R_INFO, g->id);
+        ps(&s, mine && g->id == p->room.game ? "> " : " ");
+        psn(&s, panel_title(p, g->id), on ? 22 : 26);
+        if (on) { pto(&s, 24); pnum(&s, (unsigned)on); ps(&s, " on it"); }
+        if (mine && !(g->flags & SB_GAME_PLAYABLE)) { grey_last(p); grey = 1; }
+    }
+    if (!n) line(p, R_INFO, 0, p->host->no_games ? p->host->no_games : " None");
+    else if (!mine) { line(p, R_INFO, 0, " Pick one to open a room for it"); grey_last(p); }
+    if (grey) { line(p, R_INFO, 0, " Grey: not everyone has it"); grey_last(p); }
+    line(p, R_BACK, 0, "Back");
+}
+
+static int more_count(const panel_t* p)
+{
+    return (p->host->can_rename != 0) + (p->host->rescan != 0) + (p->online && !lobby_off(p));
+}
+
+static void more_rows(panel_t* p)
+{
+    if (p->host->can_rename) line(p, R_RENAME, 0, "Change your name");
+    if (p->host->rescan) line(p, R_RESCAN, 0, "Look for games again");
+    if (p->online && !lobby_off(p)) line(p, R_OFFLINE, 0, "Go offline");
+    line(p, R_BACK, 0, "Back");
+}
+
 static void caption(panel_t* p, const char* a, const char* b)
 {
     pb_t s;
@@ -855,8 +990,8 @@ static int find_row(const panel_t* p, int kind)
 /* Rows a cursor must never land on by itself. */
 static int risky(int kind)
 {
-    return kind == R_DCANCEL || kind == R_DGO || kind == R_RLEAVE || kind == R_ONLINE || kind == R_END || kind == R_KICK ||
-           kind == R_RGAME || kind == R_RPRIV;
+    return kind == R_DCANCEL || kind == R_DGO || kind == R_RLEAVE || kind == R_ONLINE || kind == R_OFFLINE || kind == R_END ||
+           kind == R_KICK || kind == R_RGAME || kind == R_RPRIV;
 }
 
 static int seek(const panel_t* p, int i, int d)
@@ -898,12 +1033,14 @@ static void build(panel_t* p)
                 if (p->row[i].kind == p->want_kind &&
                     (p->row[i].arg == p->want_arg || (p->want_kind == R_GAME && !p->want_arg)))
                     p->sel = i;
-            if (p->sel < 0 && (p->want_kind == R_CREATE || p->want_kind == R_ROOM)) {
+            if (p->sel < 0 && (p->want_kind == R_CREATE || p->want_kind == R_ROOM || p->want_kind == R_ONLINE ||
+                               p->want_kind == R_OFFLINE || find_row(p, R_ONLINE) >= 0)) {
                 for (int i = 0; i < p->n && p->sel < 0; i++) {  /* the default: our room, else Create */
                     const sb_room_entry_t* e = p->row[i].kind == R_ROOM ? room_entry(p, (uint8_t)p->row[i].arg) : 0;
                     if (e && (e->flags & SB_RF_MINE)) p->sel = i;
                 }
                 if (p->sel < 0) p->sel = find_row(p, R_CREATE);
+                if (p->sel < 0) p->sel = find_row(p, R_ONLINE);
                 if (p->sel < 0) p->sel = find_row(p, R_GAME);
                 if (p->sel < 0) place_safe(p);
             }
@@ -983,6 +1120,18 @@ static void build(panel_t* p)
     case PANEL_S_INVITE:
         caption(p, "Room - ", "invite");
         invite_rows(p);
+        break;
+    case PANEL_S_PLAYERS:
+        caption(p, "Online - ", "players");
+        players_rows(p);
+        break;
+    case PANEL_S_GAMES:
+        caption(p, "Online - ", "games");
+        games_rows(p);
+        break;
+    case PANEL_S_MORE:
+        caption(p, "Online - ", "more");
+        more_rows(p);
         break;
     case PANEL_S_CONFIRM:
         caption(p, p->cf_q, "");
@@ -1171,7 +1320,7 @@ static void prompt(panel_t* p, int kind, uint8_t arg)
 static void raise_asks(panel_t* p)
 {
     if (p->screen == PANEL_S_ASK && !prompt_stands(p)) back(p);
-    if (p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT) return;     /* nobody reaches us offline */
+    if (lobby_off(p)) return;     /* nobody reaches us offline */
     for (int i = 0; p->have_st && i < p->st.n; i++) {
         const sb_peer_t* q = &p->st.peer[i];
         uint32_t bit = 1u << (q->idx & 31);
@@ -1275,7 +1424,8 @@ int panel_poll(panel_t* p)
     }
     raise_asks(p);
     if (p->screen == PANEL_S_LOBBY || p->screen == PANEL_S_PLAYER || p->screen == PANEL_S_ASK ||
-        p->screen == PANEL_S_RJOIN || room_screen(p->screen)) {
+        p->screen == PANEL_S_RJOIN || p->screen == PANEL_S_PLAYERS || p->screen == PANEL_S_GAMES ||
+        p->screen == PANEL_S_MORE || room_screen(p->screen)) {
         int sel = p->sel, kind = sel < p->n ? p->row[sel].kind : -1;
         uint32_t arg = sel < p->n ? p->row[sel].arg : 0;
         build(p);
@@ -1323,7 +1473,7 @@ static int pick(panel_t* p, uint32_t id)
     }
     const char* why = p->host->missing ? p->host->missing(p->host->user, id) : 0;
     if (why) { panel_message(p, "Online", why); return PANEL_EV_NONE; }
-    if (!pt && p->rooms_on && !my_room(p)) {     /* alone: open a room for it and wait there for players */
+    if (!pt && p->rooms_on && !my_room(p) && id != LINK_TEST) {     /* alone: open a room for it and wait there */
         if (room_do(p, SB_RO_CREATE, 0, 0) >= 0 && room_do(p, SB_RO_GAME, 0, id) >= 0) p->opening = 1;
         return PANEL_EV_POLL;
     }
@@ -1487,6 +1637,8 @@ static int room_select(panel_t* p, const panel_row_t* r)
         int had = my_room(p);
         back(p);
         got = room_do(p, SB_RO_INVITE, (uint8_t)r->arg, 0);
+        if (got == 0 && !had)                       /* the new room opens over the first screen */
+            while (p->depth && p->screen != PANEL_S_LOBBY) back(p);
         if (got == 1) {                 /* their screen shows no rooms: a 1:1 ask instead */
             ps(&s, "Asked ");
             ps(&s, q ? pname(q) : "them");
@@ -1500,6 +1652,7 @@ static int room_select(panel_t* p, const panel_row_t* r)
     case R_RPICK:
         back(p);
         got = room_do(p, SB_RO_GAME, 0, r->arg);
+        if (was == PANEL_S_GAMES && got >= 0) go(p, PANEL_S_ROOM);
         if (got > 0) {
             pnum(&s, (unsigned)got);
             ps(&s, got == 1 ? " player doesn't have " : " players don't have ");
@@ -1554,16 +1707,31 @@ static int select_row(panel_t* p, const panel_row_t* r)
         go(p, PANEL_S_PLAYER);
         return PANEL_EV_NONE;
     case R_GAME:
+        if (p->screen == PANEL_S_GAMES) back(p);    /* the room it opens sits over the first screen */
         return pick(p, r->arg);
-    case R_ONLINE: {
-        int on = p->st.lobby == SB_LB_OFFLINE || p->st.lobby == SB_LB_IDLE_LEFT;
+    case R_LINKTEST:
+        return pick(p, LINK_TEST);
+    case R_PLAYERS:
+        go(p, PANEL_S_PLAYERS);
+        return PANEL_EV_NONE;
+    case R_GAMES:
+        go(p, PANEL_S_GAMES);
+        return PANEL_EV_NONE;
+    case R_MORE:
+        go(p, PANEL_S_MORE);
+        return PANEL_EV_NONE;
+    case R_ONLINE:
+    case R_OFFLINE: {
+        int on = r->kind == R_ONLINE;
         if (!on && !s_confirmed) {
-            confirm(p, R_ONLINE, 0, 0, "Go offline?", "You leave the lobby", my_room(p) ? "and your room" : 0,
+            confirm(p, R_OFFLINE, 0, 0, "Go offline?", "You leave the lobby", my_room(p) ? "and your room" : 0,
                     "Go offline", 1);
             return PANEL_EV_NONE;
         }
-        p->want_kind = on ? R_CREATE : R_ONLINE;   /* back online the row is "Go offline": not there */
+        while (p->depth && p->screen != PANEL_S_LOBBY) back(p);
+        p->want_kind = on ? R_CREATE : R_ONLINE;
         p->want_arg = 0;
+        build(p);
         return sbc_online(on) ? PANEL_EV_POLL : helper_refused(p);
     }
     case R_RESCAN:

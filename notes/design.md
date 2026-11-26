@@ -387,8 +387,13 @@ same. It is a state machine on top of `sbc.c`:
 - An ask pops up over any screen once, until it is withdrawn or asked again. A greyed game is refused with its
   reason and never sent as PICK. PICK 1 shows "Loading", 0 "Put in", 3 waits for the LOAD.
 
-With a rooms helper the lobby lists the players not in a room, then the rooms, then Create a room and (out of a
-room) the games; a room has its own screen, and invites and seat requests pop up like an ask (*Rooms*).
+With a rooms helper the first screen is the rooms: Create a room (out of a room), each room's host, seats,
+public or private and game (ours first), then a row each for Players, Games and, when this console has the link
+test disc, Link test (a plain PICK: it needs no room or other players); the counts sit in a right-hand column and
+follow every poll. Players and Games are screens of their own; a game picked out of a room opens a room for it, and
+in a room the host's pick is the room's game. Change your name, Look for games again and Go offline are under More.
+A room has its own screen, and invites and seat requests pop up like an ask (*Rooms*). Without rooms (an older
+helper) the first screen is the players and the games, as before.
 
 The lobby disc (`lobby/`, NAS `Saturn/online/SBLOBBY`) is that panel on a disc of its own: HELLO version 5, caps
 `5F` (no 100), game 0, title `SATURN ONLINE`, so peers list it IN MENU and its helper uses its own game folders.
