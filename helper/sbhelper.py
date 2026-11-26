@@ -737,6 +737,7 @@ class Links:
         self.on_want = lambda game: None    # the partner picked a game: the Helper loads it if it can
         self.on_game_over = lambda game, why: None      # a game our Saturn was playing ended
         self.hook_reset = lambda game: False            # a switch to game: our Saturn's hook resets it (no launcher)
+        self.reset_needed = False                       # a switch left our Saturn in the old game: its player resets
         self.drop_line = lambda why: None               # end the local call (the Server's)
         self.games_source = lambda: (0, [], True)   # (gen, [(id, title)], plain)
         self.ls = None                  # Lockstep, when a session file is given (or a room starts one)
@@ -3346,6 +3347,8 @@ class Lockstep:
         f = self.feed
         if not (self.active and f is not None):
             return
+        if not (f.can_reset and self.L.hook_reset(stop["game"])) and self.L.hook_reset(stop["game"]):
+            self.L.reset_needed = True          # nothing here can reset it: its player must
         if f.can_reset and self.L.hook_reset(stop["game"]):
             log.info("lockstep %08X: our Saturn's hook resets the console at run %d (stop frame %s)", self.sid, f.run,
                      stop["frame"])
@@ -3367,9 +3370,10 @@ class Lockstep:
         f = self.relay.next
         self.relay.hold = f if self.relay.hold is None else min(self.relay.hold, f)
         self.stop = dict(frame=self.relay.hold, game=game, t=now, done=done, sent=0.0)
-        log.info("lockstep %08X: every console stops at frame %d (next game %08X)", self.sid, self.stop["frame"], game)
+        frame = self.stop["frame"]
+        log.info("lockstep %08X: every console stops at frame %d (next game %08X)", self.sid, frame, game)
         self._stop_tick(now)
-        return self.stop["frame"]
+        return frame
 
     def _stopped(self):
         """Sources in the session that have not reached the stop frame (those never heard from are not waited on)."""
@@ -3380,7 +3384,7 @@ class Lockstep:
             if s in r.dead or (s != self.src and s not in heard) or (s == self.src and not self.active):
                 continue
             run = self.feed.run if s == self.src else self.runs.get(s, -1)
-            if run < st["frame"]:
+            if 0 <= run < st["frame"] or (run < 0 and s != self.src and s not in self.runs):
                 out.append(s)
         return out
 
@@ -6413,6 +6417,8 @@ class Helper:
         L = self.links
         if not L or not L.want or L.want == self.game and L.local["where"] == W_SWITCHBOARD:
             return None
+        if L.reset_needed:
+            return "Press Reset on your Saturn"
         if self.saturn_caps & CAP_LOADS_DISCS or (self.launcher and self.launcher.available() and
                                                   self.client_games is None and self.shelf.find(L.want)):
             return None
@@ -6769,7 +6775,7 @@ class Helper:
                 L = self.links
                 L.touch_counts = ver >= LOBBY_SATURN_VERSION
                 L.touch()
-                L.loading = L.want_launch = False
+                L.loading = L.want_launch = L.reset_needed = False
                 L.end_patch("re-attach")
                 if L.ls and L.ls.active:
                     L.ls.end("our Saturn re-attached")
@@ -7201,7 +7207,7 @@ class Companion:
                    "host": L.rooms.name_of(ls.host_hid), "you_host": ls.host, "started": ls.active,
                    "you": {"seat": None if ls.seat is None else ls.seat + 1, "stalls": f.aux["stalls"],
                            "drops": f.aux["drops"], "rx_bad": f.aux["rx_bad"], "runs": f.run + 1},
-                   "report": None}
+                   "report": None, "desyncs": ls.relay.desync if ls.relay else None, "sid": "%08x" % ls.sid}
             h = ls.health
             if h:
                 rows = [dict(x, seat=i + 1, name=names[i]) for i, x in enumerate(h["rows"][:len(names)])]

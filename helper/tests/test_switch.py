@@ -109,6 +109,18 @@ class Switch(test_rooms.Rooms):
         self.assertEqual(a.rooms.room().start["game"], GH)
         self.assertTrue(self.out["C"].endswith(sb.ls_reset()))          # it leaves too: nobody stays in the old game
 
+    def test_a_console_whose_game_never_started_is_not_waited_on_and_its_player_resets(self):
+        a, b, c = ls = self.room3()
+        self.play([a, b], 30)                                           # C's game sits at its boot prompt: no runs
+        self.advance(1.0)
+        t0 = self.clock()
+        a.rooms.switch(GH)                                              # bundle 0 waits for C: nobody moved
+        self.until(lambda: a.ls.sid is None, 3, "ended without waiting for C")
+        self.assertLess(self.clock() - t0, sb.LS_STOP_S)
+        self.advance(1.0)
+        self.assertTrue(c.reset_needed)                                 # nothing can reset C: its player is told to
+        self.assertFalse(b.reset_needed)
+
     def test_restart_starts_the_same_game_again(self):
         a, b, c = ls = self.room3()
         self.play(ls, 30)
