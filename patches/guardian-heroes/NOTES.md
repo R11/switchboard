@@ -267,6 +267,13 @@ each helper.
 After CONNECT the game sends only SNDOFF/SNDON and SSHOFF/SSHON (SMPC 07 06 03 02); no NetLink power cycle, no UART
 access.
 
+## Installed (2026-11-25, the v3 wire)
+
+- NAS `Saturn/online/SBGH/` and `device-sdcards/satiator/real-hw-test-20261124/online/SBGH/`: Track 01 md5
+  43e82aad213e73804d36fad28245b5cb, match id 928528A2. The ones before (9e6b22c8..., match id A06F0BFF) and the cue
+  (unchanged) are in `/volume1/games/sb-backup-ghmega-v3/{mister,rhw}/SBGH/`.
+- The helper did not change; nothing installed on the MiSTer or the DreamPi.
+
 ## Installed (2026-11-24, MACL)
 
 - NAS `Saturn/online/SBGH/`: Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a (match id A06F0BFF, the `-mhitachi` hook;

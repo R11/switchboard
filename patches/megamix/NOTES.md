@@ -229,6 +229,13 @@ of play, 5 fights each:
 After CONNECT the boot sends CKCHG352, MSHON, SSHOFF, SSHON, SNDOFF, SNDON (SMPC 0E 00 03 02 07 06) once; no NetLink
 power cycle, no UART access. CKCHG352 with a call up: Open, below.
 
+## Installed (2026-11-25, the v3 wire)
+
+- NAS `Saturn/online/SBMEGA/` and `device-sdcards/satiator/real-hw-test-20261124/online/SBMEGA/`: Track 01 md5
+  a5d4ee6255a9fe70202e838520c96f35, match id 3BFAA740. The ones before (7d6b4096..., match id 0A7D10A9) and the cue
+  (unchanged) are in `/volume1/games/sb-backup-ghmega-v3/{mister,rhw}/SBMEGA/`.
+- The helper did not change; nothing installed on the MiSTer or the DreamPi.
+
 ## Installed (2026-11-23)
 
 - NAS `Saturn/online/SBMEGA/` (SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin`, the other 41 tracks hard-linked
