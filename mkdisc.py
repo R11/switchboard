@@ -23,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SATURN_LIBS = Path(os.environ.get("SATURN_LIBS", "/Users/r11/Projects/retro/saturn/libs"))
 sys.path.insert(0, str(SATURN_LIBS / "saturn-io" / "examples" / "netlink-dialtest"))   # same checkout build.sh uses
+sys.path.insert(0, str(HERE))           # the PATCH-YOUR-OWN kit carries mkcue.py beside this file
 from mkcue import mode1_sector  # noqa: E402
 
 SECTOR = 2352

@@ -1738,6 +1738,45 @@ static void test_link_test_row(void)
     host.missing = 0;
 }
 
+/* rig/uxbench.py's presses on the MiSTer, replayed: it walks by counts, so a layout change shows up here first. */
+static void test_uxbench_route(void)
+{
+    start("rig/uxbench.py: Create, down over Rooms to Players, down to Games, A, Bomberman by title order, A");
+    rooms_lobby();
+    fake.rooms.n = 0;
+    fake_game(WH, SB_GAME_HERE | SB_GAME_PLAYABLE, "WINTER HEAT");
+    fake_game(GH, SB_GAME_HERE | SB_GAME_PLAYABLE, "GUARDIAN HEROES");
+    fake_game(LT, SB_GAME_HERE | SB_GAME_PLAYABLE, "LINK TEST");
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(!strcmp(at_cursor(), "Create a room"), "opens on Create: '%s'", at_cursor());
+    press(PANEL_DOWN);
+    CHECK(!strcmp(at_cursor(), counted("Players", 2)), "over the heading: '%s'", at_cursor());
+    press(PANEL_DOWN);
+    press(PANEL_A);
+    CHECK(P.screen == PANEL_S_GAMES, "Games");
+    for (int i = 0; i < 2; i++) press(PANEL_DOWN);      /* DIE HARD, GUARDIAN HEROES, SATURN BOMBERMAN: no LINK TEST */
+    CHECK(strstr(at_cursor(), "SATURN BOMBERMAN") != 0, "on Bomberman: '%s'", at_cursor());
+    fake.log[0] = '\0';
+    press(PANEL_A);
+    CHECK(strstr(fake.log, "do 1 0 0;do 6 0 BEA659FF;") != 0, "CREATE then GAME: %s", fake.log);
+
+    start("rig/uxbench.py: a game disc's panel back in its room: B, right (More), up, A loads the lobby disc");
+    host.back_to_lobby = host.can_rename = 1;
+    panel_init(&P, &host);
+    panel_set_online(&P, 1, 0, "R11");
+    sbc_helper_caps |= SB_CAP_LOBBY_DISC | SB_CAP_LAUNCH;
+    host_room();
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    press(PANEL_B);
+    press(PANEL_RIGHT);
+    CHECK(!strncmp(at_cursor(), "More", 4), "right: the last row: '%s'", at_cursor());
+    press(PANEL_UP);
+    CHECK(!strcmp(at_cursor(), "Load the lobby disc"), "up: '%s'", at_cursor());
+    fake.pick_ret = 1;
+    CHECK(panel_input(&P, PANEL_A) == PANEL_EV_LOADING && panel_loading(&P) == SB_PICK_LOBBY, "it loads");
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -1773,6 +1812,7 @@ int main(void)
     test_round6();
     test_rooms_first();
     test_rooms_first_room_and_games();
+    test_uxbench_route();
     test_link_test_row();
     test_rooms_first_partner();
     printf("%d checks, %d failed\n", checks, fails);

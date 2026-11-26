@@ -8,6 +8,7 @@ disc. Bots follow HOST into whatever public room HOST is in, accept HOST's invit
 follows the current mode.
 
   /usr/bin/python3 rig/botround.py start [--dir /tmp/botround] [--host R11] [--names BOT2,...] [--port 20013]
+                                         [--game-from SBBOMB.cue]     the game's id and title from the disc itself
   /usr/bin/python3 rig/botround.py ctl [BOT3] idle|select|walk|play|lobby|leave|join [HOST]
   /usr/bin/python3 rig/botround.py ctl status|stop|follow HOST|auto on|off
   /usr/bin/python3 rig/botround.py ctl [BOT3] pause [RUN] | resume       stop sending pads from RUN (a slow console)
@@ -41,7 +42,7 @@ from fakemister import FakeMister  # noqa: E402
 from lsbots import bot_pad  # noqa: E402
 
 sb = test_e2e.sb
-BOMBERMAN = 0x0B2E57F2          # SBBOMB (patches/bomberman)
+BOMBERMAN = 0x35F3A276          # SBBOMB v3 (patches/bomberman); --game-from reads the disc's own
 CTL_PORT = 7791
 LOST_S = 120                    # an intro movie on the slowest console holds every seat this long
 BOOT_S = 2.0                    # a reset: the disc's switchboard calls the helper again after this
@@ -675,6 +676,8 @@ def main():
     ap.add_argument("--port", type=int, default=20013, help="first helper port; LAN announces reach 20011-20019")
     ap.add_argument("--host", default="R11", help="follow this player into its public room")
     ap.add_argument("--game", type=lambda x: int(x, 16), default=BOMBERMAN)
+    ap.add_argument("--game-from", metavar="CUE", help="the game's match id and title from this disc (as the helper "
+                    "reads it), e.g. the NAS's online/SBBOMB/SBBOMB.cue")
     ap.add_argument("--title", default="SATURN BOMBERMAN", help="the game disc's title (rooms seat by it)")
     ap.add_argument("--disc", default="SBBOMB", help="the game disc's folder name")
     ap.add_argument("--ctl-port", type=int, default=CTL_PORT)
@@ -683,6 +686,11 @@ def main():
     ap.add_argument("--stun")
     ap.add_argument("--host-standin")
     a = ap.parse_args()
+    if a.game_from:
+        got = sb.read_disc(a.game_from)
+        if not got:
+            ap.error("%s: no switchboard payload" % a.game_from)
+        a.game, a.title = got
     a.dir = os.path.abspath(a.dir)
     a.players = len(a.names.split(",")) + 1
     a.host = a.host.upper()

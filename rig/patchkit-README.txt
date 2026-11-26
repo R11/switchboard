@@ -1,0 +1,88 @@
+MAKE THE ONLINE DISCS FROM YOUR OWN DISC IMAGES
+===============================================
+
+The online folder in this package holds ready-made discs. This folder lets someone make the
+same discs from their own images instead. One command makes them all.
+
+What you need
+-------------
+  - Python 3 (tested with 3.9 and 3.11). Mac and Linux usually have it ("python3 --version" in a
+    Terminal). Windows: install it from python.org and use "py" where this says "python3".
+    Nothing else: no compiler, no Docker. The switchboard and the game hooks come prebuilt in
+    bin/.
+  - Free disk space: up to about 350 MB per game if your images and the output are on the same drive
+    (the music tracks are hard-linked, not copied), or a full copy of each game if not.
+  - Your disc images as .cue + .bin (one .bin per track, the usual Redump layout).
+
+Which image each disc needs
+---------------------------
+The script checks the first track (Track 01) of every image by md5 and refuses any other
+version, because a different version would make a disc that does not work online.
+
+  Disc      Source image                                      Track 01 md5
+  SBBOMB    Saturn Bomberman (USA) (1S)   [Redump]            b0911243c1b96bdab6ecb5a641e81b4b
+  SBGH      Guardian Heroes (USA)         [Redump]            bfd0671f56d4580627f3a607cf1044a8
+  SBMEGA    Fighters Megamix (USA) (RE)   [Redump]            ce4bfcd83a6efdba045d0ced146b9fa4
+
+  These six need the XBAND build of the game, not the plain retail disc: an image that already
+  has the XBAND online patch from the XBAND game patch releases. The plain retail images will
+  not match and are refused.
+
+  SBDH      Die Hard Arcade (USA), XBAND build H7              11e8643b0b4f05ddc0f5e170d8e1f33a
+  SBLB      Last Bronx (USA), XBAND build H9 IP1               9deca82a8b8fefdbeb17194be2aab93d
+  SBHERC    Herc's Adventures (USA), XBAND build H6            9b35764647e96c9978ccc3da715d112a
+  SBTOUGE   Touge King The Spirits (Japan), XBAND build H11    b837cfc1e395c3e536f2bf5f8fed6e15
+  SBWHEAT   Winter Heat (USA), XBAND build W16 rate2           950a9d6101cd0ebdc46f3990f4a3d8a8
+  SBKERIO   Keriotosse! (Japan), XBAND build val6 rc r2        b64aef883ceef277aa764575357b142b
+
+  SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
+
+The Bomberman, Guardian Heroes and Megamix steps also check the game's main program file
+inside the image, so a wrong image stops there too.
+
+Make them
+---------
+Open a Terminal (Windows: PowerShell) in this PATCH-YOUR-OWN folder.
+
+All at once (it searches the folder you give it, and its subfolders, for the images above):
+
+    python3 mkonline.py all "/path/to/my images" "/path/to/output"
+
+One game:
+
+    python3 mkonline.py SBGH "/path/to/Guardian Heroes (USA).cue" "/path/to/output"
+
+List the games and the images they need:
+
+    python3 mkonline.py list
+
+The result is /path/to/output/online/<DISC>/, ready to copy into the online folder on the SD
+card. Your own images are never changed.
+
+Each line it prints ends with "matches this kit's reference build" when the new Track 01 is
+byte for byte the one made in testing. Anything else means something is different: keep the
+output and report it.
+
+How the result compares with the discs in the online folder
+-----------------------------------------------------------
+Made with this kit from the images above (tested 2026-11-25 in an empty folder, Python 3.11 on
+Linux): all nine discs are byte for byte the online folder's, Track 01, the music tracks and the
+cue.
+
+The game's online identity (its match id, worked out from the game's own files) is the same
+either way, so these discs play with the ones in the online folder.
+
+The cue file is named <DISC>.cue. The new Track 01 is named after your source .cue, so if your
+.cue has a different name the file names differ but the contents do not.
+
+What is in this folder
+----------------------
+  mkonline.py               the one command above
+  mkdisc.py, mkcue.py       put the switchboard into a disc image (switchboard repo, saturn-libs)
+  patches/*/mk*.py          lay out Bomberman, Guardian Heroes and Megamix as XBAND discs with
+                            the network hook
+  bin/switchboard.bin       the switchboard program (switchboard, 2026-11-25: rooms first)
+  bin/hook-*.bin, *.sym     the network hooks for the three games above
+  lib/                      Sega's XBAND files (LOADER.BIN and the rest) that the XBAND disc
+                            layout needs; they are on every XBAND disc
+  MD5SUMS.txt               md5 of every file here

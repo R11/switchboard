@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """uxbench.py: the user's MiSTer lobby run, with checks: Saturn Online.mgl, the cursor over headings, a game picked
-alone opens a room, a headless player (rig/roombots.py on the Mac) joins, the host starts, a reset (a core reload of
-the game's MGL: MiSTer_cmd has no reset) lands in that disc's panel with no second load, Back to lobby loads the
-lobby disc.
+from Games (rooms first) opens a room, a headless player (rig/roombots.py on the Mac) joins, the host starts, a reset
+(a core reload of the game's MGL: MiSTer_cmd has no reset) lands in that disc's panel with no second load, Load the
+lobby disc loads it.
 
   /usr/bin/python3 rig/uxbench.py OUT [--game-mgl netlink-mgl/sb-bomb.mgl]
 
 The MiSTer's Switch Pro pad is unbound for the virtual pad and bound again at the end; the core goes back to the menu.
 """
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -21,6 +22,16 @@ sys.path.insert(0, str(HERE))
 import lobbydisc as ld  # noqa: E402
 
 LOG = "/media/fat/Scripts/.netlink/sbhelper.log"
+GAMES = "/media/fat/Scripts/.netlink/sbhelper_games.json"     # the helper's shelf: the panel's Games list
+LINK_TEST = 0x4C4E4B54
+
+
+def games_row(title):
+    """(downs from the Games screen's first row to TITLE, its match id): the panel lists our games but the link test
+    in title order."""
+    games = sorted((g["title"], g["id"]) for g in json.loads(ld.ssh("cat %s" % GAMES)) if g["id"] != LINK_TEST)
+    k = [t for t, _ in games].index(title)
+    return k, games[k][1]
 
 
 def mlog(since):
@@ -66,14 +77,15 @@ def main():
         ld.expect("the lobby disc called its helper", until(r"HELLO ver 5 caps 0000025F game 00000000", t0, 60))
         time.sleep(3)
         ld.mshot(out, "01_lobby")
-        moves("up")
-        ld.mshot(out, "02_up_over_the_heading")
-        moves(*(["down"] * 6))                          # up went to "Create a room"; six down: BOMBERMAN
+        moves("down")                                   # from Create over the Rooms heading: Players
+        ld.mshot(out, "02_down_over_the_heading")
+        downs, bomb = games_row("SATURN BOMBERMAN")
+        moves("down", "a", *(["down"] * downs))         # Games, then Bomberman (test_uxbench_route)
         ld.mshot(out, "03_on_bomberman")
         t1 = now()
         moves("a")
-        ld.expect("a game picked alone: CREATE then GAME, no load_core",
-                  until(r"ROOM_DO 6 0 BEA659FF -> OK", t1, 20) and "load_core" not in mlog(t1), mlog(t1)[-400:])
+        ld.expect("a game picked from Games: CREATE then GAME, no load_core",
+                  until(r"ROOM_DO 6 0 %08X -> OK" % bomb, t1, 20) and "load_core" not in mlog(t1), mlog(t1)[-400:])
         ld.mshot(out, "04_room_waits")
 
         bot = subprocess.Popen(["/usr/bin/python3", str(HERE / "roombots.py"), str(bots), "--names", "BOT5", "--port",
@@ -103,7 +115,7 @@ def main():
         # the bot's game plays on (its helper idles our seat), so the room rightly stays PLAYING here
 
         t4 = now()
-        moves("right", "a")                             # the last row: Back to lobby
+        moves("b", "right", "up", "a")                  # panel/tests test_uxbench_route
         ld.expect("Back to lobby: PICK the lobby, load_core",
                   until(r"PICK the lobby: loading online/SBLOBBY/SBLOBBY.cue", t4, 20) and
                   until(r"load_core /media/fat/_Console/\.sbhelper\.mgl sent", t4, 20), mlog(t4)[-400:])
