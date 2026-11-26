@@ -23,6 +23,7 @@ version, because a different version would make a disc that does not work online
   SBBOMB    Saturn Bomberman (USA) (1S)   [Redump]            b0911243c1b96bdab6ecb5a641e81b4b
   SBGH      Guardian Heroes (USA)         [Redump]            bfd0671f56d4580627f3a607cf1044a8
   SBMEGA    Fighters Megamix (USA) (RE)   [Redump]            ce4bfcd83a6efdba045d0ced146b9fa4
+  SBDHL     Die Hard Arcade (USA), retail                     cf92e7e4283e4b00a74855d5ec98a35f
 
   These six need the XBAND build of the game, not the plain retail disc: an image that already
   has the XBAND online patch from the XBAND game patch releases. The plain retail images will
@@ -37,7 +38,7 @@ version, because a different version would make a disc that does not work online
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
-The Bomberman, Guardian Heroes and Megamix steps also check the game's main program file
+The Bomberman, Guardian Heroes, Megamix and Die Hard (SBDHL) steps also check the game's main program file
 inside the image, so a wrong image stops there too.
 
 Make them

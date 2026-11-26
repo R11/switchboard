@@ -1,0 +1,92 @@
+# Die Hard Arcade (USA): two-player co-op online from the retail disc
+
+Disc: Die Hard Arcade (USA) MK-81057 V1.001 (19961101), NAS `mister/Saturn/5_OTHER/Die Hard Arcade (USA)/` (Track 01
+data md5 cf92e7e4283e4b00a74855d5ec98a35f, 42 CD-DA tracks); 0.BIN md5 a61f8d27fcf808efa87812f8c0878ebd. No XBAND
+files on the stock disc. The XBAND build H7 (SBDH) is a different disc: its game is this 0.BIN with Catapult's own
+exchange patched in; this patch does not use it.
+
+## Build
+
+```sh
+./build.sh                                                            # build/hook.bin (DIAG=1: the bench dump)
+HARNESS=1 ./build.sh && DH_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook    # rig/lsharness.py
+/usr/bin/python3 -I mkdh.py "SRC.cue" OUT --name SBDHL                # XBAND layout + hook, untouched audio
+/usr/bin/python3 -I ../../mkdisc.py OUT/SBDHL.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC
+```
+
+The disc's title is DIE HARD ARCADE 2P: the helper's rooms give that title two lockstep seats, 2-byte pads, delay 6
+(helper/sbhelper.py ROOM_GAMES), while the XBAND build's DIE HARD ARCADE stays a relay game. mkdh.py --plain builds
+a disc that boots as the stock one with the hook in the system IP (no modem: the hook plays as the stock game).
+
+## The disc
+
+mkfm.py's layout (`0` = LOADER.BIN, XBMAP.BIN, FLD_KNL.BIN, DHIP.BIN, DHINFO/, XBAND/). The game's files stay in the
+root after `0` and are listed again in DH/ (0.BIN first: FLD_KNL loads the game directory's first file); DH/ takes
+the stock root's extent, all 5 of its sectors. The game's GFS_LoadDir table holds 200 entries (0x06009DAE), so the
+XBAND entries go after the game's files. The IP's header says 0x1000 bytes; DHIP.BIN (and the --plain system IP)
+say 0x2000, the hook's tail being in the second 4 KB.
+
+## The hook (DHIP.BIN tail 0x06002E40-; bss 0x06002200; mailbox 0x06003FF8/0x06003FFC)
+
+- Boot (the IP's jsr literal 0xE2C): zeroes the hook's bss, takes START's seed (`4C53 <seats> 02`) and the session
+  seed from the mailbox, zeroes 0x060CB470-0x06100000 and low RAM (0.BIN's crt0 clears only its bss,
+  0x06096D9C-0x060CB470) and enters 0x06004000.
+- The frame wait 0x06029E24 (called once per game step by every loop, 60 or 30 steps a second): its first 12 bytes
+  jump to `hook_wait`, which does what it did (in-wait flag, step count 0x0609FD60, wait for vblank-in then a flip,
+  idle counts, clear the flip and field count) and then, in a session, the step.
+- Lockstep starts at the first frame wait after the main state loop set up its heap (0x060971B8): before that the
+  boot's LOADING screen streams DRAM.BIN to low RAM for as many steps as the CD takes. At arming the hook sets the
+  step count 0x0609FD60 to the session seed's high half and the RNG 0x060A0840 to the seed, and patches (a dropped
+  call puts them back): PRESS START's and the title menu's countdowns to the attract (0x060060BE, 0x060061C4: add
+  #-1 -> add #0) and the CD prefetch 0x0600A0E4 (-> rts with 4, as when the drive is busy: area loads block).
+- The step (main-loop context): this console's port 1 (as the last vblank-out read it) goes up, the hook waits for
+  the run's bundle, and the game's own pad read 0x060158C8 runs twice, latest-pad pass (arg 1) then the step's update
+  (arg 0, edges, credits, P2's join), with its SBL per-get (bsrf literal 0x0601597C) answered with both bundle pads
+  as two digital ports. The stock vblank-out (0x06029F36) calls the pad read every field; in a session it only reads
+  port 1 (bsrf literal 0x0602A028 -> hook_vbo_pad), so the game's pad blocks change at a step only.
+- The game picks a region table by the SMPC area code it read at boot (*0x0609FD3C + 1, table 0x06059808); a session
+  pins it to 4 (US) every step.
+- Pads: SGL-style digital bits active high, `R L D U St A C B | R X Y Z L 0 0 0`; the low 3 bits are never set, so a
+  pad never reads as the helper's FFFF / FFFE. The wire is Bomberman's v3 (notes/design.md, Lockstep sessions).
+- Built with `-mhitachi`: hook_vbo_pad runs in the vblank-out interrupt, and the game is SHC code.
+
+## Game facts (stock disc)
+
+- Entry 0x06004000 (crt0), main 0x06004068: SMPC RESENAB, SSHOFF, vectors 0x40/0x41/0x43 = vblank-in 0x06029EA0,
+  vblank-out 0x06029F36, timer 0x06029FDC (line colour, display only); then the main state loop 0x06004488.
+- Frame sync: 0x0609FC1C fields per step (1: 60 Hz, 2: 30 Hz in play), 0x0609FC20 fields since the last wait,
+  0x0609FC32 flipped, 0x0609FC33 between vblank-in and vblank-out; 0x0609FC24/FC28 idle counts and 0x0609FD68 (slave
+  idle) are written, never read.
+- Pads: the vblank-out calls 0x060158C8(arg): arg 0 when fields == fields per step + 1 (once per step, right before the
+  wait returns), else 1. It reads SBL's per data through 0x0604F114 (pointers 0x0609FD44 data, 0x0609FD40 status), maps
+  each port through its key config (0x0609C3B0, function table 0x060954D4) and writes blocks of 0x18 at 0x0609FCB8
+  (P1), +0x18 (P2), +0x30/+0x48 (0x0609FBE0 == 1), +0x60 (both): cur +0, latest +2, edge +4, release +6. Arg 0 also
+  runs credits: START with a credit (0x0609FD74) joins P1 / P2 (0x0609FD90 / 0x0609FD94).
+- RNG 0x0601627C (state 0x060A0840), seeded from the step count at game start (0x0600BEA0) and at 0x060078C2.
+- Files: 0x06009DD4 blocking load (GFS_Fread retries, the CD player after 4 failures or -23/-25); 0x06009EAC
+  starts a background read that 0x0600D0F0 finishes at an area change; 0x0600A0E4 (every step in play) starts one
+  unless the drive reports busy (status 4).
+- No backup RAM calls (no BUP vector, no SBL BUP): nothing to share.
+- Soft reset: none found; the vblank-out's 0x0600A54C goes to the CD player on a tray change (stock, kept).
+
+## Beetle (no cartridge), one console, rig/lsharness.py
+
+Referent: the helper's own relay and feed (helper/sbhelper.py) in place of the call; seat 2 a bot pad; `--scripted`
+plays seat 1 by run too, so two runs get the same bundles. `--logic` holds each step in the hook (HARNESS build) and
+hashes the game's state (lsharness.py DH_LOGIC: 0x06094000-0x060AAFFF data and objects, 0x060CB970-0x060F7FFF the
+malloc heap; DH_NOISE zeroed). Run B: CPU cache emulation off (other CPU timing against the CD), 40% of fields
+sent nothing, a queue of 2 (1254 stalls in 9000 runs).
+
+| Run | Measured |
+|---|---|
+| step 1 (2500 runs) | boot, intro, title menu, DIE HARD ARCADE, the bot's P2 joins with START, both fight; 2 fields a run in play |
+| A/B, 9000 runs (play, game over, the attract, several restarts) | 0 differing runs |
+| A/B, 4500 runs, arming at the first frame wait instead (no heap gate) | differs from run 15 (the boot's LOADING screen) |
+| A/B, 20000 runs, 4 KB page hashes, no masks | 0x06094000-0x060AAFFF and the heap differ in no run outside the noise pages below |
+
+What differs between the two runs, all each console's own timing and none read by the game's logic (by its code):
+CD status 0x0609D5DC, GFS's work area 0x0609E8A4-0x0609FA43 (referenced only by GFS_Init; a handle there reads 3 or
+0 in the attract), the frame sync 0x0609FC20-0x0609FC33, SBL's raw pad buffer 0x0609FD48, the slave's idle and
+work counters 0x0609FD64-0x0609FD6B and 0x0609FD98-0x0609FDAB, the SCU DMA list 0x0609FA48 / 0x060F8000-,
+0x060AB000-0x060CAFFF (display lists: their pointers are cached or cache-through by which CPU built them), stacks,
+SBL's double-buffer pointers 0x060CB4A2.

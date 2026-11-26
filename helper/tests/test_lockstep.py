@@ -430,6 +430,10 @@ class Feed(unittest.TestCase):
         self.assertEqual(f.p1_start, 4)
         self.assertEqual(sb.game_seats("FIGHTERS MEGAMIX"), (2, sb.K_LOCKSTEP, 2, 6))
 
+    def test_die_hard_lockstep_is_its_own_title(self):
+        self.assertEqual(sb.game_seats("DIE HARD ARCADE 2P"), (2, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("DIE HARD ARCADE"), (2, sb.K_RELAY, 1, 0))     # the XBAND build relays
+
     def test_aux_counters_unwrap_and_hashes_pass_on(self):
         f = sb.LsFeed(0, 1, 4)
         self.feed(f, 0, 0, sb.LS_VALID | 17)
