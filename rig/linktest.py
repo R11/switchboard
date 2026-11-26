@@ -5,6 +5,7 @@ each, no link test of their own: their helpers echo our packets back). Mac-only:
 LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTer never sees these players.
 
   /usr/bin/python3 rig/linktest.py start OUT --disc DIR [--players 2] [--bots 0] [--line1 BPS,MS] [--line2 BPS,MS]
+                                    [--refuse AT]    a dial carrying AT (e.g. '\\N0') is never answered (dlink.py)
   /usr/bin/python3 rig/linktest.py set OUT N JSON         knobs through player N's companion page, e.g. '{"size":64}'
   /usr/bin/python3 rig/linktest.py add OUT N NAME          pick (or drop) a player by name in N's test
   /usr/bin/python3 rig/linktest.py measure OUT N SECS      wait SECS, then print both sides' numbers as JSON
@@ -38,7 +39,7 @@ PLAYERS = {1: dict(name="LT1", ctl=17821, tcp=21111, udp=21112, web=17951),
 BOT_UDP = 21140
 
 
-def start(out, disc, players, bots, lines):
+def start(out, disc, players, bots, lines, refuse=None):
     out = Path(out).resolve()
     out.mkdir(parents=True)
     k = kit()
@@ -66,7 +67,7 @@ def start(out, disc, players, bots, lines):
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(k), NLB=str(NLB))
         q = subprocess.Popen([str(k / ".venv/bin/python"), str(HERE / "dlink.py"), str(m3u), "--out", str(mac),
                               "--control", str(p["ctl"]), "--ini", str(ini), "--drop-on-boot", "22"] +
-                             (["--line", lines[n]] if lines.get(n) else []),
+                             (["--line", lines[n]] if lines.get(n) else []) + (["--refuse", refuse] if refuse else []),
                              stdout=open(mac / "stdout.log", "w"), stderr=subprocess.STDOUT, env=env,
                              start_new_session=True)
         pids.append(q.pid)
@@ -178,7 +179,7 @@ def main():
         return a[a.index(name) + 1] if name in a else default
     if cmd == "start":
         start(out, opt("--disc", str(SWB / "build" / "SBLINK")), int(opt("--players", "2")), int(opt("--bots", "0")),
-              {1: opt("--line1"), 2: opt("--line2")})
+              {1: opt("--line1"), 2: opt("--line2")}, opt("--refuse"))
     elif cmd == "bots":
         run_bots(out, int(a[2]), a[3])
     elif cmd == "set":

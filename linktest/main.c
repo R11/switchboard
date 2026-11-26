@@ -606,7 +606,8 @@ static void sweep_tick(void)
     if (SW.phase == SW_OFF) return;
     if (SW.draining) {
         uint8_t in_flight = (uint8_t)(s_seq - 1u - s_echo_seq);
-        if ((s_echo_seen && in_flight) && g_frames - SW.t0 < 30u * g_fps) return;
+        /* echoes the helper never sent (line full) leave in_flight above 0: a quiet line has drained too */
+        if (s_echo_seen && in_flight && g_frames - SW.t0 < 30u * g_fps && g_frames - s_echo_frame < 2u * g_fps) return;
         SW.draining = 0;
         K.run = 1;
         SW.t0 = g_frames;
@@ -667,6 +668,8 @@ static void sweep_tick(void)
     if (!v && nth_linked(SW.step)) { SW.step++; sweep_apply(); return; }
     if (!v) fmt(SW.players_at, sizeof(SW.players_at), "none to %u", (unsigned)n_selected());
     fmt(m, sizeof(m), "Broke: size %s, players %s", SW.size_at, SW.players_at);
+    K.run = 0;                          /* the breaking step left running would fill the line for good */
+    send_cfg();
     sweep_stop(m);
 }
 
@@ -1027,6 +1030,42 @@ static bool start_test(void)
     return true;
 }
 
+#define CALL_AGAINS 4
+
+static bool modem_default(void) { return !K.ec && !K.comp && !K.mod && !K.rep; }
+
+/* Dial and start the test, calling again when nothing answered; a dial with modem settings the far modem refused
+ * falls back to the default dial. False: offline. */
+static bool call_helper(void)
+{
+    bool fell_back = false;
+    for (int again = 0;;) {
+        uint32_t t0 = g_frames;
+        if (dial()) {
+            if (fell_back) fmt(s_dial + strlen(s_dial), (int)(sizeof(s_dial) - strlen(s_dial)), " (fallback)");
+            if (start_test()) {
+                if (fell_back) say(C_YELLOW, "Redial failed: back on the default dial");
+                return true;
+            }
+        }
+        if (s_state == ST_CONTROL) return false;
+        if (s_open && saturn_io_modem_dcd() == 1) hang_up();
+        s_state = ST_OFF;
+        if (!modem_default()) {
+            K.ec = K.comp = K.mod = K.rep = 0;
+            fell_back = true;
+            say(C_YELLOW, "Redial failed: the default dial in 10 s");
+            draw();
+            wait_fields(10u * g_fps);   /* a DreamPi listens again ~10 s after a call ends */
+            continue;
+        }
+        if (g_frames - t0 < 10u * g_fps || again++ >= CALL_AGAINS) return false;
+        say(C_YELLOW, "No answer: calling again");
+        draw();
+        wait_fields(3u * g_fps);
+    }
+}
+
 static void connect(void)
 {
     s_state = ST_DIALING;
@@ -1048,12 +1087,8 @@ static void connect(void)
         if (s_state == ST_CONTROL) return;
         if (saturn_io_modem_dcd() == 1) hang_up();
     }
-    if (!dial() || !start_test()) {
-        if (s_state == ST_CONTROL) return;
-        if (s_open && saturn_io_modem_dcd() == 1) hang_up();
-        s_state = ST_OFF;
-        if (s_msg_col != C_RED) say(C_RED, "No helper answered on " SB_HELPER_CODE);
-    }
+    if (!call_helper() && s_state != ST_CONTROL && s_msg_col != C_RED)
+        say(C_RED, "No helper answered on " SB_HELPER_CODE);
 }
 
 /* BYE (the helper ends its side, so a DreamPi listens again), then hang up. */
@@ -1079,13 +1114,9 @@ static void redial(void)
     draw();
     leave();
     link_close();
-    wait_fields(2u * g_fps);            /* a DreamPi listens again ~1.5 s after the line drops */
-    if (!dial() || !start_test()) {
-        if (s_state == ST_CONTROL) return;
-        if (s_open && saturn_io_modem_dcd() == 1) hang_up();
-        s_state = ST_OFF;
-        if (s_msg_col != C_RED) say(C_RED, "No helper answered on " SB_HELPER_CODE);
-    }
+    wait_fields(2u * g_fps);
+    if (!call_helper() && s_state != ST_CONTROL && s_msg_col != C_RED)
+        say(C_RED, "No helper answered on " SB_HELPER_CODE);
 }
 
 static void exit_to_menu(void)

@@ -17,6 +17,8 @@ init sets &D0), or +++ with 1 s guard times then ATH; and a UART divisor changed
 notices such a hang-up after --hangup-notice seconds.
 --line BPS,MS: the call as a modem pair (class ModemLine): LAPM frames of what each modem holds when its side of the
 line goes idle, at BPS, then MS one way. 2400,120 matches a real NetLink behind the DreamPi (rig/realsat.py --line1).
+--refuse AT: with --drop-on-boot, a dial whose commands carried AT (e.g. \\N0) is never answered (NO CARRIER after S7),
+as the real DreamPi's modem failed ATA for a \\N0 dial.
 
 Control, one JSON object per line on 127.0.0.1:<control>:
   {"frames":30,"buttons":[0],"shot":"a.png"}    step with buttons held (libretro IDs), then a screenshot
@@ -36,6 +38,7 @@ import logging
 import logging.handlers
 import os
 import queue
+import re
 import signal
 import socket
 import subprocess
@@ -112,8 +115,9 @@ class DreamPiLine:
 
     GUARD_S = 1.0
 
-    def __init__(self, rig, stale, notice):
+    def __init__(self, rig, stale, notice, refuse=()):
         self.rig, self.stale, self.notice = rig, stale, notice
+        self.refuse, self.refusing, self.refuse_end = [r.upper() for r in refuse], False, None
         self.hold = stale
         self.cut_at = self.free_at = None
         self.amp_d, self.mcr, self.call_div, self.garbled = 2, None, None, 0
@@ -236,8 +240,15 @@ class DreamPiLine:
         for b in data:
             self.cmd_line.append(b)
             if b == 13:
-                self.settings(bytes(self.cmd_line).decode("ascii", "ignore"))
-                if b"*NL" in bytes(self.cmd_line).upper():
+                line = bytes(self.cmd_line).decode("ascii", "ignore").upper()
+                self.settings(line)
+                if "ATZ" in line or "&F" in line:
+                    self.refusing = False
+                self.refusing = self.refusing or any(r in line for r in self.refuse)
+                if self.refusing and "AT" in line and re.search(r"(?<!&)D[TP]?[0-9*#]", line[line.find("AT") + 2:]):
+                    self.refuse_end = time.monotonic() + self.S7_S
+                    self.rig.say("line: the far modem cannot answer this dial's settings %r" % self.refuse)
+                elif b"*NL" in bytes(self.cmd_line).upper():
                     self.out.extend(bytes(self.cmd_line) if self.echo_nl else b"")
                     self._result("ERROR")
                 else:
@@ -264,9 +275,12 @@ class DreamPiLine:
         self.out.extend(("\r\n%s\r\n" % word).encode())
 
     def tick(self):
+        now = time.monotonic()
+        if self.refuse_end is not None and now >= self.refuse_end:
+            self.refuse_end = None
+            self._result("NO CARRIER")
         if not self.cut:
             return
-        now = time.monotonic()
         if self.dial_end is not None and now >= self.dial_end:
             self.dial_end = None
             self._result("NO CARRIER")
@@ -414,7 +428,8 @@ class Rig:
         self.rts = True
         self.honour_rts = False
         self.overrun = 0
-        self.dp = DreamPiLine(self, a.drop_on_boot, a.hangup_notice) if a.drop_on_boot is not None else None
+        self.dp = DreamPiLine(self, a.drop_on_boot, a.hangup_notice, a.refuse or ()) \
+            if a.drop_on_boot is not None else None
         self.line = None
         if a.line:
             bps, _, ms = a.line.partition(",")
@@ -690,6 +705,9 @@ def main():
     ap.add_argument("--line", metavar="BPS[,MS]", help="the call as a modem line: LAPM frames at BPS, MS one way")
     ap.add_argument("--hangup-notice", type=float, default=2.0, metavar="SECS",
                     help="the far end's NO CARRIER after the Saturn's modem hangs up (assumed)")
+    ap.add_argument("--refuse", action="append", metavar="AT",
+                    help="with --drop-on-boot: a dial whose commands carried AT (e.g. \\N0) is never answered, as "
+                         "the real DreamPi's modem failed ATA for \\N0")
     a = ap.parse_args()
     Rig(a).run(a.control)
 

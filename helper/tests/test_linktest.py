@@ -142,6 +142,71 @@ class Echo(unittest.TestCase):
         self.assertEqual(len(why), 1)
 
 
+class Window(unittest.TestCase):
+    """What the helper hands the Saturn's line stays within a window: a backlog can neither hold a page's command
+    back nor fill a DreamPi's netlink.py queue."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.lt = sb.LinkTest(None, self.clock)
+        self.out = []
+        self.lt.deliver = lambda b: self.out.append(b) or True
+        self.lt.begin(bytes([1, 12]) + b"CONNECT 2400" + bytes([0]))     # 240 B/s: the window is 512 B
+        self.lt.from_saturn(ctrl(sb.LTC_CFG, cfg(size=128, d=2)))
+
+    def sent(self):
+        got = []
+        for b in self.out:
+            got += sb.LtParser().feed(b)
+        self.out.clear()
+        return [s for s, h, n in got]
+
+    def test_data_past_the_window_is_not_sent_but_control_is(self):
+        for k in range(8):
+            self.lt.from_saturn(up(k + 1, 0x100 + k, 128, (0xFF, 0xFF)))
+        self.assertEqual(self.sent(), [sb.LT_ECHO] * 4)
+        self.assertEqual(self.lt.tot["dropped"], 4)
+        self.assertEqual(self.lt.set_from_page({"run": 0})[0], 200)
+        self.assertEqual(self.sent(), [sb.LT_CTRL])
+
+    def test_an_ack_opens_the_window(self):
+        for k in range(4):
+            self.lt.from_saturn(up(k + 1, 0x100 + k, 128, (0xFF, 0xFF)))
+        self.sent()
+        self.lt.from_saturn(up(5, 0x104, 128, (0x10, 0x30)))       # the echo of 0x103 arrived: all four did
+        self.assertEqual(self.sent(), [sb.LT_ECHO])
+
+    def test_without_acks_the_line_counts_as_draining_at_its_connect_rate(self):
+        for k in range(4):
+            self.lt.from_saturn(up(k + 1, 0x100 + k, 128, (0xFF, 0xFF)))
+        self.sent()
+        self.clock.t += sb.LT_ACK_S + 128 / 240.0 + 0.01
+        self.lt.from_saturn(up(5, 0x104, 128, (0xFF, 0xFF)))
+        self.assertEqual(self.sent(), [sb.LT_ECHO])
+
+    def test_a_repeated_old_ack_does_not_hold_the_window_shut(self):
+        for k in range(8):
+            self.lt.from_saturn(up(k + 1, 0x100 + k, 128, (0x10, 0x00)))   # every UP names the first echo only
+        self.sent()
+        self.clock.t += sb.LT_ACK_S + 2 * 128 / 240.0 + 0.01
+        self.lt.from_saturn(up(9, 0x108, 128, (0x10, 0x00)))
+        self.assertEqual(self.sent(), [sb.LT_ECHO])
+
+    def test_the_packet_count_stays_under_netlink_pys_queue(self):
+        self.lt.begin(bytes([1, 13]) + b"CONNECT 14400" + bytes([0]))
+        self.lt.from_saturn(ctrl(sb.LTC_CFG, cfg(size=6, d=2)))
+        for k in range(200):
+            self.lt.from_saturn(up(k & 0xFF, 0x100 + k, 6, (0xFF, 0xFF)))
+        self.assertEqual(len(self.sent()), sb.LT_WIN_PKTS)
+
+    def test_redial_defaults_clears_the_modem_knobs(self):
+        self.lt.cfg.update(ec=1, comp=1, mod=2, rep=1)
+        self.assertEqual(self.lt.set_from_page({"action": "redial_defaults"})[0], 200)
+        s, h, n = sb.LtParser().feed(self.out[-1])[0]
+        self.assertEqual((h[0], h[1]), (sb.LTC_SET, 1))
+        self.assertEqual(tuple(h[2 + 6:2 + 10]), (0, 0, 0, 0))
+
+
 class Peers(LinksCase):
     def pair(self):
         a, b = self.make("ALICE"), self.make("BOB")
@@ -250,6 +315,37 @@ class Call(unittest.TestCase):
         self.assertEqual(got[0][0], sb.T_WELCOME)
         self.assertFalse(self.srv.helper.lt.active)
 
+
+    def go(self):
+        hello = bytes([5]) + struct.pack(">I", sb.CAPS | sb.CAP_LINKTEST) + struct.pack(">I", sb.LT_MATCH) + \
+            bytes([9]) + b"LINK TEST"
+        self.exchange(sb.encode(sb.T_HELLO, 1, hello))
+        self.exchange(sb.encode(sb.T_LT_GO, 2, bytes([1, 0, 0])))
+        self.assertTrue(self.srv.helper.lt.active)
+
+    def test_after_bye_the_call_stays_open_until_the_far_end_closes(self):
+        self.go()
+        self.exchange(ctrl(sb.LTC_BYE, b"\x00"))
+        self.assertIsNone(self.srv.conn)
+        self.assertFalse(self.srv.helper.lt.active)
+        self.s.sendall(b"+++")                  # the Saturn's escape after its BYE is taken, not refused
+        self.srv.step(0.02)
+        self.assertEqual(len(self.srv.lingering), 1)
+        with self.assertRaises(socket.timeout):
+            self.s.recv(1)
+        self.s.close()
+        self.srv.step(0.05)
+        self.assertEqual(self.srv.lingering, {})
+
+    def test_a_lingering_call_closes_after_its_time(self):
+        clock = Clock()
+        self.srv.clock = clock
+        self.go()
+        self.exchange(ctrl(sb.LTC_BYE, b"\x00"))
+        clock.t += sb.BYE_LINGER_S
+        self.srv.step(0.02)
+        self.assertEqual(self.srv.lingering, {})
+        self.assertEqual(self.s.recv(16), b"")
 
 if __name__ == "__main__":
     unittest.main()

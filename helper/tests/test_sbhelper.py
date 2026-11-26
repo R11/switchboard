@@ -290,8 +290,11 @@ class Socket(unittest.TestCase):
         self.assertEqual(self.recv_frame(s, d)[0], sb.T_WELCOME)
         s.sendall(sb.encode(sb.T_BYE, 2, b"\x00"))
         self.assertEqual(self.recv_frame(s, d)[:2], (sb.T_OK, 2))
-        s.settimeout(2)
-        self.assertEqual(s.recv(10), b"")          # a DreamPi then hangs up at once and listens again
+        s.sendall(b"+++")                           # its hang-up follows; the call takes it, then ends it
+        t0 = time.monotonic()
+        s.settimeout(sb.BYE_LINGER_S + 2)
+        self.assertEqual(s.recv(10), b"")
+        self.assertGreater(time.monotonic() - t0, sb.BYE_LINGER_S - 1)
         s.close()
 
     def test_silence_after_loading_ends_the_call(self):

@@ -710,8 +710,11 @@ How each number is made, and what it is measured against:
 - UART: the program reads the 16550 itself, so LSR's overrun and framing bits are counted at the read that clears
   them. It sends only while CTS is high, once CTS has been seen high.
 
-Modem settings apply by redialling: BYE, hang up, wait 2 s (a DreamPi listens again ~1.5 s after the line drops),
-then the dial. The default is the switchboard's own call (saturn-io's XBAND dial init and `ATS91=15S92=15DT7926`).
+Modem settings apply by redialling: BYE, hang up, wait 2 s, then the dial. A dial nothing answered (it failed after
+10 s or more) calls again after 3 s, up to 4 more times. A failed dial with any modem setting off its default (the
+DreamPi's modem failed ATA for `\N0`) falls back by itself: the settings go back to the defaults, 10 s (a DreamPi
+listens again ~10 s after a call it ended itself), then the default dial; its dial text ends `(fallback)`. The page's
+"Redial with the defaults" is SET action 1 with the four modem knobs at 0. The default is the switchboard's own call (saturn-io's XBAND dial init and `ATS91=15S92=15DT7926`).
 Error correction swaps `\N3` in that init line (`\N0`, `\N2`). Compression `AT%C0`, modulation `AT+MS=V22B` (V32,
 V32B, V34; the numeric form 2, 9, 10, 11 when the name is refused) and `AT\V1` are each sent alone first, so one the
 modem refuses is recorded and left out instead of failing the call. Only `&Q`, `W` and `\N` are in Sega's own init
@@ -725,12 +728,21 @@ with ~100 ms. A game's own redial after carrier loss (XBAND OS, one init line) s
 
 The sweep (Saturn-driven, also from the page): sizes up at the picked players, then players up (one linked peer at a
 time, in the helper's order) at the largest size that passed. Each step first waits until its own packets have all
-come back (at most 30 s), settles 3 s and measures 8 s. It fails a step on: no echo, a packet that could not be
+come back (at most 30 s; or 2 s without an echo, since the helper drops what the line has no room for), settles 3 s
+and measures 8 s. The sweep's last step stops the traffic, so the failing setting is not left filling the line. It fails a step on: no echo, a packet that could not be
 queued, any loss, or a round trip median over 2 x the first step's + 6 fields or p90 over 3 x + 10.
 
 Limits: 1024 bytes a packet (the Saturn's receive buffer); 6 at least (sync, length, seq, t, check; 8 with the ack).
 The Saturn's UART runs at 14400 bps, so 1440 B/s each way is a hard ceiling whatever the line. The send queue is 4 KB:
 past the UART's rate, packets are "not sent". Up to 20 players (the helper's links); the screen shows 4 rows at a time.
+Toward the Saturn the helper keeps at most 1.5 s of the CONNECT rate (min(CONNECT, 14400) / 10 B/s, 1440 when the
+CONNECT has no number; at least 512 B) and 64 packets unacknowledged: an UP's ack names the last echo it got, and
+with no new ack for 1 s the line counts as draining at that rate. Data past it is not sent (the helper's "not sent
+(line full)"); control always goes. Without it a link over its line rate queued without end in a DreamPi's netlink.py
+(50 s on 2026-11-25, so a page's redial ran 53 s late), and the queue being full when the call ended hung netlink.py.
+After the Saturn's BYE the helper keeps the call open (reading and dropping) until the far end closes it or 5 s, so
+a DreamPi's session ends on the Saturn's hang-up (NO CARRIER) rather than on our close.
+
 The helper logs both sides' numbers every 4 s (`link test, Saturn's numbers` / `helper's numbers`) and appends them
 to `sbhelper_linktest.csv` beside its state file (8 MB, then one old copy).
 

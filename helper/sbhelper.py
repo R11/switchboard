@@ -208,6 +208,7 @@ IDLE_S = 120.0
 IDLE_LEAVE_S = 600.0
 GONE_LEAVE_S = 120.0        # the Saturn has not been back on the helper call for this long
 PRESENT_S = 4.0             # a Saturn in control mode that sends nothing for this long is not in the switchboard
+BYE_LINGER_S = 5.0          # after the Saturn's BYE its hang-up, not our close, ends a DreamPi's session
 LOADING_DROP_S = 3.0        # silent this long after LOADING: it is booting the disc, and a real modem's line is gone
 HOUSE_BLOCK_S = 150.0       # a household member whose Saturn left this recently may be in a stock wait (120 s)
 WANT_S = 300.0              # a picked game waits this long for both systems to load it
@@ -5525,7 +5526,12 @@ LT_EC = ("\\N3 (default)", "\\N0 off", "\\N2 required")
 LT_COMP = ("unchanged", "%C0 off")
 LT_MOD = ("unchanged", "+MS=V22B", "+MS=V32", "+MS=V32B", "+MS=V34")
 LT_REP = ("W2 (default)", "\\V1")
-LT_ACTIONS = {"redial": 1, "sweep": 2, "stop_sweep": 3}
+LT_ACTIONS = {"redial": 1, "sweep": 2, "stop_sweep": 3, "redial_defaults": 1}
+LT_DTE_BPS = 14400          # the NetLink's serial line to the Saturn: the most any CONNECT carries into it
+LT_WIN_S = 1.5              # traffic to the Saturn the line may hold unacknowledged, in seconds of its CONNECT rate
+LT_WIN_MIN = 512
+LT_WIN_PKTS = 64            # a DreamPi's netlink.py hangs if its 128-chunk queue is full when a call ends
+LT_ACK_S = 1.0              # no ack this long: count the line as draining at its CONNECT rate
 LT_VERDICT = ("ok", "round trip", "loss", "queue full", "no echo")
 LT_CSV = ("utc", "src", "connect", "size", "rate", "dir", "mode", "players", "rtt_n", "rtt_min", "rtt_med", "rtt_p90",
           "rtt_unit", "up_Bps", "down_Bps", "up_pps", "down_pps", "bad", "gaps", "resends", "overruns", "framing",
@@ -5640,6 +5646,11 @@ class LinkTest:
         self.from_peer = {}             # peer hid -> (kind, t): 1 its Saturn's packets came, 2 its helper reflected ours
         self.first_off = {}             # peer idx -> (t, kind, minimum offset): the drift's start, on our clock
         self.reflected = 0
+        self.line_Bps = LT_DTE_BPS / 10.0
+        self.tx_total = self.acked = 0
+        self.ack_t = self.decay_t = now
+        self.unacked = collections.deque()      # tx_total after each packet not yet known delivered
+        self.echo_mark = {}
         self.next_report = now + LT_REPORT_S
         self.peers_sig, self.peers_at = None, 0.0
         self.sweep = []
@@ -5655,6 +5666,9 @@ class LinkTest:
         self.connect = _ascii(raw) if raw is not None else ""
         raw, _ = _lenstr(body, off, 80) if raw is not None else (None, 0)
         self.dial = _ascii(raw) if raw is not None else ""
+        m = re.search(r"\d{3,6}", self.connect)
+        if m:
+            self.line_Bps = min(int(m.group()), LT_DTE_BPS) / 10.0
         log.info("link test: begins (disc version %d); CONNECT %r; dial %r", self.sat_ver, self.connect or "unknown",
                  self.dial or "unknown")
         self._csv(dict(src="begin", connect=self.connect, peers=self.dial))
@@ -5667,13 +5681,40 @@ class LinkTest:
         log.info("link test: ends (%s) after %.0f s; %s", why, self.clock() - self.since,
                  " ".join("%s %d" % kv for kv in sorted(self.tot.items())))
 
+    def _in_flight(self, now):
+        """(bytes, packets) sent to the Saturn and not yet known delivered: its acks, else time at the CONNECT rate."""
+        start = max(self.ack_t + LT_ACK_S, self.decay_t)
+        if now > start:
+            self.acked = min(self.tx_total, self.acked + int(self.line_Bps * (now - start)))
+            self.decay_t = now
+        while self.unacked and self.unacked[0] <= self.acked:
+            self.unacked.popleft()
+        return self.tx_total - self.acked, len(self.unacked)
+
+    def _acked(self, mark, now):
+        if mark is not None:
+            self.acked = max(self.acked, mark)
+            self.ack_t = now
+
     def _to_saturn(self, pkt, ctl=False):
-        if self.active and self.deliver and self.deliver(pkt):
-            self.win["tx"] += len(pkt)
-            if ctl:
-                self.win["ctl_tx"] += len(pkt)
-            return True
-        return False
+        """Control always goes; data only while the line holds less than its window, so neither a page's command nor
+        a DreamPi's call end waits behind a backlog. False: not sent."""
+        if not (self.active and self.deliver):
+            return False
+        if not ctl:
+            nb, npk = self._in_flight(self.clock())
+            if nb + len(pkt) > max(LT_WIN_MIN, LT_WIN_S * self.line_Bps) or npk >= LT_WIN_PKTS:
+                self.win["dropped"] += 1
+                self.tot["dropped"] += 1
+                return False
+        if not self.deliver(pkt):
+            return False
+        self.tx_total += len(pkt)
+        self.unacked.append(self.tx_total)
+        self.win["tx"] += len(pkt)
+        if ctl:
+            self.win["ctl_tx"] += len(pkt)
+        return True
 
     def _ctl_out(self, typ, body):
         return self._to_saturn(lt_pack(LT_CTRL, bytes([typ]) + body, 0), True)
@@ -5706,6 +5747,8 @@ class LinkTest:
         if len(head) >= 5:
             ack = head[3] << 8 | head[4]
             ts = self.echo_t.pop(ack >> 4, None) if ack & 0xF != 0xF else None
+            if ack & 0xF != 0xF:
+                self._acked(self.echo_mark.pop(ack >> 4, None), now)
             if ts is not None:
                 r = now - ts - (ack & 0xF) / (self.fps or 60.0)
                 if -0.05 <= r < 60.0:
@@ -5713,6 +5756,7 @@ class LinkTest:
         size = self.cfg["size"] if self.cfg["dir"] in (1, 2) else 0
         if self._to_saturn(lt_pack(LT_ECHO, bytes(head[:3]), size)):
             self.echo_t[t & 0xFFF] = now
+            self.echo_mark[t & 0xFFF] = self.tx_total
             self.win["echoes"] += 1
         if self.L:
             body = bytes([LTD_DATA, LTD_SATURN | LTD_WANT_REFLECT, seq]) + struct.pack(">HH", t, total)
@@ -5941,7 +5985,8 @@ class LinkTest:
         self.helper_view = dict(up_Bps=w["rx"] / dt, down_Bps=w["tx"] / dt, up_pps=w["up_pkts"] / dt,
                                 echoes_per_s=w["echoes"] / dt, peer_pkts_per_s=w["peer_pkts"] / dt,
                                 ctl_up_Bps=w["ctl_rx"] / dt, ctl_down_Bps=w["ctl_tx"] / dt, bad=self.tot["bad"],
-                                gaps=self.tot["gaps"], resends=self.tot["dups"], rtt_n=n, rtt_min=ms(mn),
+                                gaps=self.tot["gaps"], resends=self.tot["dups"], dropped_per_s=w["dropped"] / dt,
+                                dropped=self.tot["dropped"], rtt_n=n, rtt_min=ms(mn),
                                 rtt_med=ms(med), rtt_p90=ms(p90), reflected=self.reflected,
                                 saturn_fps=None if self.fps is None else round(self.fps, 3),
                                 saturn_fps_run=self._fps_run(now))
@@ -5953,10 +5998,10 @@ class LinkTest:
         log.info("link test, helper's numbers: round trip %s ms (min/med/p90, n %d: echo sent -> the Saturn's next "
                  "packet, less the fields it held it), from the Saturn %.0f B/s %.1f/s, to it %.0f B/s (%.1f echoes/s, "
                  "%.1f peer packets/s), control %.0f/%.0f B/s, bad %d, lost %d, resent %d, reflected for peers %d, "
-                 "Saturn fields/s %s", "/".join("-" if x is None else "%.0f" % x for x in (h["rtt_min"], h["rtt_med"],
-                                                                                          h["rtt_p90"])), n,
+                 "not sent (line full) %.1f/s, Saturn fields/s %s",
+                 "/".join("-" if x is None else "%.0f" % x for x in (h["rtt_min"], h["rtt_med"], h["rtt_p90"])), n,
                  h["up_Bps"], h["up_pps"], h["down_Bps"], h["echoes_per_s"], h["peer_pkts_per_s"], h["ctl_up_Bps"],
-                 h["ctl_down_Bps"], h["bad"], h["gaps"], h["resends"], self.reflected,
+                 h["ctl_down_Bps"], h["bad"], h["gaps"], h["resends"], self.reflected, h["dropped_per_s"],
                  "unknown" if self.fps is None else "%.3f" % self.fps)
         self._csv(dict(src="helper", connect=self.connect, rtt_n=n, rtt_min=h["rtt_min"], rtt_med=h["rtt_med"],
                        rtt_p90=h["rtt_p90"], rtt_unit="ms", up_Bps=h["up_Bps"], down_Bps=h["down_Bps"],
@@ -6054,6 +6099,8 @@ class LinkTest:
             action = LT_ACTIONS.get(req.get("action"), 0) if req.get("action") else 0
             if req.get("action") and not action:
                 raise ValueError("action")
+            if req.get("action") == "redial_defaults":
+                c.update(ec=0, comp=0, mod=0, rep=0)
         except (KeyError, ValueError, TypeError):
             return 400, {"ok": False, "error": "Bad request."}
         body = bytes([action]) + struct.pack(">BHBBBBBBBB", c["run"], c["size"], c["rate"], c["dir"], c["mode"],
@@ -6620,6 +6667,7 @@ class Helper:
         if ftype == T_BYE:
             log.info("BYE reason %d", body[0] if body else 0)
             call["close"] = "BYE: the Saturn hangs up"
+            call["linger"] = True
             return self._ok(seq)
         if ftype == T_GAMES_Q:
             busy = self._games_busy()
@@ -7554,7 +7602,8 @@ function renderLinkTest(x) {
     t += `<div class="bar"><span class="sub fit" style="flex:0 0 96px">Players</span>` + (x.players.length ? x.players.map((p) =>
       btn(p.name + (p.kind ? " (" + p.kind + ")" : "") + (p.linked ? "" : " lost"), {op: "lt_set", toggle: p.id}, (p.selected ? "pri " : "") + "fit")).join("") : `<span class="sub">Nobody linked.</span>`) + `</div>`;
     t += `<details><summary>Modem (applied by redialling)</summary>` + ltRow("Error corr.", "ec", o.ec, c.ec) + ltRow("Compression", "comp", o.comp, c.comp) +
-      ltRow("Modulation", "mod", o.mod, c.mod) + ltRow("Report", "rep", o.rep, c.rep) + `<div class="bar">` + btn("Redial now", {op: "lt_set", action: "redial"}, "fit") + `</div></details>`;
+      ltRow("Modulation", "mod", o.mod, c.mod) + ltRow("Report", "rep", o.rep, c.rep) + `<div class="bar">` + btn("Redial now", {op: "lt_set", action: "redial"}, "fit") +
+      btn("Redial with the defaults", {op: "lt_set", action: "redial_defaults"}, "fit") + `</div></details>`;
   }
   const f = s ? s.ms_per_field : 16.7;
   const ms = (v) => v == null ? "" : " (" + Math.round(v * f) + " ms)";
@@ -7563,7 +7612,7 @@ function renderLinkTest(x) {
     t += `<tr><td>Round trip</td><td>min ${unk(s.rtt_min)} / med ${unk(s.rtt_med)}${ms(s.rtt_med)} / p90 ${unk(s.rtt_p90)} fields, n ${s.rtt_n}</td><td>${h ? `min ${unk(h.rtt_min)} / med ${unk(h.rtt_med)} / p90 ${unk(h.rtt_p90)} ms, n ${h.rtt_n}` : "unknown"}</td></tr>`;
     t += `<tr><td>Up</td><td>${s.up_Bps} B/s, ${s.up_pps}/s</td><td>${h ? unk(h.up_Bps) + " B/s" : "unknown"}</td></tr>`;
     t += `<tr><td>Down</td><td>${s.down_Bps} B/s, ${s.down_pps}/s</td><td>${h ? unk(h.down_Bps) + " B/s" : "unknown"}</td></tr>`;
-    t += `<tr><td>Loss</td><td>bad ${s.bad}, lost ${s.gaps}, resent ${s.resends}, not sent ${s.skipped}</td><td>${h ? `bad ${h.bad}, lost ${h.gaps}, resent ${h.resends}` : ""}</td></tr>`;
+    t += `<tr><td>Loss</td><td>bad ${s.bad}, lost ${s.gaps}, resent ${s.resends}, not sent ${s.skipped}</td><td>${h ? `bad ${h.bad}, lost ${h.gaps}, resent ${h.resends}, not sent (line full) ${h.dropped}` : ""}</td></tr>`;
     t += `<tr><td>UART</td><td>overruns ${s.overruns}, framing ${s.framing}, CTS low ${unk(s.cts_low)} fields</td><td>Saturn fields/s ${unk(h && h.saturn_fps)}</td></tr>`;
     t += `<tr><td>Lockstep</td><td>${s.steps_per_s == null ? "free running" : s.steps_per_s + " steps/s, stalled " + s.stall_fields + " fields"}</td><td></td></tr>`;
     t += `<tr><td>Test's cost</td><td>UART unserviced up to ${unk(s.svc_gap_max_us, " us")}, drawing ${unk(s.draw_us_per_s, " us/s")}, control ${s.ctl_up_Bps}/${s.ctl_down_Bps} B/s</td><td>${h ? "control " + unk(h.ctl_up_Bps) + "/" + unk(h.ctl_down_Bps) + " B/s" : ""}</td></tr>`;
@@ -7684,18 +7733,24 @@ class Server:
         helper.lt.close_call = self._lt_close
         self.addr = self.lsock.getsockname()
         self.conn = None
+        self.lingering = {}             # socket -> when it closes anyway
         self.ncall = 0
         self.web = None
         if web is not None and self.links:      # (host, port, udp host)
             self.web = Web(Companion(helper), self.sel, web[0], web[1], self.clock, web[2])
 
-    def _close(self, why):
+    def _close(self, why, linger=False):
+        """linger: the Saturn said BYE and hangs up next; its bytes are read and dropped until the far end closes."""
         c, self.conn = self.conn, None
         if c is None:
             return
         sock, dec = c["sock"], c["dec"]
         self.sel.unregister(sock)
-        sock.close()
+        if linger:
+            self.sel.register(sock, selectors.EVENT_READ, ("linger",))
+            self.lingering[sock] = self.clock() + BYE_LINGER_S
+        else:
+            sock.close()
         self.helper.call_ended(c["call"])
         log.info("call %d closed (%s): %s", c["n"], why,
                  " ".join("%s %d" % kv for kv in sorted(dec.stats.items())))
@@ -7756,7 +7811,20 @@ class Server:
 
     def _lt_close(self, why):
         if self.conn and self.conn["mode"] == "linktest":
-            self._close(why)
+            self._close(why, linger=True)
+
+    def _linger_end(self, sock):
+        self.lingering.pop(sock, None)
+        self.sel.unregister(sock)
+        sock.close()
+
+    def _linger_read(self, sock):
+        try:
+            data = sock.recv(4096)
+        except OSError:
+            data = b""
+        if not data:
+            self._linger_end(sock)
 
     def _read(self):
         c = self.conn
@@ -7787,7 +7855,7 @@ class Server:
                     return
                 why = c["call"].pop("close", None)
                 if why:
-                    self._close(why)
+                    self._close(why, linger=c["call"].pop("linger", False))
                     return
                 if c["call"].pop("go", False):
                     c.update(mode="relay", go=(seq, reply), go_until=self.clock() + GO_RETRY_S)
@@ -7879,8 +7947,13 @@ class Server:
         if self._after_game(c):
             due = max(0.0, c["last_rx"] + LS_QUIET_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
+        if self.lingering:
+            due = max(0.0, min(self.lingering.values()) - self.clock())
+            timeout = due if timeout is None else min(timeout, due)
         for key, mask in self.sel.select(timeout):
-            if key.data and key.data[0] == "web":
+            if key.data and key.data[0] == "linger":
+                self._linger_read(key.fileobj)
+            elif key.data and key.data[0] == "web":
                 self.web.on_event(key, mask)
 
             elif key.fileobj is self.lsock:
@@ -7889,6 +7962,8 @@ class Server:
                 self._read()
             elif self.links and key.fileobj in (self.links.udp, self.links.wake_r):
                 self.links.on_readable(key.fileobj)
+        for sock in [k for k, t in self.lingering.items() if self.clock() >= t]:
+            self._linger_end(sock)
         c = self.conn
         if c and c["hold"] is not None and self.clock() >= c["hold_until"]:
             self._release(c)
@@ -7914,6 +7989,8 @@ class Server:
 
     def close(self):
         self._close("helper stopping")
+        for sock in list(self.lingering):
+            self._linger_end(sock)
         if self.web:
             self.web.close()
         self.sel.unregister(self.lsock)
