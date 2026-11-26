@@ -68,6 +68,8 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define UPSYNC3 0xA4                /* our packets once a RATE came (v3): one more byte, LEAD, before the check */
 #define NONE   31                   /* LEAD: bundles held at a step, fewest since the last packet (NONE: no step) */
 #define EVERY  0x20                 /* LEAD: we send every run */
+#define RESET   0xA9                /* the helper: reset the console (a switch or restart) */
+#define RESETS  0x40                /* LEAD: we take RESET */
 #define STALL  0x80
 #define VALID  0x40
 #ifdef HARNESS
@@ -167,6 +169,20 @@ static void __attribute__((noinline)) dump(void)
 }
 #endif
 
+/* RESET from the helper (a switch or restart): SMPC SYSRES, as the console's own reset; never returns. */
+static void __attribute__((noinline, noreturn)) sysres(void)
+{
+    int i;
+
+    __asm__ volatile("stc sr,r0\n\tor #0xF0,r0\n\tldc r0,sr" : : : "r0", "memory");
+    for (i = 400000; i && (*(volatile unsigned char *)0x20100063 & 1); i--)
+        ;
+    *(volatile unsigned char *)0x20100063 = 1;
+    *(volatile unsigned char *)0x2010001F = 0x0D;
+    for (;;)
+        ;
+}
+
 static void rx_byte(unsigned char b)
 {
     int i;
@@ -176,9 +192,13 @@ static void rx_byte(unsigned char b)
             S.c = chk(0x5A, b);
             S.st = S.st == 1 ? 2 : 7;
         } else {
-            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : 0;
+            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : b == RESET ? 9 : 0;
             S.rate = b == RATE;
         }
+    } else if (S.st >= 9) {                 /* RESET 52 53 check */
+        S.st = b == (S.st == 9 ? 0x52 : S.st == 10 ? 0x53 : 0x9E) ? S.st + 1 : 0;
+        if (S.st == 12)
+            sysres();
     } else if (S.st == 2 || S.st == 5) {     /* the mask: seats 1-8, then (past 8 seats) a byte for 9-10 */
         if (b & (S.st == 2 ? S.extra : S.extra_hi)) {
             S.st = 0;
@@ -267,7 +287,7 @@ static void send_pkt(unsigned char run, unsigned char pad, unsigned char info)
     p[3] = info;
     p[4] = chk(chk(chk(0x5A, p[1]), p[2]), p[3]);
     if (S.v3) {
-        i = S.lo | (S.every ? EVERY : 0);
+        i = S.lo | (S.every ? EVERY : 0) | RESETS;
         p[5] = chk(p[4], (unsigned char)i);
         p[4] = (unsigned char)i;
         S.lo = NONE;

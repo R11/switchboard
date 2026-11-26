@@ -34,6 +34,8 @@
 #define UPSYNC3 0xA4                /* ... once a RATE came (v3): LEAD before the check */
 #define NONE    31                  /* LEAD: fewest bundles held at a step since our last packet (NONE: no step) */
 #define EVERY   0x20                /* LEAD: we send every run */
+#define RESET   0xA9                /* the helper: reset the console (a switch or restart) */
+#define RESETS  0x40                /* LEAD: we take RESET */
 #define STALL   0x80
 #define VALID   0x40
 #define QN      32                  /* bundles held; the helper never sends one QN or more past our run */
@@ -130,6 +132,20 @@ static unsigned char __attribute__((noinline)) chk(unsigned char a, unsigned cha
 
 /* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. A span: A7 | frame | n |
    chk, n bundles equal to the last one (n 0: the helper takes A6). */
+/* RESET from the helper (a switch or restart): SMPC SYSRES, as the console's own reset; never returns. */
+static void __attribute__((noinline, noreturn)) sysres(void)
+{
+    int i;
+
+    __asm__ volatile("stc sr,r0\n\tor #0xF0,r0\n\tldc r0,sr" : : : "r0", "memory");
+    for (i = 400000; i && (*(volatile unsigned char *)0x20100063 & 1); i--)
+        ;
+    *(volatile unsigned char *)0x20100063 = 1;
+    *(volatile unsigned char *)0x2010001F = 0x0D;
+    for (;;)
+        ;
+}
+
 static void rx_byte(unsigned char b)
 {
     int i;
@@ -139,9 +155,13 @@ static void rx_byte(unsigned char b)
             S.c = chk(0x5A, b);
             S.st = S.st == 1 ? 2 : 7;
         } else {
-            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : 0;
+            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : b == RESET ? 9 : 0;
             S.rate = b == RATE;
         }
+    } else if (S.st >= 9) {                 /* RESET 52 53 check */
+        S.st = b == (S.st == 9 ? 0x52 : S.st == 10 ? 0x53 : 0x9E) ? S.st + 1 : 0;
+        if (S.st == 12)
+            sysres();
     } else if (S.st == 2) {
         S.st = 0;
         if (b & S.extra) {
@@ -224,7 +244,7 @@ static void send_pkt(unsigned short pad, unsigned char info)
     wr(S.v3 ? UPSYNC3 : S.v2 ? UPSYNC : SYNC);
     c = out(out(out(out(0x5A, (unsigned char)S.run), (unsigned char)(pad >> 8)), (unsigned char)pad), info);
     if (S.v3) {
-        c = out(c, S.lo | (S.every ? EVERY : 0));
+        c = out(c, S.lo | (S.every ? EVERY : 0) | RESETS);
         S.lo = NONE;
     }
     wr(c);

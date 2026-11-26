@@ -143,6 +143,7 @@ def main():
     ap.add_argument("--rare", action="store_true")
     ap.add_argument("--save", help="a shared save image (SAV1 header + BupDir + data) for the hook's save address")
     ap.add_argument("--peek", action="append", default=[], help="ADDR:N, printed at the end")
+    ap.add_argument("--reset-at", type=int, help="at this run the helper sends LS_RESET: the console must boot again")
     a = ap.parse_args()
     h = Harness(a.game, a.cue, a.out, a.delay, a.jitter, a.window, a.rare)
     save = Path(a.save).read_bytes() if a.save else None
@@ -156,12 +157,30 @@ def main():
             raise SystemExit("never armed")
     armed_at = h.fields
     print("armed at field %d" % armed_at, flush=True)
-    while h.state()["run"] < a.runs:
+    while h.state()["run"] < (a.reset_at or a.runs):
         st = h.state()
         d = DIRS[(st["run"] // 16) % len(DIRS)] if st["run"] % 400 < 300 else None     # then 100 runs idle
         h.field({0: [d]} if d else None)
         if h.fields - armed_at > a.runs * 8:
             break
+    reset = None
+    if a.reset_at:
+        at = h.state()["run"]
+        rh = h.s.peek(MB, 1)[0]
+        for b in sb.ls_reset():
+            h.s.poke(MB + 0x10 + rh, bytes([b]))
+            rh = (rh + 1) & 0x7F
+        h.s.poke(MB, bytes([rh]))
+        h.s.shot("before_reset.png")
+        for k in range(1200):           # the hook's run count starts again only if the console booted again
+            h.s.run(1, None)
+            if h.state()["run"] < at // 2:
+                reset = dict(at_run=at, fields=k + 1)
+                break
+        h.s.run(240, None)
+        h.s.shot("after_reset.png")
+        print(json.dumps(dict(reset=reset)), flush=True)
+        return
     st = h.state()
     runs = [r for r in sorted(h.rebuilt) if r in h.taken and r < st["run"] - 2]
     bad = [r for r in runs if h.rebuilt[r] != h.taken[r]]

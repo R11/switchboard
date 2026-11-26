@@ -191,6 +191,16 @@ def main():
             mode, _, seat = v.partition("@")
             for i in ([int(seat) - 1] if seat else range(1, a.seats)):
                 h.modes[i] = mode
+        elif k == "reset":              # the helper's LS_RESET: the disc must boot again (0KRNL's literal back to stock)
+            assert h.u32(GETPER_LIT) == HOOK_BASE
+            rh = h.s.peek(h.MB, 1)[0]
+            for b in sb.ls_reset():
+                h.s.poke(h.RX + rh, bytes([b]))
+                rh = (rh + 1) & 0x7F
+            h.s.poke(h.MB, bytes([rh]))
+            n = next((k for k in range(3000) if h.s.run(1) or h.u32(GETPER_LIT) == GETPER), None)
+            h.s.run(240)
+            print("reset", json.dumps(dict(fields=n, run=h.state()["run"])), h.s.shot("after_reset.png"), flush=True)
         elif k == "peek":
             ad, n = v.split(":")
             print(ad, h.s.peek(int(ad, 16), int(n)).hex(), flush=True)
