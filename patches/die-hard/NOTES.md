@@ -20,11 +20,12 @@ a disc that boots as the stock one with the hook in the system IP (no modem: the
 
 ## The disc
 
-mkfm.py's layout (`0` = LOADER.BIN, XBMAP.BIN, FLD_KNL.BIN, DHIP.BIN, DHINFO/, XBAND/). The game's files stay in the
-root after `0` and are listed again in DH/ (0.BIN first: FLD_KNL loads the game directory's first file); DH/ takes
-the stock root's extent, all 5 of its sectors. The game's GFS_LoadDir table holds 200 entries (0x06009DAE), so the
-XBAND entries go after the game's files. The IP's header says 0x1000 bytes; DHIP.BIN (and the --plain system IP)
-say 0x2000, the hook's tail being in the second 4 KB.
+mkfm.py's layout (`0` = LOADER.BIN, XBMAP.BIN, FLD_KNL.BIN, DHIP.BIN, DHINFO/, XBAND/) with a one-sector root holding
+only those, as the XBAND build H7's: the game's files are in DH/ alone (0.BIN first: FLD_KNL loads the game
+directory's first file; the game's GFS reads the directory it was booted from), which takes the stock root's 5-sector
+extent. With the game's files in the root as well (mkfm.py's way, a 6-sector root), XBAND LOADER.BIN never found
+XBAND/: a Satiator boot of the image stopped at the SEGA license screen with 0x06004000 empty. The IP's header says
+0x1000 bytes; DHIP.BIN (and the --plain system IP) say 0x2000, the hook's tail being in the second 4 KB.
 
 ## The hook (DHIP.BIN tail 0x06002E40-; bss 0x06002200; mailbox 0x06003FF8/0x06003FFC)
 

@@ -57,7 +57,7 @@ GAMES = {
                "127a99049154f5a2d9a26de1d8d6d4a0"),
     "SBDHL": ("Die Hard Arcade (USA), retail", "cf92e7e4283e4b00a74855d5ec98a35f",
               ("die-hard/mkdh.py", "dh", ["--lib", str(H2H_LIB)]), SB + ["--mailbox", "06003FFC"],
-              "67ce5654e909de51fb3b9d2e69239685"),
+              "ee5c5d0abd1c538b61b19f8c67bd850e"),
 }
 
 

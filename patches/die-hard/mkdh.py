@@ -3,11 +3,11 @@
 
   mkdh.py SRC.cue OUTDIR [--hook build/hook.bin] [--name SBDHL] [--lib DIR] [--plain]
 
-The layout is the one mkfm.py builds for Fighters Megamix (Sega's H2H XBAND.SCR): root `0` = XBAND LOADER.BIN (the
+The layout is mkfm.py's for Fighters Megamix (Sega's H2H XBAND.SCR) with a one-sector root: `0` = XBAND LOADER.BIN (the
 IP's first read and its jmp literal 0xE2C now 0x00280000), XBMAP.BIN, FLD_KNL.BIN, DHIP.BIN (the game's IP, 0x2000
 bytes, with the hook in its tail and its jsr to 0.BIN through hook_boot), DHINFO/{GAMEINFO.BIN, XBLIBNET.BIN},
-XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT}; the game's files stay in the root and are listed again in DH/ (0.BIN
-first: FLD_KNL loads the game directory's first file). mkdisc.py --mailbox 06003FFC then puts the switchboard in
+XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT}, and DH/ with the game's files (0.BIN first: FLD_KNL loads the game
+directory's first file), as the XBAND build H7 lays them out. mkdisc.py --mailbox 06003FFC then puts the switchboard in
 XBAND.BIN. --plain keeps the stock boot with the hook in the system IP's tail: for single-console probes with no
 modem; the hook then plays as the stock game. Never writes to SRC.
 """
@@ -155,7 +155,7 @@ def main():
         content[lba] = data
         return lba
 
-    root_secs = -(-(root_size + 8 * 48) // USER)
+    root_secs = 1                                   # XBAND LOADER.BIN finds XBAND/ only in the root's first sector
     root_new = alloc(root_secs * USER)
     info_dir = alloc(USER)
     xb_dir = alloc(USER)
@@ -187,7 +187,7 @@ def main():
     stock = [r[1] for r in recs if r[1] not in (".", "..")]
     if stock[0] != GAME_FILE:
         raise SystemExit("0.BIN is not the root's first file")
-    if 3 + len(stock) > GFS_NDIR:
+    if 2 + len(stock) > GFS_NDIR:
         raise SystemExit("the game's files would not all fit the game's directory table")
     for n, _ in files_root:
         raw[n] = dir_record(n, where[n][0], where[n][1], False, date)
@@ -195,9 +195,9 @@ def main():
     raw[GAME_DIR] = dir_record(GAME_DIR, root_lba, game_bytes, True, date)
     raw[INFO_DIR] = dir_record(INFO_DIR, info_dir, USER, True, date)
     raw["XBAND"] = dir_record("XBAND", xb_dir, USER, True, date)
-    # The game's GFS reads at most GFS_NDIR records, so its files follow `0` (which the BIOS boots: the root's first
-    # file) and the XBAND entries come after them.
-    order = ["0"] + stock + sorted([n for n in raw if n not in stock and n != "0"], key=iso_key)
+    # The root holds `0` (the BIOS boots the root's first file) and the XBAND entries only, as H7's does: the game's
+    # GFS reads the directory it was booted from, DH/.
+    order = ["0"] + sorted([n for n in raw if n not in stock and n != "0"], key=iso_key)
     root_bytes = root_secs * USER
     content[root_new] = pack(root_new, root_bytes, root_new, root_bytes, [raw[n] for n in order])
     content[info_dir] = pack(info_dir, USER, root_new, root_bytes,
@@ -242,7 +242,6 @@ def main():
     fm = find(check, *croot, GAME_DIR)
     assert next(r for r in records(check, fm[2], fm[3]) if r[1] not in (".", ".."))[1] == GAME_FILE
     assert check.extent(*find(check, fm[2], fm[3], GAME_FILE)[2:4]) == bytes(game), "verify failed (game)"
-    assert check.extent(*find(check, *croot, GAME_FILE)[2:4]) == bytes(game), "verify failed (root game)"
     assert check.extent(*find(check, *croot, "DHIP.BIN")[2:4]) == bytes(dhip), "verify failed (FMIP.BIN)"
     print("DHIP.BIN     hook %d bytes at %08X (to %08X), mailbox %08X, jmp %08X -> %08X" % (
         len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX, GAME_BASE, sym["_hook_boot"]))
