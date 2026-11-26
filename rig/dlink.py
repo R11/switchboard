@@ -24,6 +24,8 @@ Control, one JSON object per line on 127.0.0.1:<control>:
   {"raw":{"peek":[["rec","06002F00",128]]}}       work RAM only (and the worker's CPU registers) back in the reply
   {"status":true}                                 DCD and daemon state
   {"line":"2400,120"}                             --line's model from now on (a call made with --line only)
+  {"watch":[["p1","060A0000",2]]}                 peek these every frame; watch.log gets each frame's time, the held
+                                                  buttons and every watched value that changed ([] stops it)
 """
 
 import argparse
@@ -424,6 +426,7 @@ class Rig:
             threading.Thread(target=self.line_loop, daemon=True).start()
         self.stderr_log, self.stderr_pos, self.stderr_at = self.out / "worker-stderr.log", 0, 0.0
         self.force_off = False
+        self.watch, self.watched, self.wlog = [], {}, None
 
     def say(self, msg):
         line = "%s %s" % (time.strftime("%H:%M:%S"), msg)
@@ -501,6 +504,8 @@ class Rig:
 
     def step(self, frames=1, buttons=(), shot=None, extra=None):
         req = dict(extra or {}, frames=frames, buttons=list(buttons))
+        if self.watch:
+            req["peek"] = self.watch
         if shot:
             req["shot"] = shot
         while self.inflight and self.inflight[0] <= self.clock:
@@ -532,6 +537,8 @@ class Rig:
             self.inflight.extend(t + i * LINE_CHAR for i in range(len(inc)))
             self.say("to game %d B: %s |%s|" % (len(inc), bytes(inc).hex(" "), printable(inc)))
         r = self.w.ask(req)
+        if self.wlog:
+            self.log_watch(r, buttons)
         self.clock = r.get("clock", self.clock)
         self.rx_level = r.get("rx", 0)
         regs = r.get("regs") or [0] * 8
@@ -564,6 +571,14 @@ class Rig:
             self.say("UART overrun total %d" % r["overrun"])
             self.overrun = r["overrun"]
         return r
+
+    def log_watch(self, r, buttons):
+        """One line per frame: wall time, frame, held buttons (a mask of libretro IDs), then name=hex per change."""
+        mask = sum(1 << b for b in buttons)
+        mem = r.get("mem") or {}
+        ch = ["%s=%s" % (k, v) for k, v in sorted(mem.items()) if self.watched.get(k) != v]
+        self.watched.update(mem)
+        self.wlog.write("%.4f %d %x%s\n" % (time.time(), r.get("frame", -1), mask, "".join(" " + c for c in ch)))
 
     def control_server(self, port):
         srv = socket.socket()
@@ -619,6 +634,21 @@ class Rig:
                         self.line.bps, self.line.owd = float(bps), float(ms or 0) / 1000.0
                     self.say("line: now %s bps, %s ms one way" % (bps, ms or 0))
                 box.update(line=bool(self.line))
+                done.set()
+                continue
+            elif "watch" in req:
+                bad = [p for p in req["watch"] if not ram_range(int(p[1], 16), int(p[2]))]
+                if bad:
+                    box.update(error="watch outside work RAM: %r" % bad)
+                else:
+                    self.watch, self.watched = [list(p) for p in req["watch"]], {}
+                    if self.watch and not self.wlog:
+                        self.wlog = open(self.out / "watch.log", "a", buffering=1)
+                    elif not self.watch and self.wlog:
+                        self.wlog.close()
+                        self.wlog = None
+                    self.say("watch %s" % json.dumps(self.watch))
+                    box.update(watch=len(self.watch))
                 done.set()
                 continue
             elif req.get("status"):
