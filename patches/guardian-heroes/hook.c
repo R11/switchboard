@@ -36,10 +36,17 @@ typedef int (*load_fn)(const char *name, void *addr);
 #define LSR 20
 #define MSR 24
 
-#define SYNC    0xA5
+#define SYNC    0xA5                /* a bundle (down), our packets before a span of 0 (v1) */
+#define SPAN    0xA7                /* bundles equal to the last one (down) */
+#define RATE    0xA8                /* how often we send (down): A8 | frame | runs (1 or UPK) | chk */
+#define UPSYNC  0xA6                /* our packets once a span of 0 came (v2) */
+#define UPSYNC3 0xA4                /* ... once a RATE came (v3): LEAD before the check */
+#define NONE    31                  /* LEAD: fewest bundles held at a step since our last packet (NONE: no step) */
+#define EVERY   0x20                /* LEAD: we send every run */
 #define STALL   0x80
 #define VALID   0x40
-#define QN      8                   /* bundles held; the helper never sends one QN or more past our run */
+#define QN      32                  /* bundles held; the helper never sends one QN or more past our run */
+#define UPK     5                   /* an unchanged pad goes up every UPK runs (helper LS_UPK) */
 #define PLAYERS 6
 
 /* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields within the first 16
@@ -49,20 +56,51 @@ static struct {
     unsigned char seats, armed, st, rem, k, c, extra, gap;     /* seats 0: play as the stock disc */
     unsigned char framed;                                        /* a main-loop frame completed since the last step */
     unsigned char in_vbo;
-    unsigned short stalls, drops, rx_bad, local;
-    unsigned long rx_next, rtc_seed, spurious, sent;             /* sent: runs whose pad has gone up */
+    unsigned char v2, v3, every, rate, lo, waited, upk;          /* upk: run % UPK */
+    unsigned short stalls, drops, rx_bad, local, up_pad;         /* up_pad: the pad of the last run we sent */
+    unsigned long rx_next, rtc_seed, spurious, sent, up_run;     /* sent: runs whose pad was considered for sending */
     const char *last_ovl;
     unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS];
     per_rec recs[12];
     unsigned char ports[4];
 } S;
 
+#ifdef HARNESS
+/* rig/lsharness.py: a RAM mailbox in place of the UART, in IP code nothing runs after boot. Rx head (driver), rx tail,
+   tx head; rx ring +0x10, tx ring +0x90. */
+#define MB ((volatile unsigned char *)0x26002800)
+static unsigned char rd(int r)
+{
+    unsigned char v;
+
+    if (r != RBR)
+        return r == LSR ? 0x60 | (MB[0] != MB[1]) : 0x80;
+    v = MB[0x10 + MB[1]];
+    MB[1] = (MB[1] + 1) & 0x7F;
+    return v;
+}
+
+static void wr(unsigned char v)
+{
+    MB[0x90 + MB[2]] = v;
+    MB[2] = (MB[2] + 1) & 0x3F;
+}
+#define PADLOG(run, pad) (((volatile unsigned short *)(MB + 0xD0))[(run) & 63] = (pad))     /* the pad each run took */
+#else
+#define PADLOG(run, pad)
 static unsigned char rd(int r)
 {
     unsigned char v = UART[r];
     QUIRK = 0;
     return v;
 }
+
+static void wr(unsigned char v)
+{
+    UART[THR] = v;
+    QUIRK = 0;
+}
+#endif
 
 static unsigned char chk(unsigned char a, unsigned char b)
 {
@@ -82,19 +120,19 @@ static void restore_irq(unsigned long sr)
     __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
 }
 
-/* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. */
+/* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. A span: A7 | frame | n |
+   chk, n bundles equal to the last one (n 0: the helper takes A6). */
 static void rx_byte(unsigned char b)
 {
     int i;
 
-    if (S.st == 0) {
-        S.st = b == SYNC;
-    } else if (S.st == 1) {
-        if (b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
+    if (S.st == 0 || S.st == 1 || S.st == 6) {
+        if (S.st && b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
             S.c = chk(0x5A, b);
-            S.st = 2;
-        } else if (b != SYNC) {
-            S.st = 0;
+            S.st = S.st == 1 ? 2 : 7;
+        } else {
+            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : 0;
+            S.rate = b == RATE;
         }
     } else if (S.st == 2) {
         S.st = 0;
@@ -122,15 +160,31 @@ static void rx_byte(unsigned char b)
             S.rem >>= 1;
             S.st = S.rem ? 3 : 5;
         }
+    } else if (S.st == 7) {                 /* a span's count, or a rate's runs */
+        S.k = b;
+        S.c = chk(S.c, b);
+        S.st = 8;
     } else {
+        i = S.st;
         S.st = 0;
         if (b != S.c) {
             S.rx_bad++;
             return;
         }
-        for (i = 0; i < PLAYERS; i++)
-            S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
-        S.rx_next++;
+        if (i == 5) {
+            for (i = 0; i < PLAYERS; i++)
+                S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
+            S.rx_next++;
+        } else if (S.rate) {
+            S.v2 = S.v3 = 1;
+            S.every = S.k == 1;
+        } else {
+            if (!S.k)
+                S.v2 = 1;
+            for (; S.k && S.rx_next - S.run < QN; S.k--, S.rx_next++)
+                for (i = 0; i < PLAYERS; i++)
+                    S.q[S.rx_next % QN][i] = S.last[i];
+        }
     }
 }
 
@@ -146,11 +200,37 @@ static void rx(void)
     }
 }
 
+static void send_pkt(unsigned short pad, unsigned char info)
+{
+    unsigned char p[7];
+    unsigned long sr;
+    int i, n = 6;
+
+    p[0] = S.v3 ? UPSYNC3 : S.v2 ? UPSYNC : SYNC;
+    p[1] = (unsigned char)S.run;
+    p[2] = (unsigned char)(pad >> 8);
+    p[3] = (unsigned char)pad;
+    p[4] = info;
+    if (S.v3) {
+        p[5] = S.lo | (S.every ? EVERY : 0);
+        S.lo = NONE;
+        n = 7;
+    }
+    p[n - 1] = 0x5A;
+    for (i = 1; i < n - 1; i++)
+        p[n - 1] = chk(p[n - 1], p[i]);
+    sr = mask_irq();
+    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
+        ;
+    for (i = 0; i < n; i++)
+        wr(p[i]);
+    restore_irq(sr);
+}
+
+/* The helper takes a run's first packet only: later ones for the same run carry the pad that one had. */
 static void send_up(unsigned char info)
 {
-    unsigned char p[6];
-    unsigned long sr, v;
-    int i;
+    unsigned long v;
 
     switch (S.run & 3) {
     case 0:
@@ -163,55 +243,59 @@ static void send_up(unsigned char info)
     case 2: v = S.drops; break;
     default: v = S.rx_bad;
     }
-    p[0] = SYNC;
-    p[1] = (unsigned char)S.run;
-    p[2] = (unsigned char)(S.local >> 8);
-    p[3] = (unsigned char)S.local;
-    p[4] = info | VALID | (v & 0x3F);
-    p[5] = chk(chk(chk(chk(0x5A, p[1]), p[2]), p[3]), p[4]);
-    sr = mask_irq();
-    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
-        ;
-    for (i = 0; i < 6; i++) {
-        UART[THR] = p[i];
-        QUIRK = 0;
+    if (S.up_run != S.run) {
+        S.up_run = S.run;
+        S.up_pad = S.local;
+        S.waited = 0;
     }
-    restore_irq(sr);
+    send_pkt(S.up_pad, info | VALID | (v & 0x3F));
 }
 
 /* With every interrupt masked: the whole game, its interrupt work included, is frozen while this waits. */
 static void wait_bundle(void)
 {
     unsigned short spins = 0;
+    unsigned char reps = 0;
 
     S.stalls++;
-    send_up(STALL);                         /* earns the helper's budget for this bundle */
+    send_up(STALL);                         /* v1: earns the helper's budget for this bundle */
+    S.waited = 1;
     for (;;) {
         rx();
-        if (S.rx_next > S.run)
+        if (S.rx_next > S.run) {
+            if (S.v2)
+                send_pkt(S.up_pad, 0);      /* the bundle came: the helper times its round trip */
             return;
+        }
         if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
             S.seats = 0;
             return;
         }
         if (++spins == 0x2000) {            /* about 30 ms of A-bus polls; nothing else counts while masked */
             spins = 0;
-            send_up(STALL);
+            if (!S.v2 || !(++reps & 15))    /* v2: every ~0.5 s, as every packet queues on a modem line */
+                send_up(STALL);
         }
     }
 }
 
-/* Sends the next run's pad if it has not gone up, then waits for that run's bundle with every interrupt masked. */
+/* Sends the next run's pad if it must go up (v2: changed, every UPK runs, after a wait, or before one; else the
+   helper plays the pad before it), then waits for that run's bundle with every interrupt masked. */
 static void next_bundle(void)
 {
-    unsigned long sr;
+    unsigned long sr = mask_irq();
 
+    rx();
+    if (S.rx_next - S.run < S.lo)
+        S.lo = (unsigned char)(S.rx_next - S.run);
     if (S.sent == S.run) {
-        send_up(0);
+        PADLOG(S.run, S.local);
+        if (!S.v2 || S.every || !S.upk || S.local != S.up_pad || S.waited || S.rx_next <= S.run)
+            send_up(0);
+        if (++S.upk == UPK)
+            S.upk = 0;
         S.sent++;
     }
-    sr = mask_irq();
-    rx();
     if (S.rx_next <= S.run)
         wait_bundle();
     restore_irq(sr);
@@ -332,6 +416,8 @@ int hook_ovl(const char *name, void *addr)
             S.ports[2] = 0xF0;
             while (rd(LSR) & 1)
                 (void)rd(RBR);
+            S.up_run = ~0UL;
+            S.lo = NONE;
             VBLANKS = 0;                    /* bss the game leaves to power-on RAM: here, the switchboard's */
             S.framed = 1;
             S.armed = 1;

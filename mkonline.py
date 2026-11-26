@@ -47,11 +47,11 @@ GAMES = {
                "0ceb08b1123b2731adca59102c3ffe89"),
     "SBGH": ("Guardian Heroes (USA), Redump", "bfd0671f56d4580627f3a607cf1044a8",
              ("guardian-heroes/mkgh.py", "gh", ["--lib", str(H2H_LIB)]), SB + ["--mailbox", "060033FC"],
-             "2aa9b1f2a79adbaa73ebd2c7440c623a"),
+             "43e82aad213e73804d36fad28245b5cb"),
     "SBMEGA": ("Fighters Megamix (USA) (RE), Redump", "ce4bfcd83a6efdba045d0ced146b9fa4",
                ("megamix/mkfm.py", "mega", ["--lib", str(H2H_LIB)]),
                SB + ["--mailbox", "06003FFC", "--save", "FIGHTERS_MM:06003A58:574"],
-               "5a4494b7c531ccf2fc571bae102cb9d9"),
+               "a5d4ee6255a9fe70202e838520c96f35"),
 }
 
 

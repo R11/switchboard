@@ -570,20 +570,23 @@ class Rig:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", port))
         srv.listen(4)
-        while True:
+        while True:     # a client that keeps its connection (gh6.py, fm2.py) must not shut out a line change
             c, _ = srv.accept()
-            f = c.makefile("rw")
-            try:
-                for line in f:
-                    done = threading.Event()
-                    box = {}
-                    self.ctl.put((json.loads(line), done, box))
-                    done.wait()
-                    f.write(json.dumps(box) + "\n")
-                    f.flush()
-            except (OSError, ValueError):       # a client killed mid-request must not take the control port with it
-                pass
-            c.close()
+            threading.Thread(target=self.control_client, args=(c,), daemon=True).start()
+
+    def control_client(self, c):
+        f = c.makefile("rw")
+        try:
+            for line in f:
+                done = threading.Event()
+                box = {}
+                self.ctl.put((json.loads(line), done, box))
+                done.wait()
+                f.write(json.dumps(box) + "\n")
+                f.flush()
+        except (OSError, ValueError):       # a client killed mid-request must not take the control port with it
+            pass
+        c.close()
 
     def run(self, port):
         threading.Thread(target=self.control_server, args=(port,), daemon=True).start()

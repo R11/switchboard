@@ -595,11 +595,12 @@ with no session record (the library goes in as on the disc) and leaves both word
  info: 80 a repeat while waiting for bundle n, 40 aux valid, aux (6 bits) by n % 4: state hash, stalls, drops, rx errors
  chk: c = 5A; for each byte b after A5: c = rol8(c) ^ b
  pad 2: every pad is two bytes, high first (Guardian Heroes: R L D U St A C B | R X Y Z L 0 0 0, active high)
- v2 hook (Bomberman): its packets start A6 instead of A5; it sends run n only when its pad changed, every 5th run, the
-   first run after a wait, or when it must wait (a run it skipped had the pad of the run before); a wait repeats every
-   ~0.5 s and ends with an info-0 packet for the same run. It holds 32 bundles and also takes
+ v2 hook (Bomberman, Guardian Heroes, Megamix): its packets start A6 instead of A5; it sends run n only when its pad
+   changed, every 5th run, the first run after a wait, or when it must wait (a run it skipped had the pad of the run
+   before); a wait repeats every ~0.5 s and ends with an info-0 packet for the same run. It holds 32 bundles and also
+   takes
  helper -> Saturn, frames g..g+k-1 equal to the bundle before g:  A7 | g & FF | k | chk
- v3 hook (Bomberman): it takes
+ v3 hook (Bomberman, Guardian Heroes, Megamix): it takes
  helper -> Saturn, send a run every k runs (1, or 5 as v2):    A8 | g & FF | k | chk     (g: the next bundle's frame)
    and from then on its packets start A4 and carry LEAD before chk: A4 | n & FF | pad | info | lead | chk
    lead: bits 0-4 the fewest bundles it held at a step since its last packet (31: no step), 20 it sends every run

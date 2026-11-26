@@ -3,7 +3,7 @@
 console joining where every player presses for themselves. Timings are patches/guardian-heroes/NOTES.md's.
 
   RIG=<kit> $RIG/.venv/bin/python rig/gh6.py versus|story [--port 7788] [--bots 7790] [--other CMD] [--tag t]
-                                                        [--shots 10] [--every 60] [--play SECS]
+                                                        [--shots 10] [--every 60] [--play SECS] [--sym SYM]
 
 Starts at the title ("PRESS START BUTTON"): before it each console answers its own save prompt and movie (--boot
 does that for the Mac: A at the prompt, Start through the movie, until the hook says it is in lockstep). Waits are
@@ -61,12 +61,13 @@ def main():
     ap.add_argument("--play", type=float, default=0, help="seconds of continuous play after the flow")
     ap.add_argument("--no-flow", action="store_true", help="the session is already in the game: only --play")
     ap.add_argument("--boot", action="store_true", help="from the session's launch: prompt, movie, then the flow")
+    ap.add_argument("--sym", default=HOOK_SYM, help="the hook build's symbols (its S address)")
     a = ap.parse_args()
     ctl, bots = Ctl(a.port), Bots(a.bots)
 
     def state():
         """(armed, run) from the hook's state: run is the game steps played in lockstep."""
-        s = next(int(w[0], 16) for w in (l.split() for l in open(HOOK_SYM)) if w[2] == "_S")
+        s = next(int(w[0], 16) for w in (l.split() for l in open(a.sym)) if w[2] == "_S")
         b = bytes.fromhex(ctl(raw={"peek": [["s", "%08X" % s, 6]]})["mem"]["s"])
         return b[5], int.from_bytes(b[0:4], "big")
 

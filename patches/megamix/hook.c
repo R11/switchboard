@@ -27,10 +27,17 @@
 #define STALLS  1                   /* S.aux, sent in turn after the desync hash (helper LS_AUX) */
 #define DROPS   2
 #define RX_BAD  3
-#define SYNC    0xA5
+#define SYNC    0xA5                /* a bundle (down), our packets before a span of 0 (v1) */
+#define SPAN    0xA7                /* bundles equal to the last one (down) */
+#define RATE    0xA8                /* how often we send (down): A8 | frame | runs (1 or UPK) | chk */
+#define UPSYNC  0xA6                /* our packets once a span of 0 came (v2) */
+#define UPSYNC3 0xA4                /* ... once a RATE came (v3): LEAD before the check */
+#define NONE    31                  /* LEAD: fewest bundles held at a step since our last packet (NONE: no step) */
+#define EVERY   0x20                /* LEAD: we send every run */
 #define STALL   0x80
 #define VALID   0x40
-#define QN      8                   /* bundles held; the helper never sends one QN or more past our run */
+#define QN      32                  /* bundles held; the helper never sends one QN or more past our run */
+#define UPK     5                   /* an unchanged pad goes up every UPK runs (helper LS_UPK) */
 #define PLAYERS 2
 #define LS_SYNC   0xFFFF            /* helper LS_SYNC / LS_ABSENT: no pad can send them (the low 3 bits are 0) */
 #define LS_ABSENT 0xFFFE
@@ -65,44 +72,75 @@ static const unsigned short vlit[NVLIT] = {      /* (address - 0x06020000) / 4 *
 #define SLOW        0x0001              /* pad bit: this console's VDP1 had not finished at the last vblank */
 #define CD_EXIT     0x0602EC54          /* the game's way to the CD player (SGL's tray check in slSynch is another) */
 
-/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. Byte fields first: SH-2
-   reaches bytes only at displacements 0-15. */
+/* bss lies in the IP's security code (hook.ld), zeroed by hook_boot. Byte fields first: SH-2 reaches bytes only at
+   displacements 0-15. */
 static struct {
     unsigned long run;                                  /* first: rig scripts read it (and armed) */
     unsigned char seats, armed, st, rem, k, c, extra, gap;
-    unsigned short aux[4], local;                       /* aux: the counts sent in turn, [0] unused */
-    unsigned long rx_next, sent, seed;                  /* sent: runs whose pad has gone up */
+    unsigned char v2, v3, every, rate, lo, upk, waited; /* upk: run % UPK; waited: since our last packet */
+    unsigned short aux[4], local, up_pad;               /* aux: the counts sent in turn, [0] unused */
+    unsigned long rx_next, seed, up_run;                /* up_run: the last run whose pad went up */
     unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS], now[PLAYERS];
     unsigned short vblanks;                             /* what the game reads as SGL's vblank count */
     unsigned short edsr_local, edsr_game;               /* VDP1 status: this console's, and the session's */
     unsigned short cd_retries;                          /* failed reads let through since the last run */
 } S;
 
-static unsigned char rd(int r)
+#ifdef HARNESS
+/* rig/lsharness.py: a RAM mailbox in place of the UART, in IP code nothing runs after boot. Rx head (driver), rx tail,
+   tx head; rx ring +0x10, tx ring +0x90. */
+#define MB ((volatile unsigned char *)0x26002800)
+static unsigned char __attribute__((noinline)) rd(int r)
+{
+    unsigned char v;
+
+    if (r != RBR)
+        return r == LSR ? 0x60 | (MB[0] != MB[1]) : 0x80;
+    v = MB[0x10 + MB[1]];
+    MB[1] = (MB[1] + 1) & 0x7F;
+    return v;
+}
+
+static void __attribute__((noinline)) wr(unsigned char v)
+{
+    MB[0x90 + MB[2]] = v;
+    MB[2] = (MB[2] + 1) & 0x3F;
+}
+#define PADLOG(run, pad) (((volatile unsigned short *)(MB + 0xD0))[(run) & 63] = (pad))     /* the pad each run took */
+#else
+#define PADLOG(run, pad)
+static unsigned char __attribute__((noinline)) rd(int r)
 {
     unsigned char v = UART[r];
     QUIRK = 0;
     return v;
 }
 
-static unsigned char chk(unsigned char a, unsigned char b)
+static void __attribute__((noinline)) wr(unsigned char v)
+{
+    UART[THR] = v;
+    QUIRK = 0;
+}
+#endif
+
+static unsigned char __attribute__((noinline)) chk(unsigned char a, unsigned char b)
 {
     return (unsigned char)(((a << 1) | (a >> 7)) ^ b);
 }
 
-/* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. */
+/* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. A span: A7 | frame | n |
+   chk, n bundles equal to the last one (n 0: the helper takes A6). */
 static void rx_byte(unsigned char b)
 {
     int i;
 
-    if (S.st == 0) {
-        S.st = b == SYNC;
-    } else if (S.st == 1) {
-        if (b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
+    if (S.st == 0 || S.st == 1 || S.st == 6) {
+        if (S.st && b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
             S.c = chk(0x5A, b);
-            S.st = 2;
-        } else if (b != SYNC) {
-            S.st = 0;
+            S.st = S.st == 1 ? 2 : 7;
+        } else {
+            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : 0;
+            S.rate = b == RATE;
         }
     } else if (S.st == 2) {
         S.st = 0;
@@ -130,15 +168,31 @@ static void rx_byte(unsigned char b)
             S.rem >>= 1;
             S.st = S.rem ? 3 : 5;
         }
+    } else if (S.st == 7) {                 /* a span's count, or a rate's runs */
+        S.k = b;
+        S.c = chk(S.c, b);
+        S.st = 8;
     } else {
+        i = S.st;
         S.st = 0;
         if (b != S.c) {
             S.aux[RX_BAD]++;
             return;
         }
-        for (i = 0; i < PLAYERS; i++)
-            S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
-        S.rx_next++;
+        if (i == 5) {                       /* a bundle: then stored as a span of 1 */
+            for (i = 0; i < PLAYERS; i++)
+                S.last[i] = S.cur[i];
+            S.k = 1;
+        } else if (S.rate) {
+            S.v2 = S.v3 = 1;
+            S.every = S.k == 1;
+            return;
+        } else if (!S.k) {
+            S.v2 = 1;
+        }
+        for (; S.k && S.rx_next - S.run < QN; S.k--, S.rx_next++)
+            for (i = 0; i < PLAYERS; i++)
+                S.q[S.rx_next % QN][i] = S.last[i];
     }
 }
 
@@ -154,11 +208,32 @@ static void rx(void)
     }
 }
 
+static unsigned char __attribute__((noinline)) out(unsigned char c, unsigned char b)
+{
+    wr(b);
+    return chk(c, b);
+}
+
+static void send_pkt(unsigned short pad, unsigned char info)
+{
+    unsigned char c;
+    int i;
+
+    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
+        ;
+    wr(S.v3 ? UPSYNC3 : S.v2 ? UPSYNC : SYNC);
+    c = out(out(out(out(0x5A, (unsigned char)S.run), (unsigned char)(pad >> 8)), (unsigned char)pad), info);
+    if (S.v3) {
+        c = out(c, S.lo | (S.every ? EVERY : 0));
+        S.lo = NONE;
+    }
+    wr(c);
+}
+
+/* The helper takes a run's first packet only: later ones for the same run carry the pad that one had. */
 static void send_up(unsigned char info)
 {
-    unsigned char p[6];
     unsigned long v = S.aux[S.run & 3];
-    int i;
 
     if (!(S.run & 3)) {
         v = RNG_STATE ^ LOOPS ^ (MODE << 24);
@@ -166,20 +241,12 @@ static void send_up(unsigned char info)
         v ^= v >> 8;
         v ^= v >> 6;
     }
-    p[0] = SYNC;
-    p[1] = (unsigned char)S.run;
-    p[2] = (unsigned char)(S.local >> 8);
-    p[3] = (unsigned char)S.local;
-    p[4] = info | VALID | (v & 0x3F);
-    p[5] = 0x5A;
-    for (i = 1; i < 5; i++)
-        p[5] = chk(p[5], p[i]);
-    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
-        ;
-    for (i = 0; i < 6; i++) {
-        UART[THR] = p[i];
-        QUIRK = 0;
+    if (S.up_run != S.run) {
+        S.up_run = S.run;
+        S.up_pad = S.local;
+        S.waited = 0;
     }
+    send_pkt(S.up_pad, info | VALID | (v & 0x3F));
 }
 
 void hook_cdexit(long code);
@@ -262,35 +329,45 @@ static void dump(void)
 }
 #endif
 
-/* Sends this run's pad, then waits for its bundle. The rest of the game, interrupt work included, carries on
+/* Sends this run's pad if it must go up (v2: changed, every UPK runs, after a wait, or before one; else the helper
+   plays the pad before it), then waits for its bundle. The rest of the game, interrupt work included, carries on
    meanwhile; the calls that would make it differ between consoles are patched for the session. */
 static void next_bundle(void)
 {
     unsigned short spins = 0;
+    unsigned char reps = 0;
 #ifdef DIAG
     unsigned char held = 0;
 #endif
 
-    if (S.sent == S.run) {
-        send_up(0);
-        S.sent++;
-    }
     rx();
+    if (S.rx_next - S.run < S.lo)
+        S.lo = (unsigned char)(S.rx_next - S.run);
+    PADLOG(S.run, S.local);
+    if (!S.v2 || S.every || !S.upk || S.local != S.up_pad || S.waited || S.rx_next <= S.run)
+        send_up(0);
+    if (++S.upk == UPK)
+        S.upk = 0;
     if (S.rx_next > S.run)
         return;
     S.aux[STALLS]++;
-    send_up(STALL);                         /* earns the helper's budget for this bundle */
+    send_up(STALL);                         /* v1: earns the helper's budget for this bundle */
+    S.waited = 1;
     for (;;) {
         rx();
-        if (S.rx_next > S.run)
+        if (S.rx_next > S.run) {
+            if (S.v2)
+                send_pkt(S.up_pad, 0);      /* the bundle came: the helper times its round trip */
             return;
+        }
         if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
             S.seats = 0;
             return;
         }
         if (++spins == 0x2000) {
             spins = 0;
-            send_up(STALL);
+            if (!S.v2 || !(++reps & 15))    /* v2: every ~0.5 s, as every packet queues on a modem line */
+                send_up(STALL);
 #ifdef DIAG
             if (++held == 64)
                 dump();
@@ -320,19 +397,11 @@ struct shared_save {
 #define BUP_NON 1
 #define BUP_NOT_FOUND 5
 typedef long (*bup4)(long, long, long, long);
-#define BUP_SELPART ((bup4)0x06053618)
-#define BUP_FORMAT  ((bup4)0x06053660)
-#define BUP_STAT    ((bup4)0x060536A0)
-#define BUP_WRITE   ((bup4)0x060536F0)
-#define BUP_READ    ((bup4)0x06053748)
-#define BUP_DELETE  ((bup4)0x06053798)
-#define BUP_DIR     ((bup4)0x060537E0)
-#define BUP_SETDATE ((unsigned long (*)(void *))0x060538CC)
-
-static int vbup(void)
-{
-    return S.seats && SAVE->magic == SAVE_MAGIC;
-}
+/* SBL's BUP wrappers, in the order of the hook_bup_* entries below */
+enum { B_SELPART, B_FORMAT, B_STAT, B_WRITE, B_READ, B_DELETE, B_DIR, B_SETDATE };
+static const unsigned long bup_sbl[8] = {
+    0x06053618, 0x06053660, 0x060536A0, 0x060536F0, 0x06053748, 0x06053798, 0x060537E0, 0x060538CC,
+};
 
 static int named(const unsigned char *want)
 {
@@ -361,99 +430,71 @@ static unsigned long blocks(unsigned long size)      /* no divide: libgcc's woul
     return n;
 }
 
-long hook_bup_selpart(long dev, long n)
+/* Every hook_bup_* entry, with its SBL wrapper's own arguments (a: the device, but for setdate). A write in a session
+   lands in the shared copy only: every console then reads back the same bytes. */
+long hook_bup(long a, long b, long c, long d, long op)
 {
-    return vbup() ? (dev ? BUP_NON : 0) : BUP_SELPART(dev, n, 0, 0);
-}
+    unsigned long *tb = (unsigned long *)c, size, free;
+    const unsigned char *dir = (const unsigned char *)b, *date = SAVE->dir + 24;
 
-long hook_bup_format(long dev)
-{
-    return vbup() ? (dev ? BUP_NON : 0) : BUP_FORMAT(dev, 0, 0, 0);
-}
-
-long hook_bup_stat(long dev, unsigned long size, unsigned long *tb)
-{
-    unsigned long free;
-
-    if (!vbup())
-        return BUP_STAT(dev, size, (long)tb, 0);
-    if (dev)
+    if (!S.seats || SAVE->magic != SAVE_MAGIC)
+        return ((bup4)bup_sbl[op])(a, b, c, d);
+    if (op == B_SETDATE)                    /* the save's date stamp: the shared save's own, not this console's clock */
+        return (unsigned long)date[0] << 24 | (unsigned long)date[1] << 16 | date[2] << 8 | date[3];
+    if (a)
         return BUP_NON;
-    free = 0x1FE - (SAVE->len ? blocks(SAVE->len) : 0);
-    tb[0] = 0x8000;
-    tb[1] = 0x200;
-    tb[2] = 0x40;
-    tb[3] = 58 * free - 30;                 /* free bytes and the blocks left after `size`, as the BIOS counts */
-    tb[4] = free;
-    tb[5] = tb[3] > size ? (tb[3] - size) >> 6 : 0;
+    switch (op) {
+    case B_STAT:
+        free = 0x1FE - (SAVE->len ? blocks(SAVE->len) : 0);
+        tb[0] = 0x8000;
+        tb[1] = 0x200;
+        tb[2] = 0x40;
+        tb[3] = 58 * free - 30;             /* free bytes and the blocks left after `size`, as the BIOS counts */
+        tb[4] = free;
+        tb[5] = tb[3] > (unsigned long)b ? (tb[3] - b) >> 6 : 0;
+        break;
+    case B_WRITE:
+        size = (unsigned long)dir[28] << 24 | (unsigned long)dir[29] << 16 | dir[30] << 8 | dir[31];
+        if (size > SAVE_MAX)
+            return 4;
+        copy(SAVE->dir, dir, 36);
+        copy(SAVE->data, (const unsigned char *)c, (int)size);
+        SAVE->len = (unsigned short)size;
+        break;
+    case B_READ:
+    case B_DELETE:
+    case B_DIR:
+        if (!named(dir))
+            return op == B_DIR ? 0 : BUP_NOT_FOUND;
+        if (op == B_READ)
+            copy((unsigned char *)c, SAVE->data, SAVE->len);
+        else if (op == B_DELETE)
+            SAVE->len = 0;
+        else if (c < 1)
+            return -1;
+        else {
+            copy((unsigned char *)d, SAVE->dir, 36);
+            return 1;
+        }
+    }
     return 0;
 }
 
-/* A write in a session lands in the shared copy only: every console then reads back the same bytes. */
-long hook_bup_write(long dev, const unsigned char *dir, const unsigned char *data, long witch)
-{
-    unsigned long size;
-
-    if (!vbup())
-        return BUP_WRITE(dev, (long)dir, (long)data, witch);
-    if (dev)
-        return BUP_NON;
-    size = (unsigned long)dir[28] << 24 | (unsigned long)dir[29] << 16 | dir[30] << 8 | dir[31];
-    if (size > SAVE_MAX)
-        return 4;
-    copy(SAVE->dir, dir, 36);
-    copy(SAVE->data, data, (int)size);
-    SAVE->len = (unsigned short)size;
-    return 0;
-}
-
-long hook_bup_read(long dev, const unsigned char *name, unsigned char *data)
-{
-    if (!vbup())
-        return BUP_READ(dev, (long)name, (long)data, 0);
-    if (dev)
-        return BUP_NON;
-    if (!named(name))
-        return BUP_NOT_FOUND;
-    copy(data, SAVE->data, SAVE->len);
-    return 0;
-}
-
-long hook_bup_delete(long dev, const unsigned char *name)
-{
-    if (!vbup())
-        return BUP_DELETE(dev, (long)name, 0, 0);
-    if (dev)
-        return BUP_NON;
-    if (!named(name))
-        return BUP_NOT_FOUND;
-    SAVE->len = 0;
-    return 0;
-}
-
-long hook_bup_dir(long dev, const unsigned char *name, long n, unsigned char *tb)
-{
-    if (!vbup())
-        return BUP_DIR(dev, (long)name, n, (long)tb);
-    if (dev)
-        return BUP_NON;
-    if (!named(name))
-        return 0;
-    if (n < 1)
-        return -1;
-    copy(tb, SAVE->dir, 36);
-    return 1;
-}
-
-/* The save's date stamp comes from each console's clock: in a session, the shared save's own. */
-unsigned long hook_bup_setdate(void *date)
-{
-    const unsigned char *d = SAVE->dir + 24;
-
-    if (!vbup())
-        return BUP_SETDATE(date);
-    return (unsigned long)d[0] << 24 | (unsigned long)d[1] << 16 | d[2] << 8 | d[3];
-}
+/* mkfm.py points the save module's SBL calls here: each entry passes its index to hook_bup as a fifth argument. */
+__asm__(".text\n"
+        ".global _hook_bup_selpart\n.global _hook_bup_format\n.global _hook_bup_stat\n.global _hook_bup_write\n"
+        ".global _hook_bup_read\n.global _hook_bup_delete\n.global _hook_bup_dir\n.global _hook_bup_setdate\n"
+        "_hook_bup_selpart:\n  bra 1f\n  mov #0,r0\n"
+        "_hook_bup_format:\n  bra 1f\n  mov #1,r0\n"
+        "_hook_bup_stat:\n  bra 1f\n  mov #2,r0\n"
+        "_hook_bup_write:\n  bra 1f\n  mov #3,r0\n"
+        "_hook_bup_read:\n  bra 1f\n  mov #4,r0\n"
+        "_hook_bup_delete:\n  bra 1f\n  mov #5,r0\n"
+        "_hook_bup_dir:\n  bra 1f\n  mov #6,r0\n"
+        "_hook_bup_setdate:\n  mov #7,r0\n"
+        "1:\n  sts.l pr,@-r15\n  mov.l r0,@-r15\n  mov.l 2f,r0\n  jsr @r0\n  nop\n"
+        "  add #4,r15\n  lds.l @r15+,pr\n  rts\n  nop\n"
+        "  .align 2\n2: .long _hook_bup\n");
 
 /* In place of the main loop's pad update 0x0602F168 (literal 0x06020124), once per main-loop pass. */
 void hook_pad(void)
@@ -543,6 +584,8 @@ void hook_title_init(void)
         RNG_STATE = S.seed;
         while (rd(LSR) & 1)
             (void)rd(RBR);
+        S.up_run = ~0UL;
+        S.lo = NONE;
         S.armed = 1;
     }
     TITLE_INIT();
@@ -556,6 +599,8 @@ void hook_boot(void)
     unsigned long *p, *top = (unsigned long *)0x00300000, sp, d = MAILBOX[1];
     int n = (d >> 8) & 0xFF;
 
+    for (p = (unsigned long *)&S; p < (unsigned long *)(&S + 1); p++)
+        *p = 0;
     if ((d >> 16) == 0x4C53 && (d & 0xFF) == 2 && n >= 1 && n <= PLAYERS) {
         S.seats = (unsigned char)n;
         S.extra = n == 1 ? 0xFE : 0xFC;

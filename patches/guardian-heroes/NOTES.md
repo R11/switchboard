@@ -8,6 +8,7 @@ A06F0BFF, Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a), MiSTer MGL `/media/fat
 
 ```sh
 ./build.sh                                                            # build/hook.bin (lobby-saturn-build image)
+HARNESS=1 ./build.sh && GH_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook    # the hook in Beetle (rig/lsharness.py)
 /usr/bin/python3 -I mkgh.py "SRC.cue" OUT --name SBGH                 # XBAND layout + hook, untouched audio
                                                                       # --plain: stock boot + hook, for one-console probes
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBGH.cue SB --dial '#199#' --wait '#099#' --mailbox 060033FC
@@ -31,7 +32,7 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
   LOADER looked for XBAND in the first batch only (sorted, it was record 490 and never started). The game finds its
   files by name.
 
-## The hook (GHIP.BIN tail, 0x06003400-0x06003C64; mailbox 0x060033F8/0x060033FC)
+## The hook (GHIP.BIN tail, 0x06003400-0x06003F80; mailbox 0x060033F8/0x060033FC)
 
 - Boot (AIP jsr): zeroes 0x0601D6A4-0x06100000 and low RAM below the stack, as a cold boot leaves it; the game reads
   some RAM it never writes, and after a launch that RAM held the switchboard.
@@ -41,9 +42,13 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
   Before it each console answers its own save-device prompt and skips its own movie with its own pad: the prompt
   runs game steps (66 when answered at field 960 in Beetle), the movie none, and a console without a backup cart
   (the MiSTer) has no prompt at all.
-- Per game step: the next run's pad goes up (6 bytes) and its bundle is awaited in the vblank-out pad read, after
-  the frame's step and before the main loop is released, with every interrupt masked; the pad step fills a
-  six-player tap with `seats` pads, forces the key config and counts 0x0601D6B8.
+- Per game step: the next run's pad goes up and its bundle is awaited in the vblank-out pad read, after the frame's
+  step and before the main loop is released, with every interrupt masked; the pad step fills a six-player tap with
+  `seats` pads, forces the key config and counts 0x0601D6B8.
+- The wire is Bomberman's (notes/design.md, Lockstep sessions), negotiated with the helper: A5 and 8 bundles' worth of
+  window with an older helper; A6 once a span of 0 comes (a pad only when it changed, every 5th run, after and before
+  a wait; repeats every ~0.5 s while waiting); A4 with LEAD once a rate comes (every run on a short round trip). It
+  holds 32 bundles and takes spans.
 - The gameplay vblank handlers (0x060042DA in, 0x0600432E out, through 0x060042B0's literals) go through the hook.
   In a session they only alternate: a vblank-out releases a frame, and the first vblank-in after the main loop has
   finished it is a step. What else the SCU delivers never reaches the game: a wait with every interrupt masked leaves
@@ -63,7 +68,8 @@ for each of the 6 players at 0x0601DB2C), which is what the game's own initializ
 save. Each console's own save mapping is ignored for the session; a change in the options screen is undone at the
 next step.
 
-Pads and bandwidth: 13 bits per pad, sent as 2 bytes. Up: 6 bytes per step (360 B/s at 60 steps/s). Down: a bundle
+Pads and bandwidth: 13 bits per pad, sent as 2 bytes. Up: 6 bytes per step (360 B/s at 60 steps/s; A4, every run:
+7 bytes, 420 B/s; A4 every 5th run: a fifth of that plus changes). Down: a bundle
 is A5, frame, seat mask, 2 bytes per changed pad, check: 4 bytes when nothing changed, 16 when all six changed,
 which is exactly the 16-byte RX FIFO; the helper's per-packet budget is at least the largest bundle. Every pad
 changing every step would be 960 B/s, over the MiSTer daemon's pacing (pace_us 1200, about 830 B/s), so only changes
@@ -244,6 +250,23 @@ A06F0BFF, Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a), rig/gh6.py --boot. Ref
 | C1 4C0BC92F, story co-op, 10 min | 0 desyncs over 36959 frames; bundles 0-35999 digest e2f7c7d3173e2b9b on both; 60 frames/s; stalls / drops Mac 132 / 147, MiSTer 14 / 106; rx errors 0 / 0; held at run 36959 (STAGE-01, both fighting): 102 of 71680 pixels differ, all inside the two scaled fighters on equal poses, HP and positions |
 | V1 3D62EAE1, versus 2 seats, 10 min | 0 desyncs over 35002 frames; bundles 0-34199 digest df4f04b94c878816 on both; a battle (Han over Randy), then the versus score screens; 59 frames/s; stalls / drops Mac 103 / 627, MiSTer 89 / 582; rx errors 0 / 0; held at run 35002 (score table): 0 pixels differ |
 
+## On a modem line (2026-11-25, the v3 wire)
+
+Mac rig, rig/realsat.py: two Satiator-menu players in Beetle (SMPC core), both calls through `dlink.py --line` and
+`--drop-on-boot 22`, room started from the companion page, rig/gh6.py on SAT1 and taps on SAT2, 10 min of play; the
+spell is both lines' one-way time raised for 20 s. Delays are the host helper's, digests SHA-1 over the bundles on
+each helper.
+
+| Line model | Story co-op | Versus |
+|---|---|---|
+| 14400,15 | delay 9-10, spell -> 25, back to 10 after 11 s; 60 frames/s; 0 desyncs; digests equal | 9-11, spell -> 25, back to 10 after 11 s; 60; 0 |
+| 14400,60 | 15-18, spell -> 30, back to 15 after 18 s; 60; 0 | 15-18, spell -> 30, back to 15 after 11 s; 60; 0 |
+| 2400,120 | every 5th run, delay 30 (cap); 58 median; 0 | the same; 58; 0 |
+| 14400,60, the NAS disc A06F0BFF (v1) | | delay 6, 28 frames/s, 6468 stalls |
+
+After CONNECT the game sends only SNDOFF/SNDON and SSHOFF/SSHON (SMPC 07 06 03 02); no NetLink power cycle, no UART
+access.
+
 ## Installed (2026-11-24, MACL)
 
 - NAS `Saturn/online/SBGH/`: Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a (match id A06F0BFF, the `-mhitachi` hook;
@@ -260,6 +283,7 @@ A06F0BFF, Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a), rig/gh6.py --boot. Ref
   stores the forced key config.
 - The save-device prompt and movie are answered per console before lockstep; a console that never skips its movie
   holds everyone at the title until it ends.
-- Real Saturn: not run. What the SCU holds across a masked wait (one vblank-in and one vblank-out, delivered when
-  the wait ends, the vblank-in first), VDP1 scaling and CD timing are measured only on Beetle and the MiSTer core.
+- Real Saturn: not run (the v3 wire: the rig's line model only). What the SCU holds across a masked wait (one vblank-in
+  and one vblank-out, delivered when the wait ends, the vblank-in first), VDP1 scaling and CD timing are measured only
+  on Beetle and the MiSTer core.
 - Ten-minute idle: a relayed (two-player XBAND) game still drops its other lobby links after ten minutes.

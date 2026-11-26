@@ -7,6 +7,7 @@ Disc: Fighters Megamix (USA) MK-81073 V1.004 (19970418), NAS `roms/sega/saturn/1
 
 ```sh
 ./build.sh                                                            # build/hook.bin (DIAG=1: the bench dump)
+HARNESS=1 ./build.sh && FM_CUE="SRC.cue" [FM_SAV=vf.sav] /usr/bin/python3 -m unittest -v test_hook   # rig/lsharness.py
 /usr/bin/python3 -I mkfm.py "SRC.cue" OUT --name SBMEGA               # XBAND layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBMEGA.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
     --save FIGHTERS_MM:06003A58:574
@@ -25,10 +26,12 @@ lists `0`, then the 8 game files, then the XBAND entries. With the XBAND entries
 and the game went back to the CD player (error 2 through the BIOS's 0x0600026C). FM/ lists the game files again,
 1ST_READ.DAT first (FLD_KNL loads the game directory's first file).
 
-## The hook (FMIP.BIN tail, 0x06002E40; shared save 0x06003A58-0x06003FF8; mailbox 0x06003FF8/0x06003FFC)
+## The hook (FMIP.BIN tail, 0x06002E40-0x06003998; bss 0x06002200; shared save 0x06003A58-0x06003FF8; mailbox 0x06003FF8/0x06003FFC)
 
-- Boot (the IP's jmp literal 0xE28): takes START's seed (`4C53 <seats> 02`) and the session seed from the mailbox, zeroes
-  0x0609DD30-0x060FFC00 and low RAM (the game clears only 0x0608F820-0x0609DD30 and its stack page), enters 0x06004000.
+- Boot (the IP's jmp literal 0xE28): zeroes the hook's bss (in the IP's security code, which nothing runs or reads
+  once the IP has jumped: 1ST_READ has no literal into 0x06002100-0x06003FFF and its stack is 0x060FFC00), takes
+  START's seed (`4C53 <seats> 02`) and the session seed from the mailbox, zeroes 0x0609DD30-0x060FFC00 and low RAM
+  (the game clears only 0x0608F820-0x0609DD30 and its stack page), enters 0x06004000.
 - Lockstep starts at the title's init (state table entry 1, 0x060272E4); before it each console boots on its own (Sega
   logo, backup RAM, title fade). There the hook sets slRandom's state (0x060FFF3C) to the session seed and patches:
   the title's countdown to the attract movie (0x06027516 bt -> bra: the title waits for START), the ABC+Start soft
@@ -38,6 +41,8 @@ and the game went back to the CD player (error 2 through the BIOS's 0x0600026C).
 - One run per pass of the main loop (0x0602007A): in place of its pad update 0x0602F168 the hook sends this console's
   port-1 pad, waits for the run's bundle (interrupts on: nothing in them touches the UART, and the callbacks that would
   differ are patched) and writes both ports' cur/edge/prev at 0x060948D0/0x060948E8 from it, type 2 (digital).
+  The wire is Bomberman's, negotiated (notes/design.md, Lockstep sessions): A5 with an older helper, A6 after a span of
+  0, A4 with LEAD after a rate; 32 bundles held, spans taken.
 - Port types (0x0602F0AC, three callers), the edgeless copy (0x0602F1B8) and port presence (0x0602F0FC, four callers;
   forced both present) come from the bundles too: a console with no second pad plays P2 like any other.
 - SGL's vblank count (gbr+34, 0x060FFC22) is read through 21 literal pools by menu and select timing (below). In a
@@ -58,7 +63,7 @@ and the game went back to the CD player (error 2 through the BIOS's 0x0600026C).
 - MACL (checked 2026-11-24; the Bomberman 12-pad crash, patches/bomberman/NOTES.md): no hook code runs in an interrupt,
   so the hook is built without `-mhitachi`. Its entries are reached only through the literals mkfm.py patches, loaded
   in the main loop (0x06020094), select and mode code, the save module and the loader; the vblank callbacks
-  0x0600C152, 0x06034BC0 and 0x0603A44C call none of them. Its two multiplies (`patch`, `hook_bup_stat`) clobber
+  0x0600C152, 0x06034BC0 and 0x0603A44C call none of them. Its two multiplies (`patch`, `hook_bup`'s stat) clobber
   MACL across calls the game expects to keep it, but no caller reads MACL after them: 0x06020096 (main loop, no MACL
   use), 0x06034688 and 0x060346CA (`sts macl` before the call, the next `mul.l` after), 0x0603502E (likewise). The
   game has 2144 multiply -> `sts macl` windows, so hook code that ever runs from an interrupt needs `-mhitachi`.
@@ -73,12 +78,13 @@ The save (BUP name FIGHTERS_MM, comment FI.MEGAMIX, 0x574 bytes, RAM image 0x060
   LS_START / LS_SAVE; each seat's helper checks it (CRC-32) before its Saturn gets START; each switchboard asks for it
   (SAVE?) before GO and leaves it at 0x06003A58 (`SAV1`, length, BupDir, data). notes/design.md has the messages.
 - The game's backup RAM calls (the SBL wrappers 0x06053618-0x060538CC, called from its save module 0x06034580-
-  0x060351CC) go through the hook: in a session they see one internal device holding exactly the shared save (cart
-  devices absent, fixed free space), a write lands in the RAM copy only (every console then reads back the same), and
-  the save's date stamp is the shared one rather than each console's clock. Nothing reaches the real backup RAM.
-  Verify (0x06053838) has no caller and is left alone. Stat answers as the BIOS counts (Yabause's bios.c): free
-  bytes 58 per free block less 30, and "datanum" the blocks left after the size asked about; a 0 there made the boot
-  say "insufficient memory to save a new file" (seen once in the room run below, fixed before its fights).
+  0x060351CC) go through the hook (eight 4-byte entries into one body, `hook_bup`): in a session they see one internal
+  device holding exactly the shared save (cart devices absent, fixed free space), a write lands in the RAM copy only
+  (every console then reads back the same), and the save's date stamp is the shared one rather than each console's
+  clock. Nothing reaches the real backup RAM. Verify (0x06053838) has no caller and is left alone. Stat answers as the
+  BIOS counts (Yabause's bios.c): free bytes 58 per free block less 30, and "datanum" the blocks left after the size
+  asked about; a 0 there made the boot say "insufficient memory to save a new file" (seen once in the room run below,
+  fixed before its fights).
 - A host with no save shares "none": every console plays as on a fresh one.
 
 ## Game facts (stock disc)
@@ -208,6 +214,21 @@ SELECT on every console. fm2.py re-entered VS from there (--menu); later moves w
 stayed in select/fight. botround's pad is Bomberman's one byte, so in Megamix's 2-byte pad it lands on R X Y Z and
 bit 1. Not explained.
 
+## On a modem line (2026-11-25, the v3 wire)
+
+Mac rig as in patches/guardian-heroes/NOTES.md (On a modem line), rig/fm2.py on SAT1 (1P VS 2P), taps on SAT2, 10 min
+of play, 5 fights each:
+
+| Line model | 1P VS 2P |
+|---|---|
+| 14400,15 | delay 9-10 in fights, 6 between them (30 runs/s), spell -> 25, back to 10 after ~60 s; 60 frames/s; 0 desyncs |
+| 14400,60 | 15-17 in fights, spell -> 30, back to 15 after 12 s (then once 26 for ~35 s); 60; 0 |
+| 2400,120 | every 5th run, delay 28-30; 57 median; 0 |
+| 14400,60, the NAS disc 0A7D10A9 (v1) | delay 6, 27 frames/s, 5328 stalls |
+
+After CONNECT the boot sends CKCHG352, MSHON, SSHOFF, SSHON, SNDOFF, SNDON (SMPC 0E 00 03 02 07 06) once; no NetLink
+power cycle, no UART access. CKCHG352 with a call up: Open, below.
+
 ## Installed (2026-11-23)
 
 - NAS `Saturn/online/SBMEGA/` (SBMEGA.cue, `SBMEGA SWITCHBOARD (Track 01).bin`, the other 41 tracks hard-linked
@@ -265,4 +286,8 @@ bit 1. Not explained.
 - Unlocks: shared with the rest of the save, but not shown on the bench (no save with unlocks was made); the options are.
 - Real Saturn: not run. A real NetLink keeps its pads and UART polled from the main loop only; loads (character and
   stage) send nothing for seconds, which the helper tolerates.
+- CKCHG352 with the call up (the boot, ~1 s after GO): the SMPC manual resets VDP1, VDP2, SCU and SCSP and lists no
+  cartridge; Last Bronx's boot (the same SGL init, BIOS 0x06000320) sends the same SMPC sequence after its relay's GO
+  on the rig, and LB has played online on real Saturns. Whether the NetLink keeps the call through it on hardware:
+  not run.
 - The title's first 128 passes ignore START; a press then is lost (as on the stock game).

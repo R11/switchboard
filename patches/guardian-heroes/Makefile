@@ -1,25 +1,27 @@
-# Runs inside the lobby-saturn-build image (see build.sh).
+# Runs inside the lobby-saturn-build image (see build.sh). HARNESS=1 builds rig/lsharness.py's hook into build-harness/.
 SATURN_SDK_ROOT ?= /opt/saturn-sdk
 CC      = $(SATURN_SDK_ROOT)/bin/sh-elf-gcc
 OBJCOPY = $(SATURN_SDK_ROOT)/bin/sh-elf-objcopy
 OBJDUMP = $(SATURN_SDK_ROOT)/bin/sh-elf-objdump
 NM      = $(SATURN_SDK_ROOT)/bin/sh-elf-nm
 # -mhitachi: the game (Hitachi SHC) keeps MACL across calls, and the hook runs inside its vblank interrupts.
-CFLAGS  = -m2 -mhitachi -Os -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -fno-common -fno-tree-loop-distribute-patterns
+CFLAGS  = -m2 -mhitachi -Os -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -fno-common -fno-tree-loop-distribute-patterns $(if $(HARNESS),-DHARNESS)
 
-all: build/hook.bin
+B       = build$(if $(HARNESS),-harness)
 
-build/hook.o: hook.c
-	mkdir -p build
+all: $(B)/hook.bin
+
+$(B)/hook.o: hook.c
+	mkdir -p $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/hook.elf: build/hook.o hook.ld
+$(B)/hook.elf: $(B)/hook.o hook.ld
 	$(CC) -m2 -nostdlib -nostartfiles -T hook.ld $< -o $@ -lgcc
 
-build/hook.bin: build/hook.elf
+$(B)/hook.bin: $(B)/hook.elf
 	$(OBJCOPY) -O binary $< $@
-	$(OBJDUMP) -d $< > build/hook.lst
-	$(NM) -n $< > build/hook.sym
+	$(OBJDUMP) -d $< > $(B)/hook.lst
+	$(NM) -n $< > $(B)/hook.sym
 
 clean:
-	rm -rf build
+	rm -rf $(B)
