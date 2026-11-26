@@ -21,6 +21,7 @@
 #include "xos_launch.h"
 #include "bupraw.h"
 #include "satret.h"
+#include "satlaunch.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
 #define REG16(a) (*(volatile uint16_t*)(a))
@@ -717,11 +718,23 @@ static const char* my_title(void)
     return t;
 }
 
+static int8_t g_sat;            /* a Satiator answered (1), did not (-1), not asked yet (0) */
+
+static uint32_t hello_caps(void)
+{
+    return SB_CAPS | PANEL_CAPS | (g_save_addr ? SB_CAP_SAVE : 0) | (g_sat > 0 ? SB_CAP_LOADS_DISCS : 0);
+}
+
 static bool helper_hello(void)
 {
     char name[13];
-    if (!sbc_hello_as(SB_CAPS | PANEL_CAPS | (g_save_addr ? SB_CAP_SAVE : 0), 4, P->match_id, my_title(), name))
+    if (!sbc_hello_as(hello_caps(), 4, P->match_id, my_title(), name))
         return false;
+    /* a helper that cannot load discs here (no MiSTer): a Satiator can, so say so in a second HELLO */
+    if (!g_sat && !(sbc_helper_caps & SB_CAP_LAUNCH)) {
+        g_sat = sat_present() ? 1 : -1;
+        if (g_sat > 0 && !sbc_hello_as(hello_caps(), 4, P->match_id, my_title(), name)) return false;
+    }
     memcpy(g_me, name, sizeof(name));
     if (!sbc_my_game(P->match_id, my_title())) set_result("THE HELPER DID NOT TAKE THE GAME", 0);
     if (g_save_addr && (sbc_helper_caps & SB_CAP_SAVE)) {
@@ -2316,6 +2329,40 @@ static void pn_start(const sb_start_t* s)
     if (g_helper) panel_message(&PN, "Online", g_result);
 }
 
+/* A LOAD (a Satiator): find the game's folder on the SD card, say LOADING, mount and boot it. Returns only if the boot
+ * did not happen; this disc is then put back in the drive. */
+static void pn_load(const sb_load_t* l)
+{
+    static char dir[SAT_DIR_MAX], own[SAT_DIR_MAX];
+    char cap[40], msg[40];
+    pn_caption(cap, "Loading ", l->game, "...", 0);
+    panel_busy(&PN, cap);
+    pn_show();
+    int r = sat_find(l->game, dir, P->match_id, own);
+    if (r <= 0) {
+        (void)sbc_loading(l->game, true);
+        panel_busy(&PN, 0);
+        pn_caption(msg, "", l->game, r < 0 ? ": no Satiator answered" : " is not in /online", 0);
+        panel_message(&PN, "Online", msg);
+        return;
+    }
+    if (!sbc_loading(l->game, false)) { panel_busy(&PN, 0); return; }
+    g_helper = false;                       /* the helper ends the call side once we are silent (LOADING) */
+    link_close();
+    r = sat_launch(dir);
+    if (own[0]) (void)sat_mount(own);
+    panel_busy(&PN, 0);
+    pn_online();
+    line_t m = { .n = 0 };
+    ls(&m, "The disc did not boot (step ");
+    if (r < 0) { lc(&m, '-'); r = -r; }
+    lx(&m, (uint32_t)r, 2);
+    ls(&m, ")");
+    memcpy(msg, m.b, (size_t)m.n);
+    msg[m.n] = '\0';
+    panel_message(&PN, "Online", msg);
+}
+
 static void __attribute__((noreturn)) panel_ui(void)
 {
     uint32_t next_poll = g_frames, retry_at = 0, loading_until = 0, pending_until = 0;
@@ -2323,6 +2370,7 @@ static void __attribute__((noreturn)) panel_ui(void)
     char pending_name[13];
 
     g_keepalive = h_keepalive;
+    g_pn_host.loads_discs = g_sat > 0;
     if (!g_me[0]) (void)pn_rename(false);
     panel_busy(&PN, 0);
     pn_online();
@@ -2395,6 +2443,10 @@ static void __attribute__((noreturn)) panel_ui(void)
             }
             if (r == 2 && PN.start.game == P->match_id) { pending_until = 0; pn_start(&PN.start); }
             else if (r == 2) (void)sbc_unready();
+            if (r == 3 && g_sat > 0) {
+                pn_load(&PN.load);
+                if (!g_helper) { backoff = 0; retry_at = g_frames; }
+            }
         }
         if (panel_loading(&PN) && !loading_until) loading_until = g_frames + 20u * g_fps;
         if (!panel_loading(&PN)) loading_until = 0;

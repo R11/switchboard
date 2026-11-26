@@ -5,7 +5,8 @@
   mkonline.py all SOURCE_DIR OUTDIR      every known image found under SOURCE_DIR
 
 Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
-SOURCE and OUTDIR share a drive, else copies). Never writes to SOURCE. Runs mkdisc.py and patches/*/mk*.py; in the
+SOURCE and OUTDIR share a drive, else copies), and out.desc: the Satiator's description of the image, which a disc's
+switchboard mounts to start another game (the Satiator menu writes the same bytes when it boots one). Never writes to SOURCE. Runs mkdisc.py and patches/*/mk*.py; in the
 PATCH-YOUR-OWN kit they find the prebuilt images in bin/ and Sega's XBAND files in lib/.
 """
 
@@ -18,6 +19,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from mkdesc import desc  # noqa: E402
 KIT = (HERE / "bin").is_dir()
 H2H_LIB = HERE / "lib" if KIT else Path("/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library")
 IMAGE = HERE / ("bin/switchboard.bin" if KIT else "build/switchboard.bin")
@@ -103,6 +106,7 @@ def make(name, cue, out, force=False):
         made.rename(made.with_name(name + ".cue"))
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(Path(tmp) / "d"), str(dest))
+    (dest / "out.desc").write_bytes(desc(dest / (name + ".cue")))
     got = md5(first_file(dest / (name + ".cue")))
     ok = "matches this kit's reference build" if got == want_out else "DIFFERS from this kit's reference %s" % want_out
     print("%-8s %s  Track 01 %s (%s)" % (name, dest, got, ok))

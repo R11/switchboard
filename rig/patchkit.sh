@@ -8,7 +8,7 @@ H2H="${H2H_LIB:-/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTA
 OUT="$1"
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
 mkdir -p "$OUT"/{bin,lib,patches/bomberman,patches/guardian-heroes,patches/megamix}
-cp "$HERE/mkonline.py" "$HERE/mkdisc.py" "$SATURN_LIBS/saturn-io/examples/netlink-dialtest/mkcue.py" "$OUT/"
+cp "$HERE/mkonline.py" "$HERE/mkdisc.py" "$HERE/mkdesc.py" "$SATURN_LIBS/saturn-io/examples/netlink-dialtest/mkcue.py" "$OUT/"
 cp "$HERE/rig/patchkit-README.txt" "$OUT/README.txt"
 cp "$HERE/patches/bomberman/mkbomb.py" "$OUT/patches/bomberman/"
 cp "$HERE/patches/guardian-heroes/mkgh.py" "$OUT/patches/guardian-heroes/"

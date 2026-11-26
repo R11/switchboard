@@ -31,6 +31,7 @@ VDP1_OBJS = $(addprefix $(BUILDDIR)/vdp1/,saturn_vdp1_core.o saturn_vdp1_hw.o sa
 
 OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
        $(BUILDDIR)/xos_launch.o $(BUILDDIR)/bupraw.o $(BUILDDIR)/ui.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/satret.o \
+       $(BUILDDIR)/satlaunch.o $(BUILDDIR)/satboot.o \
        $(BUILDDIR)/font_8x8.o $(BUILDDIR)/net.o \
        $(BUILDDIR)/saturn_app_core.o $(BUILDDIR)/keyboard.o $(BUILDDIR)/saturn_vdp2_core.o \
        $(BUILDDIR)/panel.o $(BUILDDIR)/lobby/screen.o $(VDP1_OBJS)
@@ -52,8 +53,11 @@ $(BUILDDIR):
 
 $(BUILDDIR)/crt0.o: crt0.S | $(BUILDDIR)
 	$(CC) -m2 -c $< -o $@
-$(BUILDDIR)/%.o: %.c xos_launch.h bupraw.h nlc.h sbc.h sbframe.h ui.h smpcpad.h satret.h panel/panel.h lobby/screen.h | $(BUILDDIR)
+$(BUILDDIR)/%.o: %.c xos_launch.h bupraw.h nlc.h sbc.h sbframe.h ui.h smpcpad.h satret.h satlaunch.h panel/panel.h lobby/screen.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
+# satboot.o runs from low RAM alone (switchboard.ld .low): no calls out, so no library memset for its loops.
+$(BUILDDIR)/satboot.o: satboot.c satlaunch.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) -fno-function-sections -fno-data-sections -fno-tree-loop-distribute-patterns -c $< -o $@
 $(BUILDDIR)/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILDDIR)/lobby/%.o: lobby/%.c lobby/screen.h panel/panel.h sbc.h nlc.h smpcpad.h | $(BUILDDIR)

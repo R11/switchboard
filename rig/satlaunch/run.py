@@ -20,7 +20,7 @@ STEPS = {0x01: "probe running", 0x02: "API mode (knock + MPEG version 2)", 0x03:
          0xA1: "no answer to the CD-ROM knock", 0xA2: "no EFLS on the API knock", 0xA3: "not a Satiator",
          0xA4: "chdir failed", 0xA5: "emulate failed", 0xA6: "lid never cycled", 0xA7: "no CD-ROM mode",
          0xE1: "IP read failed", 0xE2: "IP put failed", 0xE3: "unknown BIOS", 0xE4: "BIOS boot refused"}
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent.parent))
 from mkdesc import desc  # noqa: E402
 
 
