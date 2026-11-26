@@ -6420,19 +6420,18 @@ class Helper:
         L = self.links
         if not L or not L.want or L.want == self.game and L.local["where"] == W_SWITCHBOARD:
             return None
-        if L.reset_needed:
-            return "Press Reset on your Saturn"
-        if self.saturn_caps & CAP_LOADS_DISCS or (self.launcher and self.launcher.available() and
-                                                  self.client_games is None and self.shelf.find(L.want)):
+        if self.launcher and self.launcher.available() and self.client_games is None and self.shelf.find(L.want):
             return None
         r = L.rooms.room()
         title = (r.title if r is not None and r.game == L.want else "") or L.rooms.title_of(L.want) or \
             L.title_for(L.want) or SHORT_TITLES.get(L.want, "") or "%08X" % L.want
+        in_game = L.reset_needed or (L.local["where"] == W_PLAYING and not (L.ls is not None and L.ls.active))
         if L.want == self.game:
             return "Press Reset on your Saturn to restart %s" % title
-        if L.local["where"] == W_PLAYING:
-            return "Press Reset on your Saturn, then put in %s" % title
-        return "Put in %s" % title
+        if in_game:
+            return "Press Reset on your Saturn" + ("" if self.saturn_caps & CAP_LOADS_DISCS else
+                                                   ", then put in %s" % title)
+        return None if self.saturn_caps & CAP_LOADS_DISCS else "Put in %s" % title
 
     def room_rows(self):
         """GAMES rows in our room: every game we or a member list, 01 we have it, 02 another member has it, 04 every
