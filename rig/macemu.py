@@ -13,7 +13,10 @@ Its name and identity (state dir) are kept across runs, so peers see the same pl
   /usr/bin/python3 rig/macemu.py stop
 
 --online: a folder of disc folders (each with one .cue), e.g. SBLOBBY (build/SBLOBBY) and SBBOMB; the first disc booted is
-SBLOBBY. The companion page for this player is on the Mac's LAN address, http://10.0.0.22:7927/ on the bench
+SBLOBBY.
+--satiator SD: a Satiator console instead (the kit's fake Satiator, RIG): SD holds online/<disc>/ with out.desc, the
+helper has no launcher (as a DreamPi's), and the console boots --boot (a folder in SD/online) first.
+--line BPS,MS and --drop-on-boot SECS: rig/dlink.py's line model. --ports DL,CTL,UDP,WEB: a second player on one Mac. The companion page for this player is on the Mac's LAN address, http://10.0.0.22:7927/ on the bench
 (join rooms there, or with the pad)."""
 
 import argparse
@@ -34,7 +37,7 @@ from fakemister import FakeMister  # noqa: E402
 from kit import kit  # noqa: E402
 
 NLB = Path(os.environ.get("NLB", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/bridge"))
-DL, CTL = 7792, 7793
+DL, CTL, UDP, WEB, CALL = 7792, 7793, 20012, 7927, 20011
 FPS = 59.94
 BTN = dict(A=0, X=1, START=3, UP=4, DOWN=5, LEFT=6, RIGHT=7, B=8, Y=9, Z=10, C=11, L=12, R=13)
 DIRS = (BTN["RIGHT"], BTN["DOWN"], BTN["LEFT"], BTN["UP"])
@@ -72,23 +75,33 @@ def start(a):
     if not player.exists():
         player.write_text(a.name + "\n")
     (mac / "netlink_player.txt").write_text(player.read_text())
-    ds = discs(a.online)
-    if not ds or ds[0].parent.name.upper() != "SBLOBBY":
+    if a.satiator:
+        ds = [c for c in discs(Path(a.satiator) / "online") if c.parent.name.upper() == a.boot.upper()]
+        if not ds:
+            raise SystemExit("%s/online/%s: no disc to boot" % (a.satiator, a.boot))
+    else:
+        ds = discs(a.online)
+    if not ds or not a.satiator and ds[0].parent.name.upper() != "SBLOBBY":
         raise SystemExit("%s: needs an SBLOBBY folder (build/SBLOBBY) and the game discs" % a.online)
     (M / "discs.m3u").write_text("".join("%s\n" % d for d in ds))
     (M / "discs.json").write_text(json.dumps([str(d) for d in ds]))
     ini = out / "mac-netlink.ini"
-    ini.write_text("[helper]\ncode = 7926\nport = 20011\npath = %s\nargs = --state-file %s --player-file %s "
-                   "--udp-port 20012 --games %s --mister-cmd %s --mgl-dir %s --web-port 7927 %s\n"
-                   % (os.path.abspath(a.helper) if a.helper else SWB / "helper/sbhelper.py", state / "sbhelper_state.json",
-                      player, a.online, M / "MiSTer_cmd", M / "mgl", a.helper_args))
-    q = subprocess.Popen(["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "serve", "--dir", str(M)],
+    launch = "" if a.satiator else "--games %s --mister-cmd %s --mgl-dir %s " % (a.online, M / "MiSTer_cmd", M / "mgl")
+    ini.write_text("[helper]\ncode = 7926\nport = %d\npath = %s\nargs = --state-file %s --player-file %s "
+                   "--udp-port %d %s--web-port %d %s\n"
+                   % (CALL, os.path.abspath(a.helper) if a.helper else SWB / "helper/sbhelper.py",
+                      state / "sbhelper_state.json", player, UDP, launch, WEB, a.helper_args))
+    q = subprocess.Popen(["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "serve", "--dir", str(M),
+                          "--ports", a.ports] + (["--satiator", a.satiator] if a.satiator else []),
                          stdout=open(out / "pad.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(2)
-    k = kit()
+    k = Path(a.kit) if a.kit else kit()
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(k), NLB=str(NLB))
+    if a.satiator:
+        env["SS_SATIATOR_DIR"] = os.path.abspath(a.satiator)
+    line = (["--line", a.line] if a.line else []) + (["--drop-on-boot", str(a.drop_on_boot)] if a.drop_on_boot else [])
     p = subprocess.Popen([str(k / ".venv/bin/python"), str(HERE / "dlink.py"), str(M / "discs.m3u"), "--out",
-                          str(mac), "--control", str(DL), "--ini", str(ini), "--real-lan"],
+                          str(mac), "--control", str(DL), "--ini", str(ini), "--real-lan"] + line,
                          stdout=open(mac / "stdout.log", "w"), stderr=subprocess.STDOUT, env=env, start_new_session=True)
     (M / "pids").write_text("%d %d" % (p.pid, q.pid))
     print("dlink %d (kit %s), pad server %d, out %s, discs: %s" % (p.pid, k, q.pid, out,
@@ -218,7 +231,7 @@ def serve(a):
             say("load_core of %s: not one of %s" % (cue, ", ".join(Path(d).parent.name for d in ds)))
             return
         threading.Thread(target=swap, args=(pad, idx[0], name), daemon=True).start()
-    mister = FakeMister(M / "MiSTer_cmd", on_load, say)
+    mister = None if a.satiator else FakeMister(M / "MiSTer_cmd", on_load, say)
     end = time.monotonic() + 60
     while time.monotonic() < end:               # dlink's control port: the Saturn is up
         try:
@@ -248,7 +261,8 @@ def serve(a):
                 f.flush()
             c.close()
     finally:
-        mister.close()
+        if mister:
+            mister.close()
 
 
 def ctl(words):
@@ -273,7 +287,8 @@ def stop(a):
         except (ProcessLookupError, PermissionError):
             pass
     time.sleep(3)
-    for pat in ("beetle_probe.py %s" % M, "mgl-dir %s/mgl" % M, "macemu.py serve --dir %s" % M, "%s/discs.m3u" % M):
+    for pat in ("beetle_probe.py %s" % M, "mgl-dir %s/mgl" % M, "macemu.py serve --dir %s" % M, "%s/discs.m3u" % M,
+                "state-file %s/state" % M):
         subprocess.run(["pkill", "-f", pat])
     print("stopped")
 
@@ -287,7 +302,18 @@ def main():
     ap.add_argument("--name", default="MACEMU")
     ap.add_argument("--helper", help="the helper to run (default helper/sbhelper.py; rig/sbdiag.py for instruments)")
     ap.add_argument("--helper-args", default="", help="more helper arguments, e.g. --session /tmp/x.json")
+    ap.add_argument("--satiator", metavar="SD", help="a Satiator console with this SD folder (see above)")
+    ap.add_argument("--boot", default="SBBOMB", help="--satiator: the folder in SD/online the console boots first")
+    ap.add_argument("--kit", help="the Beetle kit (default rig/kit.py's; the fake Satiator needs one that has it)")
+    ap.add_argument("--line", metavar="BPS,MS")
+    ap.add_argument("--drop-on-boot", type=float, metavar="SECS")
+    ap.add_argument("--ports", default="7792,7793,20012,7927,20011", help="DL,CTL,UDP,WEB[,CALL]: the dlink control, "
+                    "pad, helper UDP, page and local-call ports")
     a = ap.parse_args()
+    global DL, CTL, UDP, WEB, CALL
+    ports = [int(x) for x in a.ports.split(",")]
+    DL, CTL, UDP, WEB = ports[:4]
+    CALL = ports[4] if len(ports) > 4 else 20011
     a.dir = os.path.abspath(a.dir)
     a.online = os.path.abspath(a.online or os.path.join(a.dir, "online"))
     if a.cmd == "start":

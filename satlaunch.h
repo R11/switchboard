@@ -19,7 +19,8 @@ int sat_launch(const char* dir);
 /* Mounts dir/out.desc and waits for the emulated lid; 0 ok. */
 int sat_mount(const char* dir);
 
-/* satboot.c, run from low work RAM: the region-free BIOS boot of the disc now in the drive. Never returns on success. */
-int sat_boot(void);
+/* satboot.c, run from low work RAM: the region-free BIOS boot of the disc now in the drive (area: the SMPC area code).
+ * Never returns on success. */
+int sat_boot(uint32_t area);
 
 #endif

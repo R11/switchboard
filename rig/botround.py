@@ -103,10 +103,13 @@ class Bot:
         with open(pf, "w") as f:
             f.write(name + "\n")
         self.online = os.path.join(self.dir, "games", "online")
-        self.discs = {"SBLOBBY": LOBBY, a.disc: (rnd.game, a.title.encode())}
-        if not os.path.exists(os.path.join(self.online, a.disc)):
+        self.discs = {"SBLOBBY": LOBBY}
+        if not os.path.exists(os.path.join(self.online, "SBLOBBY")):
             test_games.make_lobby_disc(os.path.join(self.online, "SBLOBBY"))
-            test_games.make_disc(os.path.join(self.online, a.disc), a.disc, rnd.game, a.title)
+        for disc, game, title in a.games:
+            self.discs[disc] = (game, title.encode())
+            if not os.path.exists(os.path.join(self.online, disc)):
+                test_games.make_disc(os.path.join(self.online, disc), disc, game, title)
         self.mister = FakeMister(os.path.join(self.dir, "MiSTer_cmd"), self.on_load,
                                  lambda m: say("%s: %s" % (self.name, m)))
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(port), SBHELPER_PLAYER_FILE=pf,
@@ -680,6 +683,7 @@ def main():
                     "reads it), e.g. the NAS's online/SBBOMB/SBBOMB.cue")
     ap.add_argument("--title", default="SATURN BOMBERMAN", help="the game disc's title (rooms seat by it)")
     ap.add_argument("--disc", default="SBBOMB", help="the game disc's folder name")
+    ap.add_argument("--games-from", metavar="CUE,...", help="more game discs: each one's folder, id and title")
     ap.add_argument("--ctl-port", type=int, default=CTL_PORT)
     ap.add_argument("--hours", type=float, default=2.0)
     ap.add_argument("--matchmaker")
@@ -691,6 +695,13 @@ def main():
         if not got:
             ap.error("%s: no switchboard payload" % a.game_from)
         a.game, a.title = got
+    a.games = [(a.disc, a.game, a.title)]
+    for cue in (a.games_from or "").split(","):
+        if cue:
+            got = sb.read_disc(cue)
+            if not got:
+                ap.error("%s: no switchboard payload" % cue)
+            a.games.append((os.path.basename(os.path.dirname(os.path.abspath(cue))), got[0], got[1]))
     a.dir = os.path.abspath(a.dir)
     a.players = len(a.names.split(",")) + 1
     a.host = a.host.upper()

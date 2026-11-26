@@ -18,10 +18,6 @@
 #define SPINS 0x00400000u
 #define LONG  0x01000000u
 #define IPBUF ((uint32_t *)0x002E0000u)
-#define SMPC_SF   (*(volatile uint8_t *)0x20100063u)
-#define SMPC_COM  (*(volatile uint8_t *)0x2010001Fu)
-#define SMPC_IREG(n) (*(volatile uint8_t *)(0x20100001u + 2u * (n)))
-#define SMPC_OREG(n) (*(volatile uint8_t *)(0x20100021u + 2u * (n)))
 
 static int wait_bits(uint16_t bits, uint32_t spins)
 {
@@ -72,24 +68,12 @@ static int put_ip(void)
     return wait_bits(EHST, SPINS) ? -21 : 0;
 }
 
-static uint8_t area_code(void)
-{
-    uint32_t i;
-    for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
-    SMPC_IREG(0) = 0x01; SMPC_IREG(1) = 0x00; SMPC_IREG(2) = 0xF0;
-    SMPC_SF = 1;
-    SMPC_COM = 0x10;                                                    /* INTBACK, status only */
-    for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
-    return SMPC_OREG(9);
-}
-
 /* The IP's area letters and the area sector's text for this console's area, when the image lacks its letter. */
-static void region(uint8_t* ip)
+static void region(uint8_t* ip, uint8_t area)
 {
     static const char names[] = "JJAPAN\0TTAIWAN and PHILIPINES\0UUSA and CANADA\0BBRAZIL\0KKOREA\0AASIA PAL area\0"
                                 "EEUROPE\0LLATIN AMERICA\0";
     static const uint8_t ids[] = { 1, 2, 4, 5, 6, 10, 12, 13 };
-    uint8_t area = area_code();
     const char* n = names;
     int k = 0;
     while (k < 8 && ids[k] != area) {
@@ -110,7 +94,7 @@ static void region(uint8_t* ip)
     f[j] = '.';
 }
 
-int sat_boot(void)
+int sat_boot(uint32_t area)
 {
     int r;
     *(volatile uint32_t *)0x06000278u = 0;
@@ -126,7 +110,7 @@ int sat_boot(void)
             if (!cmd(0x0000, 0, 0, 0, 0) && (CR(0) >> 8 & 0x0F) == 0x01) break;
     }
     if ((r = read_ip())) return r;
-    region((uint8_t*)IPBUF);
+    region((uint8_t*)IPBUF, (uint8_t)area);
     if ((r = put_ip())) return r;
     if (*(uint16_t**)0x2174u == (uint16_t*)0x06000380u) *(volatile uint16_t*)0x06000380u = 1;
     else if (*(uint16_t**)0x2A04u == (uint16_t*)0x060003A0u) *(volatile uint16_t*)0x060003A0u = 1;

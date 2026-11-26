@@ -328,23 +328,57 @@ int sat_mount(const char* dir)
     return 0;
 }
 
-/* Calls fn on a stack in low work RAM: the BIOS boot writes the target's IP over high RAM from 0x06002000. */
-static int call_low(int (*fn)(void), uint32_t sp)
+#define SMPC_SR   (*(volatile uint8_t *)0x20100061u)
+#define SMPC_SF   (*(volatile uint8_t *)0x20100063u)
+#define SMPC_COM  (*(volatile uint8_t *)0x2010001Fu)
+#define SMPC_IREG(n) (*(volatile uint8_t *)(0x20100001u + 2u * (n)))
+#define SMPC_OREG(n) (*(volatile uint8_t *)(0x20100021u + 2u * (n)))
+#define SCU_IST   (*(volatile uint32_t *)0x25FE00A4u)
+
+/* No INTBACK left half done (peripheral data waiting: break it) and no SMPC interrupt pending: the next disc's LOADER
+ * reads the pad through its own INTBACK and boots the game alone on what it takes for a held button. */
+static void smpc_quiet(void)
+{
+    uint32_t i;
+    for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
+    if (SMPC_SR & 0x20) {
+        SMPC_IREG(0) = 0x40;
+        for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
+    }
+    SCU_IST = ~0x80u;
+}
+
+static uint8_t area_code(void)
+{
+    uint32_t i;
+    smpc_quiet();
+    SMPC_IREG(0) = 0x01; SMPC_IREG(1) = 0x00; SMPC_IREG(2) = 0xF0;
+    SMPC_SF = 1;
+    SMPC_COM = 0x10;                                                    /* INTBACK, status only */
+    for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
+    uint8_t a = SMPC_OREG(9);
+    smpc_quiet();
+    return a;
+}
+
+/* Calls fn(arg) on a stack in low work RAM: the BIOS boot writes the target's IP over high RAM from 0x06002000. */
+static int call_low(int (*fn)(uint32_t), uint32_t arg, uint32_t sp)
 {
     int r;
-    __asm__ volatile("mov r15,r8\n\tmov %2,r15\n\tjsr @%1\n\tnop\n\tmov r8,r15\n\tmov r0,%0"
-                     : "=r"(r) : "r"(fn), "r"(sp)
+    __asm__ volatile("mov r15,r8\n\tmov %2,r15\n\tmov %3,r4\n\tjsr @%1\n\tnop\n\tmov r8,r15\n\tmov r0,%0"
+                     : "=r"(r) : "r"(fn), "r"(sp), "r"(arg)
                      : "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "pr", "macl", "mach", "t", "memory");
     return r;
 }
 
 int sat_launch(const char* dir)
 {
+    uint8_t area = area_code();
     int r = sat_mount(dir);
     if (r) return r;
     uint8_t* d = __low_start;
     const uint8_t* s = __low_load;
     while (d < __low_end) *d++ = *s++;
     *(volatile uint8_t*)0xFFFFFE92u |= 0x10;                     /* purge the cache: the code was just written */
-    return call_low(sat_boot, 0x00300000u);
+    return call_low(sat_boot, area, 0x00300000u);
 }
