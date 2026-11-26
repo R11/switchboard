@@ -57,7 +57,9 @@ List the games and the images they need:
     python3 mkonline.py list
 
 The result is /path/to/output/online/<DISC>/, ready to copy into the online folder on the SD
-card. Your own images are never changed.
+card. Your own images are never changed. Each folder also gets out.desc, the Satiator's own
+description of the image (the Satiator menu writes the same bytes when it boots it): a disc's
+switchboard needs it to start another game from the SD card by itself.
 
 Each line it prints ends with "matches this kit's reference build" when the new Track 01 is
 byte for byte the one made in testing. Anything else means something is different: keep the
@@ -65,9 +67,9 @@ output and report it.
 
 How the result compares with the discs in the online folder
 -----------------------------------------------------------
-Made with this kit from the images above (tested 2026-11-25 in an empty folder, Python 3.11 on
-Linux): all nine discs are byte for byte the online folder's, Track 01, the music tracks and the
-cue.
+Made with this kit from the images above (the six XBAND discs tested 2026-11-26 in an empty
+folder, Python 3.11 on Linux; the other three on a Mac with Python 3.9): all nine discs are byte
+for byte the online folder's: Track 01, the music tracks, the cue and out.desc.
 
 The game's online identity (its match id, worked out from the game's own files) is the same
 either way, so these discs play with the ones in the online folder.
@@ -79,10 +81,13 @@ What is in this folder
 ----------------------
   mkonline.py               the one command above
   mkdisc.py, mkcue.py       put the switchboard into a disc image (switchboard repo, saturn-libs)
+  mkdesc.py                 writes out.desc
   patches/*/mk*.py          lay out Bomberman, Guardian Heroes and Megamix as XBAND discs with
                             the network hook
-  bin/switchboard.bin       the switchboard program (switchboard, 2026-11-25: rooms first)
-  bin/hook-*.bin, *.sym     the network hooks for the three games above
+  bin/switchboard.bin       the switchboard program (switchboard, 2026-11-26: a game disc on a
+                            Satiator starts another online game itself)
+  bin/hook-*.bin, *.sym     the network hooks for the three games above (2026-11-26: they reset the
+                            console when the room's host switches or restarts the game)
   lib/                      Sega's XBAND files (LOADER.BIN and the rest) that the XBAND disc
                             layout needs; they are on every XBAND disc
   MD5SUMS.txt               md5 of every file here
