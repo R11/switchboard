@@ -16,8 +16,10 @@ Its name and identity (state dir) are kept across runs, so peers see the same pl
 SBLOBBY.
 --satiator SD: a Satiator console instead (the kit's fake Satiator, RIG): SD holds online/<disc>/ with out.desc, the
 helper has no launcher (as a DreamPi's), and the console boots --boot (a folder in SD/online) first.
---line BPS,MS and --drop-on-boot SECS: rig/dlink.py's line model. --ports DL,CTL,UDP,WEB: a second player on one Mac. The companion page for this player is on the Mac's LAN address, http://10.0.0.22:7927/ on the bench
-(join rooms there, or with the pad)."""
+--cd: a plain CD console (no launcher, no Satiator): it boots --boot from --online and its player swaps discs by hand.
+--line BPS,MS and --drop-on-boot SECS: rig/dlink.py's line model. --ports DL,CTL,UDP,WEB[,CALL]: more players on one Mac.
+The companion page for this player is on the Mac's LAN address, http://10.0.0.22:7927/ on the bench (join rooms there,
+or with the pad)."""
 
 import argparse
 import json
@@ -75,24 +77,29 @@ def start(a):
     if not player.exists():
         player.write_text(a.name + "\n")
     (mac / "netlink_player.txt").write_text(player.read_text())
-    if a.satiator:
+    if a.cd:
+        ds = [c for c in discs(a.online) if c.parent.name.upper() == a.boot.upper()]
+        if not ds:
+            raise SystemExit("%s/%s: no disc to boot" % (a.online, a.boot))
+    elif a.satiator:
         ds = [c for c in discs(Path(a.satiator) / "online") if c.parent.name.upper() == a.boot.upper()]
         if not ds:
             raise SystemExit("%s/online/%s: no disc to boot" % (a.satiator, a.boot))
     else:
         ds = discs(a.online)
-    if not ds or not a.satiator and ds[0].parent.name.upper() != "SBLOBBY":
+    if not ds or not (a.satiator or a.cd) and ds[0].parent.name.upper() != "SBLOBBY":
         raise SystemExit("%s: needs an SBLOBBY folder (build/SBLOBBY) and the game discs" % a.online)
     (M / "discs.m3u").write_text("".join("%s\n" % d for d in ds))
     (M / "discs.json").write_text(json.dumps([str(d) for d in ds]))
     ini = out / "mac-netlink.ini"
-    launch = "" if a.satiator else "--games %s --mister-cmd %s --mgl-dir %s " % (a.online, M / "MiSTer_cmd", M / "mgl")
+    launch = "" if a.satiator or a.cd else "--games %s --mister-cmd %s --mgl-dir %s " % (a.online, M / "MiSTer_cmd", M / "mgl")
     ini.write_text("[helper]\ncode = 7926\nport = %d\npath = %s\nargs = --state-file %s --player-file %s "
                    "--udp-port %d %s--web-port %d %s\n"
                    % (CALL, os.path.abspath(a.helper) if a.helper else SWB / "helper/sbhelper.py",
                       state / "sbhelper_state.json", player, UDP, launch, WEB, a.helper_args))
     q = subprocess.Popen(["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "serve", "--dir", str(M),
-                          "--ports", a.ports] + (["--satiator", a.satiator] if a.satiator else []),
+                          "--ports", a.ports] + (["--satiator", a.satiator] if a.satiator else []) +
+                         (["--cd"] if a.cd else []),
                          stdout=open(out / "pad.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(2)
     k = Path(a.kit) if a.kit else kit()
@@ -231,7 +238,7 @@ def serve(a):
             say("load_core of %s: not one of %s" % (cue, ", ".join(Path(d).parent.name for d in ds)))
             return
         threading.Thread(target=swap, args=(pad, idx[0], name), daemon=True).start()
-    mister = None if a.satiator else FakeMister(M / "MiSTer_cmd", on_load, say)
+    mister = None if a.satiator or a.cd else FakeMister(M / "MiSTer_cmd", on_load, say)
     end = time.monotonic() + 60
     while time.monotonic() < end:               # dlink's control port: the Saturn is up
         try:
@@ -303,7 +310,8 @@ def main():
     ap.add_argument("--helper", help="the helper to run (default helper/sbhelper.py; rig/sbdiag.py for instruments)")
     ap.add_argument("--helper-args", default="", help="more helper arguments, e.g. --session /tmp/x.json")
     ap.add_argument("--satiator", metavar="SD", help="a Satiator console with this SD folder (see above)")
-    ap.add_argument("--boot", default="SBBOMB", help="--satiator: the folder in SD/online the console boots first")
+    ap.add_argument("--boot", default="SBBOMB", help="--satiator, --cd: the folder the console boots first")
+    ap.add_argument("--cd", action="store_true", help="a plain CD console: --boot from --online, no launcher, no Satiator")
     ap.add_argument("--kit", help="the Beetle kit (default rig/kit.py's; the fake Satiator needs one that has it)")
     ap.add_argument("--line", metavar="BPS,MS")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS")

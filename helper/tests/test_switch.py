@@ -174,6 +174,8 @@ class Switch(test_rooms.Rooms):
         ended = []
         b.rooms._end_here = (lambda f: lambda st, why: ended.append(st["game"]) or f(st, why))(b.rooms._end_here)
         self.assertEqual(a.rooms.switch(BM)[0], 0)
+        # B hears only the room as it is now: ended = the old start, and already the next start
+        b.rooms._on_room(b.peers[a.hid], sb.room_pack(a.rooms.room(), self.clock()))
         self.advance(1.0)
         r = a.rooms.room()
         self.assertEqual((r.ended, r.start["stamp"], r.start["game"]), (old, old + 1, BM))

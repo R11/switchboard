@@ -193,6 +193,12 @@ Steps:
 8. A red screen means a bounded failure: note which colour came before it. Stuck on yellow means the
    lid never reported a disc.
 
+## Built (claude/page-switch-game)
+
+Every game disc's switchboard now does this on a LOAD (design.md, *The Satiator launch*): satlaunch.c and satboot.c,
+written fresh (jhloader.c is not copied). The room's switch and restart reach a Satiator console this way after its
+game's hook resets it. Rig-tested only; the real-hardware questions above stand.
+
 ## Design: the lobby inside every disc
 
 - **One panel, every disc.** Each patched disc's switchboard already is the lobby (the shared

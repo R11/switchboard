@@ -14,6 +14,21 @@ C = os.path.join(REPO, "sbframe.c")
 SBC = os.path.join(REPO, "sbc.c")
 
 MUTATIONS = [
+    (PY, "switch: no stop frame", "        self.relay.hold = f if self.relay.hold is None else min(self.relay.hold, f)\n", ""),
+    (PY, "switch: no run in LS_IN", "                self.runs[seat] = -1 if run == 0xFFFFFFFF else run", "                pass"),
+    (PY, "switch: no reset sent", "            for _ in range(3):\n                self.deliver(ls_reset())", "            pass"),
+    (PY, "switch: reset to any hook", "        self.can_reset = bool(lead & LS_LEAD_RESET)", "        self.can_reset = True"),
+    (PY, "switch: no LOAD after a Satiator's HELLO", "                    self.load = (L.want, LOAD_PARTNER)\n", "                    pass\n"),
+    (PY, "switch: LOAD sent round again", "                if self.loaded_t == L.want_t:", "                if False:"),
+    (PY, "switch: relay ends the new start", "            self._end_here(dict(sid=cur[3], game=cur[2], kind=0, stamp=cur[1]), \"the host ended the game\")",
+     "            self._end_here(r.start, \"the host ended the game\")"),
+    (PY, "switch: waits on a console that never started",
+     "            if 0 <= run < st[\"frame\"] or (run < 0 and s != self.src and s not in self.runs):",
+     "            if run < st[\"frame\"]:"),
+    (PY, "switch: late room copies taken", "        if old is not None and r.host == old.host and r.ver < old.ver:",
+     "        if False:"),
+    (PY, "switch: no switch op on the page", "\"decide\", \"end\", \"kick\", \"lt_set\", \"switch\", \"restart\")",
+     "\"decide\", \"end\", \"kick\", \"lt_set\")"),
     (PY, "crc init", "def crc16(data, crc=0xFFFF):", "def crc16(data, crc=0x0000):"),
     (PY, "CRC not checked", "if crc16(raw[:-2]) != (raw[-2] << 8 | raw[-1]):", "if False:"),
     (PY, "2B not stuffed", "STUFFED = (SYNC, ESC, PLUS)", "STUFFED = (SYNC, ESC)"),
@@ -523,7 +538,9 @@ def main():
             env[{PY: "SBHELPER_UNDER_TEST", C: "SBFRAME_UNDER_TEST", SBC: "SBC_UNDER_TEST"}[path]] = dst
             mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e", "test_lockstep", "test_rooms"],
                     C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}[path]
-            if what.startswith("ls:"):
+            if what.startswith("switch:"):
+                mods = ["test_switch"]
+            elif what.startswith("ls:"):
                 mods = ["test_lockstep"]
             elif what.startswith("web:"):
                 mods = ["test_web"]

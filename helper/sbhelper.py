@@ -4653,6 +4653,9 @@ class Rooms:
             return                      # only the host sends its room (or hands it on)
         if old is not None and p.hid != old.host and r.ver <= old.ver:
             return
+        if old is not None and r.host == old.host and r.ver < old.ver:
+            old.heard = now             # an older copy that arrived late (a switch sends several at once)
+            return
         me = self.L.hid
         if self.mine == r.rid and old is not None:
             if r.news[0] != old.news[0] and r.news[1]:

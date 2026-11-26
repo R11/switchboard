@@ -463,6 +463,19 @@ member's disc changes.
   room's game for everyone: the lockstep session ends from the host (LS_END) and every member that sees the room's
   ended stamp equal its start ends its own session or relay, so a MiSTer goes back to the lobby disc; while the
   start loads it cancels it. ROOM_DO 14 takes a member out of the room (not while it plays); it can join again.
+- **Switching and restarting.** The host's ROOM_DO 15 (b: the next game, 0: the room's game again; the page's "Switch
+  everyone to" and "Restart") takes every console from the room's game to the next one together:
+  - out of a game (idle, loading, the host deciding): the room's game is set and started, as Start does;
+  - a lockstep game the host's helper hosts: it bundles nothing past its next frame N and sends LS_STOP (N, next game)
+    every 0.5 s. No console can run past N without bundle N, so each stops at run N; its helper reports its Saturn's run
+    in LS_IN. Once every console it has heard from is at N (or LS_STOP_S, 8 s; a console whose game never sent a run is
+    not waited on), LS_END reason 2 (switch, next game) ends the session and the room starts the next game;
+  - a relay game, or a lockstep game another helper hosts: the game ends for everyone (ROOM_DO 13), then the start.
+  Leaving the old game: a MiSTer's helper loads the next disc (load_core, also for a restart); any other console whose
+  hook takes LS_RESET (LEAD bit 40) is reset by it (SMPC SYSRES) and its disc's switchboard comes back. A Satiator's
+  switchboard (HELLO caps 100) is then sent LOAD and boots the next image itself (*The Satiator launch* below); a CD
+  console's says "Put in X" (a restart of its own disc starts with no press). A console nothing can reset (an older
+  hook, a game still at its boot prompt) stays in the old game, and its page says "Press Reset on your Saturn".
 - **Start.** Only between games. The start names the seats that play (a seat whose console lacks the game, or is
   not linked, plays as an idle pad), the watchers (lockstep games only: a relay game has two ends) and the lockstep
   host (the room's host if it is in the game). Every included helper sets the pending start (want = G, 5 minutes)
@@ -515,7 +528,7 @@ ROOM_DO ops (a, b): 1 create (a: private), 2 join (a: handle, b: 1 to watch), 3 
 or FF to watch, b: peer idx), 9 request (a: seat, FF to withdraw), 10 grant (a: peer idx, b: yes), 11 start (OK
 arg: players; again while it loads: the same start), 12 decide while consoles are missing (a: 1 start without
 them, 2 wait a minute more, 3 cancel; OK arg: how many were missing), 13 end the game (or cancel its start), 14
-remove a member (a: peer idx). A resend with the same seq gets the first
+remove a member (a: peer idx), 15 switch everyone to game b (0: restart the room's game). A resend with the same seq gets the first
 answer again. STATE to a lobby Saturn gains three trailer bytes after games gen: rooms gen, our room's gen (re-read
 ROOMS? / ROOM? when either changes) and the seconds our room's start has left (to the host's question while
 loading, to the lapse while the host decides; while the room plays without us, until our side of a relay game
@@ -571,14 +584,15 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
 | LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
-| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook) and the delay its round trip asks for u8: seat to host on every new pad and every 50 ms |
+| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32) and the delay its round trip asks for u8: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
-| LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone) |
+| LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to) |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
 | ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
 | LS_MAP (19) | session u32, from frame u32, n u8, n x source u8 (FF: an idle pad): the lockstep host's ports, to every console on a change (three times) and every 2 s |
 | LS_SEAT (20) | session u32, n u8, n x helper id 8 (zero: nobody): the room's host asks the lockstep host to seat these from its next frame |
+| LS_STOP (23) | session u32, frame u32, next game u32: the lockstep host bundles nothing from this frame; every 0.5 s until the session ends |
 | LS_SAVE (21) | session u32, total u16, off u16, piece (at most 512): the lockstep host's shared save, beside each LS_START until the seat answers |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
 
@@ -608,7 +622,9 @@ with no session record (the library goes in as on the disc) and leaves both word
  v3 hook (Bomberman, Guardian Heroes, Megamix): it takes
  helper -> Saturn, send a run every k runs (1, or 5 as v2):    A8 | g & FF | k | chk     (g: the next bundle's frame)
    and from then on its packets start A4 and carry LEAD before chk: A4 | n & FF | pad | info | lead | chk
-   lead: bits 0-4 the fewest bundles it held at a step since its last packet (31: no step), 20 it sends every run
+   lead: bits 0-4 the fewest bundles it held at a step since its last packet (31: no step), 20 it sends every run,
+   40 it takes the reset below
+ helper -> Saturn, reset the console (a switch or restart):       A9 | 52 | 53 | chk     (the hook issues SMPC SYSRES)
 ```
 
 The pad sampled at run n is played at run n + delay by every console: the host bundles frame f once every seat's
@@ -645,6 +661,19 @@ plays every backup RAM call of the session against that copy (patches/megamix/NO
 
 For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
 every console stops at the same run (each waits for that bundle) until the file goes.
+
+### The Satiator launch (a game disc's switchboard)
+
+A game disc's switchboard whose helper has no launcher (caps 20 clear) knocks once for a Satiator after WELCOME
+(satlaunch.c: libsatiator's knock, every wait bounded). If one answers, it says HELLO again with caps 100 and is a LOAD
+client as the Satiator menu is (*Menu clients*), without MY_GAMES: a LOAD comes for a pick it makes, a partner's or
+room's start of another game, and, after a reset, the start still pending (once per start: after a LOADING for it the
+helper does not send it again). On LOAD it finds the image in `/online` (each folder's first `.cue`, Track 01's ISO
+9660, `XBAND/XBAND.BIN`'s payload match id), says LOADING, mounts the folder's `out.desc` and boots it through the BIOS
+from low RAM (satboot.c, the region patched only when the image lacks this console's area letter), the SMPC left idle
+first (Sega's XBAND LOADER reads a pad to choose between the switchboard and the stock game). A game not in `/online`
+answers LOADING 1. `out.desc` is written beside each disc by mkonline.py (the same bytes the Satiator menu writes).
+notes/satiator-launch.md has the call sequence and what only real hardware can answer.
 
 ### Link test (linktest/, SBLINK)
 
