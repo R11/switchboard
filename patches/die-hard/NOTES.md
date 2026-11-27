@@ -91,3 +91,54 @@ CD status 0x0609D5DC, GFS's work area 0x0609E8A4-0x0609FA43 (referenced only by 
 work counters 0x0609FD64-0x0609FD6B and 0x0609FD98-0x0609FDAB, the SCU DMA list 0x0609FA48 / 0x060F8000-,
 0x060AB000-0x060CAFFF (display lists: their pointers are cached or cache-through by which CPU built them), stacks,
 SBL's double-buffer pointers 0x060CB4A2.
+
+## On a modem line (2026-11-26)
+
+Mac rig, rig/realsat.py: two Satiator-menu players in Beetle (pad-back-to-room kit with rig/smpccore.sh's SMPC core),
+both calls through `dlink.py --line` and `--drop-on-boot 22`, room started from the companion page, rig/dh2.py playing
+both (walk, punch, Start every 20 s). Referents: desyncs are the helper's (a 6-bit fold of the RNG and the step count,
+every 4th run); digests are SHA-1 over the bundles on each helper; delays are rig/inputdelay.py's (press B on console
+1 to bit 0x02 of P1's game pad 0x0609FCB8 on each console, the method of notes/xband-latency.md).
+
+| Line model | Measured |
+|---|---|
+| 14400,15 | 0 desyncs over 21252 runs (12 min: intro, play, game over, the attract, a new game); bundles 0-20999 digest b8fc842037109b68 on both; helper delay 6 runs; 30 runs/s in play; stalls 24 / 25; delay press to pad: console 1 13-14 frames (median 14, n=20), console 2 11.8-12.6 |
+| 14400,60 | 0 desyncs over the next 21358 runs (10 min); bundles 0-42599 digest b780caf71428b0c3 on both; helper delay 8-17 runs (raised around loads, lowered after); press to pad 17-18 frames (median 17, n=20) on both |
+
+After GO the game sends CKCHG352, MSHON, SNDOFF, SSHOFF, SNDON, SSHON (SMPC 0E 00 07 03 06 02), as Megamix: no
+NetLink power cycle, no UART access. The XBAND build measured 17-18 frames at 14400,15 and 29-30 at 14400,60.
+
+## MiSTer and a Satiator player (2026-11-26)
+
+R11 = the MiSTer (Saturn_NetLink core, its daemon's held call, LAN; the NAS disc through its CIFS mount; virtual pad
+through rig/padd.py), SATEMU = rig/macemu.py --satiator (the Satiator menu in Beetle, `--line 14400,15 --drop-on-boot
+22`), BOT3 = rig/botround.py (headless, 1-byte pads). Real matchmaker, room -1, rooms from R11's companion page.
+
+| Session | Measured |
+|---|---|
+| C186332B, R11 host P1, SATEMU P2 | 0 desyncs over 87630 runs (36 min, play with pauses, continues, the attract); bundles 0-87599 digest 071b81a4e3156477 on both; helper delay 10-14 runs (the MiSTer the slower console: SATEMU stalls 9710, R11 467); R11 rx errors 439, 150 go-backs (1794 bundles resent); drops 0 |
+| B07A29F7, R11, SATEMU, BOT3 watching | 4 live moves from R11's page at 2.5-min steps: BOT3 in for SATEMU at P2, SATEMU back, BOT3 in for R11 at P1, R11 back; 0 desyncs over 24725 runs; bundles 0-25199 digest deb5190a71dba1d5 on all three helpers; R11 rx errors 5687 |
+| rig/switchbench.py from R11's page | switch to FIGHTERS MEGAMIX: all 3 in 21.9 s; restart it 21.9 s; switch to DIE HARD ARCADE 2P 19.8 s; restart it 18.7 s; 60 s of play after each, 0 desyncs |
+
+## Installed (2026-11-26)
+
+- NAS `Saturn/online/SBDHL/` and `device-sdcards/satiator/real-hw-test-20261124/online/SBDHL/`, new (SBDH, the XBAND
+  build, unchanged): Track 01 ee5c5d0abd1c538b61b19f8c67bd850e, match id 90BFC757, out.desc; the 42 audio tracks hard
+  links of `Saturn/5_OTHER/Die Hard Arcade (USA)/`. real-hw-test PATCH-YOUR-OWN and MD5SUMS.txt updated; the old ones
+  in `/volume1/games/sb-backup-diehard/` (README.txt there).
+- MiSTer: this branch's helper in `.netlink/sbhelper/` (the previous one, f547e65a..., and the state files in
+  `.netlink/backup-diehard-20261126/`), `/media/fat/netlink-mgl/sb-dhl.mgl`.
+- MACEMU (/tmp/macemu): restarted with SBDHL in its online folder and this helper (`/tmp/macemu/sbhelper-diehard.py`).
+- Not installed: the DreamPi helper and the SD folder's DREAMPI/sbhelper.py. A room on them treats DIE HARD ARCADE 2P
+  as a relay game (two seats, no lockstep); a session file works.
+
+## Open
+
+- Real Saturn: not run. CKCHG352 with the call up as for Megamix (its Open item).
+- The MiSTer's rx errors (439 in 36 min, 5687 in the session with the bot) cost go-backs, never a desync; not chased.
+- The MiSTer sessions ran at a helper delay of 10-14 runs (20-28 frames at 30 Hz) against the rig's 6-8 on its line
+  models: the MiSTer was the console the others waited on. Not measured with inputdelay.py there.
+- The attract's streaming task (0x0600A60A) advances at each console's CD speed; in every A/B and session no game
+  state followed it (only GFS's own handle state). A blocking version was tried and changed no hash.
+- The area code is pinned to the US value; a session from a JP- or EU-set console has not been run.
+- CD read failures in a session still leave for the CD player as on the stock disc (the loader's 4 retries).

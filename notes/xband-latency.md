@@ -45,6 +45,7 @@ sends per second; the line figure is dlink's own LAPM count with 7 B of framing 
 | Bomberman v3, c1196bd helper | 2400,120 | 30 (+1) | | 60 runs, every 5th sent | 6 | 77-107 B/s payload |
 | GH, 290c54e helper | 14400,15 / 14400,60 / 2400,120 | 9-10 / 15-18 / 30 (+1) | | 60 | 7 | 418-422 B/s payload at every run |
 | Megamix, 290c54e helper | 14400,15 / 14400,60 / 2400,120 | 9-10 / 15-17 / 28-30 (+1) | | 60 in fights | 7 | as GH |
+| Die Hard SBDHL (lockstep, play, 30 Hz), measured here | 14400,15 / 14400,60 | 13-14 (median 14, n=20) / 17-18 (median 17) | 11.8-12.6 / 17.0-18.1 | 30 | 7 | 209 B/s up at 30 runs/s |
 
 "(+1)": the commits' numbers are the helper's delay; this method reads one more (the calibration above).
 
