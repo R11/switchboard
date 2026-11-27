@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """One console's lockstep session in Beetle, in process, for the 2-byte-pad hooks (Guardian Heroes, Fighters Megamix,
-Die Hard Arcade):
+Die Hard Arcade, Death Tank Zwei):
 a --plain disc built with the HARNESS=1 hook (a RAM mailbox at 0x06002800 in place of the UART), the helper's own host
-relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); seat 2 a bot.
+relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); the other
+seats are bots (Death Tank: --seats, 2-7).
 
-  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
+  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
                                                                   [--window 2] [--rare] [--save FILE]
 
 --jitter: the fraction of fields the Saturn is sent nothing; --window: the helper's queue for it (a small one makes it
@@ -31,6 +32,7 @@ GAMES = {
     "gh": dict(dir="guardian-heroes", hook_base=0x06003400, mailbox=0x060033F8, boot=("a", "start")),
     "mega": dict(dir="megamix", hook_base=0x06002E40, mailbox=0x06003FF8, boot=()),
     "dh": dict(dir="die-hard", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdh.py"),
+    "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py"),
 }
 
 
@@ -60,14 +62,60 @@ def dh_bot(frame):
     return (0x8000 if (frame >> 6) & 1 else 0x4000) | (0x0400 if frame % 16 < 2 else 0)
 
 
-SCRIPTS = {"dh": (dh_local, dh_bot)}
+DT_PERIOD = 1200
+
+
+def dt_bits(run, seat):
+    """Death Tank, every seat by run (2-byte pad): Start, A (PLAY GAME, join, fire), aim and drive; seats past the first
+    fire straight up (their own shells end their round), and every third period self-destruct (hold Start, then A B C:
+    they leave the game, which ends it); Start carries through results and the shop. Seat 1 presses left in the join
+    screen (fewer rounds, 5 at the least) and aims with it later."""
+    k = run % DT_PERIOD
+    quit = (run // DT_PERIOD) % 3 == 2
+    if k < 3 or k in range(600, 1001, 100) and k % 100 < 3 or (k - 600) % 100 < 3 and 600 <= k <= 1000:
+        return 0x0800
+    if 60 + 10 * seat <= k < 63 + 10 * seat:
+        return 0x0400
+    if seat and quit and 500 <= k < 520:
+        return 0x0800
+    if seat and quit and 520 <= k < 530:
+        return 0x0F00
+    if seat and 100 <= k < 500:
+        return 0x0400 if (k + 7 * seat) % 30 < 2 else 0
+    if 100 <= k < 500:
+        f = run + 37 * seat
+        if not seat and run < DT_PERIOD and k % 20 < 4 and k < 340:
+            return 0x4000
+        d = (0x1000, 0x2000, 0, 0x8000, 0x4000, 0)[(f // 30) % 6]
+        return d | (0x0400 if f % 50 < 2 else 0) | (0x0008 if (f // 70) & 1 else 0x0080)
+    return 0
+
+
+def dt_local(run):
+    v = dt_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def dt_bot(frame, seat=1):
+    return dt_bits(frame, seat)
+
+
+SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot)}
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
 DH_LOGIC = ((0x06094000, 0x060AB000), (0x060CB970, 0x060F8000))
 DH_NOISE = ((0x0609D5D8, 0x0609D5E4), (0x0609E8A4, 0x0609FA44), (0x0609FA48, 0x0609FA4C), (0x0609FC20, 0x0609FC34),
             (0x0609FD48, 0x0609FD58), (0x0609FD64, 0x0609FD6C), (0x0609FD98, 0x0609FDAC))
+# Death Tank: its data and bss and its low RAM heap. DT_NOISE is each console's own timing: the field counters, the
+# vblank-in's colour cycle, SBL's PER work and buffers, the RTC, the stack, the slave's smoke bitmap (a copy of VDP2's),
+# the VDP1 command list and gouraud table being built (their VRAM pointers, counts and staging).
+DT_LOGIC = ((0x0602E000, 0x060E5AC8), (0x00200000, 0x00226000))
+DT_NOISE = ((0x0602EDA4, 0x0602EDAC), (0x0602EDB4, 0x0602EDB8), (0x0603C52C, 0x0603C5C0), (0x0603DA0C, 0x0603DBA4),
+            (0x0603E300, 0x0603E308), (0x0603E94C, 0x0603E950), (0x0603E970, 0x0603E974), (0x06058000, 0x0605AA30),
+            (0x0605AA54, 0x0605AA58), (0x0605AC74, 0x06096C74), (0x06035908, 0x06035918), (0x06036118, 0x06038930))
+LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE)}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
-            "c": 0x0200, "b": 0x0100}
+            "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
 
 def dh_pad(buttons):
@@ -83,9 +131,11 @@ DIRS = ("right", "right", None, "left", "down", None, None, "up")
 
 
 class Harness:
-    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full"):
+    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2):
         from beetle import Saturn       # the kit's venv (PIL); the tests only call run()
         self.g = GAMES[game]
+        self.game = game
+        self.seats = seats
         self.s = Saturn(cue, out, pads=1, cache=cache)
         bdir = SWB / "patches" / self.g["dir"] / "build-harness"
         sym = dict((l.split()[2], int(l.split()[0], 16)) for l in (bdir / "hook.sym").read_text().splitlines()
@@ -93,9 +143,9 @@ class Harness:
         self.hook = (bdir / "hook.bin").read_bytes()
         self.S = sym["_S"]
         self.fields = 0
-        self.relay = sb.LsRelay(2, delay, clock=lambda: 0.0, width=2)
+        self.relay = sb.LsRelay(seats, delay, clock=lambda: 0.0, width=2)
         self.relay.consoles = {0}
-        self.feed = sb.LsFeed(0, 2, delay, clock=lambda: self.fields * sb.LS_FIELD_S, width=2)
+        self.feed = sb.LsFeed(0, seats, delay, clock=lambda: self.fields * sb.LS_FIELD_S, width=2)
         if window:
             self.feed.queue = self.feed.queue_v2 = window
         if rare:
@@ -104,7 +154,7 @@ class Harness:
         self.tx = 0
         self.bot_next = 0
         self.local = None               # by run: seat 1's pad in place of the console's own (an A/B needs equal input)
-        self.bot = SCRIPTS[game][1] if game in SCRIPTS else (lambda f: 0x8000 if (f >> 7) & 1 else 0)
+        self.bot = SCRIPTS[game][1] if game in SCRIPTS else (lambda f, seat=1: 0x8000 if (f >> 7) & 1 else 0)
         self.seeded = False
         self.armed = False
         self.taken = {}             # run -> the pad the hook took (its log)
@@ -115,6 +165,7 @@ class Harness:
         self.snap = None                # every run's work RAM hashed while the hook holds
         self.dump_at = set()            # runs whose whole work RAM is written beside the screenshots
         self.logic = None               # [logic_hash() at each held step], with --logic
+        self.hold_at, self.held = set(), {}
 
     def u32(self, a):
         return int.from_bytes(self.s.peek(a, 4), "big")
@@ -128,7 +179,7 @@ class Harness:
         if self.seeded or self.s.peek(self.g["hook_base"], 16) != self.hook[:16]:
             return
         mb = self.g["mailbox"]
-        self.s.poke(mb, (0x1234567).to_bytes(4, "big") + sb.ls_start_seed(2, 2).to_bytes(4, "big"))
+        self.s.poke(mb, (0x1234567).to_bytes(4, "big") + sb.ls_start_seed(self.seats, 2).to_bytes(4, "big"))
         if save:
             self.s.poke(SAVE_ADDR, save)
         self.s.poke(MB, bytes(0x152))
@@ -137,7 +188,8 @@ class Harness:
     def pump(self):
         st = self.state()
         if not self.armed:              # Megamix's S is IP code until hook_boot zeroes it
-            if not (self.seeded and st["armed"] == 1 and st["seats"] == 2 and not self.u32(self.g["mailbox"] + 4)):
+            if not (self.seeded and st["armed"] == 1 and st["seats"] == self.seats and
+                    not self.u32(self.g["mailbox"] + 4)):
                 return st
         self.armed = True
         log = self.s.peek(MB + 0xD0, 128)
@@ -160,7 +212,9 @@ class Harness:
             self.rebuilt[frame - self.feed.delay] = pad
             self.relay.put(0, frame, self.local(frame - self.feed.delay) if self.local else pad)
             while self.bot_next <= frame:
-                self.relay.put(1, self.bot_next, self.bot(self.bot_next))
+                for seat in range(1, self.seats):
+                    self.relay.put(seat, self.bot_next, self.bot(self.bot_next) if seat == 1 and self.seats == 2
+                                   else self.bot(self.bot_next, seat))
                 self.bot_next += 1
         for f in self.relay.emit():
             self.feed.add(f, self.relay.bundles[f])
@@ -177,13 +231,15 @@ class Harness:
         return st
 
     def logic_hash(self):
-        """The game's state at a held step: DH_LOGIC's ranges of work RAM high, DH_NOISE's bytes zeroed."""
+        """The game's state at a held step: its LOGIC ranges of work RAM, its NOISE bytes zeroed."""
         import hashlib
-        high = self.s.high()
+        ram = C_ram(self.s)
         h = hashlib.blake2b(digest_size=8)
-        for lo, hi in DH_LOGIC:
-            b = bytearray(high[lo - 0x06000000:hi - 0x06000000])
-            for nlo, nhi in DH_NOISE:
+        logic, noise = LOGIC[self.game]
+        for lo, hi in logic:
+            base = 0x100000 - 0x06000000 if lo >= 0x06000000 else -0x00200000
+            b = bytearray(ram[lo + base:hi + base])
+            for nlo, nhi in noise:
                 if nlo < hi and nhi > lo:
                     b[max(nlo, lo) - lo:min(nhi, hi) - lo] = bytes(min(nhi, hi) - max(nlo, lo))
             h.update(b)
@@ -213,9 +269,22 @@ class Harness:
             (self.s.out / ("ram%06d.bin" % run)).write_bytes(ram)
         self.s.poke(MB + 0x150, b"\x00")
 
+    def hold_once(self):
+        """--hold-at: hold the hook at those runs only (an unheld session otherwise) and hash the game's state there."""
+        if not self.armed or not self.hold_at:
+            return
+        run = self.state()["run"]
+        if self.s.peek(MB + 0x150, 1) == b"\x01":
+            self.held[run] = self.logic_hash()
+            self.s.poke(MB + 0x151, b"\x00")
+            self.s.poke(MB + 0x150, b"\x00")
+        elif run in self.hold_at and run not in self.held:
+            self.s.poke(MB + 0x151, b"\x01")
+
     def field(self, pads=None, save=None):
         if not self.seeded:
             self.seed(save)
+        self.hold_once()
         if self.snap:
             self.snapshot()
         st = self.pump()
@@ -251,13 +320,17 @@ def main():
     ap.add_argument("--seed", type=int, default=1, help="the jitter's random seed")
     ap.add_argument("--cache", default="full", help="Beetle's CPU cache emulation (full, data_only, fast): CPU timing")
     ap.add_argument("--reset-at", type=int, help="at this run the helper sends LS_RESET: the console must boot again")
+    ap.add_argument("--seats", type=int, default=2, help="the session's seats (Death Tank: 2-7)")
+    ap.add_argument("--hold-at", type=int, action="append", default=[], help="hash the game's state held at this run "
+                    "only (HARNESS hooks that hold), in the summary's held")
     a = ap.parse_args()
-    h = Harness(a.game, a.cue, a.out, a.delay, a.jitter, a.window, a.rare, a.seed, a.cache)
+    h = Harness(a.game, a.cue, a.out, a.delay, a.jitter, a.window, a.rare, a.seed, a.cache, a.seats)
     if a.scripted:
         h.local = lambda r: dh_pad(SCRIPTS[a.game][0](r))
     if a.snap:
         h.snap = open(a.snap, "wb")
         h.dump_at = set(a.dump_at)
+    h.hold_at = set(a.hold_at)
     if a.logic:
         h.logic = []
         h.snap = h.snap or True
@@ -314,6 +387,8 @@ def main():
                changed=sum(1 for r in runs if r and h.taken.get(r - 1) is not None and h.taken[r] != h.taken[r - 1]))
     if h.logic is not None:
         out.update(logic=h.logic, logic_runs=len(h.logic))
+    if h.held:
+        out.update(held=dict((str(k), v) for k, v in sorted(h.held.items())))
     for p in a.peek:
         ad, n = p.split(":")
         out["peek_" + ad.lower()] = h.s.peek(int(ad, 16), int(n)).hex()

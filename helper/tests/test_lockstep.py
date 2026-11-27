@@ -430,6 +430,9 @@ class Feed(unittest.TestCase):
         self.assertEqual(f.p1_start, 4)
         self.assertEqual(sb.game_seats("FIGHTERS MEGAMIX"), (2, sb.K_LOCKSTEP, 2, 6))
 
+    def test_death_tank_has_seven_lockstep_seats(self):
+        self.assertEqual(sb.game_seats("DEATH TANK ZWEI"), (7, sb.K_LOCKSTEP, 2, 6))
+
     def test_die_hard_lockstep_is_its_own_title(self):
         self.assertEqual(sb.game_seats("DIE HARD ARCADE 2P"), (2, sb.K_LOCKSTEP, 2, 6))
         self.assertEqual(sb.game_seats("DIE HARD ARCADE"), (2, sb.K_RELAY, 1, 0))     # the XBAND build relays

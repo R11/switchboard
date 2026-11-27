@@ -45,6 +45,18 @@ def bot_pad(seat, run):
     return b
 
 
+def tank_pad(seat, run):
+    """Death Tank (2 bytes, R L D U St A C B | R X Y Z L 0 0 0): A to join, Start every 5 s (name done, results, the
+    shop), then aim with the D-pad, drive with the shoulders and fire A; never Start with B and C (a self-destruct)."""
+    k = (run + 23 * seat) % 300
+    if k < 3:
+        return 0x0800
+    if 40 <= k < 43:
+        return 0x0400
+    d = (0x1000, 0x2000, 0, 0x8000, 0x4000, 0)[((run + 37 * seat) // 30) % 6]
+    return d | (0x0400 if (run + seat) % 50 < 2 else 0) | (0x0008 if ((run + seat * 31) // 70) & 1 else 0x0080)
+
+
 def gh_auto(seat, run):
     """Guardian Heroes: walk a square, 32 runs a side, with A, B or C for 3 runs in every 32."""
     d = (GH_BITS["right"], GH_BITS["down"], GH_BITS["left"], GH_BITS["up"])[((run >> 5) + seat) & 3]
