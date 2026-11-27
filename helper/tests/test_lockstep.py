@@ -751,6 +751,8 @@ class AdaptDelay(unittest.TestCase):
         ls.relay.lined_up = True
         ls.links_of, ls.asked, ls.lowered = {}, {}, None
         ls.lower_after, ls.backoff = 0.0, sb.LS_LOWER_BACKOFF_S[0]
+        ls.rcfg, ls.cfg = None, None
+        ls.dmode, ls.fixed, ls.t_first = sb.DM_ADAPTIVE, None, clock.t
         return ls, clock
 
     def link(self, need=0, waits=0, wait_run=0, held=None, held_from=0):
@@ -808,6 +810,147 @@ class AdaptDelay(unittest.TestCase):
         ls._adapt_delay()
         self.assertEqual(ls.relay.delay_now(), 12)
 
+
+
+class DelayModes(AdaptDelay):
+    """The room's delay mode, acted on by the lockstep host: fixed freezes after measuring, breaks gates each change."""
+
+    def mode(self, ls, m):
+        ls.cfg = {"dmode": m}
+
+    def settle(self, ls, held_from=1000, held=2):
+        for s in (0, 1):
+            ls.links_of[s].update(held=held, held_from=held_from)
+
+    def test_fixed_measures_then_freezes_and_waits_later_change_nothing(self):
+        ls, clock = self.ls(6)
+        self.mode(ls, sb.DM_FIXED)
+        r = ls.relay
+        ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 14)             # measuring: raised as adaptive would
+        r.repeat, r.shift, r.changed = 0, 8, 100
+        self.settle(ls)
+        ls._adapt_delay()
+        self.assertIsNone(ls.fixed)                     # a clean window, but not LS_FIX_MIN_S in yet
+        clock.t += sb.LS_FIX_MIN_S
+        ls._adapt_delay()
+        self.assertEqual(ls.fixed, 14)
+        ls.links_of[1].update(waits=2, wait_run=2000, need=30)      # a slow spell: the game waits, nothing moves
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 14)
+        self.settle(ls, held_from=3000, held=12)
+        clock.t += 100
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 14)             # nor down after it
+        ls.cfg = {"dmode": sb.DM_ADAPTIVE}              # the host switches to adaptive: asks from now on count
+        self.settle(ls, held_from=3000, held=2)
+        ls._adapt_delay()
+        self.assertEqual((ls.fixed, r.delay_now()), (None, 14))     # not the spell's, made while frozen
+        ls.links_of[1].update(waits=3, wait_run=3100, need=20)
+        ls._adapt_delay()
+        self.assertEqual((ls.fixed, r.delay_now()), (None, 20))
+
+    def test_fixed_lowers_while_measuring_and_freezes_only_where_nothing_is_left_to_take(self):
+        ls, clock = self.ls(12)
+        self.mode(ls, sb.DM_FIXED)
+        r = ls.relay
+        clock.t += sb.LS_FIX_MIN_S
+        ls.links_of = {0: self.link(9, 1), 1: self.link(9, 1)}
+        self.settle(ls, held_from=500, held=8)
+        ls._adapt_delay()
+        self.assertEqual((ls.fixed, r.delay_now()), (None, 12 - 6))
+        r.lower, r.shift, r.changed = 0, -6, 505
+        self.settle(ls, held_from=600, held=2)
+        ls._adapt_delay()
+        self.assertEqual(ls.fixed, 6)
+
+    def test_fixed_freezes_at_the_limit_with_a_seat_that_never_reports_lead(self):
+        ls, clock = self.ls(12)
+        self.mode(ls, sb.DM_FIXED)
+        ls.links_of = {0: self.link(9, 1, held=20, held_from=900), 1: dict(self.link(9), waits=None)}
+        ls._adapt_delay()
+        self.assertIsNone(ls.fixed)
+        clock.t += sb.LS_FIX_MAX_S
+        ls._adapt_delay()
+        self.assertEqual(ls.fixed, 12)
+
+    def test_breaks_mode_gates_the_relay_and_the_room_decides_the_mode(self):
+        ls, clock = self.ls(6)
+        room = sb.Room(1, b"H" * 8, clock.t)
+        room.start = dict(sid=7)
+        ls.rcfg = dict(sid=7, dmode=sb.DM_FIXED)
+        ls.L.rooms = type("R", (), {"room": lambda self: room})()
+        room.dmode = sb.DM_BREAKS
+        ls.links_of = {0: self.link(9, 1), 1: self.link(9, 1)}
+        ls._adapt_delay()
+        self.assertEqual((ls.relay.breaks, ls.relay.delay_now()), (sb.LS_BREAK_RUNS, 9))
+        room.start = dict(sid=8)                        # the room moved on: the start's own mode
+        ls._adapt_delay()
+        self.assertEqual(ls.relay.breaks, 0)
+        self.assertEqual(ls.dmode, sb.DM_FIXED)
+        ls.rcfg = None
+        self.mode(ls, sb.DM_ADAPTIVE)
+        ls._adapt_delay()
+        self.assertEqual((ls.dmode, ls.relay.breaks), (sb.DM_ADAPTIVE, 0))
+
+    def test_the_health_report_says_the_delay_in_play_not_one_waiting_for_a_break(self):
+        ls, clock = self.ls(6)
+        ls.recv, ls.stats, ls.health_mark, ls.t0 = {}, {}, None, clock.t
+        ls._send_map = lambda: None
+        ls.relay.breaks = 60
+        ls.relay.add_delay(4)
+        ls._report_health(clock.t + 1)
+        self.assertEqual((ls.health["delay"], ls.relay.delay_now()), (6, 10))
+
+class RelayBreaks(RelayLower):
+    """A change of delay only where every pad has been unchanged LS_BREAK_RUNS bundles, or at a sync point."""
+
+    def busy_then_still(self, still_from, still_to):
+        return [lambda fr: 0x21 if still_from <= fr < still_to else (fr // 3) & 0x3F,
+                lambda fr: 0 if still_from <= fr < still_to else (fr // 5) & 0x1F]
+
+    def test_a_raise_waits_for_a_break_and_no_pad_is_lost(self):
+        r = self.relay()
+        r.breaks = 20
+        pads = self.busy_then_still(100, 130)
+        self.play(r, pads, 6, 50)
+        r.add_delay(3)
+        self.play(r, pads, 50, 110)
+        self.assertEqual((r.shift, r.repeat), (0, 3))   # pads change every few frames: no break yet
+        self.play(r, pads, 110, 200)
+        self.assertEqual((r.shift, r.repeat), (3, 0))
+        self.assertGreaterEqual(r.changed, 6 + 100 - 6 + 20)    # inside the still spell, after 20 unchanged bundles
+        self.assertLess(r.changed, 6 + 130 - 6)
+        rows = [r.bundles[f] for f in range(r.next)]
+        played = [b for k, b in enumerate(rows) if k == 0 or b != rows[k - 1]]
+        sent = [sb.ls_row([pads[0](fr), pads[1](fr)], 1) for fr in range(6, r.pnext)]
+        sent = [bytes(2)] + [b for k, b in enumerate(sent) if k == 0 or b != sent[k - 1]]
+        self.assertEqual(played, sent)
+
+    def test_a_lowering_waits_for_a_break_too(self):
+        r = self.relay()
+        r.breaks = 20
+        pads = self.busy_then_still(150, 190)
+        self.play(r, pads, 6, 40)
+        r.add_delay(-3)
+        self.play(r, pads, 40, 150)
+        self.assertEqual((r.shift, r.lower), (0, 3))    # equal pairs come up, but no break
+        self.play(r, pads, 150, 220)
+        self.assertEqual((r.shift, r.lower), (-3, 0))
+        self.assertGreaterEqual(r.changed, 150 - 6 + 20 - 3)
+
+    def test_a_sync_point_is_a_break(self):
+        r = self.relay()
+        r.consoles = {0, 1}
+        r.breaks = 60
+        pads = [lambda fr: 0xFF if fr == 60 else fr & 0x3F, lambda fr: 0xFF if fr == 60 else (fr * 7) & 0x3F]
+        self.play(r, pads, 6, 50)
+        r.add_delay(2)
+        self.play(r, pads, 50, 59)
+        self.assertEqual(r.repeat, 2)
+        self.play(r, pads, 59, 80)
+        self.assertEqual((r.repeat, r.changed), (0, 62))  # both repeats right after the sync bundle, 60
 
 def session_file(d, seats, delay=3, game=BOMBERMAN, pad=None):
     path = os.path.join(d, "session.json")

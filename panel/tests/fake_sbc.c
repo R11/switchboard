@@ -23,6 +23,7 @@ void fake_reset(void)
     fake.ok = 1;
     fake.room.my_seat = SB_SEAT_NONE;
     fake.room.next = 0xFF;
+    fake.room.dmode = SB_DM_NONE;     /* a helper without the setting, unless a test says otherwise */
     sbc_helper_caps = SB_CAPS | SB_CAP_MENU;
     sbc_rooms_gen = sbc_room_gen = 0;
     sbc_room_secs = 0xFF;

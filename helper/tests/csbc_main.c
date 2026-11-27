@@ -124,6 +124,10 @@ int main(int argc, char** argv)
             static sb_room_t r;
             if (!sbc_room(&r)) { printf("fail %d\n", sbc_error); continue; }
             printf("%d\n", r.next);
+        } else if (strcmp(cmd, "dmode") == 0) {
+            static sb_room_t r;
+            if (!sbc_room(&r)) { printf("fail %d\n", sbc_error); continue; }
+            printf("%d\n", r.dmode);
         } else if (strcmp(cmd, "do") == 0) {
             sscanf(rest, "%lu %lu %lx", &a, &b, &c);
             printf("%d\n", sbc_room_do((uint8_t)a, (uint8_t)b, (uint32_t)c));

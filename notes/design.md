@@ -519,16 +519,18 @@ note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat orde
 flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms,
 40 in the start and not loaded yet, 80 in the start and loaded. After the first page's rows: `phase u8 (0 idle,
 1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes, next host
-idx u8 (FF none: the first member after the host in join order that is linked)`; later pages end after seats used,
-and each page holds as many rows as fit one frame.
-D_ROOM (helper to helper) carries the same after its start trailer: `news seq u8, ended stamp u32, news len+bytes`.
+idx u8 (FF none: the first member after the host in join order that is linked), delay mode u8 (0 adaptive, 1 fixed,
+2 change only at breaks)`; later pages end after seats used, and each page holds as many rows as fit one frame.
+D_ROOM (helper to helper) carries the same after its start trailer: `news seq u8, ended stamp u32, news len+bytes,
+delay mode u8` (an older helper stops reading before the mode; a room from one reads as adaptive).
 
 ROOM_DO ops (a, b): 1 create (a: private), 2 join (a: handle, b: 1 to watch), 3 leave, 4 invite (a: peer idx),
 5 answer an invite (a: handle, b: yes), 6 game (b: id; OK arg: members without it), 7 private (a), 8 seat (a: seat
 or FF to watch, b: peer idx), 9 request (a: seat, FF to withdraw), 10 grant (a: peer idx, b: yes), 11 start (OK
 arg: players; again while it loads: the same start), 12 decide while consoles are missing (a: 1 start without
 them, 2 wait a minute more, 3 cancel; OK arg: how many were missing), 13 end the game (or cancel its start), 14
-remove a member (a: peer idx), 15 switch everyone to game b (0: restart the room's game). A resend with the same seq gets the first
+remove a member (a: peer idx), 15 switch everyone to game b (0: restart the room's game), 16 the input delay mode
+(a: 0-2; OK arg: the mode). A resend with the same seq gets the first
 answer again. STATE to a lobby Saturn gains three trailer bytes after games gen: rooms gen, our room's gen (re-read
 ROOMS? / ROOM? when either changes) and the seconds our room's start has left (to the host's question while
 loading, to the lapse while the host decides; while the room plays without us, until our side of a relay game
@@ -648,7 +650,21 @@ change, the host lowers the delay by that fewest - 2 (one bundle spare), down to
 the bundle before them, so no press or release is lost and every console gets the same bundles. A console that waits
 on a run from a lowering on puts the lowering back at once, and the next waits 10 s longer (doubling up to 80 s; back
 to 10 once a lowering is not put back). With a seat's
-helper older than this (no LEAD) the host never lowers. A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
+helper older than this (no LEAD) the host never lowers.
+
+The room's host picks how the delay moves (ROOM_DO 16, the page's Input delay); every member's copy of the room
+carries it and the game's lockstep host acts on it, from the moment it changes, in the bundles alone, so seats, hooks
+and the wire are as above whatever the mode (an older lockstep host plays adaptive):
+- **Adaptive** (the default): as above.
+- **Fixed**: as adaptive from bundle 0 until a whole LEAD window after the last change leaves nothing to lower (at
+  least 10 s in), or 60 s; then the delay never moves, so on a slow spell the consoles wait for late bundles and the
+  game slows. Waits while frozen ask for nothing later.
+- **Change only at breaks**: adaptive's decisions, but a repeat or a left-out frame is made only once 60 bundles in a
+  row equal the one before them (every pad unchanged for a second at 60 runs a second) or at a sync point. Until then
+  the consoles wait as in fixed. The host's report (LS_HEALTH) gives the delay in play, not one waiting for a break.
+A session file takes `"mode": "adaptive" | "fixed" | "breaks"`.
+
+A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.
 

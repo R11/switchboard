@@ -25,7 +25,7 @@ enum { R_INFO, R_PEER, R_GAME, R_ONLINE, R_RESCAN, R_CALL, R_LEAVE, R_ACCEPT, R_
        R_LOBBY, R_RENAME, R_EXIT, R_PLAYERS, R_GAMES, R_MORE, R_LINKTEST, R_OFFLINE,
        R_ROOM, R_CREATE, R_RGAME, R_RPRIV, R_SEAT, R_MEMBER, R_START, R_RINVITE, R_WATCH, R_RLEAVE, R_JOIN, R_JWATCH,
        R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE, R_DGO, R_DWAIT, R_DCANCEL,
-       R_OPEN, R_SEATOWN, R_END, R_KICK, R_SITOUT, R_TAKE, R_CYES, R_CNO };
+       R_OPEN, R_SEATOWN, R_END, R_KICK, R_SITOUT, R_TAKE, R_CYES, R_CNO, R_RDELAY };
 
 #define LINK_TEST 0x4C4E4B54u          /* the link test disc (linktest/): it needs no other players, so no room */
 
@@ -666,6 +666,16 @@ static void room_rows(panel_t* p)
     if (!host) grey_last(p);
     line(p, R_INFO, 0, r->flags & SB_RF_PRIVATE ? "  Only invited players join" : "  Anyone in the lobby can join");
     grey_last(p);
+    if (r->dmode < SB_DM_COUNT) {
+        static const char* const name[SB_DM_COUNT] = { "Delay: Adaptive", "Delay: Fixed", "Delay: At breaks" };
+        static const char* const help[SB_DM_COUNT] = { "  Follows the line up and down",
+                                                       "  Set at start; may slow down",
+                                                       "  Changes only in pauses" };
+        line(p, host ? R_RDELAY : R_INFO, 0, name[r->dmode]);
+        if (!host) grey_last(p);
+        line(p, R_INFO, 0, help[r->dmode]);
+        grey_last(p);
+    }
     s = add(p, R_INFO, 0);
     ps(&s, "Seats ");
     pnum(&s, (unsigned)taken);
@@ -991,7 +1001,7 @@ static int find_row(const panel_t* p, int kind)
 static int risky(int kind)
 {
     return kind == R_DCANCEL || kind == R_DGO || kind == R_RLEAVE || kind == R_ONLINE || kind == R_OFFLINE || kind == R_END ||
-           kind == R_KICK || kind == R_RGAME || kind == R_RPRIV;
+           kind == R_KICK || kind == R_RGAME || kind == R_RPRIV || kind == R_RDELAY;
 }
 
 static int seek(const panel_t* p, int i, int d)
@@ -1532,6 +1542,10 @@ static int room_select(panel_t* p, const panel_row_t* r)
         return PANEL_EV_NONE;
     case R_RPRIV:
         if (i_host(p)) (void)room_do(p, SB_RO_PRIVATE, !(p->room.flags & SB_RF_PRIVATE), 0);
+        return PANEL_EV_POLL;
+    case R_RDELAY:
+        if (i_host(p) && p->room.dmode < SB_DM_COUNT)
+            (void)room_do(p, SB_RO_DELAY, (uint8_t)((p->room.dmode + 1) % SB_DM_COUNT), 0);
         return PANEL_EV_POLL;
     case R_SEAT: {
         const sb_member_t* m = seated(p, (int)r->arg);

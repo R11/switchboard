@@ -174,6 +174,50 @@ class Private(Rooms):
         self.assertIsNone(a.rooms.room())
 
 
+
+class DelayMode(Rooms):
+    """The room's input delay mode: the host's, sent with the room, and only the lockstep host acts on it."""
+
+    def test_the_host_sets_it_every_member_sees_it_and_the_lockstep_host_follows_it_live(self):
+        a, b = self.group("A", "B")
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: b.rooms.room() is not None, 5, "B is in")
+        self.assertEqual(b.rooms.room().dmode, sb.DM_ADAPTIVE)             # the default
+        self.assertEqual(b.rooms.set_delay_mode(sb.DM_FIXED), (sb.E_NOT_HOST, 0))
+        self.assertEqual(a.rooms.set_delay_mode(len(sb.DELAY_MODES)), (sb.E_BAD_BODY, 0))
+        self.assertEqual(a.rooms.do("delay", mode=sb.DM_FIXED), (0, sb.DM_FIXED))
+        self.until(lambda: b.rooms.room().dmode == sb.DM_FIXED, 5, "B sees Fixed")
+        self.assertEqual(b.rooms.room_tail()[-1], sb.DM_FIXED)              # its Saturn's ROOM
+        self.assertEqual(b.rooms.view()["room"]["delay_mode"], "fixed")
+        b.rooms.do("seat", hid=b.hid, seat=None)                             # B watches: A plays alone ...
+        a.rooms.seat(b.hid, 1)                                               # ... no: the host seats B in P2
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        for l in (a, b):
+            self.assertEqual((l.ls.rcfg["dmode"], l.ls.delay_mode()), (sb.DM_FIXED, sb.DM_FIXED), l.name)
+        a.rooms.set_delay_mode(sb.DM_BREAKS)                                 # while it plays: from now on
+        self.until(lambda: b.ls.delay_mode() == sb.DM_BREAKS, 5, "B's copy follows")
+        self.assertEqual(a.ls.delay_mode(), sb.DM_BREAKS)
+
+    def test_an_older_helpers_room_reads_adaptive_and_an_older_reader_stops_before_the_mode(self):
+        a, = self.group("A")
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        a.rooms.set_delay_mode(sb.DM_BREAKS)
+        r = a.rooms.room()
+        body = sb.room_pack(r, self.clock())
+        new = sb.room_unpack(body, self.clock())
+        self.assertEqual(new.dmode, sb.DM_BREAKS)
+        old = sb.room_unpack(body[:-1], self.clock())                        # what an older host sends
+        self.assertEqual(old.dmode, sb.DM_ADAPTIVE)
+        for k in ("rid", "ver", "host", "game", "title", "seats", "members", "news", "phase", "ended"):
+            self.assertEqual(getattr(old, k), getattr(new, k), k)            # nothing before it moved
+        tail = a.rooms.room_tail()
+        self.assertEqual((tail[-1], len(tail)), (sb.DM_BREAKS, 2 + 2 + len(r.news[1]) + 1 + 1))
+
 class Seats(Rooms):
     def joined(self, n=3, game=BM):
         ls = self.group(*"ABCD"[:n])
@@ -657,6 +701,21 @@ class Saturn(Rooms):
         t, _, body = sb.Decoder().feed(h.handle(call, sb.T_ROOM_DO, self.seq, bytes([op, a]) + struct.pack(">I", b)))[0]
         return (0, body[1]) if t == sb.T_OK else (body[0], None)
 
+    def test_the_saturn_sets_the_delay_mode_and_a_guests_is_refused(self):
+        a, b = self.group("A", "B")
+        ha, ca = self.helper(a)
+        hb, cb = self.helper(b)
+        self.do(ha, ca, sb.RO_CREATE, 0)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: b.rooms.room() is not None, 5, "B is in")
+        self.assertEqual(self.do(ha, ca, sb.RO_DELAY, sb.DM_FIXED), (0, sb.DM_FIXED))
+        self.assertEqual(self.do(hb, cb, sb.RO_DELAY, sb.DM_ADAPTIVE), (sb.E_NOT_HOST, None))
+        self.assertEqual(self.do(ha, ca, sb.RO_DELAY, 9), (sb.E_BAD_BODY, None))
+        self.advance(1.0)
+        t, _, body = sb.Decoder().feed(hb.handle(cb, sb.T_ROOM_Q, 9, b"\0"))[0]
+        self.assertEqual((t, body[-1]), (sb.T_ROOM, sb.DM_FIXED))           # the first page's last byte
+
     def test_the_saturn_lists_rooms_and_its_room_and_drives_them(self):
         a, b = self.group("A", "B")
         ha, ca = self.helper(a)
@@ -784,6 +843,24 @@ class RoomsC(Rooms):
         self.assertEqual(c("do %d 0 0" % sb.RO_START), "-1")         # not the host
 
         self.assertIn((sb.T_ROOM_DO, bytes([sb.RO_START, 0, 0, 0, 0, 0])), c.sent)
+
+    def test_the_saturn_reads_the_delay_mode_and_an_older_helpers_room_has_none(self):
+        a, b = self.group("A", "B")
+        hb, c = self.client(b)
+        a.rooms.create()
+        self.advance(2.5)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertTrue(c("do %d 1 0" % sb.RO_JOIN).startswith("0"))
+        self.advance(1.0)
+        self.assertEqual(c("dmode"), str(sb.DM_ADAPTIVE))
+        a.rooms.set_delay_mode(sb.DM_BREAKS)
+        self.advance(1.0)
+        self.assertEqual(c("dmode"), str(sb.DM_BREAKS))
+        self.assertEqual(c("do %d %d 0" % (sb.RO_DELAY, sb.DM_FIXED)), "-1")     # not the host
+        tail = b.rooms.room_tail
+        b.rooms.room_tail = lambda: tail()[:-1]                                  # an older helper's ROOM
+        b.rooms.gen = sb.Generations()
+        self.assertEqual(c("dmode"), "255")
 
     def test_the_saturn_reads_the_starts_phase_seats_and_countdown(self):
         a, b = self.group("A", "B")

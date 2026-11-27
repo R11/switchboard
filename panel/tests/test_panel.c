@@ -1777,6 +1777,56 @@ static void test_uxbench_route(void)
     CHECK(panel_input(&P, PANEL_A) == PANEL_EV_LOADING && panel_loading(&P) == SB_PICK_LOBBY, "it loads");
 }
 
+static void test_delay_mode(void)
+{
+    start("rooms: the input delay mode: the host changes it with A, a guest sees it, an older helper shows none");
+    fake_rooms_on();
+    fake.st.lobby = SB_LB_IN;
+    fake_peer(1, "MAC", SB_W_MENU, 0);
+    fake_room(1, SB_RF_MINE | SB_RF_HOST, DH, 2, "R11", 0);
+    fake_member(0, 0, SB_M_HOST, "R11");
+    fake_member(1, 1, 0, "MAC");
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(P.screen == PANEL_S_ROOM, "the room is up");
+    CHECK(row_of("Delay: Adaptive") < 0 && row_of("Delay: Fixed") < 0, "an older helper: no delay row");
+    fake.room.dmode = SB_DM_ADAPTIVE;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    int at = row_of("Delay: Adaptive");
+    CHECK(at > row_of("  Anyone in the lobby can join") && row_of("  Follows the line up and down") == at + 1,
+          "under the room's privacy, with its line");
+    CHECK(!shot.rows[at].grey && shot.rows[at + 1].grey, "the host's row is live, its line grey");
+    fake.log[0] = '\0';
+    fake.room_ret = 1;
+    CHECK(choose("Delay: Adaptive") == PANEL_EV_POLL, "A on it");
+    CHECK(strstr(fake.log, "do 16 1 0;") != 0, "asks for Fixed: %s", fake.log);
+    fake.room.dmode = SB_DM_FIXED;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("Delay: Fixed") == at && row_of("  Set at start; may slow down") == at + 1, "now Fixed");
+    fake.log[0] = '\0';
+    choose("Delay: Fixed");
+    CHECK(strstr(fake.log, "do 16 2 0;") != 0, "then At breaks: %s", fake.log);
+    fake.room.dmode = SB_DM_BREAKS;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    fake.log[0] = '\0';
+    choose("Delay: At breaks");
+    CHECK(strstr(fake.log, "do 16 0 0;") != 0, "and round to Adaptive: %s", fake.log);
+    fake.room.flags = SB_RF_MINE;
+    fake.room.host = 1;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    at = row_of("Delay: At breaks");
+    CHECK(at >= 0 && shot.rows[at].grey && row_of("  Changes only in pauses") == at + 1, "a guest sees it, greyed");
+    for (int i = 0; i < PANEL_MAX_ROWS; i++) press(PANEL_DOWN);
+    for (int i = 0; i < PANEL_MAX_ROWS; i++) {
+        press(PANEL_UP);
+        draw();
+        CHECK(shot.cursor != row_of("Delay: At breaks"), "a guest's cursor never stops on it");
+    }
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -1815,6 +1865,7 @@ int main(void)
     test_uxbench_route();
     test_link_test_row();
     test_rooms_first_partner();
+    test_delay_mode();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

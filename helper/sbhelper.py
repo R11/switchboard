@@ -260,6 +260,10 @@ LS_DELAY_MIN = 2
 LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches before it lowers the delay
 LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
 LS_LOWER_BACKOFF_S = (10.0, 80.0)  # no lowering this long after one was put back; doubles, and resets once one held
+DM_ADAPTIVE, DM_FIXED, DM_BREAKS = 0, 1, 2   # the room's input delay mode, which only the lockstep host acts on
+DELAY_MODES = ("adaptive", "fixed", "breaks")
+LS_FIX_MIN_S, LS_FIX_MAX_S = 10.0, 60.0     # fixed: measured at least / at most this long from bundle 0, then frozen
+LS_BREAK_RUNS = 60          # breaks: a change waits for this many bundles in a row equal to the last, or a sync point
 LS_UPK = 5                  # a v2 hook sends an unchanged pad every LS_UPK runs: the host learns it that much later
 LS_START_S = 0.5
 LS_KEEP = 256               # bundles kept for go-back and late seats
@@ -303,6 +307,7 @@ RO_CREATE, RO_JOIN, RO_LEAVE, RO_INVITE, RO_ANSWER, RO_GAME = 1, 2, 3, 4, 5, 6
 RO_PRIVATE, RO_SEAT, RO_REQUEST, RO_GRANT, RO_START, RO_DECIDE = 7, 8, 9, 10, 11, 12
 RO_END, RO_KICK = 13, 14
 RO_SWITCH = 15              # b: the game everyone switches to (0: restart the room's game)
+RO_DELAY = 16               # a: the input delay mode (DM_*)
 DEC_GO, DEC_WAIT, DEC_CANCEL = 1, 2, 3     # RO_DECIDE: consoles that did not load
 PH_IDLE, PH_LOADING, PH_WAITING, PH_PLAYING = 0, 1, 2, 3   # a room's start: none, loading, the host decides, playing
 RQ_JOIN, RQ_LEAVE, RQ_TAKE, RQ_DETACH, RQ_REQUEST, RQ_DECLINE = 1, 2, 3, 4, 5, 6
@@ -2689,6 +2694,8 @@ class LsRelay:
         self.repeat = 0                 # repeats still to add
         self.lower = 0                  # pad frames still to drop, each equal to the bundle before it
         self.changed = 0                # the last frame the delay changed at
+        self.breaks = 0                 # a change waits for this many bundles in a row equal to the last (0: never)
+        self.quiet = 0                  # bundles in a row equal to the one before (a sync point counts as a break)
         self.bundles = collections.OrderedDict()
         self.dead = set()               # sources given up on (they never hold a frame)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
@@ -2778,11 +2785,13 @@ class LsRelay:
         """Frames newly bundled, in order."""
         out = []
         while self.hold is None or self.next < self.hold:
-            if self.repeat and self.next and self.pnext >= self.delay:
+            at_break = self.quiet >= self.breaks
+            if self.repeat and self.next and self.pnext >= self.delay and at_break:
                 self.bundles[self.next] = self.bundles[self.next - 1]
                 self.repeat -= 1
                 self.shift += 1
                 self.changed = self.next
+                self.quiet += 1
                 self.next += 1
                 out.append(self.next - 1)
                 continue
@@ -2800,7 +2809,8 @@ class LsRelay:
                     pads.append(0)
                 else:
                     pads.append(row[s])
-            if f >= self.delay and self._syncing(row):
+            syncing = f >= self.delay and self._syncing(row)
+            if syncing:
                 # a console waits at a sync point: every port with no console (empty, or a bench player) is there too
                 live = lambda p: self.ports[p] is not None and self.ports[p] in self.consoles and \
                     self.ports[p] not in self.dead and p not in self.absent
@@ -2808,12 +2818,14 @@ class LsRelay:
                 if any(row[s] != sync for s in self._watching()) and all(x == sync for x in pads):
                     pads[0] = 0         # a watching console is not there yet: the wait goes on (a ready pad reads 0)
             b = ls_row(pads, self.width)
-            if self.lower and self.next and f >= self.delay and b == self.bundles.get(self.next - 1):
+            same = b == self.bundles.get(self.next - 1)
+            if self.lower and self.next and f >= self.delay and same and at_break:
                 self.lower -= 1
                 self.shift -= 1
                 self.changed = self.next
                 self.pnext += 1
                 continue
+            self.quiet = max(self.quiet + 1, self.breaks) if syncing else self.quiet + 1 if same else 0
             self.bundles[self.next] = b
             while len(self.bundles) > LS_KEEP:
                 self.bundles.popitem(last=False)
@@ -3133,6 +3145,9 @@ class Lockstep:
         self.asked = {}                 # source -> its waits count when its ask was last taken (host)
         self.lowered = None             # (frame, frames) of the last lowering not yet put back (host)
         self.lower_after, self.backoff = 0.0, LS_LOWER_BACKOFF_S[0]
+        self.dmode = DM_ADAPTIVE        # the delay mode acted on (host)
+        self.fixed = None               # fixed: the delay it froze at (host)
+        self.t_first = None             # when bundle 0 went out (host)
         self.host_pnext = None          # the host's next pad frame, when it says (a seat)
         self.inputs = collections.OrderedDict()     # frame -> our pad, until the host's bundles cover it
         self.host_next = 0
@@ -3200,7 +3215,7 @@ class Lockstep:
                 raw = json.load(f)
             seats = [str(s).strip().upper() for s in raw["seats"]]
             cfg = {"game": int(str(raw["game"]), 16), "seats": seats, "delay": int(raw.get("delay", LS_DELAY)),
-                   "pad": int(raw.get("pad", 1))}
+                   "pad": int(raw.get("pad", 1)), "dmode": DELAY_MODES.index(raw.get("mode", "adaptive"))}
             if not 1 <= len(seats) <= LS_SEATS_MAX or len(set(seats)) != len(seats) or not 1 <= cfg["delay"] <= 60:
                 raise ValueError("1-8 distinct seats and a delay of 1-60 frames")
             if cfg["pad"] not in LS_WIDTHS:
@@ -3236,6 +3251,16 @@ class Lockstep:
         log.info("lockstep: room session %08X for %08X: %d seats (%d filled), %d watching, host %s", cfg["sid"],
                  cfg["game"], len(cfg["plays"]), sum(1 for h in cfg["plays"] if h), len(cfg["watchers"]),
                  cfg["lshost"].hex()[:8])
+
+    def delay_mode(self):
+        """The input delay mode now: the room's (its host may change it while the game runs), else the start's or the
+        session file's."""
+        if self.rcfg:
+            r = self.L.rooms.room()
+            if r is not None and r.start and r.start["sid"] == self.rcfg["sid"]:
+                return r.dmode
+            return self.rcfg.get("dmode", DM_ADAPTIVE)
+        return self.cfg.get("dmode", DM_ADAPTIVE) if self.cfg else DM_ADAPTIVE
 
     def my_seat(self):
         if self.rcfg:
@@ -3513,9 +3538,16 @@ class Lockstep:
     # -- host --
 
     def _emit(self):
-        frames = self.relay.emit()
+        r = self.relay
+        shift = r.shift
+        frames = r.emit()
+        if r.breaks and r.shift != shift:
+            log.info("lockstep %08X: input delay %d -> %d frames at frame %d (at a break)", self.sid, r.delay + shift,
+                     r.delay + r.shift, r.changed)
         if not frames:
             return
+        if self.t_first is None:
+            self.t_first = self.L.clock()
         for fr in frames:
             self.feed.add(fr, self.relay.bundles[fr])
         for hid in self.recv:
@@ -3706,13 +3738,28 @@ class Lockstep:
         then waited on; lowered when every console's hook held more bundles than it needed for LS_LOWER_RUNS runs.
         Every change is made in the bundles, so every console makes it at the same frame."""
         r, f = self.relay, self.feed
+        now = self.L.clock()
+        mode = self.delay_mode()
+        if mode != self.dmode:
+            log.info("lockstep %08X: input delay mode %s -> %s at frame %d", self.sid, DELAY_MODES[self.dmode],
+                     DELAY_MODES[mode], r.next)
+            self.dmode = mode
+            if mode != DM_FIXED:
+                self.fixed = None
+        r.breaks = LS_BREAK_RUNS if mode == DM_BREAKS else 0
+        if mode == DM_FIXED and self.fixed is None and self.t_first is not None and \
+                now - self.t_first >= LS_FIX_MAX_S:
+            self._fix(now)
         links = dict(self.links_of)
         if f and self.src is not None:
             links[self.src] = f.link()
         consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead]
         if not consoles or any(s not in links for s in consoles):
             return
-        now = self.L.clock()
+        if self.fixed is not None:
+            for s in consoles:
+                self.asked[s] = links[s]["waits"]   # a wait while frozen asks for nothing, now or later
+            return
         cap = min(links[s]["queue"] for s in consoles) - 2
         fresh = [s for s in consoles if links[s]["waits"] is None or links[s]["waits"] != self.asked.get(s)]
         for s in fresh:
@@ -3736,7 +3783,9 @@ class Lockstep:
         if any(h is None for h in held) or any(links[s]["held_from"] < r.changed + LS_QUEUE2 for s in consoles):
             return
         k = min(min(held) - 1 - LS_LOWER_SPARE, have - LS_DELAY_MIN)
-        if k > 0:
+        if k <= 0 and mode == DM_FIXED and now - self.t_first >= LS_FIX_MIN_S:
+            self._fix(now)              # a whole window since the last change left nothing to take
+        elif k > 0:
             if self.lowered:            # the last lowering was never put back
                 self.backoff = LS_LOWER_BACKOFF_S[0]
             r.add_delay(-k)
@@ -3745,6 +3794,11 @@ class Lockstep:
             log.info("lockstep %08X: input delay %d -> %d frames from frame %d (fewest bundles held over %d runs: %s)",
                      self.sid, have, have - k, r.next, LS_LOWER_RUNS,
                      ", ".join("%s %d" % (self._src_name(s), links[s]["held"]) for s in consoles))
+
+    def _fix(self, now):
+        self.fixed = self.relay.delay_now()
+        log.info("lockstep %08X: input delay fixed at %d frames from frame %d (measured %.1f s)", self.sid, self.fixed,
+                 self.relay.next, now - self.t_first)
 
     def _report_health(self, now):
         """Host: each seat's lateness and holds over the last window, and its Saturn's own counts, to every seat."""
@@ -3759,9 +3813,10 @@ class Lockstep:
             rows.append(dict(late=late, held=held, gone=self.seat_gone(s),
                              stalls=st["stalls"] if st else None, drops=st["drops"] if st else None,
                              rx_bad=st["rx_bad"] if st else None))
-        self.health = dict(t=now, frame=r.next, fps=fps, rows=rows, delay=r.delay_now())
+        delay = r.delay + r.shift      # in play now: a change waiting for a break is not yet
+        self.health = dict(t=now, frame=r.next, fps=fps, rows=rows, delay=delay)
         u = lambda v: LS_UNKNOWN if v is None else min(int(round(v)), LS_UNKNOWN - 1)
-        body = struct.pack(">IIHBB", self.sid, r.next, u(fps * 10), min(r.delay_now(), 255), len(rows)) + b"".join(
+        body = struct.pack(">IIHBB", self.sid, r.next, u(fps * 10), min(delay, 255), len(rows)) + b"".join(
             struct.pack(">HHHHHB", u(x["late"]), u(x["held"]), u(x["stalls"]), u(x["drops"]), u(x["rx_bad"]),
                         int(x["gone"])) for x in rows)
         for hid in self.recv:
@@ -3986,6 +4041,7 @@ class Room:
         self.rid, self.host, self.ver = rid, host, 0
         self.private = self.playing = self.closed = False
         self.game, self.title = 0, ""
+        self.dmode = DM_ADAPTIVE
         self.seats = [None] * ROOM_SEATS_MAX
         self.members = []               # join order: the first one after the host becomes host when it leaves
         self.names, self.mflags, self.pads = {}, {}, {}
@@ -4021,8 +4077,8 @@ def _secs(t, now):
 
 
 def room_pack(r, now):
-    """The trailer after the start (phase, seconds to the host's question and to the lapse, go): an older helper stops
-    reading before it."""
+    """The trailer after the start (phase, seconds to the host's question and to the lapse, go, news, then the delay
+    mode): an older helper stops reading before it."""
     fl = (RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) | (RF_CLOSED if r.closed else 0)
     b = struct.pack(">II", r.rid, r.ver) + r.host + bytes([fl]) + struct.pack(">I", r.game) + _pack_str(r.title, TITLE_MAX)
     b += bytes([len(r.seats)]) + b"".join((s[0] + bytes([s[1]])) if s else NO_HID + b"\0" for s in r.seats)
@@ -4033,7 +4089,7 @@ def room_pack(r, now):
     st = r.start
     trailer = bytes([r.phase]) + struct.pack(">HH", _secs(r.deadline, now), _secs(r.expires, now)) + \
         bytes([int(bool(st and st.get("go")))]) + struct.pack(">BI", r.news[0] & 0xFF, r.ended) + \
-        _pack_str(r.news[1], NEWS_MAX)
+        _pack_str(r.news[1], NEWS_MAX) + bytes([r.dmode])
     if not st:
         return b + struct.pack(">I", 0) + trailer
     plays = [h or NO_HID for h in st["plays"]]
@@ -4098,8 +4154,10 @@ def room_unpack(body, now):
                 r.start["go"] = bool(body[off + 5] & 1)
             if off + 11 <= len(body):
                 seq, r.ended = struct.unpack(">BI", body[off + 6:off + 11])
-                t, _ = _lenstr(body, off + 11, NEWS_MAX)
+                t, end = _lenstr(body, off + 11, NEWS_MAX)
                 r.news = (seq, _ascii(t) if t is not None else "")
+                if t is not None and end < len(body) and body[end] < len(DELAY_MODES):
+                    r.dmode = body[end]
         else:
             r.phase = PH_PLAYING if r.playing else PH_IDLE
         return r
@@ -4730,7 +4788,7 @@ class Rooms:
         else:
             if L.ls is None:
                 L.ls = Lockstep(L)
-            L.ls.configure_room(dict(st, t=now))
+            L.ls.configure_room(dict(st, t=now, dmode=r.dmode))
         seat = st["plays"].index(me) if me in st["plays"] else None
         log.info("room %08X starts %08X %s: %s", r.rid, st["game"], r.title,
                  "P%d of %d" % (seat + 1, len(st["plays"])) if seat is not None else "watching")
@@ -4904,6 +4962,18 @@ class Rooms:
         self._changed(r, "game %08X %s, %d seats%s" % (game, r.title, len(r.seats), "; no game here: " + ", ".join(
             self.name_of(h, r) for h in missing) if missing else ""))
         return 0, len(missing)
+
+    def set_delay_mode(self, mode):
+        """Host: how the lockstep input delay moves (DM_*); the game's lockstep host acts on it, from now on."""
+        r, err = self._host_room()
+        if err:
+            return err, 0
+        if not 0 <= mode < len(DELAY_MODES):
+            return E_BAD_BODY, 0
+        if r.dmode != mode:
+            r.dmode = mode
+            self._changed(r, "input delay %s" % DELAY_MODES[mode])
+        return 0, mode
 
     def set_private(self, private):
         r, err = self._host_room()
@@ -5165,7 +5235,8 @@ class Rooms:
     def do(self, op, **kw):
         """The actions by name, for the Saturn and the browser companion."""
         fn = {"create": self.create, "join": self.join, "leave": self.leave, "invite": self.invite,
-              "answer": self.answer, "game": self.set_game, "private": self.set_private, "seat": self.seat,
+              "answer": self.answer, "game": self.set_game, "private": self.set_private, "delay": self.set_delay_mode,
+              "seat": self.seat,
               "request": self.request, "grant": self.grant, "start": self.start, "decide": self.decide,
               "end": self.end_game, "kick": self.kick, "switch": self.switch}[op]
         return fn(**kw)
@@ -5195,7 +5266,7 @@ class Rooms:
             host = r.host == me
             out["room"] = {
                 "id": "%08x" % r.rid, "host": who(r.host, r), "i_host": host, "game": "%08x" % r.game,
-                "title": r.title, "private": r.private, "playing": r.playing,
+                "title": r.title, "private": r.private, "playing": r.playing, "delay_mode": DELAY_MODES[r.dmode],
                 "seats": [dict(who(s[0], r), seat=i, pad=s[1], flags=r.mflags.get(s[0], 0)) if s else {"seat": i}
                           for i, s in enumerate(r.seats)],
                 "watching": [dict(who(h, r), flags=r.mflags.get(h, 0)) for h in r.members if r.seat_of(h) is None],
@@ -5204,7 +5275,7 @@ class Rooms:
                 "phase": ("idle", "loading", "waiting", "playing")[r.phase], "secs": self.countdown(),
                 "used": game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX,
                 "not_loaded": [who(h, r) for h in (self.missing(r) if r.phase in (PH_LOADING, PH_WAITING) else [])],
-                "can": (["game", "private", "seat", "grant", "invite", "start", "leave"] if host else
+                "can": (["game", "private", "delay", "seat", "grant", "invite", "start", "leave"] if host else
                         ["take", "detach", "request", "leave"])}
         return out
 
@@ -5270,17 +5341,17 @@ class Rooms:
                            0xFF if host is None else host, code)
 
     def room_tail(self):
-        """After the rows: the start's phase, the seats the game uses, and the news (an older Saturn stops before
-        them)."""
+        """After the rows: the start's phase, the seats the game uses, the news, the next host and the delay mode (an
+        older Saturn stops before them)."""
         r = self.room()
         seq, text = self.news_now(short=True)
         news = bytes([seq]) + _pack_str(text, NEWS_MAX)
         if r is None:
-            return bytes([PH_IDLE, 0]) + news + bytes([0xFF])
+            return bytes([PH_IDLE, 0]) + news + bytes([0xFF, DM_ADAPTIVE])
         nxt = self.next_host(r)
         nxt = self._idx(nxt) if nxt is not None else None
         return (bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news +
-                bytes([0xFF if nxt is None else nxt]))
+                bytes([0xFF if nxt is None else nxt, r.dmode]))
 
     def room_body(self, start):
         """One page of rows; the whole tail on the first page only (later ones end after phase and seats used)."""
@@ -6997,6 +7068,8 @@ class Helper:
             err, arg = R.kick(h) if h else (E_NO_PEER, 0)
         elif op == RO_SWITCH:
             err, arg = R.switch(b)
+        elif op == RO_DELAY:
+            err, arg = R.set_delay_mode(a)
         else:
             return self._error(seq, E_BAD_BODY)
         log.info("ROOM_DO %d %d %08X -> %s", op, a, b, "error %d" % err if err else "OK %d" % arg)
@@ -7097,8 +7170,8 @@ class Companion:
     """What the page shows and does: every action is this helper's player's, under the same rules as its Saturn."""
 
     OPS = ("create", "join", "leave", "answer", "invite", "game", "private", "seat", "request", "grant", "start",
-           "decide", "end", "kick", "lt_set", "switch", "restart")
-    HOST_OPS = ("game", "private", "grant", "start", "decide", "end", "kick", "switch", "restart")
+           "decide", "end", "kick", "lt_set", "switch", "restart", "delay")
+    HOST_OPS = ("game", "private", "grant", "start", "decide", "end", "kick", "switch", "restart", "delay")
     DECIDE = {"go": DEC_GO, "wait": DEC_WAIT, "cancel": DEC_CANCEL}
 
     def __init__(self, helper):
@@ -7178,6 +7251,7 @@ class Companion:
                 seats[-1]["port"] = "now" if i < live[1] and i not in live[2] else "off" if i < live[1] else "out"
         out = {"id": "%08x" % r.rid, "host": self._who(r.host, r), "i_host": host, "game": "%08x" % r.game,
                "title": r.title, "private": r.private, "playing": r.playing, "seats": seats,
+               "delay_mode": DELAY_MODES[r.dmode],
                "watching": [self._member(r, h) for h in r.members if r.seat_of(h) is None],
                "invited": [self._who(h, r) for h in r.invites],
                "requests": [dict(self._who(h, r), seat=s + 1) for h, s in r.requests.items()],
@@ -7308,6 +7382,8 @@ class Companion:
                 kw["game"] = int(req["game"], 16)
             if op in ("create", "private"):
                 kw["private"] = bool(req.get("private"))
+            if op == "delay":
+                kw["mode"] = DELAY_MODES.index(req["mode"])
             if op in ("grant", "answer"):
                 kw["yes"] = bool(req.get("yes"))
             if op == "join":
@@ -7705,6 +7781,12 @@ function renderSwitch(r) {
   return h;
 }
 
+const DELAY_NAME = {adaptive: "Adaptive", fixed: "Fixed", breaks: "Change only at breaks"};
+const DELAY_HELP = {
+  adaptive: "The delay goes up when the line slows down and comes back down after.",
+  fixed: "Measured in the first minute of the game, then kept: on a slow line the game slows down instead.",
+  breaks: "Like Adaptive, but it only changes in a pause: no pad changes for a second, or a loading wait."};
+
 function renderRoom(r) {
   const me = S.me.id, host = r.i_host;
   let h = `<section><h2>Your room</h2>` + askBar();
@@ -7769,6 +7851,10 @@ function renderRoom(r) {
     }
   }
   if (r.invited.length) h += `<div class="sub" style="margin-top:8px">Invited: ${r.invited.map((x) => esc(x.name)).join(", ")}</div>`;
+  if (r.delay_mode) {
+    h += `<div class="row"><div class="main"><div class="sub">Input delay</div><div class="name">${DELAY_NAME[r.delay_mode]}</div><div class="sub">${DELAY_HELP[r.delay_mode]}</div></div></div>`;
+    if (host) h += `<div class="bar">` + ["adaptive", "fixed", "breaks"].map((m) => btn(DELAY_NAME[m], {op: "delay", mode: m}, m === r.delay_mode ? "pri" : "")).join("") + `</div>`;
+  }
   if (host && !r.playing) {
     h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}, "fit") + `<span class="sub">${r.private ? "Private: only players you invite can join." : "Public: anyone in the lobby can join."}</span></div>`;
     h += `<div class="bar">` + (r.title ? btn("Start " + r.title, {op: "start"}, "go") : `<button class="go" disabled>Start</button><span class="sub">Pick a game first.</span>`) + `</div>`;

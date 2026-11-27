@@ -628,6 +628,23 @@ class LiveSwaps(Page):
         self.until(lambda: d.ls.seat == 2 and c.ls.seat is None, 5, "the consoles know their ports")
 
 
+class DelayModePage(Page):
+    def test_the_host_picks_the_mode_and_a_guest_only_sees_it(self):
+        (a, b), (wa, wb) = self.pages("A", "B")
+        self.do(wa, op="create")
+        self.advance(2.5)
+        self.do(wb, op="join", room=self.get(wb)["rooms"][0]["id"])
+        self.until(lambda: self.get(wb)["room"] is not None, 5, "B is in")
+        self.assertEqual(self.get(wb)["room"]["delay_mode"], "adaptive")
+        self.assertEqual(self.do(wb, op="delay", mode="fixed")[0], 403)
+        self.assertEqual(self.do(wa, op="delay", mode="sometimes")[0], 400)
+        self.assertEqual(self.do(wa, op="delay", mode="breaks"), (200, {"ok": True, "arg": sb.DM_BREAKS}))
+        self.until(lambda: self.get(wb)["room"]["delay_mode"] == "breaks", 5, "B's page shows it")
+        self.assertEqual(self.get(wa)["room"]["delay_mode"], "breaks")
+        page = sb.COMPANION_HTML
+        for m in sb.DELAY_MODES:
+            self.assertIn("%s:" % m, page)                                   # a name and one line for each
+
 class Others(Page):
     def setUp(self):
         super().setUp()

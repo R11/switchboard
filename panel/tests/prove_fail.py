@@ -179,6 +179,10 @@ MUTANTS = [
     ("counts: a pair's count is every game", "        n = 0;\n        for (int i = 0; i < p->games.n; i++) n += (p->games.game[i].flags & SB_GAME_PLAYABLE) != 0;",
      "        (void)0;"),
     ("counts: inline, not in a column", "    pto(&s, PANEL_ROW_W - t.n);\n    ps(&s, num);", "    pc(&s, ' ');\n    ps(&s, num);"),
+    ("delay mode: no row", "    if (r->dmode < SB_DM_COUNT) {\n        static", "    if (0) {\n        static"),
+    ("delay mode: a guest can change it", "        line(p, host ? R_RDELAY : R_INFO, 0, name[r->dmode]);", "        line(p, R_RDELAY, 0, name[r->dmode]);"),
+    ("delay mode: A does not move it on", "(uint8_t)((p->room.dmode + 1) % SB_DM_COUNT)", "(uint8_t)p->room.dmode"),
+    ("delay mode: the line says another mode", "        line(p, R_INFO, 0, help[r->dmode]);", "        line(p, R_INFO, 0, help[0]);"),
 ]
 
 
