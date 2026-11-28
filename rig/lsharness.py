@@ -33,6 +33,8 @@ GAMES = {
     "mega": dict(dir="megamix", hook_base=0x06002E40, mailbox=0x06003FF8, boot=()),
     "dh": dict(dir="die-hard", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdh.py"),
     "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py"),
+    "wh": dict(dir="winter-heat", hook_base=0x06003400, mailbox=0x06003FF8, boot=(), mk="mkwh.py", mb=0x06003E00,
+               save=0x002FC000),
 }
 
 
@@ -100,7 +102,35 @@ def dt_bot(frame, seat=1):
     return dt_bits(frame, seat)
 
 
-SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot)}
+WH_PERIOD = 2400
+
+
+def wh_bits(run, seat):
+    """Winter Heat, every seat by run (2-byte pad): seat 1 takes the title (START) and 11 EVENT HEAT (A); the others
+    join at character select with START; then everyone mashes A (the events' run and push), a few seats at their own
+    pace, holds still for 60 runs in every 600 (a start waits for no buttons), and taps B now and then (jump, tuck)."""
+    if run < 400:
+        if not seat and run in (60, 61, 62, 63, 260, 261, 262, 263):
+            return 0x0800 if run < 200 else 0x0400
+        if seat and run in range(330 + 8 * seat, 334 + 8 * seat):
+            return 0x0800
+        return 0
+    k = (run + 13 * seat) % 600
+    if k < 60:
+        return 0
+    return (0x0400 if (run // (1 + seat % 2)) % 2 else 0) | (0x0100 if k % 97 < 2 else 0)
+
+
+def wh_local(run):
+    v = wh_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def wh_bot(frame, seat=1):
+    return wh_bits(frame, seat)
+
+
+SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot)}
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
 DH_LOGIC = ((0x06094000, 0x060AB000), (0x060CB970, 0x060F8000))
@@ -113,7 +143,12 @@ DT_LOGIC = ((0x0602E000, 0x060E5AC8), (0x00200000, 0x00226000))
 DT_NOISE = ((0x0602EDA4, 0x0602EDAC), (0x0602EDB4, 0x0602EDB8), (0x0603C52C, 0x0603C5C0), (0x0603DA0C, 0x0603DBA4),
             (0x0603E300, 0x0603E308), (0x0603E94C, 0x0603E950), (0x0603E970, 0x0603E974), (0x06058000, 0x0605AA30),
             (0x0605AA54, 0x0605AA58), (0x0605AC74, 0x06096C74), (0x06035908, 0x06035918), (0x06036118, 0x06038930))
-LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE)}
+# Winter Heat: the game's data and bss, the overlay region and the heap above it, low RAM, slRandom. WH_NOISE is each
+# console's own timing: the sound channel tables the sequencer fills from the sound CPU's status and its count of
+# busy retries, GFS's work area.
+WH_LOGIC = ((0x06052000, 0x060C0000), (0x00200000, 0x00300000), (0x060FFF3C, 0x060FFF40))
+WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
+LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE)}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
@@ -133,8 +168,10 @@ DIRS = ("right", "right", None, "left", "down", None, None, "up")
 class Harness:
     def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2):
         from beetle import Saturn       # the kit's venv (PIL); the tests only call run()
+        global MB, SAVE_ADDR
         self.g = GAMES[game]
         self.game = game
+        MB, SAVE_ADDR = self.g.get("mb", 0x06002800), self.g.get("save", 0x06003A58)
         self.seats = seats
         self.s = Saturn(cue, out, pads=1, cache=cache)
         bdir = SWB / "patches" / self.g["dir"] / "build-harness"
@@ -258,6 +295,8 @@ class Harness:
         if self.logic is not None:
             self.logic.append(self.logic_hash())
             if self.snap is True:
+                if run in self.dump_at:
+                    (self.s.out / ("ram%06d.bin" % run)).write_bytes(C_ram(self.s))
                 self.s.poke(MB + 0x150, b"\x00")
                 return
         ram = C_ram(self.s)
@@ -314,7 +353,7 @@ def main():
     ap.add_argument("--shots", type=int, default=0, help="a screenshot every N runs")
     ap.add_argument("--snap", help="write every run's work RAM hashes here (HARNESS hooks that hold, e.g. dh)")
     ap.add_argument("--logic", action="store_true", help="each held step's DH_LOGIC hash, in the summary")
-    ap.add_argument("--dump-at", type=int, action="append", default=[], help="with --snap: work RAM at this run")
+    ap.add_argument("--dump-at", type=int, action="append", default=[], help="with --snap or --logic: work RAM at this run")
     ap.add_argument("--scripted", action="store_true", help="seat 1 plays the script by run, not the console's pad")
     ap.add_argument("--boot-every", type=int, default=120, help="fields between boot presses (each console's own boot)")
     ap.add_argument("--seed", type=int, default=1, help="the jitter's random seed")
@@ -327,9 +366,9 @@ def main():
     h = Harness(a.game, a.cue, a.out, a.delay, a.jitter, a.window, a.rare, a.seed, a.cache, a.seats)
     if a.scripted:
         h.local = lambda r: dh_pad(SCRIPTS[a.game][0](r))
+    h.dump_at = set(a.dump_at)
     if a.snap:
         h.snap = open(a.snap, "wb")
-        h.dump_at = set(a.dump_at)
     h.hold_at = set(a.hold_at)
     if a.logic:
         h.logic = []
