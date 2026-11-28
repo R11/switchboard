@@ -173,8 +173,8 @@ frame in play).
 ## Open
 
 - Real Saturn: not run (a Satiator + NetLink + DreamPi room).
-- A round can stall when the last tanks sit on ground dug flat and no one can finish the others; the stock game showed no
-  round timer seen on the bench (not looked for in the code); players end it themselves (self-destruct leaves the game).
+- A round can stall when the last tanks sit on ground dug flat and no one can finish the others: no round timer showed
+  on the bench (not looked for in the code); players end it themselves (self-destruct leaves the game).
 - In a room of 7 only the seats whose player presses A in the join screen get a tank; bots joined late twice (five
   tanks of seven seats in both MiSTer sessions).
 - The MiSTer's rx errors (4, then 62) cost go-backs, never a desync; not chased.
