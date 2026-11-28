@@ -61,12 +61,12 @@ def tank_pad(seat, run, up=False):
 
 
 def heat_pad(seat, run):
-    """Winter Heat (2 bytes, R L D U St A C B | R X Y Z L and A C B's first field): START and A every 10 s for the first
-    minute (joining character select, picking), then mash A at a seat's own pace, still for 1 s in every 10 (a start
-    waits for no buttons), B now and then (jump, tuck)."""
+    """Winter Heat (2 bytes, R L D U St A C B | R X Y Z L and A C B's first field): for the first minute START twice
+    2 s apart (joining character select; a second START undoes a pause it made in an event) and A every 10 s, then mash
+    A at a seat's own pace, still for 1 s in every 10 (a start waits for no buttons), B now and then (jump, tuck)."""
     k = (run + 23 * seat) % 600
     if run < 3600:
-        return 0x0800 if k < 3 else 0x0400 if 40 <= k < 43 else 0
+        return 0x0800 if k < 3 or 120 <= k < 123 else 0x0400 if 40 <= k < 43 else 0
     if k < 60:
         return 0
     return (0x0400 if (run // (1 + seat % 2)) % 2 else 0) | (0x0100 if k % 97 < 2 else 0)

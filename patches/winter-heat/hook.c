@@ -64,10 +64,12 @@ static struct {
     unsigned char v2, v3, every, rate, lo, upk, waited, ready;
     unsigned short aux[4], local, up_pad;
     unsigned short f_any, f_last, f_prev;              /* this console's port 1 since the last step, per field */
+    unsigned char rw, rr;                               /* ring: written by drain, read by rx */
     unsigned long rx_next, seed, up_run, fc, f109;
     unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS], held[PLAYERS];
     struct per tab[PER_N + 1];                         /* [0]: a player with no pad reads record -1 */
     unsigned short status[8];
+    unsigned char ring[256];
 #ifdef HARNESS
     unsigned long calls;                                /* slSynch calls since boot */
 #endif
@@ -136,7 +138,7 @@ static void __attribute__((noinline, noreturn)) sysres(void)
 
 /* A bundle: A5 | frame & FF | mask of changed seats | each changed pad, high byte first | chk. A span: A7 | frame | n |
    chk, n bundles equal to the last one (n 0: the helper takes A6). */
-static void rx_byte(unsigned char b)
+T2 static void __attribute__((noinline)) rx_byte(unsigned char b)
 {
     int i;
 
@@ -206,16 +208,31 @@ static void rx_byte(unsigned char b)
     }
 }
 
-/* Main-loop context only: no interrupt handler touches the UART. */
-static void rx(void)
+/* The UART's 16-byte FIFO into the ring: every field from hook_vbl (an event's step is two fields) and from rx with
+   interrupts masked, so bytes keep their order. */
+static void drain(void)
 {
-    int n = 48;
+    int n = 16;
     unsigned char s;
+
     while (n-- && ((s = rd(LSR)) & 1)) {
         if (s & 2)
             S.aux[RX_BAD]++;
-        rx_byte(rd(RBR));
+        S.ring[S.rw++] = rd(RBR);
     }
+}
+
+/* Main-loop context only. */
+static void rx(void)
+{
+    unsigned long sr;
+
+    __asm__ volatile("stc sr,%0" : "=r"(sr));
+    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0) : "memory");
+    drain();
+    __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
+    while (S.rr != S.rw)
+        rx_byte(S.ring[S.rr++]);
 }
 
 static unsigned char __attribute__((noinline)) out(unsigned char c, unsigned char b)
@@ -463,6 +480,7 @@ T2 static void arm(void)
     hook_per = (unsigned long)(S.tab + 1);
     while (rd(LSR) & 1)
         (void)rd(RBR);
+    S.rr = S.rw;
     S.up_run = ~0UL;
     S.lo = NONE;
     L(0x060FFF3C) = S.seed;                 /* slRandom's state (SGL gbr+0x33C) */
@@ -480,7 +498,8 @@ void hook_title(long a)
     ((void (*)(long))0x06027112)(a);
 }
 
-/* In place of the game's vblank callback (SGL, every vblank-in): this console's port 1 is sampled each field. */
+/* In place of the game's vblank callback (SGL, every vblank-in): this console's port 1 is sampled and the UART
+   drained each field. */
 void hook_vbl(void)
 {
     const volatile struct per *p = (const volatile struct per *)SGL_TABLE;
@@ -489,6 +508,7 @@ void hook_vbl(void)
         S.f_prev = S.f_last;
         S.f_last = digital(p);
         S.f_any |= S.f_last;
+        drain();
     }
     VBL_CB();
 }

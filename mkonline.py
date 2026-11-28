@@ -65,7 +65,7 @@ GAMES = {
     "SBWH4": ("Winter Heat (USA), retail", "3a10f37b8fec880a0981868242809b28",
               ("winter-heat/mkwh.py", "wh", ["--lib", str(H2H_LIB)]),
               SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
-              "fb199695ba1e754ad0e0f0dbf0053032"),
+              "2491726eddbb8014b1f4816ab39539d0"),
 }
 
 
