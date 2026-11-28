@@ -15,8 +15,10 @@ a Satiator image boot drops the Saturn's call, while the far end holds the dead 
 off (SMPC NETLINKOFF 0x0B, seen with a rig/smpccore.sh core in SIM_CORE), DTR low under &D2 (the power-on default; our
 init sets &D0), or +++ with 1 s guard times then ATH; and a UART divisor changed mid-call garbles every byte. The far end
 notices such a hang-up after --hangup-notice seconds.
---line BPS,MS: the call as a modem pair (class ModemLine): LAPM frames of what each modem holds when its side of the
+--line BPS,MS: the call as a modem pair (rig/modemline.py): LAPM frames of what each modem holds when its side of the
 line goes idle, at BPS, then MS one way. 2400,120 matches a real NetLink behind the DreamPi (rig/realsat.py --line1).
+The Saturn's modem then hands each byte to the UART one character after the last at the UART's own divisor (14400: 1440
+B/s), with no flow control, so the FIFO overruns when the game reads it too seldom (--fifo-hold: the old delivery).
 --refuse AT: with --drop-on-boot, a dial whose commands carried AT (e.g. \\N0) is never answered (NO CARRIER after S7),
 as the real DreamPi's modem failed ATA for a \\N0 dial.
 
@@ -51,6 +53,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from kit import kit  # noqa: E402
+from modemline import ModemLine, char_s  # noqa: E402
 RIG = kit()
 NLB = Path(os.environ["NLB"])
 PROBE = Path(os.environ.get("PROBE", str(HERE / "beetle_probe.py")))      # worker_probe.py with no cartridge
@@ -303,56 +306,6 @@ class DreamPiLine:
             self.rig.say("line: the DreamPi listens again")
 
 
-class ModemLine:
-    """The call between the Saturn's modem and the DreamPi's (--line): in each direction V.42 LAPM frames of whatever
-    the modem holds when the line goes idle (up to N401 bytes, H bytes of HDLC each), at BPS, then OWD one way."""
-    N401, H = 128, 7
-
-    def __init__(self, bps, owd):
-        self.bps, self.owd = bps, owd
-        self.lock = threading.Lock()
-        self.dirs = {"up": self._dir(), "down": self._dir()}
-        self.sent = {"up": [0, 0], "down": [0, 0]}      # bytes, frames
-
-    @staticmethod
-    def _dir():
-        return dict(buf=collections.deque(), busy=0.0, air=collections.deque(), out=bytearray())
-
-    def push(self, d, data, now):
-        with self.lock:
-            self.dirs[d]["buf"].extend((now, b) for b in data)
-
-    def tick(self, now):
-        with self.lock:
-            for name, d in self.dirs.items():
-                while d["buf"]:
-                    start = max(d["busy"], d["buf"][0][0])
-                    if start > now:
-                        break
-                    n = 0
-                    frame = bytearray()
-                    while d["buf"] and n < self.N401 and d["buf"][0][0] <= start:
-                        frame.append(d["buf"].popleft()[1])
-                        n += 1
-                    d["busy"] = start + (n + self.H) * 8.0 / self.bps
-                    d["air"].append((d["busy"] + self.owd, bytes(frame)))
-                    self.sent[name][0] += n
-                    self.sent[name][1] += 1
-                while d["air"] and d["air"][0][0] <= now:
-                    d["out"] += d["air"].popleft()[1]
-
-    def take(self, d, n=1 << 20):
-        with self.lock:
-            out = self.dirs[d]["out"]
-            got = bytes(out[:n])
-            del out[:n]
-            return got
-
-    def clear(self):
-        with self.lock:
-            self.dirs = {"up": self._dir(), "down": self._dir()}
-
-
 class Worker:
     def __init__(self, disc, out):
         env = dict(os.environ, SIM_BIOS=str(RIG / "local/bios"), SIM_OUTPUT=str(out), SIM_ROLE="sat",
@@ -428,6 +381,13 @@ class Rig:
         self.rts = True
         self.honour_rts = False
         self.overrun = 0
+        self.fifo_hold = a.fifo_hold
+        self.frames = self.fps_frames = 0
+        self.step_ms = self.prev_step_ms = 0.0
+        self.step_bytes = 0
+        self.fps_at = time.monotonic()
+        self.frame_ticks = int(28636360 / FPS)
+        self.div = [8, 0]
         self.dp = DreamPiLine(self, a.drop_on_boot, a.hangup_notice, a.refuse or ()) \
             if a.drop_on_boot is not None else None
         self.line = None
@@ -537,6 +497,11 @@ class Rig:
             self.force_off = False
         elif self.dp and self.dp.out:
             inc, ev = [self.dp.out.popleft() for _ in range(min(max(0, room), len(self.dp.out)))], None
+        elif self.line and self.online() and not self.fifo_hold:
+            _, ev = self.wire.take(0)
+            char = self.char_ticks()
+            t = max(self.clock, self.next_due)
+            inc = list(self.line.take("down", max(0, int((self.clock + 2 * self.frame_ticks - t) // char))))
         elif self.line and self.online():
             _, ev = self.wire.take(0)
             inc = list(self.line.take("down", max(0, room)))
@@ -545,16 +510,27 @@ class Rig:
         if ev is not None:
             req["connect" if ev else "disconnect"] = True
             self.say("DCD %s" % ("on" if ev else "off"))
-        if inc:
+        if inc and self.line and self.online() and not self.fifo_hold:
+            # the Saturn's modem: one byte a character time at the UART's own rate, whether or not the FIFO has room
+            req["incoming"] = [[t + i * char, b] for i, b in enumerate(inc)]
+            self.next_due = t + len(inc) * char
+            self.say("to game %d B: %s |%s|" % (len(inc), bytes(inc).hex(" "), printable(inc)))
+        elif inc:
             t = max(self.clock + RELAY_DELAY, self.next_due)
             req["incoming"] = [[t + i * LINE_CHAR, b] for i, b in enumerate(inc)]
             self.next_due = t + len(inc) * LINE_CHAR
             self.inflight.extend(t + i * LINE_CHAR for i in range(len(inc)))
             self.say("to game %d B: %s |%s|" % (len(inc), bytes(inc).hex(" "), printable(inc)))
+        t_ask, self.prev_step_ms = time.monotonic(), self.step_ms
         r = self.w.ask(req)
+        self.step_ms = (time.monotonic() - t_ask) * 1000.0
+        self.step_bytes = len(req.get("incoming") or ())
         if self.wlog:
             self.log_watch(r, buttons)
+        if r.get("clock", self.clock) > self.clock and frames == 1:
+            self.frame_ticks = r["clock"] - self.clock
         self.clock = r.get("clock", self.clock)
+        self.div = r.get("div") or self.div
         self.rx_level = r.get("rx", 0)
         regs = r.get("regs") or [0] * 8
         if self.dp:
@@ -582,10 +558,20 @@ class Rig:
             else:
                 self.to_daemon(data)
             self.say("from game %d B: %s |%s|" % (len(data), data[:64].hex(" "), printable(data[:64])))
+        self.frames += frames
+        now = time.monotonic()
+        if now >= self.fps_at + 10:
+            self.say("emulator %.1f frames/s (wall clock)" % ((self.frames - self.fps_frames) / (now - self.fps_at)))
+            self.fps_at, self.fps_frames = now, self.frames
         if r.get("overrun", 0) > self.overrun:
-            self.say("UART overrun total %d" % r["overrun"])
+            self.say("UART overrun total %d (this frame took %.1f ms of wall time, the one before %.1f; %d B handed to "
+                     "the UART in it)" % (r["overrun"], self.step_ms, self.prev_step_ms, self.step_bytes))
             self.overrun = r["overrun"]
         return r
+
+    def char_ticks(self):
+        """One character at the UART's divisor, in the worker's CPU ticks."""
+        return max(100, round(28636360 * char_s(self.div[0] + 256 * self.div[1])))
 
     def log_watch(self, r, buttons):
         """One line per frame: wall time, frame, held buttons (a mask of libretro IDs), then name=hex per change."""
@@ -703,6 +689,9 @@ def main():
     ap.add_argument("--real-lan", action="store_true", help="the helper links and announces on the real network")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS", help="a real NetLink and DreamPi (see above)")
     ap.add_argument("--line", metavar="BPS[,MS]", help="the call as a modem line: LAPM frames at BPS, MS one way")
+    ap.add_argument("--fifo-hold", action="store_true",
+                    help="with --line: hand the game bytes at 28.8k only while its FIFO has room (no overruns), as "
+                         "before the line model had the Saturn's modem")
     ap.add_argument("--hangup-notice", type=float, default=2.0, metavar="SECS",
                     help="the far end's NO CARRIER after the Saturn's modem hangs up (assumed)")
     ap.add_argument("--refuse", action="append", metavar="AT",

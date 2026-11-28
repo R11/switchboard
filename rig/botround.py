@@ -9,7 +9,7 @@ follows the current mode.
 
   /usr/bin/python3 rig/botround.py start [--dir /tmp/botround] [--host R11] [--names BOT2,...] [--port 20013]
                                          [--game-from SBBOMB.cue]     the game's id and title from the disc itself
-  /usr/bin/python3 rig/botround.py ctl [BOT3] idle|select|walk|play|lobby|leave|join [HOST]
+  /usr/bin/python3 rig/botround.py ctl [BOT3] idle|select|walk|play|busy|lobby|leave|join [HOST]
   /usr/bin/python3 rig/botround.py ctl status|stop|follow HOST|auto on|off
   /usr/bin/python3 rig/botround.py ctl [BOT3] pause [RUN] | resume       stop sending pads from RUN (a slow console)
   /usr/bin/python3 rig/botround.py ctl HOST reset|start|leave     (selftest's host stand-in only)
@@ -17,13 +17,17 @@ follows the current mode.
   /usr/bin/python3 rig/botround.py selftest       a Mac-only round: fakemm, a host stand-in, the bots, every behaviour
 
 Modes: idle (all pads released), select (C, the confirm button, three times a second apart, then nothing), play (walk
-and drop bombs: rig/lsbots.bot_pad), walk (the same walking, never C), tank (Death Tank's 2-byte pad,
+and drop bombs: rig/lsbots.bot_pad), walk (the same walking, never C), busy (Bomberman, a pad change every 4-16 runs:
+rig/lsbots.busy_pad), tank (Death Tank's 2-byte pad,
 rig/lsbots.tank_pad: A to join and fire, Start through results and the shop, aim and drive), tankup (the same, never
 aiming: own shells end the round), heat (Winter Heat's 2-byte pad, rig/lsbots.heat_pad: join, then mash A). A bot's
 name before the word sets just that bot; a bare word every bot. lobby: the console is reset into the lobby disc (a
 session ends). leave: leave the room (auto-follow is then off for that bot until join). join [HOST]: join HOST's room
 and follow HOST again. A bot whose game gets no bundle for LOST_S is reset into the disc it is on, as a player would.
-The process stops itself after --hours."""
+The process stops itself after --hours. line BPS,MS ([BOT] line ...): a --line bot's call from now on.
+
+--line BPS,MS (--line-for NAME=BPS,MS): each bot plays as a console behind a modem call (rig/hookbot.py), not over a
+direct socket; the old direct, unpaced link is only for runs without a line."""
 
 import argparse
 import json
@@ -42,7 +46,8 @@ sys.path.insert(0, HERE)
 import test_e2e  # noqa: E402
 import test_games  # noqa: E402
 from fakemister import FakeMister  # noqa: E402
-from lsbots import bot_pad, heat_pad, tank_pad  # noqa: E402
+from hookbot import HookConsole  # noqa: E402
+from lsbots import bot_pad, busy_pad, heat_pad, tank_pad  # noqa: E402
 
 sb = test_e2e.sb
 BOMBERMAN = 0x35F3A276          # SBBOMB v3 (patches/bomberman); --game-from reads the disc's own
@@ -50,7 +55,7 @@ CTL_PORT = 7791
 LOST_S = 120                    # an intro movie on the slowest console holds every seat this long
 BOOT_S = 2.0                    # a reset: the disc's switchboard calls the helper again after this
 PAD_C = 0x02
-MODES = ("idle", "select", "play", "walk", "tank", "tankup", "heat")
+MODES = ("idle", "select", "play", "walk", "busy", "tank", "tankup", "heat")
 LOBBY = (0, b"SATURN ONLINE")
 
 
@@ -138,6 +143,8 @@ class Bot:
         self.press_start = self.reset = False
         self.pause_at = None            # pause RUN: from that run the console sends nothing (a slow console)
         self.join_at = 0.0
+        self.line = a.line_for.get(name, a.line)     # (bps, one way s) or None: the old direct, unpaced link
+        self.hook = None
 
     def log(self):
         with open(self.log_path) as f:
@@ -169,6 +176,7 @@ class Bot:
     def status(self):
         age = None if self.last_bundle is None else round(time.monotonic() - self.last_bundle, 1)
         return dict(name=self.name, mode=self.mode, state=self.state, room=self.room_host, handle=self.handle,
+                    line=self.line, hook=self.hook.counts() if self.hook else None,
                     seat=None if self.seat is None else self.seat + 1, phase=self.phase, frame=self.runs,
                     stalls=self.stalls, last_bundle_s=age, sessions=self.sessions, loads=self.loads,
                     disc=self.disc[1].decode(), follow=self.follow, helper_alive=self.p.poll() is None)
@@ -310,6 +318,8 @@ class Bot:
             return tank_pad(self.seat or 0, r - self.mode_from, mode == "tankup")
         if mode == "heat" and not self.host_standin:
             return heat_pad(self.seat or 0, r - self.mode_from)
+        if mode == "busy" and not self.host_standin:
+            return busy_pad(self.seat or 0, r)
         if mode in ("play", "walk") and not self.host_standin:
             p = bot_pad(self.seat or 0, r)
             return p & ~PAD_C if mode == "walk" else p
@@ -328,6 +338,12 @@ class Bot:
         pads = open(os.path.join(self.dir, "pads-%s.bin" % tag), "wb")
         rows = open(os.path.join(self.dir, "bundles-%s.bin" % tag), "wb")
         self.modes = open(os.path.join(self.dir, "modes-%s.txt" % tag), "w")
+        if self.line:
+            try:
+                return self._hook_session(s, seats, width, pads, rows)
+            finally:
+                for f in (pads, rows, self.modes):
+                    f.close()
         down = sb.LsDownParser(seats, width)
         s.s.settimeout(0.02)
         have = []
@@ -381,6 +397,47 @@ class Bot:
             for f in (pads, rows, self.modes):
                 f.close()
 
+    def _hook_session(self, s, seats, width, pads, rows):
+        """The session as a hook behind its call (rig/hookbot.py): paced, v3 wire, the line, the DTE and the FIFO."""
+        h = self.hook = HookConsole(s.s, seats, width, line=self.line)
+        self.last_bundle = time.monotonic()
+
+        def pad(r):
+            while self.pause_at is not None and r >= self.pause_at and not self.rnd.stopping.is_set():
+                self.state = "paused at run %d" % r
+                time.sleep(0.05)
+            p = self.pad(r)
+            pads.write(p.to_bytes(width, "big"))
+            return p
+
+        def row(b):
+            rows.write(b)
+            self.last_bundle = time.monotonic()
+            self.runs, self.stalls = h.run + 1, h.stalls
+
+        def stop():
+            self._in_game_commands()
+            if self.reset:
+                self.reset = False
+                with self.lock:
+                    self.reload = self.disc
+            if self.reload is not None or self.rnd.stopping.is_set():
+                return "reset" if self.reload is not None else "stop"
+            if time.monotonic() - self.last_bundle > LOST_S:
+                with self.lock:
+                    self.reload = self.disc
+                return "no bundle for %d s" % LOST_S
+            return None
+        why = h.play(pad, row, stop)
+        self.state = "the game ends here (%s)" % why
+        say("%s: %s after frame %d; hook %s" % (self.name, self.state, h.run, json.dumps(h.counts())))
+
+    def set_line(self, line):
+        self.line = line
+        if self.hook and self.hook.line and line:
+            with self.hook.line.lock:
+                self.hook.line.bps, self.hook.line.owd = line
+
     def close(self):
         self.mister.close()
 
@@ -416,6 +473,10 @@ def control(rnd, bots, port):
         elif words[:1] == ["status"]:
             reply = dict(mode=rnd.mode, host=rnd.host, auto=rnd.auto, up_s=int(time.time() - t0),
                          stops_in_s=int(rnd.deadline - time.monotonic()), bots=[b.status() for b in bots])
+        elif words[:1] == ["line"] and len(words) == 2:
+            for b in targets:
+                b.set_line(parse_line(words[1]))
+            say("%s line %s" % (w[0].upper() if who else "every bot", words[1]))
         elif words[:1] == ["pause"]:
             for b in targets:
                 b.pause_at = int(words[1]) if len(words) > 1 else 0
@@ -477,6 +538,12 @@ def run(a):
         except subprocess.TimeoutExpired:
             b.p.kill()
     say("stopped")
+
+
+def parse_line(v):
+    """BPS,MS -> (bps, one way in seconds)."""
+    bps, _, ms = v.partition(",")
+    return float(bps), float(ms or 0) / 1000.0
 
 
 def ctl(port, line):
@@ -555,7 +622,8 @@ def selftest(a):
     shutil.rmtree(d, ignore_errors=True)
     mm, st = test_e2e.Matchmaker(), test_e2e.Stun()
     port = a.ctl_port + 1
-    common = ["--dir", d, "--ctl-port", str(port), "--port", str(a.port), "--names", a.names]
+    common = ["--dir", d, "--ctl-port", str(port), "--port", str(a.port), "--names", a.names] + \
+        (["--line", a.line_raw] if a.line_raw else [])
     start(argparse.Namespace(dir=d, ctl_port=port), common + [
         "--matchmaker", mm.url, "--stun", "127.0.0.1:%d" % st.port, "--host", "HOST", "--host-standin", "HOST"])
     names = [n.strip().upper() for n in a.names.split(",")]
@@ -696,7 +764,13 @@ def main():
     ap.add_argument("--matchmaker")
     ap.add_argument("--stun")
     ap.add_argument("--host-standin")
+    ap.add_argument("--line", metavar="BPS,MS", help="each bot a console behind a modem call (rig/hookbot.py: paced, the "
+                    "hook's v3 wire, rig/modemline.py's line, a 14400 DTE into a 16-byte FIFO); without it the old "
+                    "direct link, unpaced")
+    ap.add_argument("--line-for", action="append", default=[], metavar="NAME=BPS,MS", help="one bot's own line")
     a = ap.parse_args()
+    a.line_raw, a.line = a.line, parse_line(a.line) if a.line else None
+    a.line_for = dict((x.split("=")[0].upper(), parse_line(x.split("=")[1])) for x in a.line_for)
     if a.game_from:
         got = sb.read_disc(a.game_from)
         if not got:

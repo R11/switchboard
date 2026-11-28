@@ -55,6 +55,14 @@ at 59.94 frames/s, its helper's loads followed by a disc swap and reset, and a l
 (state hashes logged, a hold at the first desync, RAM dumps from a `DIAG=1` Bomberman hook build). `rig/kit.py` prints the Beetle kit the rig uses (RIG, else
 Saturn_NetLink main's netlink/beetle-modem once it has a built core, local/bios and a .venv, else the receive-calls worktree).
 
+Modem lines: `rig/dlink.py --line BPS,MS` (and macemu.py's) models the call and the Saturn's own modem, which hands the
+UART a byte per character at the UART's rate (14400: 1440 B/s) with no flow control, so a game that reads its FIFO too
+seldom overruns it (rig/modemline.py). `rig/botround.py --line BPS,MS` makes each bot a console behind such a call
+(rig/hookbot.py: paced fields, the Bomberman hook's v3 wire, its FIFO read once a field); `ctl busy` is a busy player.
+`rig/bomb10.py run OUT` sets up a ten-seat Bomberman room (Satiator and MiSTer-style consoles in Beetle, bots, the real
+MiSTer) on those lines and reports each console's link, hook counts, delays and digests. More than two Beetle consoles
+in one battle fall below real time on the bench Mac (a hook waiting for a bundle polls the UART, one Python call each).
+
 ## Make a disc
 
 ```sh

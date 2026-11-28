@@ -5,7 +5,7 @@ goes to a fake MiSTer_cmd (rig/fakemister.py): the disc it names is swapped in a
 Its name and identity (state dir) are kept across runs, so peers see the same player come back.
 
   /usr/bin/python3 rig/macemu.py start [--dir /tmp/macemu] [--online DIR] [--name MACEMU] [--helper rig/sbdiag.py]
-  /usr/bin/python3 rig/macemu.py ctl idle|select|walk|play         pad modes, as rig/botround.py's
+  /usr/bin/python3 rig/macemu.py ctl idle|select|walk|play|busy    pad modes, as rig/botround.py's
   /usr/bin/python3 rig/macemu.py ctl tap A [DOWN ...]              short presses: A B C X Y Z L R START UP DOWN LEFT RIGHT
   /usr/bin/python3 rig/macemu.py ctl hold A+C 60                   hold buttons N frames
   /usr/bin/python3 rig/macemu.py ctl shot [LABEL]                  a screenshot; prints its path
@@ -37,13 +37,15 @@ SWB = HERE.parent
 sys.path.insert(0, str(HERE))
 from fakemister import FakeMister  # noqa: E402
 from kit import kit  # noqa: E402
+from lsbots import busy_pad  # noqa: E402
 
 NLB = Path(os.environ.get("NLB", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/bridge"))
 DL, CTL, UDP, WEB, CALL = 7792, 7793, 20012, 7927, 20011
 FPS = 59.94
 BTN = dict(A=0, X=1, START=3, UP=4, DOWN=5, LEFT=6, RIGHT=7, B=8, Y=9, Z=10, C=11, L=12, R=13)
 DIRS = (BTN["RIGHT"], BTN["DOWN"], BTN["LEFT"], BTN["UP"])
-MODES = ("idle", "select", "walk", "play")
+MODES = ("idle", "select", "walk", "play", "busy")
+PAD_BITS = ((0x80, "RIGHT"), (0x20, "DOWN"), (0x40, "LEFT"), (0x10, "UP"), (0x02, "C"))
 
 
 def say(msg):
@@ -98,7 +100,7 @@ def start(a):
                    % (CALL, os.path.abspath(a.helper) if a.helper else SWB / "helper/sbhelper.py",
                       state / "sbhelper_state.json", player, UDP, launch, WEB, a.helper_args))
     q = subprocess.Popen(["/usr/bin/python3", "-I", str(Path(__file__).resolve()), "serve", "--dir", str(M),
-                          "--ports", a.ports] + (["--satiator", a.satiator] if a.satiator else []) +
+                          "--ports", a.ports, "--busy-seat", str(a.busy_seat)] + (["--satiator", a.satiator] if a.satiator else []) +
                          (["--cd"] if a.cd else []),
                          stdout=open(out / "pad.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(2)
@@ -116,8 +118,9 @@ def start(a):
 
 
 class Pad:
-    def __init__(self):
+    def __init__(self, seat=0):
         self.mode, self.lock, self.jobs = "idle", threading.Lock(), []
+        self.seat = seat
         self.f = None
 
     def ask(self, req):
@@ -151,7 +154,10 @@ class Pad:
                 done.set()
                 continue
             buttons = []
-            if mode in ("walk", "play"):
+            if mode == "busy":
+                b = busy_pad(self.seat, 2 * run)
+                buttons = [BTN[n] for bit, n in PAD_BITS if b & bit]
+            elif mode in ("walk", "play"):
                 buttons = [DIRS[(run >> 6) & 3]]
                 if mode == "play" and (run & 127) < 4:
                     buttons.append(BTN["C"])
@@ -229,7 +235,7 @@ def handle(pad, w, ds):
 def serve(a):
     M = Path(a.dir)
     ds = json.loads((M / "discs.json").read_text())
-    pad = Pad()
+    pad = Pad(a.busy_seat)
 
     def on_load(cue):
         name = Path(cue).parent.name.upper()
@@ -315,6 +321,7 @@ def main():
     ap.add_argument("--kit", help="the Beetle kit (default rig/kit.py's; the fake Satiator needs one that has it)")
     ap.add_argument("--line", metavar="BPS,MS")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS")
+    ap.add_argument("--busy-seat", type=int, default=0, help="busy mode's pattern (rig/lsbots.busy_pad's seat)")
     ap.add_argument("--ports", default="7792,7793,20012,7927,20011", help="DL,CTL,UDP,WEB[,CALL]: the dlink control, "
                     "pad, helper UDP, page and local-call ports")
     a = ap.parse_args()
