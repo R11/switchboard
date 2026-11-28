@@ -25,6 +25,7 @@ version, because a different version would make a disc that does not work online
   SBMEGA    Fighters Megamix (USA) (RE)   [Redump]            ce4bfcd83a6efdba045d0ced146b9fa4
   SBDHL     Die Hard Arcade (USA), retail                     cf92e7e4283e4b00a74855d5ec98a35f
   SBTANK    Duke Nukem 3D (USA) (Death Tank Zwei)             653f4d65c053e2f5b44ab1bd09ceb69a
+  SBWH4     Winter Heat (USA), retail                         3a10f37b8fec880a0981868242809b28
 
   These six need the XBAND build of the game, not the plain retail disc: an image that already
   has the XBAND online patch from the XBAND game patch releases. The plain retail images will
@@ -39,9 +40,10 @@ version, because a different version would make a disc that does not work online
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
-The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL) and Death Tank (SBTANK) steps also check the
-game's main program file inside the image, so a wrong image stops there too. SBTANK is Death Tank Zwei, the
-bonus game on Duke Nukem 3D: its disc holds only Death Tank's files and Duke's music tracks.
+The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL), Death Tank (SBTANK) and Winter Heat (SBWH4)
+steps also check the game's main program file inside the image, so a wrong image stops there too. SBTANK
+is Death Tank Zwei, the bonus game on Duke Nukem 3D: its disc holds only Death Tank's files and Duke's
+music tracks. SBWH4 is Winter Heat for up to four consoles; SBWHEAT stays the two-console XBAND one.
 
 Make them
 ---------
@@ -85,11 +87,11 @@ What is in this folder
   mkonline.py               the one command above
   mkdisc.py, mkcue.py       put the switchboard into a disc image (switchboard repo, saturn-libs)
   mkdesc.py                 writes out.desc
-  patches/*/mk*.py          lay out Bomberman, Guardian Heroes, Megamix, Die Hard and Death Tank
-                            as XBAND discs with the network hook
+  patches/*/mk*.py          lay out Bomberman, Guardian Heroes, Megamix, Die Hard, Death Tank and
+                            Winter Heat as XBAND discs with the network hook
   bin/switchboard.bin       the switchboard program (switchboard, 2026-11-26: a game disc on a
                             Satiator starts another online game itself)
-  bin/hook-*.bin, *.sym     the network hooks for the five games above (they reset the console when
+  bin/hook-*.bin, *.sym     the network hooks for the six games above (they reset the console when
                             the room's host switches or restarts the game)
   lib/                      Sega's XBAND files (LOADER.BIN and the rest) that the XBAND disc
                             layout needs; they are on every XBAND disc

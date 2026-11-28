@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make the switchboard's online discs from your own disc images.
 
-  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDH, SBDHL, SBTANK, SBLB, ... or 'list')
+  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDH, SBDHL, SBTANK, SBWH4, SBLB, ... or 'list')
   mkonline.py all SOURCE_DIR OUTDIR      every known image found under SOURCE_DIR
 
 Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
@@ -62,6 +62,10 @@ GAMES = {
                ("death-tank/mkdt.py", "dt", ["--lib", str(H2H_LIB)]),
                SB + ["--mailbox", "06003FFC", "--save", "_DEATHTANK_:060FE000:C80"],
                "c667e8aa83e754a06e874ce24fe14ec5"),
+    "SBWH4": ("Winter Heat (USA), retail", "3a10f37b8fec880a0981868242809b28",
+              ("winter-heat/mkwh.py", "wh", ["--lib", str(H2H_LIB)]),
+              SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
+              "fb199695ba1e754ad0e0f0dbf0053032"),
 }
 
 
