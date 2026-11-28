@@ -73,6 +73,9 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
   0x0601AC40 the BIOS table) go through the hook: in a session one internal device holding exactly the host's
   WINTER_HEAT (0x8C8 bytes: options and records), writes in RAM only, the date stamp the shared one. The game calls
   Stat, Dir, Read, Write and SetDate.
+- The UART is read only in main-loop context: at the step, while waiting for a bundle, and through SGL's idle
+  callback (gbr+972, which slSynch calls while it waits for the vblank), so the 16-byte FIFO is read through an event's
+  two-field frame. No interrupt touches the cart.
 - Built with `-mhitachi` (hook_vbl runs in the vblank-in interrupt).
 
 ## Game facts (stock disc)
@@ -108,4 +111,67 @@ and 11 EVENT HEAT, the others join with START, then everyone mashes A at their o
 | step 1, 4 seats, 6000 runs | title, 11 EVENT HEAT, four joins at character select, speed skiing (1P/2P, then 3P/4P), ski jumping |
 | 4 seats, 40000 runs | the same, then downhill, short track (four at once), skeleton, slalom, aerial's intro |
 | held A/B, 4 seats, 70000 runs (B 9020 stalls), the build before the soft-reset mask | 1 differing run (33316: 0x060634B0, a camera angle, equal again the next run); from run 39704 one byte, the sound driver's count of busy retries 0x06062CF4 (masked since) |
-| held A/B, 4 seats, 72000 runs (B 9274 stalls) | 1996 differing runs: 33316 as above, and short spans in 46090-53015 (being localised); equal from 53016 to 71999 |
+| held A/B, 4 seats, 72000 runs (B 9274 stalls) | 1996 differing runs: 33316 as above, and spans in 46090-53015 (bobsled), each 2-8 bytes in low RAM 0x0026D5A8-0x0026D75B: fields malloc'd effect objects never initialise, holding leftovers (one a return address into SGL's peripheral code, 0x0600F540); every other byte of WH_LOGIC equal in every dumped run; equal again from 53016 to 71999 |
+| held A/B, 4 seats, 6000 runs, each fix taken out (a scratch build) | per-field pad history in the vblank: 8 differing runs; field counts per field: from run 8; frame flag not taken at the step: run 861; all fixes: 0 |
+| held A/B, 4 seats, 6000 runs, the final hook (idle-callback UART) | 0 differing runs (B 699 stalls) |
+
+## On a modem line (2026-11-28)
+
+Mac rig, rig/whbench.py: rig/realsat.py Satiator-menu players in Beetle (pad-back-to-room kit, no cart), every call
+through `dlink.py --line` and `--drop-on-boot 22`, the room from SAT1's page, rig/whplay.py on every console. Referents:
+desyncs the host helper's (6-bit fold of slRandom ^ 0x06061DC8, every 4th run); digests SHA-1 over the bundles on each
+helper; delays and frames/s the host helper's 10 s lines (frames/s counts runs: 30 is full speed in an event). The hook
+before the UART change (the rig's Beetle consoles count 0 rx errors either way).
+
+| Room, line model | Measured |
+|---|---|
+| 4 seats, 14400,15 (10 min) then 14400,60 (8 min) | 0 desyncs over 28906 frames; bundles 0-28799 digest eb257fb1747179d3 on all four; delay 6-13 (median 7) then 9-18 (median 9); 29-30 frames/s; stalls 33 / 49, 0 drops, 0 rx errors; speed skiing, ski jumping, downhill, short track, skeleton |
+| 3 seats, 14400,15 (7 min) then 14400,60 (5 min) | 0 desyncs over 21270 frames; digest 0-20999 cc1024fc042a0ccd on all three; delay 6-12 then 8-9; 30 frames/s |
+| 2 seats, the same | 0 desyncs over 19780 frames; digest 0-19199 0d32653466f46b0f on both; delay 6-12 then 8-16; 29-30 frames/s |
+
+After GO the game sends SMPC 07 06, 03 0E 00 03 02 (SNDOFF/ON, SSHOFF, CKCHG352, MSHON, SSHOFF, SSHON) and 07 06: no
+NetLink power cycle, no UART access by the game. CKCHG352 with the call up: as Megamix (its Open item).
+
+## Four seats with the MiSTer (2026-11-28)
+
+R11 = the MiSTer (Saturn_NetLink core, LAN, the NAS disc, rig/padd.py, room host), SATEMU = rig/macemu.py --satiator
+(14400,15, drop 22), MACEMU = rig/macemu.py (lobby disc, real LAN), BOT4/BOT5 = rig/botround.py heat mode (BOT5
+watching); real matchmaker, room -1. Referents as above (the host is R11).
+
+| Session | Measured |
+|---|---|
+| B69D279F (match id 9E90BB37: UART read at steps only) | 4 live moves (BOT5 for SATEMU at P2 and back, for R11 at P1 and back): each a swap, 0 desyncs. R11's hook counted 20430 rx errors over 46114 frames (0 in the menus, growing in the events) and from frame 41936 its hash differed (6 against 15) with every digest equal (0-46199 e04a03f2b451c421 on all five): a bundle the MiSTer took wrong. A bot's START had paused the event from ~12500 |
+| 71E2D9AF (21D578F8: FIFO drained in hook_vbl) | the MiSTer's game stopped at run 7623 on a black screen (ski jumping, between jumps), sending nothing; the others played on once R11 was moved out |
+| D947DAEB (1242C543, installed) | 13454 frames, no moves: 0 desyncs, rx errors 18 at 3550 and 85 by 13055, 15-20 frames/s (SATEMU's helper had gone to rare sending: a stray process of this bench held a Mac core) |
+| page switches, rig/switchbench.py | DEATH TANK ZWEI and back: restart DEATH TANK ZWEI all in 1.2 s, switch to WINTER HEAT 4P 16.9 s, restart it 17.9 s, 60 s of play after each, 0 desyncs. The first switch, to Death Tank, took over 240 s: whplay was pressing A on MACEMU's switchboard panel, which kept asking the host for P1 |
+| 374A1D77 (1242C543) | 4 live moves at 3-min steps from frame 6443, each a swap, 0 desyncs, rx errors 75 by 16627; 16 frames/s in events. 22 runs after R11 came back to P1 (frame 16596) the MiSTer's game stopped at run 16618 on a black screen (downhill, between skiers), sending nothing |
+
+Backup RAM: the MiSTer's Saturn saves folder before and after: one file, Sega Rally's, md5 ad35a2c5... both times, and
+no new file: the game's writes went to the shared save in RAM. R11 had no WINTER_HEAT save, so every session shared
+"none".
+
+## Installed (2026-11-28)
+
+- NAS `Saturn/online/SBWH4/` and `device-sdcards/satiator/real-hw-test-20261124/online/SBWH4/`, new: Track 01
+  a26a1f757988adc0390744990379535d (match id 1242C543), SBWH4.cue 4760b8b7..., out.desc 34df9c7a...; the 30 audio
+  tracks hard links of `Saturn/Winter Heat (USA)/`. The two earlier Track 01s of tonight are in
+  `/volume1/games/sb-backup-wh4/SBWH4-*`. real-hw-test PATCH-YOUR-OWN (SBWH4, hook-wh, mkwh.py, README) and both
+  MD5SUMS.txt updated; its DREAMPI/sbhelper.py is this helper. The old kit files, MD5SUMS.txt and DREAMPI helper are in
+  `/volume1/games/sb-backup-wh4/real-hw-test/`.
+- MiSTer: this helper in `.netlink/sbhelper/` (the previous one, 9780a12d..., and the state files in
+  `.netlink/backup-wh4-20261128/`; sbhelper_state.json restored md5-identical after the bench),
+  `/media/fat/netlink-mgl/sb-wh4.mgl`.
+- DreamPi: this helper (`/home/pi/sbhelper/sbhelper.py.bak-wh4-20261128` is the one before), service restarted.
+- MACEMU (/tmp/macemu): this helper (/tmp/macemu/sbhelper-wh4.py), SBWH4 in its online folder (/tmp/sbonline-wh4),
+  left in the lobby.
+
+## Open
+
+- The MiSTer's game stopped on a black screen twice in a load between heats (ski jumping, downhill), both a few runs
+  after a live move, both with SATEMU on a modem line; the Beetle consoles never did (rig: 0 in 70000 frames of three
+  rooms; held A/B: 0 in 72000 runs). The hook does nothing during a load (no step, no UART access in the final build),
+  so the suspect is the core: bytes arriving at the cart UART while the CD block reads (the helper sends bundles to a
+  console that stopped reading). Megamix saw a MiSTer stall in a stage load too (its Open item). Not chased: core repo.
+- The MiSTer sessions ran at 13-20 frames/s in events (full speed 30); the rig ran 29-30.
+- Real Saturn: not run.
+- The bobsled heap words (above) are leftovers of uninitialised fields; nothing seen reads them for game state.

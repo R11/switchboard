@@ -14,6 +14,7 @@
 #define L(a) (*(volatile unsigned long *)(a))
 #define SGL_TABLE  0x0600FCA8                       /* SGL's Smpc_Peripheral: 30 records of 0x18 bytes */
 #define FPF        0x060FFC12                       /* SGL: fields per frame (gbr+18) */
+#define SGL_IDLE   0x060FFFCC                       /* SGL: slSynch's idle callback (gbr+972) */
 #define FRAME_FLAG 0x06056D13                       /* set by the main loop: the next vblank runs the frame's pad work */
 #define FIELDS     0x06061DC4                       /* +1 a field (the callback): the events' clock */
 #define FIELDS109  0x06061DD0                       /* +109 a field */
@@ -64,12 +65,11 @@ static struct {
     unsigned char v2, v3, every, rate, lo, upk, waited, ready;
     unsigned short aux[4], local, up_pad;
     unsigned short f_any, f_last, f_prev;              /* this console's port 1 since the last step, per field */
-    unsigned char rw, rr;                               /* ring: written by drain, read by rx */
     unsigned long rx_next, seed, up_run, fc, f109;
     unsigned short q[QN][PLAYERS], last[PLAYERS], cur[PLAYERS], held[PLAYERS];
     struct per tab[PER_N + 1];                         /* [0]: a player with no pad reads record -1 */
     unsigned short status[8];
-    unsigned char ring[256];
+    unsigned long idle;                                 /* SGL's idle callback before the session's */
 #ifdef HARNESS
     unsigned long calls;                                /* slSynch calls since boot */
 #endif
@@ -208,31 +208,25 @@ T2 static void __attribute__((noinline)) rx_byte(unsigned char b)
     }
 }
 
-/* The UART's 16-byte FIFO into the ring: every field from hook_vbl (an event's step is two fields) and from rx with
-   interrupts masked, so bytes keep their order. */
-static void drain(void)
+/* Main-loop context only (a step, and slSynch's wait through hook_idle): an interrupt touching the cart's UART could
+   land inside the game's own A-bus (CD block) accesses. */
+static void rx(void)
 {
-    int n = 16;
+    int n = 48;
     unsigned char s;
-
     while (n-- && ((s = rd(LSR)) & 1)) {
         if (s & 2)
             S.aux[RX_BAD]++;
-        S.ring[S.rw++] = rd(RBR);
+        rx_byte(rd(RBR));
     }
 }
 
-/* Main-loop context only. */
-static void rx(void)
+/* SGL's idle callback (gbr+972, called in slSynch's wait for the vblank): the 16-byte FIFO is read through the frame,
+   not only at the step (an event's frame is two fields). */
+void hook_idle(void)
 {
-    unsigned long sr;
-
-    __asm__ volatile("stc sr,%0" : "=r"(sr));
-    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0) : "memory");
-    drain();
-    __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
-    while (S.rr != S.rw)
-        rx_byte(S.ring[S.rr++]);
+    ((void (*)(void))S.idle)();
+    rx();
 }
 
 static unsigned char __attribute__((noinline)) out(unsigned char c, unsigned char b)
@@ -416,6 +410,7 @@ T2 static void patch(int on)
 
 static void disarm(void)
 {
+    L(SGL_IDLE) = S.idle;
     patch(0);
     hook_per = SGL_TABLE;
     S.armed = 0;
@@ -423,6 +418,7 @@ static void disarm(void)
 }
 
 static void arm(void);
+void hook_idle(void);
 
 /* A session's input step, at every slSynch: the run's bundle becomes SGL's records, the per-field pad history and
    the field counts advance by the frame's fields, and the frame flag passes to the callback. */
@@ -480,13 +476,14 @@ T2 static void arm(void)
     hook_per = (unsigned long)(S.tab + 1);
     while (rd(LSR) & 1)
         (void)rd(RBR);
-    S.rr = S.rw;
     S.up_run = ~0UL;
     S.lo = NONE;
     L(0x060FFF3C) = S.seed;                 /* slRandom's state (SGL gbr+0x33C) */
     L(FIELDS) = L(FIELDS109) = 0;
     for (i = 0; i < 4 * 3; i++)
         W(0x0606D4B4 + 2 * i) = 0;
+    S.idle = L(SGL_IDLE);
+    L(SGL_IDLE) = (unsigned long)hook_idle;
     patch(1);
     S.armed = 1;
 }
@@ -498,8 +495,7 @@ void hook_title(long a)
     ((void (*)(long))0x06027112)(a);
 }
 
-/* In place of the game's vblank callback (SGL, every vblank-in): this console's port 1 is sampled and the UART
-   drained each field. */
+/* In place of the game's vblank callback (SGL, every vblank-in): this console's port 1 is sampled each field. */
 void hook_vbl(void)
 {
     const volatile struct per *p = (const volatile struct per *)SGL_TABLE;
@@ -508,7 +504,6 @@ void hook_vbl(void)
         S.f_prev = S.f_last;
         S.f_last = digital(p);
         S.f_any |= S.f_last;
-        drain();
     }
     VBL_CB();
 }
