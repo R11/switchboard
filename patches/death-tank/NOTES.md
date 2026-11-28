@@ -121,3 +121,62 @@ What else differs between the two runs, all each console's own timing and none r
 the field counts 0x0602EDA4/0x0602EDA8, the vblank-in's colour angle 0x0602EDB4, SBL's PER work 0x0603C52C-0x0603C5C0
 and buffer 0x0603DA0C-0x0603DBA3, the RTC 0x0603C56C and its pointer 0x0603E300, the stack, the BIOS's work, and the
 slave's smoke bitmap copy.
+
+## On a modem line (2026-11-27)
+
+Mac rig, rig/dtbench.py: rig/realsat.py Satiator-menu players in Beetle (pad-back-to-room kit, rig/smpccore.sh's SMPC
+core, no cart), every call through `dlink.py --line` and `--drop-on-boot 22`, the room from SAT1's companion page,
+rig/dtplay.py on every console (A to join, Start every 5 s, aim, drive, fire; consoles past SAT1 fire straight up, so
+their own shells end rounds). Referents: desyncs are the host helper's (a 6-bit fold of rand()'s index, every 4th
+run); digests SHA-1 over the bundles on each helper; delays the host helper's 10 s lines; frames/s its count of
+bundles per second.
+
+| Room, line model | Measured |
+|---|---|
+| 2 seats, 14400,15 (10 min) then 14400,60 (8 min) | 0 desyncs over 62472 frames; bundles 0-62399 digest 66b2a37a10e995d1 on both; delay 6-10 (median 9) on 14400,15, 15-16 on 14400,60; 59-60 frames/s; stalls 12 / 8, 0 drops, 0 rx errors, 0 go-backs; games of 5 and 25 rounds with results and the shop |
+| 4 seats, the same (9 min, 7 min) | 0 desyncs over 57124 frames; bundles 0-56999 digest ec837afb323a2952 on all four; delay 6-10 (median 9), then 16; 60 frames/s; stalls 10-13, 0 drops, 0 rx errors |
+
+After GO the game sends SMPC 07 06 (SNDOFF, SNDON) and 03 02 (SSHOFF, SSHON) once a round, for the slave's smoke: no
+NetLink power cycle, no clock change, no UART access.
+
+## Seven seats with the MiSTer (2026-11-27)
+
+R11 = the MiSTer (Saturn_NetLink core, LAN, the NAS disc over CIFS, virtual pad through rig/padd.py, room host P1),
+SATEMU = rig/macemu.py --satiator (SBTANK booted from its SD, `--line 14400,15 --drop-on-boot 22`, P2), MACEMU =
+rig/macemu.py (the lobby disc, real LAN, P3), BOT4-BOT7 = rig/botround.py (headless, `tank`/`tankup` modes, P4-P7).
+Real matchmaker, room -1, the room from R11's page. Referents as above (the host is R11).
+
+| Session | Measured |
+|---|---|
+| 24738C61, 7 seats, 25 min | 0 desyncs over 87000 frames; bundles 0-86999 digest b6ea8a4abc98b09e on all seven helpers; delay 11-13; 60 frames/s; R11 stalls 48, rx errors 4, 3 go-backs. Five tanks joined; the first round stalled with three on ground dug flat (no shot could finish the others), so this session stayed in one round |
+| the same, 4 live moves from R11's page, 2 min apart | BOT6 in for SATEMU at P2 (frame ~48600) and back (~56400), BOT7 in for R11 at P1 (~64200) and back (~72300): each a swap; 0 desyncs |
+| rig/switchbench.py from R11's page | switch to DIE HARD ARCADE 2P: all 7 in 19.9 s; restart it 21.1 s; switch to DEATH TANK ZWEI 19.0 s; restart it 17.9 s; 60 s of play after each, 0 desyncs, delay 10 |
+| 0B7BEAC1, 7 seats, 15 min, everyone firing up | 0 desyncs over 67883 frames; bundles 0-67199 digest fdc52ce8171a3c9a on all seven; delay 12; R11 stalls 122, rx errors 62; rounds every few seconds, results and the shop (round 7 of 10 at 3 min) |
+
+Not measured: press-to-pad frames (rig/inputdelay.py); the numbers above are the helpers' delays in runs (one run a
+frame in play).
+
+## Installed (2026-11-27)
+
+- NAS `Saturn/online/SBTANK/` and `device-sdcards/satiator/real-hw-test-20261124/online/SBTANK/`, new: Track 01
+  c667e8aa83e754a06e874ce24fe14ec5 (match id 7AC60B37), SBTANK.cue dda24e73..., out.desc 63047717...; the 22 audio
+  tracks hard links of `Saturn/5_OTHER/Duke Nukem 3D/`. real-hw-test PATCH-YOUR-OWN (SBTANK, hook-dt, mkdt.py, README)
+  and both MD5SUMS.txt updated; its DREAMPI/sbhelper.py is this helper. The old kit, MD5SUMS.txt and DREAMPI helper are
+  in `/volume1/games/sb-backup-deathtank/real-hw-test/`.
+- MiSTer: this helper in `.netlink/sbhelper/` (the previous one, 077773a2..., with the state files in
+  `.netlink/backup-deathtank-20261127/`; sbhelper_state.json restored md5-identical after the bench),
+  `/media/fat/netlink-mgl/sb-tank.mgl`.
+- DreamPi: this helper (`/home/pi/sbhelper/sbhelper.py.bak-deathtank-20261127` is the one before), service restarted.
+- MACEMU (/tmp/macemu): restarted with SBTANK in its online folder (/tmp/sbonline-deathtank) and this helper
+  (/tmp/macemu/sbhelper-deathtank.py), left in the lobby.
+
+## Open
+
+- Real Saturn: not run (a Satiator + NetLink + DreamPi room).
+- A round can stall when the last tanks sit on ground dug flat and no one can finish the others; the stock game showed no
+  round timer seen on the bench (not looked for in the code); players end it themselves (self-destruct leaves the game).
+- In a room of 7 only the seats whose player presses A in the join screen get a tank; bots joined late twice (five
+  tanks of seven seats in both MiSTer sessions).
+- The MiSTer's rx errors (4, then 62) cost go-backs, never a desync; not chased.
+- A host's "end" leaves a Satiator console in the stock game at its title (it played on when the call ended); its
+  player resets it, as the page says.

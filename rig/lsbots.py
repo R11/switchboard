@@ -45,14 +45,17 @@ def bot_pad(seat, run):
     return b
 
 
-def tank_pad(seat, run):
+def tank_pad(seat, run, up=False):
     """Death Tank (2 bytes, R L D U St A C B | R X Y Z L 0 0 0): A to join, Start every 5 s (name done, results, the
-    shop), then aim with the D-pad, drive with the shoulders and fire A; never Start with B and C (a self-destruct)."""
+    shop), then aim with the D-pad, drive with the shoulders and fire A; never Start with B and C (a self-destruct).
+    up: fire only, never aim, so the round's straight-up start brings the shells back down on the tank."""
     k = (run + 23 * seat) % 300
     if k < 3:
         return 0x0800
     if 40 <= k < 43:
         return 0x0400
+    if up:
+        return 0x0400 if (run + seat) % 36 < 2 else 0
     d = (0x1000, 0x2000, 0, 0x8000, 0x4000, 0)[((run + 37 * seat) // 30) % 6]
     return d | (0x0400 if (run + seat) % 50 < 2 else 0) | (0x0008 if ((run + seat * 31) // 70) & 1 else 0x0080)
 

@@ -18,11 +18,11 @@ follows the current mode.
 
 Modes: idle (all pads released), select (C, the confirm button, three times a second apart, then nothing), play (walk
 and drop bombs: rig/lsbots.bot_pad), walk (the same walking, never C), tank (Death Tank's 2-byte pad,
-rig/lsbots.tank_pad: A to join and fire, Start through results and the shop, aim and drive). A bot's name before the
-word sets just that bot; a bare word every bot. lobby: the console is reset into the lobby disc (a session ends).
-leave: leave the room (auto-follow is then off for that bot until join). join [HOST]: join HOST's room and follow HOST
-again. A bot whose game gets no bundle for LOST_S is reset into the disc it is on, as a player would. The process
-stops itself after --hours."""
+rig/lsbots.tank_pad: A to join and fire, Start through results and the shop, aim and drive), tankup (the same, never
+aiming: own shells end the round). A bot's name before the word sets just that bot; a bare word every bot. lobby: the
+console is reset into the lobby disc (a session ends). leave: leave the room (auto-follow is then off for that bot
+until join). join [HOST]: join HOST's room and follow HOST again. A bot whose game gets no bundle for LOST_S is reset
+into the disc it is on, as a player would. The process stops itself after --hours."""
 
 import argparse
 import json
@@ -49,7 +49,7 @@ CTL_PORT = 7791
 LOST_S = 120                    # an intro movie on the slowest console holds every seat this long
 BOOT_S = 2.0                    # a reset: the disc's switchboard calls the helper again after this
 PAD_C = 0x02
-MODES = ("idle", "select", "play", "walk", "tank")
+MODES = ("idle", "select", "play", "walk", "tank", "tankup")
 LOBBY = (0, b"SATURN ONLINE")
 
 
@@ -305,8 +305,8 @@ class Bot:
             self.mode_serial, self.mode_from = ser, r
             self.modes.write("%d %s\n" % (r, mode))
             self.modes.flush()
-        if mode == "tank" and not self.host_standin:
-            return tank_pad(self.seat or 0, r - self.mode_from)
+        if mode in ("tank", "tankup") and not self.host_standin:
+            return tank_pad(self.seat or 0, r - self.mode_from, mode == "tankup")
         if mode in ("play", "walk") and not self.host_standin:
             p = bot_pad(self.seat or 0, r)
             return p & ~PAD_C if mode == "walk" else p
