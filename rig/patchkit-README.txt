@@ -44,6 +44,7 @@ version, because a different version would make a disc that does not work online
   SBDAY     Daytona USA Circuit Edition (Japan)                e6809cf3f2feb49d7ca59a2a5ee651e4
   SBPB3     Puzzle Bobble 3 for SegaNet (Japan)                bcb5eaa2fa33c83582e711bb05f67b14
   SBWWS     Sega Worldwide Soccer 98 (Japan)                   764ac185df0074cf9e38235f1a0d7505
+  SBTUSK    Shadows of the Tusk (Japan)                        f474b0c3418a7516a77ad05ab7ee6ba2
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 

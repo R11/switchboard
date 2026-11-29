@@ -53,6 +53,8 @@ GAMES = {
               ["--dial", "#162#", "--wait", "#062#"], "387d4dd1bcd4b9f32279fd160ad8c647"),
     "SBWWS": ("Sega Worldwide Soccer 98 (Japan)", "764ac185df0074cf9e38235f1a0d7505", None,
               ["--dial", "#163#", "--wait", "#063#"], "5069d24f85be06f3e4f36ed6f80b57f5"),
+    "SBTUSK": ("Shadows of the Tusk (Japan)", "f474b0c3418a7516a77ad05ab7ee6ba2", None,
+               ["--dial", "#164#", "--wait", "#064#"], "e345a8e79fc8c1fff900807d6498f498"),
     "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
                ("bomberman/mkbomb.py", "bomb", ["--loader", str(H2H_LIB / "LOADER.BIN")]), SB,
                "b8de9ac86991163daf07eea43262c1dd"),
