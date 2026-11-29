@@ -8157,7 +8157,29 @@ class Server:
 
     def _to_saturn(self, data):
         c = self.conn
-        return bool(c and c["mode"] == "relay" and self._send(c, data))
+        if not (c and c["mode"] == "relay"):
+            return False
+        c.setdefault("rq", bytearray()).extend(data)
+        return self._relay_flush(c)
+
+    def _relay_flush(self, c):
+        """The relay into our Saturn under the lockstep hooks' FIFO rule (LS_FIFO bytes in any LS_FIFO_WIN_S)."""
+        q, win, now = c.get("rq"), c.setdefault("rwin", collections.deque()), self.clock()
+        while win and win[0][0] <= now - LS_FIFO_WIN_S:
+            win.popleft()
+        room = LS_FIFO - sum(n for _, n in win)
+        if not q or room <= 0:
+            return True
+        out = bytes(q[:room])
+        del q[:room]
+        win.append((now, len(out)))
+        return self._send(c, out)
+
+    def _relay_due(self, c):
+        if not (c and c["mode"] == "relay" and c.get("rq")):
+            return None
+        win = c.get("rwin")
+        return max(0.001, win[0][0] + LS_FIFO_WIN_S - self.clock()) if win else 0.0
 
     def _ls_to_saturn(self, data):
         c = self.conn
@@ -8216,7 +8238,7 @@ class Server:
                     self._close(why, linger=c["call"].pop("linger", False))
                     return
                 if c["call"].pop("go", False):
-                    c.update(mode="relay", go=(seq, reply), go_until=self.clock() + GO_RETRY_S)
+                    c.update(mode="relay", go=(seq, reply), go_until=self.clock() + GO_RETRY_S, rq=bytearray())
                     log.info("call %d: relay mode", c["n"])
                     self.links.flush_early()
                     if self.conn is c and i + 1 < len(data):
@@ -8308,6 +8330,9 @@ class Server:
         if self.lingering:
             due = max(0.0, min(self.lingering.values()) - self.clock())
             timeout = due if timeout is None else min(timeout, due)
+        due = self._relay_due(c)
+        if due is not None:
+            timeout = due if timeout is None else min(timeout, due)
         for key, mask in self.sel.select(timeout):
             if key.data and key.data[0] == "linger":
                 self._linger_read(key.fileobj)
@@ -8322,6 +8347,9 @@ class Server:
                 self.links.on_readable(key.fileobj)
         for sock in [k for k, t in self.lingering.items() if self.clock() >= t]:
             self._linger_end(sock)
+        c = self.conn
+        if self._relay_due(c) is not None:
+            self._relay_flush(c)
         c = self.conn
         if c and c["hold"] is not None and self.clock() >= c["hold_until"]:
             self._release(c)

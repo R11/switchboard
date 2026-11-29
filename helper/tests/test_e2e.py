@@ -657,8 +657,8 @@ class Play(E2E):
             a.raw(out_a[i:i + 200])
             time.sleep(0.01)
         b.raw(out_b)
-        self.assertEqual(b.read_raw(len(out_a)), out_a)
-        self.assertEqual(a.read_raw(len(out_b)), out_b)
+        self.assertEqual(b.read_raw(len(out_a), secs=12), out_a)     # paced into the Saturn: 640 B/s
+        self.assertEqual(a.read_raw(len(out_b), secs=12), out_b)
         return len(out_a), len(out_b)
 
     def test_start_relay_return_and_again(self):
@@ -726,6 +726,26 @@ class Play(E2E):
         self.assertEqual(b.read_raw(len(data)), data)
         self.assertLess(time.monotonic() - t0, 0.5)
         self.assertNotIn("re-attach (HELLO", ha.log())
+
+    def test_relay_into_the_saturn_keeps_the_fifo_window(self):
+        ha, a, hb, b = self.linked()
+        self.start_both(a, b)
+        data = game_bytes(5, 400)
+        a.raw(data)
+        got, stamps, end = bytearray(), [], time.monotonic() + 5
+        b.s.settimeout(0.2)
+        while len(got) < len(data) and time.monotonic() < end:
+            try:
+                chunk = b.s.recv(65536)
+            except socket.timeout:
+                continue
+            got += chunk
+            stamps.append((time.monotonic(), len(chunk)))
+        self.assertEqual(bytes(got), data)
+        span = stamps[-1][0] - stamps[0][0]
+        self.assertGreater(span, (len(data) / sb.LS_FIFO - 2) * sb.LS_FIFO_WIN_S)
+        worst = max(sum(n for t2, n in stamps if t <= t2 < t + sb.LS_FIFO_WIN_S / 2) for t, _ in stamps)
+        self.assertLessEqual(worst, 2 * sb.LS_FIFO)
 
     def test_go_resent_after_a_lost_ack_is_not_game_data(self):
         ha, a, hb, b = self.linked()
