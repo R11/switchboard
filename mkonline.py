@@ -49,6 +49,8 @@ GAMES = {
               "565b7d20a7cffb67c047264ece702071"),
     "SBDAY": ("Daytona USA Circuit Edition (Japan)", "e6809cf3f2feb49d7ca59a2a5ee651e4", None,
               ["--dial", "#161#", "--wait", "#061#"], "7baedf48f7307230f12a92ecf83a5696"),
+    "SBPB3": ("Puzzle Bobble 3 for SegaNet (Japan)", "bcb5eaa2fa33c83582e711bb05f67b14", None,
+              ["--dial", "#162#", "--wait", "#062#"], "387d4dd1bcd4b9f32279fd160ad8c647"),
     "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
                ("bomberman/mkbomb.py", "bomb", ["--loader", str(H2H_LIB / "LOADER.BIN")]), SB,
                "b8de9ac86991163daf07eea43262c1dd"),

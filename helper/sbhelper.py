@@ -320,7 +320,8 @@ RQ_JOIN, RQ_LEAVE, RQ_TAKE, RQ_DETACH, RQ_REQUEST, RQ_DECLINE = 1, 2, 3, 4, 5, 6
 # Short titles by match id (the switchboard's k_titles holds the first six).
 SHORT_TITLES = {0xA007FED9: "DIE HARD ARCADE", 0x299ABC16: "LAST BRONX", 0xACDC7656: "TOUGE KING",
                 0xF9E58058: "HERC'S ADVENTURES", 0x3FF25F22: "WINTER HEAT", 0x15899F14: "KERIOTOSSE",
-                0xEFE3800B: "VIRTUAL-ON", 0x3E91E365: "DAYTONA USA CE"}
+                0xEFE3800B: "VIRTUAL-ON", 0x3E91E365: "DAYTONA USA CE",
+                0xF32C55BD: "PUZZLE BOBBLE 3"}
 
 log = logging.getLogger("sbhelper")
 
