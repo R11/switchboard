@@ -45,6 +45,11 @@ version, because a different version would make a disc that does not work online
   SBPB3     Puzzle Bobble 3 for SegaNet (Japan)                bcb5eaa2fa33c83582e711bb05f67b14
   SBWWS     Sega Worldwide Soccer 98 (Japan)                   764ac185df0074cf9e38235f1a0d7505
   SBTUSK    Shadows of the Tusk (Japan)                        f474b0c3418a7516a77ad05ab7ee6ba2
+  SBRALJ    Sega Rally Championship Plus (Japan)               18ef32c494da9957aea796ce04e2abf5
+
+  SBRALJ's disc is for Japanese consoles only (the others in this list boot anywhere). A Satiator
+  boots it on any console from the menu or a room. Its image needs a .cue: one FILE per track, Track 1 MODE1/2352, the rest
+  AUDIO with INDEX 00 00:00:00 and INDEX 01 00:02:00.
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 

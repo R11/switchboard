@@ -323,7 +323,8 @@ SHORT_TITLES = {0xA007FED9: "DIE HARD ARCADE", 0x299ABC16: "LAST BRONX", 0xACDC7
                 0xEFE3800B: "VIRTUAL-ON", 0x3E91E365: "DAYTONA USA CE",
                 0xF32C55BD: "PUZZLE BOBBLE 3",
                 0xA456ABB8: "WORLDWIDE SOCCER 98",
-                0x708F32FA: "SHADOWS OF THE TUSK"}
+                0x708F32FA: "SHADOWS OF THE TUSK",
+                0xF78CFE65: "SEGA RALLY PLUS"}
 
 log = logging.getLogger("sbhelper")
 

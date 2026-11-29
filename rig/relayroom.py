@@ -11,7 +11,8 @@ host picks the game and starts; the room's start boots the disc on both and the 
   /usr/bin/python3 rig/relayroom.py relay OUT              each helper's relay lines
   /usr/bin/python3 rig/relayroom.py stop OUT
 
-MEDIA holds DISC/ (default /tmp/segaget-media); --fifo-hold: dlink's old delivery that never overruns the FIFO. The run leaves the rig up; stop ends it."""
+MEDIA holds DISC/ (default /tmp/segaget-media); --fifo-hold: dlink's old delivery that never overruns the FIFO;
+--region Japan: Japanese consoles (Beetle picks the region from the first disc otherwise). The run leaves the rig up; stop ends it."""
 
 import argparse
 import json
@@ -71,6 +72,8 @@ def relays(out, n):
 
 def run(a):
     out = Path(a.out).resolve()
+    if a.region:
+        os.environ["SIM_CORE_OPTS"] = "beetle_saturn_region=" + a.region
     rs.start(out, rs.MENU, a.media, 22, None, a.disc, {1: a.line, 2: a.line}, None, 2, a.fifo_hold)
     (out / "seats.json").write_text(json.dumps(dict(disc=a.disc, title=a.title, line=a.line)))
     until(lambda: "SAT2" in [p["name"] for p in state(1).get("players", [])], 400, "SAT2 in SAT1's lobby", out)
@@ -144,6 +147,7 @@ def main():
     ap.add_argument("--title")
     ap.add_argument("--line", default="14400,15")
     ap.add_argument("--media", default="/tmp/segaget-media")
+    ap.add_argument("--region", help="the consoles' region, a beetle_saturn_region value (e.g. Japan)")
     ap.add_argument("--fifo-hold", action="store_true", help="dlink's old delivery: no UART overruns (a diagnosis)")
     a = ap.parse_args()
     if a.cmd == "run":
