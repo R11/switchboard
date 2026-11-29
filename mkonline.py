@@ -59,6 +59,8 @@ GAMES = {
                ["--dial", "#165#", "--wait", "#065#"], "a234ca4303e05674c1a2334df8feebc0"),
     "SBVFR": ("Virtua Fighter Remix for SegaNet (Japan)", "f205e50169703a8a00adc8d54717f73c", None,
               ["--dial", "#166#", "--wait", "#066#"], "719e1ff1422f0051f4e8eba5cd19e7db"),
+    "SBDEC": ("Decathlete for SegaNet (Japan)", "1a0b6e9a5e8214b6b3b390fda106e06a", None,
+              ["--dial", "#167#", "--wait", "#067#"], "477f9feb6e63c5db1d04948da644d22f"),
     "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
                ("bomberman/mkbomb.py", "bomb", ["--loader", str(H2H_LIB / "LOADER.BIN")]), SB,
                "b8de9ac86991163daf07eea43262c1dd"),
