@@ -34,22 +34,31 @@ class ModemLine:
 
     def tick(self, now):
         with self.lock:
-            for name, d in self.dirs.items():
-                while d["buf"]:
-                    start = max(d["busy"], d["buf"][0][0])
-                    if start > now:
-                        break
-                    n = 0
-                    frame = bytearray()
-                    while d["buf"] and n < self.N401 and d["buf"][0][0] <= start:
-                        frame.append(d["buf"].popleft()[1])
-                        n += 1
-                    d["busy"] = start + (n + self.H) * 8.0 / self.bps
-                    d["air"].append((d["busy"] + self.owd, bytes(frame)))
-                    self.sent[name][0] += n
-                    self.sent[name][1] += 1
+            self._form(now)
+            for d in self.dirs.values():
                 while d["air"] and d["air"][0][0] <= now:
                     d["out"] += d["air"].popleft()[1]
+
+    def form(self, now):
+        """Frames that start by `now`, left in each direction's "air" as (arrival, bytes); nothing delivered."""
+        with self.lock:
+            self._form(now)
+
+    def _form(self, now):
+        for name, d in self.dirs.items():
+            while d["buf"]:
+                start = max(d["busy"], d["buf"][0][0])
+                if start > now:
+                    break
+                n = 0
+                frame = bytearray()
+                while d["buf"] and n < self.N401 and d["buf"][0][0] <= start:
+                    frame.append(d["buf"].popleft()[1])
+                    n += 1
+                d["busy"] = start + (n + self.H) * 8.0 / self.bps
+                d["air"].append((d["busy"] + self.owd, bytes(frame)))
+                self.sent[name][0] += n
+                self.sent[name][1] += 1
 
     def take(self, d, n=1 << 20):
         with self.lock:
