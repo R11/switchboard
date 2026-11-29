@@ -545,6 +545,45 @@ class FeedV2(unittest.TestCase):
             self.assertEqual([r for _, r in out[:f.sent]], rows[:f.sent])
         self.assertGreaterEqual(f.sent, 390)
 
+    def test_seven_two_byte_pads_all_changing_never_overrun_a_fifo_read_once_a_field(self):
+        """Death Tank's largest bundle is 18 bytes: whole, it reaches a 16-byte FIFO between two reads a quarter of the
+        time at 14400. Cut at the window, it crosses a read."""
+        clock = Clock()
+        seats = 7
+        f = sb.LsFeed(0, seats, 6, clock, width=2)
+        rows = [bytes((fr + s) & 0xFF for s in range(2 * seats)) for fr in range(300)]
+        for fr, row in enumerate(rows):
+            f.add(fr, row)
+        sends, t0 = [], clock.t
+        for run in range(300):
+            f.feed(sb.ls_up(run, 0, 0, 2, v2=True, lead=0x20))
+            for _ in range(17):
+                clock.t += 0.001
+                data = f.out()
+                if data:
+                    sends.append((clock.t, data))
+        char = 10 / 14400.0
+        arrive, nxt = [], 0.0
+        for t, data in sends:
+            for b in data:
+                nxt = max(nxt, t + 0.03) + char
+                arrive.append((nxt, b))
+        for phase in range(0, 17, 2):
+            read, lost, fifo, got, k, out = t0 + phase / 1000.0, 0, [], sb.LsDownParser(seats, 2), 0, []
+            while k < len(arrive):
+                read += sb.LS_FIELD_S
+                while k < len(arrive) and arrive[k][0] <= read:
+                    if len(fifo) >= 16:
+                        lost += 1
+                    else:
+                        fifo.append(arrive[k][1])
+                    k += 1
+                out += got.feed(bytes(fifo))
+                fifo = []
+            self.assertEqual((lost, got.bad), (0, 0), "phase %d ms" % phase)
+            self.assertEqual([r for _, r in out], rows[:len(out)])
+        self.assertGreater(f.sent, 150)
+
     def test_a_skipped_run_plays_the_pad_before_it(self):
         f = sb.LsFeed(0, 1, 4)
         self.assertEqual(self.feed(f, 0, 7), [(4, 7)])

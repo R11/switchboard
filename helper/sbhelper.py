@@ -2888,7 +2888,7 @@ class LsFeed:
         # every packet must earn room for the largest bundle, or a bundle where every pad changed is never sent
         self.burst = max(LS_BURST, 4 + (seats > 8) + seats * width)
         self.burst_max = max(LS_BURST_MAX, self.burst)
-        self.fifo = max(LS_FIFO, 4 + (seats > 8) + seats * width)
+        self.tail = b""                # the rest of a packet the FIFO window cut (A6, A4): sent before anything else
         self.win = collections.deque()  # (time, bytes) sent to an A6/A4 hook within the last LS_FIFO_WIN_S
         self.win_bytes = 0
         self.stalled = False            # its last packet said it waits for a bundle
@@ -3081,7 +3081,7 @@ class LsFeed:
             return self.credit
         while self.win and self.win[0][0] <= now - LS_FIFO_WIN_S:
             self.win_bytes -= self.win.popleft()[1]
-        return self.fifo - self.win_bytes
+        return LS_FIFO - self.win_bytes
 
     def _spend(self, now, n):
         if self.v2:
@@ -3102,6 +3102,13 @@ class LsFeed:
         now = self.clock()
         if self.run < 0:
             return data
+        if self.tail:
+            n = max(0, min(len(self.tail), self.room(now)))
+            data, self.tail = self.tail[:n], self.tail[n:]
+            self._spend(now, n)
+            if self.tail:
+                self.down_bytes += n
+                return data
         if not self.v2 and (self.probe_t is None or now - self.probe_t >= LS_PROBE_S):
             self.probe_t = now
             data += ls_span(self.sent, 0)
@@ -3124,14 +3131,19 @@ class LsFeed:
                 pkt = ls_span(self.sent, n)
             else:
                 pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
-            if len(pkt) > self.room(now):
+            room = self.room(now)
+            if len(pkt) > room and not (self.v2 and len(pkt) > LS_FIFO and room > 0):
                 break
+            if len(pkt) > room:             # a 16-byte FIFO read once a field takes a larger bundle over two reads
+                pkt, self.tail = pkt[:room], pkt[room:]
             data += pkt
             self._spend(now, len(pkt))
             for fr in range(self.sent, self.sent + n):
                 self.sent_at[fr] = now
                 self.sent_at.pop(fr - self.queue, None)
             self.sent += n
+            if self.tail:
+                break
         self.down_bytes += len(data)
         return data
 
