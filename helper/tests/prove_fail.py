@@ -541,6 +541,8 @@ MUTATIONS = [
      "        if False:\n            for s in consoles:"),
     (PY, "ls: delay mode: a frozen wait raises it later", "                self.asked[s] = links[s][\"waits\"]   #", "                pass   #"),
     (PY, "ls: delay mode: the start's mode, not the room's now", "                return r.dmode\n", "                return self.rcfg.get(\"dmode\", DM_ADAPTIVE)\n"),
+    (PY, "ls: a packet ending in A9 not padded", "    return pkt + b\"\\x00\" if pkt[-1] == LS_RESET else pkt", "    return pkt"),
+    (PY, "ls: the parser ignores a stray A9", "6 if b in (LS_SPAN, LS_RATE) else 9 if b == LS_RESET else 0", "6 if b in (LS_SPAN, LS_RATE) else 0"),
     (PY, "ls: the window grows to the largest bundle", "        return LS_FIFO - self.win_bytes",
      "        return max(LS_FIFO, 4 + (self.seats > 8) + self.seats * self.width) - self.win_bytes"),
     (PY, "ls: every packet past the window is cut", "len(pkt) > LS_FIFO and room > 0", "room > 0"),

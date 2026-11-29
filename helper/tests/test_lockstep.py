@@ -685,6 +685,35 @@ class FeedV3(unittest.TestCase):
                 out.append(data[k + 2])
         return out
 
+    def test_a_go_back_after_a_skipped_packet_ending_in_a9_is_taken(self):
+        """The hooks take the byte after any A9 as RESET's second byte. A hook that lost a bundle skips the packets after
+        it; when the last of them ends in A9 the go-back's first sync is swallowed, and every go-back after it is the
+        same bytes: frozen for good (10-seat Bomberman 5780DD1F, both Beetle hooks at RESET's first state)."""
+        x = next(v for v in range(256) if sb.ls_down(2, bytes([2]), bytes([v]))[-1] == sb.LS_RESET)
+        clock = Clock()
+        f = sb.LsFeed(0, 1, 2, clock)
+        for fr in range(40):
+            f.add(fr, bytes([1 if fr == 0 else 2 if fr == 1 else x]))
+        f.feed(sb.ls_up(0, 0, 0, v2=True, lead=0 | sb.LS_LEAD_EVERY))
+        f.rate_t = clock.t + 100
+        first = f.out()
+        self.assertEqual(f.sent, 3)
+        hook = sb.LsDownParser(1)
+        hook.feed(first[5:])                            # bundle 0 lost to an overrun: 1 and 2 are skipped
+        for _ in range(3):
+            clock.t += 3.0
+            f.feed(sb.ls_up(0, 0, sb.LS_STALL, v2=True, lead=0 | sb.LS_LEAD_EVERY))
+            hook.feed(f.out())
+        self.assertGreater(hook.next, 0)
+        self.assertEqual(hook.resets, 0)
+
+    def test_the_parser_loses_the_sync_after_a_stray_a9_as_the_hooks_do(self):
+        p = sb.LsDownParser(1)
+        self.assertEqual(p.feed(bytes([0x11, sb.LS_RESET]) + sb.ls_down(0, b"\0", b"\x07")), [])
+        self.assertEqual(p.feed(bytes([sb.LS_RESET, 0]) + sb.ls_down(0, b"\0", b"\x07")), [(0, b"\x07")])
+        self.assertEqual(p.feed(sb.ls_reset()), [])
+        self.assertEqual(p.resets, 1)
+
     def test_lead_and_rate_survive_the_codecs(self):
         p = sb.LsUpParser()
         stream = b"\x00" + sb.ls_up(3, 0x84, 0x41, v2=True, lead=0x27) + sb.ls_up(4, 0x10, 0, v2=True)

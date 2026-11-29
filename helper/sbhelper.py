@@ -2537,6 +2537,12 @@ def ls_reset():
     return bytes([LS_RESET]) + body + bytes([ls_chk(body)])
 
 
+def ls_pad_reset(pkt):
+    """A packet ending in A9 gets a 00 after it: a hook that skips the packet takes the A9 as RESET's first byte and
+    the byte after it as RESET's second, so the next packet's sync would be lost (every go-back from there, too)."""
+    return pkt + b"\x00" if pkt[-1] == LS_RESET else pkt
+
+
 def ls_span(frame, n):
     """n bundles from frame on, each the same as the one before it (a v2 hook)."""
     body = bytes([frame & 0xFF, n])
@@ -2624,6 +2630,7 @@ class LsDownParser:
         self.rate = None                # the runs of the last LS_RATE (a v3 hook then sends A4)
         self.is_rate = False
         self.masks = 2 if seats > 8 else 1
+        self.resets = 0
 
     def feed(self, data):
         out = []
@@ -2632,8 +2639,13 @@ class LsDownParser:
                 if self.st and b == self.next & 0xFF:
                     self.body, self.st = bytearray([b]), 2 if self.st == 1 else 7
                 else:
-                    self.st = 1 if b == SYNC else 6 if b in (LS_SPAN, LS_RATE) else 0
+                    self.st = 1 if b == SYNC else 6 if b in (LS_SPAN, LS_RATE) else 9 if b == LS_RESET else 0
                     self.is_rate = b == LS_RATE
+            elif self.st >= 9:              # the hooks take the byte after any A9 as RESET's 52, sync or not
+                self.st = self.st + 1 if b == (0x52, 0x53, 0x9E)[self.st - 9] else 0
+                if self.st == 12:
+                    self.resets += 1
+                    self.st = 0
             elif self.st == 7:
                 self.body.append(b)
                 self.st = 8
@@ -3111,15 +3123,16 @@ class LsFeed:
                 return data
         if not self.v2 and (self.probe_t is None or now - self.probe_t >= LS_PROBE_S):
             self.probe_t = now
-            data += ls_span(self.sent, 0)
+            data += ls_pad_reset(ls_span(self.sent, 0))
         want = self.want_every()
         every = LS_RATE_S if self.v3 or self.rate_tries < LS_RATE_TRIES else LS_RATE_SLOW_S
         if self.v2 and (self.v3 and self.every != want or not self.v3) and \
-                (self.rate_t is None or now - self.rate_t >= every) and self.room(now) >= 4:
+                (self.rate_t is None or now - self.rate_t >= every) and self.room(now) >= 5:
             self.rate_t = now
             self.rate_tries += not self.v3
-            self._spend(now, 4)
-            data += ls_rate(self.sent, 1 if want else LS_UPK)
+            pkt = ls_pad_reset(ls_rate(self.sent, 1 if want else LS_UPK))
+            self._spend(now, len(pkt))
+            data += pkt
         end = self.run + self.queue          # first frame past the window
         while self.sent < self.have and self.sent < end:
             prev = self.bundles.get(self.sent - 1, idle) if self.sent else idle
@@ -3131,6 +3144,7 @@ class LsFeed:
                 pkt = ls_span(self.sent, n)
             else:
                 pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
+            pkt = ls_pad_reset(pkt)
             room = self.room(now)
             if len(pkt) > room and not (self.v2 and len(pkt) > LS_FIFO and room > 0):
                 break
