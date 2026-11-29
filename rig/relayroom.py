@@ -6,13 +6,16 @@ host picks the game and starts; the room's start boots the disc on both and the 
   /usr/bin/python3 rig/relayroom.py run OUT --disc SBVON --title VIRTUAL-ON|EFE3800B [--line 14400,15] [--media DIR]
   /usr/bin/python3 rig/relayroom.py pair OUT LABEL         a screenshot of both consoles at once, side by side
   /usr/bin/python3 rig/relayroom.py tap OUT N|both BTN...  (realsat.py tap; both: at the same time)
+  /usr/bin/python3 rig/relayroom.py mash OUT SECS BTN...   both consoles press BTNs in turn (4 frames on, 4 off), with a
+                                                           screenshot pair every 15 s
   /usr/bin/python3 rig/relayroom.py end OUT                the host ends the game, both consoles press Reset, and
                                                            both are back in the room
   /usr/bin/python3 rig/relayroom.py relay OUT              each helper's relay lines
+  /usr/bin/python3 rig/relayroom.py stats OUT              per console: UART overruns (dlink's count, frames), a..f handshakes, the relay's B/s
   /usr/bin/python3 rig/relayroom.py stop OUT
 
 MEDIA holds DISC/ (default /tmp/segaget-media); --fifo-hold: dlink's old delivery that never overruns the FIFO;
---region Japan: Japanese consoles (Beetle picks the region from the first disc otherwise). The run leaves the rig up; stop ends it."""
+--helper PATH: the sbhelper both run (default this checkout's); --region Japan: Japanese consoles (Beetle picks the region from the first disc otherwise). The run leaves the rig up; stop ends it."""
 
 import argparse
 import json
@@ -74,7 +77,7 @@ def run(a):
     out = Path(a.out).resolve()
     if a.region:
         os.environ["SIM_CORE_OPTS"] = "beetle_saturn_region=" + a.region
-    rs.start(out, rs.MENU, a.media, 22, None, a.disc, {1: a.line, 2: a.line}, None, 2, a.fifo_hold)
+    rs.start(out, rs.MENU, a.media, 22, None, a.disc, {1: a.line, 2: a.line}, a.helper, 2, a.fifo_hold)
     (out / "seats.json").write_text(json.dumps(dict(disc=a.disc, title=a.title, line=a.line)))
     until(lambda: "SAT2" in [p["name"] for p in state(1).get("players", [])], 400, "SAT2 in SAT1's lobby", out)
     assert api(1, {"op": "create"}).get("ok")
@@ -122,6 +125,26 @@ def tap(who, btns):
         rs.tap(int(who), btns)
 
 
+def mash(out, secs, btns):
+    stop = threading.Event()
+
+    def one(n):
+        k = 0
+        while not stop.is_set():
+            b = btns[(k + n) % len(btns)]
+            rs.ctl(n, dict(frames=4, buttons=[rs.BTN[x.upper()] for x in b.split("+")]))
+            rs.ctl(n, dict(frames=4))
+            k += 1
+    ts = [threading.Thread(target=one, args=(n,), daemon=True) for n in (1, 2)]
+    [t.start() for t in ts]
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        time.sleep(min(15, max(0, secs - (time.time() - t0))))
+        pair(out, "mash%03d" % (time.time() - t0))
+    stop.set()
+    [t.join(5) for t in ts]
+
+
 def end(out):
     out = Path(out).resolve()
     mark = dict((n, len(hlog(out, n))) for n in (1, 2))
@@ -138,15 +161,36 @@ def end(out):
     say(out, "both switchboards back in the room")
 
 
+def stats(out):
+    for n in (1, 2):
+        rig = Path(out) / ("SAT%d" % n) / "mac" / "rig.log"
+        r = rig.read_text(errors="replace") if rig.exists() else ""
+        over = re.findall(r"UART overrun total (\d+)", r)
+        f = len(re.findall(r"from game 1 B: 66 \|f\|", r))
+        log = hlog(out, n)
+        ts = lambda m: time.mktime(time.strptime(m[:19], "%Y-%m-%d %H:%M:%S"))
+        b = re.findall(r"^(\S+ \S+) .*relay ([0-9A-F]{8}) .*begins", log, re.M)
+        e = re.findall(r"^(\S+ \S+) .*relay ([0-9A-F]{8}) .*ended \(([^)]*)\): sent (\d+) B, received (\d+) B, "
+                       r"(\d+) payloads lost", log, re.M)
+        print("SAT%d: UART overruns %s in %d frames, a..f handshakes %d" % (n, over[-1] if over else 0, len(over), f))
+        for t0, rid in b:
+            for t1, rid2, why, sent, recv, lost in e:
+                if rid2 == rid:
+                    d = max(1.0, ts(t1) - ts(t0))
+                    print("  relay %s %.0f s (%s): sent %s B (%.0f B/s), received %s B (%.0f B/s), %s lost"
+                          % (rid, d, why, sent, int(sent) / d, recv, int(recv) / d, lost))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("run", "pair", "tap", "end", "relay", "stop"))
+    ap.add_argument("cmd", choices=("run", "pair", "tap", "mash", "end", "relay", "stats", "stop"))
     ap.add_argument("out")
     ap.add_argument("rest", nargs="*")
     ap.add_argument("--disc")
     ap.add_argument("--title")
     ap.add_argument("--line", default="14400,15")
     ap.add_argument("--media", default="/tmp/segaget-media")
+    ap.add_argument("--helper", help="the sbhelper both consoles' helpers run")
     ap.add_argument("--region", help="the consoles' region, a beetle_saturn_region value (e.g. Japan)")
     ap.add_argument("--fifo-hold", action="store_true", help="dlink's old delivery: no UART overruns (a diagnosis)")
     a = ap.parse_args()
@@ -156,12 +200,16 @@ def main():
         pair(a.out, a.rest[0])
     elif a.cmd == "tap":
         tap(a.rest[0], a.rest[1:])
+    elif a.cmd == "mash":
+        mash(a.out, float(a.rest[0]), a.rest[1:])
     elif a.cmd == "end":
         end(a.out)
     elif a.cmd == "relay":
         for n in (1, 2):
             print("SAT%d" % n)
             print("\n".join(relays(a.out, n)[-6:]))
+    elif a.cmd == "stats":
+        stats(a.out)
     else:
         rs.stop(a.out)
 
