@@ -51,9 +51,9 @@ version, because a different version would make a disc that does not work online
   SBPUYO    Puyo Puyo Sun for SegaNet (Japan)                  9e6bf1712a802ead8d2d1d87cbe37a5d
 
   SBRALJ, SBVFR, SBDEC and SBPUYO are for Japanese consoles only (the others above boot
-  anywhere); a Satiator boots them on any console from the menu or a room. SBRALJ's image needs a
-  .cue: one FILE per track, Track 1 MODE1/2352, the rest AUDIO with INDEX 00 00:00:00 and
-  INDEX 01 00:02:00.
+  anywhere); a Satiator boots them on any console from the menu or a room, and a MiSTer boots
+  them with the Saturn core's Region option on Auto (or Japan). SBRALJ's image needs a .cue: one
+  FILE per track, Track 1 MODE1/2352, the rest AUDIO with INDEX 00 00:00:00 and INDEX 01 00:02:00.
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
