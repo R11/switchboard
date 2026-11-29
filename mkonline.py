@@ -47,6 +47,8 @@ GAMES = {
                 "eb1be3ffebeeaa5af387bc698e344b0a"),
     "SBVON": ("Virtual-On for SegaNet (Japan)", "9a7754533f9ff9fe8715b0e57655a04e", None, ["--dial", "#160#", "--wait", "#060#"],
               "565b7d20a7cffb67c047264ece702071"),
+    "SBDAY": ("Daytona USA Circuit Edition (Japan)", "e6809cf3f2feb49d7ca59a2a5ee651e4", None,
+              ["--dial", "#161#", "--wait", "#061#"], "7baedf48f7307230f12a92ecf83a5696"),
     "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
                ("bomberman/mkbomb.py", "bomb", ["--loader", str(H2H_LIB / "LOADER.BIN")]), SB,
                "b8de9ac86991163daf07eea43262c1dd"),

@@ -3,7 +3,7 @@
 through dlink.py --line (the Saturn's own modem and its FIFO) and --drop-on-boot 22. SAT1 hosts, SAT2 joins, the
 host picks the game and starts; the room's start boots the disc on both and the helpers relay the call.
 
-  /usr/bin/python3 rig/relayroom.py run OUT --disc SBVON --title VIRTUAL-ON [--line 14400,15] [--media DIR]
+  /usr/bin/python3 rig/relayroom.py run OUT --disc SBVON --title VIRTUAL-ON|EFE3800B [--line 14400,15] [--media DIR]
   /usr/bin/python3 rig/relayroom.py pair OUT LABEL         a screenshot of both consoles at once, side by side
   /usr/bin/python3 rig/relayroom.py tap OUT N|both BTN...  (realsat.py tap; both: at the same time)
   /usr/bin/python3 rig/relayroom.py end OUT                the host ends the game, both consoles press Reset, and
@@ -85,7 +85,8 @@ def run(a):
 
     def gid():
         r = state(1).get("room") or {}
-        return next((x["id"] for x in r.get("games", []) if a.title in x["title"] and x["all"]), None)
+        return next((x["id"] for x in r.get("games", [])
+                     if a.title.lower() in (x["title"].lower(), x["id"]) and x["all"]), None)
     g = until(gid, 120, "the game both have", out)
     say(out, "room %s, game %s" % (rid, g))
     assert api(1, {"op": "game", "game": g}).get("ok")

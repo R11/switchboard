@@ -41,6 +41,7 @@ version, because a different version would make a disc that does not work online
   These are the Japanese SegaNet editions (sold for SegaNet, with XBAND on the disc):
 
   SBVON     Virtual-On for SegaNet (Japan)                     9a7754533f9ff9fe8715b0e57655a04e
+  SBDAY     Daytona USA Circuit Edition (Japan)                e6809cf3f2feb49d7ca59a2a5ee651e4
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
