@@ -38,6 +38,10 @@ version, because a different version would make a disc that does not work online
   SBWHEAT   Winter Heat (USA), XBAND build W16 rate2           950a9d6101cd0ebdc46f3990f4a3d8a8
   SBKERIO   Keriotosse! (Japan), XBAND build val6 rc r2        b64aef883ceef277aa764575357b142b
 
+  These are the Japanese SegaNet editions (sold for SegaNet, with XBAND on the disc):
+
+  SBVON     Virtual-On for SegaNet (Japan)                     9a7754533f9ff9fe8715b0e57655a04e
+
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
 The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL), Death Tank (SBTANK) and Winter Heat (SBWH4)
