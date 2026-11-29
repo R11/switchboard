@@ -236,18 +236,22 @@ LS_LEAD_RESET = 0x40        # LEAD: the hook takes LS_RESET
 LS_END_SWITCH = 2           # LS_END reason: the host switches the room's game; every console leaves at the stop frame
 LS_STOP_S = 8.0             # the host waits this long for every console to reach the stop frame, then ends anyway
 LS_RATE_S = 0.5             # ... sent this often until the hook's LEAD says it took it
-LS_RATE_TRIES = 8           # a v2 hook that never answers with A4 is an older one: stop asking
+LS_RATE_TRIES = 8           # a v2 hook that never answers with A4 may be an older one: then ask only every LS_RATE_SLOW_S
+LS_RATE_SLOW_S = 5.0        # (a RATE lost to the FIFO while the game boots would otherwise leave A6 for the session)
 LS_LEAD_NONE = 31           # LEAD: fewest bundles the hook held at a step since its last packet (low 5 bits; 31: none)
 LS_LEAD_EVERY = 0x20        # LEAD: it sends every run
 LS_FAST_RTT = 0.3           # a round trip this short once (a 14400 line, not 2400): room for a packet every run
 LS_SLOW_RTT = 0.6           # sending every run, a round trip past this is a line it fills: back to rare for the session
 LS_SPAN = 0xA7              # bundles equal to the last one: A7, frame low byte, count, check
 LS_PROBE_S = 2.0            # a span of 0 asks the hook for v2 (A6) this often until it does; an older hook ignores it
-LS_FIELD_S = 1 / 60.0       # a hook that sends rarely (A6) earns its byte budget by time: a largest bundle a field
-LS_BURST = 12               # bytes earned per packet from the Saturn (one run): its 16-byte FIFO is read each field
-LS_BURST_MAX = 24           # packets that arrive together have each let the Saturn read its FIFO
+LS_FIELD_S = 1 / 60.0
+LS_BURST = 12               # an A5 hook: bytes earned per packet from the Saturn (one run); its FIFO is read each field
+LS_BURST_MAX = 24           # ... packets that arrive together have each let the Saturn read its FIFO
+LS_FIFO = 16                # an A6/A4 hook reads its 16-byte FIFO once a field and a 14400 modem hands it 24 bytes a
+LS_FIFO_WIN_S = 1.5 / 60    # field: never more than LS_FIFO bytes in any window this long (a field and send jitter)
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
 LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few fields, silent this long: it was reset
+LS_QUIET_WAIT_S = 6.0       # ... unless its last packet said it waits for a bundle (it repeats that only every ~2 s)
 LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
 TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE 2P", "DEATH TANK ZWEI",   # title waits for START
                "WINTER HEAT 4P")
@@ -2884,6 +2888,10 @@ class LsFeed:
         # every packet must earn room for the largest bundle, or a bundle where every pad changed is never sent
         self.burst = max(LS_BURST, 4 + (seats > 8) + seats * width)
         self.burst_max = max(LS_BURST_MAX, self.burst)
+        self.fifo = max(LS_FIFO, 4 + (seats > 8) + seats * width)
+        self.win = collections.deque()  # (time, bytes) sent to an A6/A4 hook within the last LS_FIFO_WIN_S
+        self.win_bytes = 0
+        self.stalled = False            # its last packet said it waits for a bundle
         self.run = -1                   # the latest run of the game's input step we have its pad for
         self.pad = 0
         self.bundles = {}
@@ -2904,7 +2912,6 @@ class LsFeed:
         self.p1_start = None            # the first frame P1's pad holds START
         self.v2, self.queue, self.queue_v2 = False, LS_QUEUE, LS_QUEUE2
         self.probe_t = None
-        self.refill_t = clock()
         self.waiting = None             # the run our Saturn said it waits for
         self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it
         self.rtt_t = 0.0                # when the last wait was measured
@@ -2942,6 +2949,7 @@ class LsFeed:
         out = []
         for fr8, pad, info, lead in self.parser.feed(data):
             self.packets += 1
+            self.stalled = bool(info & LS_STALL)
             if self.parser.v2 and not self.v2:
                 self.v2, self.queue = True, self.queue_v2
             if not self.v2:
@@ -3067,26 +3075,43 @@ class LsFeed:
     def nak_after(self):
         return max(LS_NAK_S, LS_NAK_RTTS * self.rtt) if self.rtt else LS_NAK_S
 
+    def room(self, now):
+        """Bytes the Saturn can take now: an A5 hook's credit, or what the FIFO window has left (A6, A4)."""
+        if not self.v2:
+            return self.credit
+        while self.win and self.win[0][0] <= now - LS_FIFO_WIN_S:
+            self.win_bytes -= self.win.popleft()[1]
+        return self.fifo - self.win_bytes
+
+    def _spend(self, now, n):
+        if self.v2:
+            self.win.append((now, n))
+            self.win_bytes += n
+        else:
+            self.credit -= n
+
+    def wake_in(self, now):
+        """Seconds until the FIFO window has room again (A6, A4 with bundles waiting)."""
+        return max(0.001, self.win[0][0] + LS_FIFO_WIN_S - now) if self.win else LS_FIELD_S
+
     def out(self):
         """Bytes for the Saturn now: never more than its queue - 1 past its run, within a budget earned per packet it
-        sent (A5) or per field (A6, which sends rarely and takes a span for bundles that repeat the last one)."""
+        sent (A5) or the FIFO window (A6, which sends rarely and takes a span for bundles that repeat the last one)."""
         data = b""
         idle = bytes(self.seats * self.width)
         now = self.clock()
-        if self.v2:
-            self.credit = min(self.credit + (now - self.refill_t) / LS_FIELD_S * self.burst, self.burst_max)
-        self.refill_t = now
         if self.run < 0:
             return data
         if not self.v2 and (self.probe_t is None or now - self.probe_t >= LS_PROBE_S):
             self.probe_t = now
             data += ls_span(self.sent, 0)
         want = self.want_every()
-        if self.v2 and (self.v3 and self.every != want or not self.v3 and self.rate_tries < LS_RATE_TRIES) and \
-                (self.rate_t is None or now - self.rate_t >= LS_RATE_S) and self.credit >= 4:
+        every = LS_RATE_S if self.v3 or self.rate_tries < LS_RATE_TRIES else LS_RATE_SLOW_S
+        if self.v2 and (self.v3 and self.every != want or not self.v3) and \
+                (self.rate_t is None or now - self.rate_t >= every) and self.room(now) >= 4:
             self.rate_t = now
             self.rate_tries += not self.v3
-            self.credit -= 4
+            self._spend(now, 4)
             data += ls_rate(self.sent, 1 if want else LS_UPK)
         end = self.run + self.queue          # first frame past the window
         while self.sent < self.have and self.sent < end:
@@ -3099,10 +3124,10 @@ class LsFeed:
                 pkt = ls_span(self.sent, n)
             else:
                 pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
-            if len(pkt) > self.credit:
+            if len(pkt) > self.room(now):
                 break
             data += pkt
-            self.credit -= len(pkt)
+            self._spend(now, len(pkt))
             for fr in range(self.sent, self.sent + n):
                 self.sent_at[fr] = now
                 self.sent_at.pop(fr - self.queue, None)
@@ -3993,7 +4018,8 @@ class Lockstep:
                     return
         else:
             f = self.feed
-            if self.active and not self.solo and f.keepalive and now - f.last_rx >= LS_QUIET_S:
+            if self.active and not self.solo and f.keepalive and \
+                    now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S):
                 log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); we leave the game", self.sid,
                          now - f.last_rx, f.run)
                 self.end("our Saturn went quiet", over=False)
@@ -4021,7 +4047,7 @@ class Lockstep:
             return None
         f = self.feed
         if self.active and f and f.v2 and f.sent < f.have:
-            return LS_FIELD_S
+            return f.wake_in(self.L.clock())
         return LS_RESEND_S
 
 

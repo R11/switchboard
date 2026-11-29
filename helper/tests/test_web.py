@@ -272,6 +272,18 @@ class Round5(Page):
         self.assertNotEqual(c.local["where"], sb.W_PLAYING)
         self.assertIsNotNone(b.ls.sid)
 
+    def test_a_guest_waiting_for_a_bundle_is_not_taken_for_reset_but_one_gone_for_good_is(self):
+        (a, b, c), (wa, wb, wc) = self.playing()
+        self.runs((a, b, c), 0, 30)
+        c.ls.from_saturn(sb.ls_up(29 - 2, 0))                   # C's hook sends keepalives
+        c.ls.from_saturn(sb.ls_up(30, 0, sb.LS_STALL))          # then waits for bundle 30, repeating every ~2 s
+        self.advance(2.5)
+        self.assertIsNotNone(c.ls.sid, "a stall is not a reset")
+        c.ls.from_saturn(sb.ls_up(30, 0, sb.LS_STALL))
+        self.advance(sb.LS_QUIET_WAIT_S + 0.5)                  # then nothing at all: it was reset while waiting
+        self.assertIsNone(c.ls.sid, "C's helper left the game")
+        self.assertIn(2, a.ls.relay.dead)
+
     def test_a_saturn_without_the_keepalive_is_never_taken_for_reset(self):
         (a, b), (wa, wb) = self.playing(("A", "B"))
         self.runs((a, b), 0, 20)

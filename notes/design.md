@@ -635,8 +635,10 @@ console that boots faster does not wait for the others inside the intro movie), 
 as deltas on the previous one. At a sync point (a console's pad is FF: its game waits there for the others) every
 port with no console reads FF too, and the host also waits for every watching console's pad: until each is FF, port 1
 reads 0, so no console leaves the wait before a watcher reaches it. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
-several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats; a v2 hook: 12 bytes a field) and
-never more than 7 bundles past its run (v2: 31), so the 16-byte FIFO, read once a field, never fills. A repeat for a
+several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles past
+its run. To a v2 or v3 hook it sends never more than 16 bytes (or the largest bundle, if larger) in any 1.5 fields and
+never more than 31 bundles past its run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has
+room, 24 in a field, and these hooks read the 16-byte FIFO once a field. A repeat for a
 bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trips ago (a modem line holds bundles
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
 Saturn's waits (bundle sent to the wait's end) and asks the host for round trip x frames/s + 3 frames of delay (+4 while
@@ -644,7 +646,9 @@ a v2 or v3 hook sends an unchanged pad only every 5th run); the host raises the 
 (one made since it last looked), within what every console's hook holds (A5: 6, v2: 30), by bundling the last frame
 again (a wait 10 s after the one before restarts the round trip from the lower of the two, so a slow spell's does not
 outlive it). A helper asks its v3 hook for every run once its round trip has been at most 0.3 s, and for every 5th run
-for the rest of the session once it rose past 0.6 s doing so (a line that cannot carry a packet a run). Each helper keeps
+for the rest of the session once it rose past 0.6 s doing so (a line that cannot carry a packet a run). Until a hook
+answers with A4 the helper sends A8 every 0.5 s eight times, then every 5 s (an A8 lost to the FIFO while the game boots
+must not leave a v3 hook on every 5th run; an older v2 hook ignores A8). Each helper keeps
 the fewest bundles its hook held over the last 300 runs; when every console's covers only runs from 32 past the last
 change, the host lowers the delay by that fewest - 2 (one bundle spare), down to 2, by leaving out pad frames equal to
 the bundle before them, so no press or release is lost and every console gets the same bundles. A console that waits

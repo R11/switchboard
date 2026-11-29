@@ -479,20 +479,71 @@ class FeedV2(unittest.TestCase):
         self.assertLess(f.down_bytes, 30)               # spans, not 32 bundles of 4 bytes
         self.assertEqual(f.sent, sb.LS_QUEUE2)
 
-    def test_the_budget_refills_by_time_not_by_packets(self):
+    def test_the_budget_is_a_fifo_window_by_time_not_by_packets(self):
         clock = Clock()
         f = sb.LsFeed(0, 2, 2, clock)
         for fr in range(40):
             f.add(fr, bytes([fr, fr]))                  # every pad changes: 6-byte bundles, no spans
         self.feed(f, 0)
         clock.t += 10.0
-        first = f.out()
-        self.assertLessEqual(len(first), sb.LS_BURST_MAX)
+        first = f.out()                                 # LS_RATE, a span for frame 0, frame 1: frame 2 would pass 16
+        self.assertEqual(len(first), 14)
         for _ in range(5):
             self.feed(f, 0, 0, sb.LS_STALL)             # its packets earn nothing
         self.assertEqual(f.out(), b"")
-        clock.t += sb.LS_FIELD_S
-        self.assertEqual(len(f.out()), 12)              # one field: LS_BURST, two bundles
+        clock.t += sb.LS_FIFO_WIN_S - 0.001
+        self.assertEqual(f.out(), b"")                  # the whole window, however long since the last field
+        clock.t += 0.002
+        self.assertEqual(len(f.out()), 12)
+
+    def test_ten_busy_seats_never_overrun_a_fifo_read_once_a_field_at_14400(self):
+        """The down stream through a 14400 modem (a byte every 10/14400 s, no flow control) into the hook's 16-byte FIFO,
+        read once a field at any phase, the bytes up to 3 ms early or late on the way: no byte is lost, and every
+        bundle still gets there."""
+        clock = Clock()
+        seats = 10
+        f = sb.LsFeed(0, seats, 6, clock)
+        rows, row = [], [0] * seats                     # each pad changes every 6-15 runs: ~7 changes a second
+        for fr in range(400):
+            row = [(fr & 0x3F) if (fr + 3 * s) % (6 + s) == 0 else row[s] for s in range(seats)]
+            rows.append(bytes(row))
+        for fr, row in enumerate(rows):
+            f.add(fr, row)
+        sends, t0 = [], clock.t
+        for run in range(400):                          # a console that took a while to start: bundles wait for it
+            if run % 50 == 0:
+                clock.t += 0.3
+            f.feed(sb.ls_up(run, 0, 0, v2=True, lead=0x20))
+            for _ in range(17):
+                clock.t += 0.001
+                data = f.out()
+                if data:
+                    sends.append((clock.t, data))
+        char = 10 / 14400.0
+        arrive, nxt = [], 0.0
+        for i, (t, data) in enumerate(sends):
+            late = ((i * 7919) % 7 - 3) / 1000.0      # the DreamPi, its modem and the line: a few ms either way
+            for b in data:
+                nxt = max(nxt, t + 0.03 + late) + char
+                arrive.append((nxt, b))
+        for phase in range(0, 17, 2):
+            read, lost, fifo, got = t0 + phase / 1000.0, 0, [], sb.LsDownParser(seats)
+            k = 0
+            out = []
+            while k < len(arrive):
+                read += sb.LS_FIELD_S
+                while k < len(arrive) and arrive[k][0] <= read:
+                    if len(fifo) >= 16:
+                        lost += 1
+                    else:
+                        fifo.append(arrive[k][1])
+                    k += 1
+                out += got.feed(bytes(fifo))
+                fifo = []
+            self.assertEqual(lost, 0, "phase %d ms" % phase)
+            self.assertEqual(got.bad, 0)
+            self.assertEqual([r for _, r in out[:f.sent]], rows[:f.sent])
+        self.assertGreaterEqual(f.sent, 390)
 
     def test_a_skipped_run_plays_the_pad_before_it(self):
         f = sb.LsFeed(0, 1, 4)
@@ -528,7 +579,7 @@ class FeedV2(unittest.TestCase):
         for fr in range(40):
             f.add(fr, bytes([fr]))
         self.feed(f, 0)
-        for _ in range(4):
+        for _ in range(6):
             clock.t += 1.0
             f.out()
         self.feed(f, 3, 0, sb.LS_VALID | 1)            # rx errors (run 3 carries that count) 1
@@ -677,7 +728,7 @@ class FeedV3(unittest.TestCase):
         wait(9, 0.4)                                    # within a burst: smoothed, not taken whole
         self.assertAlmostEqual(f.rtt, 0.16, places=3)
 
-    def test_an_older_v2_hook_is_asked_a_few_times_then_left_alone(self):
+    def test_an_older_v2_hook_is_asked_a_few_times_then_only_now_and_then(self):
         clock = Clock()
         f = sb.LsFeed(0, 1, 2, clock)
         for fr in range(300):
@@ -687,9 +738,25 @@ class FeedV3(unittest.TestCase):
         for _ in range(4 * sb.LS_RATE_TRIES):
             clock.t += sb.LS_RATE_S
             n += len(self.rates(f.out()))
-        self.assertEqual(n, sb.LS_RATE_TRIES)
+        self.assertEqual(n, sb.LS_RATE_TRIES + 2)       # 16 s: 8 quick asks, then one every LS_RATE_SLOW_S
         self.assertFalse(f.v3)
         self.assertIsNone(f.link()["held"])
+
+    def test_a_hook_that_lost_every_quick_ask_still_goes_every_run(self):
+        clock = Clock()
+        f = sb.LsFeed(0, 1, 2, clock)
+        for fr in range(600):
+            f.add(fr, bytes([0]))
+        f.feed(sb.ls_up(0, 0, 0, v2=True))
+        f.fast = True                                   # a short round trip: it should send every run
+        for _ in range(sb.LS_RATE_TRIES):               # every quick ask lost (an overrun while the game boots)
+            clock.t += sb.LS_RATE_S
+            f.out()
+        clock.t += sb.LS_RATE_SLOW_S
+        got = self.rates(f.out())
+        self.assertEqual(len(got), 1)
+        f.feed(sb.ls_up(1, 0, 0, lead=sb.LS_LEAD_EVERY | 3))
+        self.assertTrue(f.v3 and f.every)
 
     def test_lead_is_the_fewest_held_over_the_last_window_and_none_is_no_sample(self):
         f = sb.LsFeed(0, 1, 2, Clock())

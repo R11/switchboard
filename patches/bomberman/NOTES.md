@@ -86,7 +86,8 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   to press START" on the page until P1's first START is in a bundle.
 - While it sends nothing else (a load), the hook sends an old run (its run - 2) every 8 fields. The helper plays no
   pad from it; it only tells a reset console (silent) from a loading one. A helper that has seen one and then hears
-  nothing for 1.5 s leaves the session, and the host plays that seat as an idle pad at once.
+  nothing for 1.5 s leaves the session, and the host plays that seat as an idle pad at once; 6 s when the last packet
+  said it waits for a bundle (a wait repeats it only every ~2 s).
 - A press shorter than an input step still counts: the pad sent up is every button held in any field since the last
   send, not the last field's.
 - A seat with nobody in it at the start (a gap between players, or a console the host started without) is pad 0xFE
@@ -211,11 +212,47 @@ host (its bomber stands still); the others go on. A seat whose host disappears p
 call drops plays on as the stock disc. A console that hangs with its helper alive holds everyone (helper tests:
 test_lockstep; not run on the bench).
 
+## Ten seats on modem lines (2026-11-28)
+
+rig/bomb10.py, NAS disc E5C67C32 (unchanged). Every console but the MiSTer sits behind a modeled call (rig/modemline.py):
+`--line 14400,15` (then some on 14400,60) with `--drop-on-boot 22`, and the Saturn's modem hands the UART a byte every
+0.69 ms whether or not the FIFO has room. SAT1 (Satiator, host, P1) and MAC2 (MiSTer-style) are Beetle consoles; BOT4-10
+are rig/hookbot.py consoles (this hook's wire, 59.94 fields/s, FIFO read once a field); R11 is the MiSTer (its own
+call, the daemon's 1200 us a byte, 833 B/s). Wide stage, ten bombers, every pad busy (7.8 changes/s; the real player
+in session 00089677 made 2.1). Referents: each helper's own 10 s lines (frames/s, B/s into its Saturn, delay), the
+hooks' own counts (rx errors), the host's desyncs, SHA-1 digests on every helper.
+
+| Room | helper | frames/s | down B/s | delay | rx errors (Beetle / bots / R11) | digests |
+|---|---|---|---|---|---|---|
+| 10 seats, 14400,15, 10 min (BE9FD981) | main b46f76a | 2-5, then none from frame 8783 | max 349 | 11 | 156-199 / 52-75 / 0 | equal to 8399 |
+| 10 seats, 14400,15, 10 min (24E0E1F1) | this | 50 (the game's own pace) | 296-299, max 371 | 10-11 | 8-24 / 0-1 / 0 | equal to 60599 |
+| the same, 4 of 10 on 14400,60, 8 min | this | 60 (Team battles) | 347, max 371 | 14-16 | 6-15 / 0-2 / 0 | (same session) |
+| 10 seats, MiSTer at 694 us, 8 min (9CBB78AB) | main | 3 | max 121-155 | 10-11 | 331-351 / 110-215 / 239 | equal to 6599 |
+| 10 seats, MiSTer at 694 us, 8 min (477B7B17) | this | 50 | 294-295, max 363 | 11 | 6-11 / 0-1 / 0 | equal to 28799 |
+| 5 seats (2 Beetle, 3 bots), 4 min + 4 min on 14400,60 (6D690A3D) | main | 4 | 18-69 | 14 | 207-279 / 39-49 / - | equal to 6599 |
+| the same (C34B0EC3) | this | 50 | 200, max 239 | 10-11, then 14-17 | 2-4 / 0-2 / - | equal to 28799 |
+| 2 seats (2 Beetle), the same (15B129B1) | main | none (a go-back every few seconds) | 4-52 | 14 | 5-21 / - / - | equal to 5399 |
+| the same (2CE7E1D9) | this | 60 | 156, max 173 | 9-11, then 14-15 | 0-2 / - / - | equal to 32999 |
+| 2 seats, old rig (FIFO held, "play" pads; A714A655) | main | 60 | 115 | 9, then 14 | 0 / - / - | equal to 32999 |
+| the same (8B86061F) | this | 60 | 114 | 10, then 15 | 0 / - / - | equal to 32999 |
+
+The 694 us rows are the hardware check: the MiSTer core's FIFO fed at a real NetLink's byte spacing. The old-rig rows
+reproduce c1196bd's bench (2 players: 9-10 on 14400,15, 15 on 14400,60). Ten busy pads need
+~300 B/s into each Saturn (21% of a 14400 call, 36% of the MiSTer's pace); the helper allows a v2/v3 hook at most
+640 B/s (16 bytes in any 1.5 fields). In a ten-bomber Wide battle the game itself runs 46-50 runs/s with no network
+(harness.py, 464 runs in 600 fields), so 50 frames/s is the game; the MiSTer runs it slightly slower than Beetle and is
+the last pad in most frames, so faster consoles count stalls waiting for it. Bots never run the game, so their stall
+counts are not comparable. The Beetle consoles' remaining rx errors are the rig's: dlink hands each emulated frame
+the bytes that came in since the last one, so two of the helper's sends land in one frame when the rig's frames do not
+keep wall time (of the 73 overruns dlink logged in these runs, 33 were in a frame handed more than 16 bytes and 26 came
+with a frame longer than a field, overlapping; the rest are the next frame's share of such a burst); the bots and the MiSTer at 694 us, which read on time, count 0-2.
+
 ## Open
 
 - The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate; 16 of them in v2) is uncalibrated on
   hardware.
 - A packet every run (v3, a short round trip) on a real 14400 line: the rig's line model only.
+- Ten real consoles on real lines: not run (one MiSTer, two Beetle consoles and seven modeled bots).
 - Why VDP2's VBLANK flag did not serve as a timer on the MiSTer while waiting with interrupts masked.
 - Whether the offline RNG reset runs at boot only or per round (no desync seen, so not needed yet).
 - Real hardware: a room start on a real Saturn (Satiator, NetLink, DreamPi) reaches GO; before the fix above the
