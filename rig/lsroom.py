@@ -279,6 +279,11 @@ def report(out, sid=None):
             over = int(ov[-1]) if ov else 0
         dg = bomb10.digests(text, sid)
         summary[name] = dict(digest=dg[-1] if dg else None, uart_overruns=over, phases={})
+        emu = []
+        if rig.exists():
+            day = time.strftime("%Y-%m-%d ", time.localtime(t.get("start", time.time())))
+            emu = [(time.mktime(time.strptime(day + m[0], "%Y-%m-%d %H:%M:%S")), float(m[1])) for m in
+                   re.findall(r"^(\d\d:\d\d:\d\d) emulator ([\d.]+) frames/s", rig.read_text(errors="replace"), re.M)]
         for tag in ("p1", "p2"):
             t0, t1 = t.get(tag), t.get(tag + "_end")
             if not t0:
@@ -294,6 +299,9 @@ def report(out, sid=None):
                       delay_med=statistics.median(r["delay"] for r in sel), stalls=b1["stalls"] - b0["stalls"],
                       rx=b1["rx"] - b0["rx"], gobacks=b1["goback"] - b0["goback"], hook=b1["hook"],
                       frames=b1["frame"] - b0["frame"], secs=len(sel) * 10 - 10)
+            ef = [v for ts, v in emu if t0 <= ts <= (t1 or 1e12)]
+            if ef:
+                ph["emu_fps"] = statistics.median(ef)
             dm = re.findall(r"desyncs (\d+)", b1["rest"])
             if dm:
                 ph["desyncs"] = int(dm[-1])
@@ -308,7 +316,8 @@ def report(out, sid=None):
                 print("  %-6s %4s/%-4s %6s/%-6s %4s  %6s/%-4s %6d %4d %6d   %s  %d%s" % (
                     name, ph["fps_med"], ph["fps_min"], ph["down_med"], ph["down_max"], ph["up_med"], ph["delay"],
                     ph["delay_med"], ph["stalls"], ph["rx"], ph["gobacks"], ph["hook"], ph["frames"],
-                    "  desyncs %d" % ph["desyncs"] if "desyncs" in ph else ""))
+                    "  desyncs %d" % ph["desyncs"] if "desyncs" in ph else "") +
+                    ("  (emulator %.0f fields/s)" % ph["emu_fps"] if "emu_fps" in ph else ""))
     print("\ndigests:", json.dumps({n: s["digest"] for n, s in summary.items()}))
     print("dlink UART overruns:", json.dumps({n: s["uart_overruns"] for n, s in summary.items()
                                               if s["uart_overruns"] is not None}))
