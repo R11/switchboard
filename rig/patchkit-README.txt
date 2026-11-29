@@ -46,10 +46,11 @@ version, because a different version would make a disc that does not work online
   SBWWS     Sega Worldwide Soccer 98 (Japan)                   764ac185df0074cf9e38235f1a0d7505
   SBTUSK    Shadows of the Tusk (Japan)                        f474b0c3418a7516a77ad05ab7ee6ba2
   SBRALJ    Sega Rally Championship Plus (Japan)               18ef32c494da9957aea796ce04e2abf5
+  SBVFR     Virtua Fighter Remix for SegaNet (Japan)           f205e50169703a8a00adc8d54717f73c
 
-  SBRALJ's disc is for Japanese consoles only (the others in this list boot anywhere). A Satiator
-  boots it on any console from the menu or a room. Its image needs a .cue: one FILE per track, Track 1 MODE1/2352, the rest
-  AUDIO with INDEX 00 00:00:00 and INDEX 01 00:02:00.
+  SBRALJ and SBVFR are for Japanese consoles only (the others above boot anywhere); a Satiator
+  boots them on any console from the menu or a room. SBRALJ's image needs a .cue: one FILE per
+  track, Track 1 MODE1/2352, the rest AUDIO with INDEX 00 00:00:00 and INDEX 01 00:02:00.
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 

@@ -57,6 +57,8 @@ GAMES = {
                ["--dial", "#164#", "--wait", "#064#"], "e345a8e79fc8c1fff900807d6498f498"),
     "SBRALJ": ("Sega Rally Championship Plus (Japan)", "18ef32c494da9957aea796ce04e2abf5", None,
                ["--dial", "#165#", "--wait", "#065#"], "a234ca4303e05674c1a2334df8feebc0"),
+    "SBVFR": ("Virtua Fighter Remix for SegaNet (Japan)", "f205e50169703a8a00adc8d54717f73c", None,
+              ["--dial", "#166#", "--wait", "#066#"], "719e1ff1422f0051f4e8eba5cd19e7db"),
     "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
                ("bomberman/mkbomb.py", "bomb", ["--loader", str(H2H_LIB / "LOADER.BIN")]), SB,
                "b8de9ac86991163daf07eea43262c1dd"),
