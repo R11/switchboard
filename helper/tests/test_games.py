@@ -500,18 +500,21 @@ class MenuClient(PickBase):
         self.menu()
         self.assertEqual(self.ask(LOADING, b"\x00\x00\x00")[2][0], sb.E_BAD_BODY)
 
-    def test_list_kept_across_calls_and_lapses_when_the_saturn_stays_away(self):
+    def test_list_kept_while_the_saturn_is_away_and_dropped_by_a_disc_not_in_it(self):
+        """A real Satiator's Reset boots the image again, not the menu: a player back on the game they booted from the
+        list, however long after the session, still has the list."""
         self.menu()
         self.send_list()
         self.h.call_ended(self.call)
         self.h.set_presence(False)
-        self.run_for(sb.GONE_LEAVE_S - 5)
-        self.h.set_presence(True)
+        self.run_for(3 * sb.GONE_LEAVE_S)
         self.disc_hello()
+        self.h.set_presence(True)
         self.assertEqual(len(self.h.client_games), 6)            # the disc's switchboard does not resend it
-        self.h.set_presence(False)
-        self.run_for(sb.GONE_LEAVE_S + 1)
-        self.assertIsNone(self.h.client_games)
+        self.assertFalse(self.h.games_source()[2])
+        self.call = self.h.new_call()
+        self.assertEqual(self.ask(sb.T_HELLO, hello(5, OTHER, b"ELSEWHERE"))[0], sb.T_WELCOME)
+        self.assertIsNone(self.h.client_games)                   # another Saturn or a CD: the folders again
 
     def disc_hello(self):
         self.call = self.h.new_call()

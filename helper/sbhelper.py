@@ -6577,8 +6577,6 @@ class Helper:
 
     def next_due(self):
         due = [t for t in (self.launch_at, self.pick_until, self.loading_until) if t is not None]
-        if self.client_games is not None and self.away_since is not None:
-            due.append(self.away_since + GONE_LEAVE_S)
         lt = self.lt.next_due()
         if lt is not None:
             due.append(self.clock() + lt)
@@ -6599,9 +6597,6 @@ class Helper:
             if self.links:
                 self.links.loading = self.links.want_launch = False
                 self.links._info_all()
-        if self.client_games is not None and self.away_since is not None and now - self.away_since >= GONE_LEAVE_S:
-            log.info("the Saturn's game list lapsed: away %.0f s", now - self.away_since)
-            self.client_games, self.client_part = None, {}
 
     def _launch(self, now):
         """Send the pending load_core, or wait while Main restarts (a core loading, MiSTer_cmd without a reader)."""
@@ -6863,6 +6858,10 @@ class Helper:
                 return self._error(seq, E_BAD_BODY)
             call.update(hello=True, ver=ver, caps=caps)
             self.saturn_ver, self.saturn_caps = ver, caps
+            if self.client_games is not None and not caps & CAP_LOADS_DISCS and self.game and \
+                    self.game not in self.client_games:
+                log.info("the Saturn's game list dropped: %08X %r is not in it", self.game, self.title)
+                self.client_games, self.client_part = None, {}
             if self.links:
                 self.links.rooms_client = bool(caps & CAP_ROOMS)
             was = call.pop("relay_game", 0)
