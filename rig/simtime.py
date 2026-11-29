@@ -590,6 +590,8 @@ class SimBeetle:
         self.F_range = (1.0, 0.0)
         self.ov_log = []                # (virtual s, hook run, bytes lost in that field)
         self.up_bytes = 0
+        self.debug_peek = [["dbg", os.environ["SIMTIME_PEEK"].split(":")[0], int(os.environ["SIMTIME_PEEK"].split(":")[1])]] \
+            if os.environ.get("SIMTIME_PEEK") else []
         self.shot_every = int(os.environ.get("SIMTIME_SHOTS", "0")) or None
         self.shot_at = self.shot_every
 
@@ -640,7 +642,7 @@ class SimBeetle:
                     u = self.c
                 inc.append([self._to_ticks(u), b])
         # the driver starts with the hook in RAM (rig/lsroom.py starts it at GO, past the BIOS)
-        req = dict(frames=1, buttons=self.driver() if self.armed else [], peek=self.game.peeks())
+        req = dict(frames=1, buttons=self.driver() if self.armed else [], peek=self.game.peeks() + self.debug_peek)
         if inc:
             req["incoming"] = inc
         if self.fields == 0:
@@ -680,6 +682,8 @@ class SimBeetle:
         if not self.armed:
             self.arm_patch = self.game.arm(mem, self.seeds)
         self.run = self.game.run_of(mem) if self.armed else -1
+        if "dbg" in mem and self.sim.trace is not None:
+            self.sim.trace.append((round(self.c - 1000.0, 4), self.helper.name, "peek", mem["dbg"]))
         sent = r.get("sent") or []
         if sent:
             by_t = collections.OrderedDict()
@@ -732,7 +736,8 @@ class Sim:
         self.game = GAMES[game](self)
         self.helpers, self.consoles, self.calls, self.beetles = [], [], [], []
         self.t_end = None
-        self.trace = [] if os.environ.get("SIMTIME_TRACE") else None     # every call's bytes at the helper
+        # SIMTIME_TRACE=1: every call's bytes at its helper, and SIMTIME_PEEK=ADDR:N of each Beetle's RAM every field
+        self.trace = [] if os.environ.get("SIMTIME_TRACE") else None
         self.meta = dict(game=game, seats=seats, beetles=self.nbeetle, lines=lines, seed=seed, deliver=deliver,
                          peer_ms=peer_ms, settle=settle, phases_offset=phases, mixed=mixed,
                          helper=str(helper or "this checkout"),
@@ -910,6 +915,8 @@ class Sim:
             if self.clock() - last_say >= 30:
                 last_say = self.clock()
                 self.say("runs", " ".join("%s:%d" % (b.helper.name, b.run) for b in bs))
+                for h in self.helpers:
+                    h.logf.flush()
         if self.t_end is None:
             self.say("never reached the measured phase within %.0f s" % self.cap)
         self.meta["forced_steps"] = forced
@@ -1080,12 +1087,12 @@ FULL = [
                  mixed=[2, 4, 7])),
     ("bomb2", dict(game="bomb", seats=2, beetles=2, line="14400,15", secs=240, line2="14400,60", secs2=240)),
     ("bomb10", dict(game="bomb", seats=10, beetles=2, line="14400,15", secs=600, line2="14400,60", secs2=480,
-                    mixed=[2, 3, 6, 9])),
+                    mixed=[2, 3, 6, 9], floor=45)),       # ten bombers' battle runs 46-50 frames/s offline
 ]
 
 
-def verdict(summary):
-    """The quick check's gate: every seat holds the same bundles, no desync, the room near game pace. [] passes."""
+def verdict(summary, floor=55):
+    """The gate: every seat holds the same bundles, no desync, the room at game pace (floor frames/s). [] passes."""
     bad = []
     seats = summary["seats"]
     dg = {s["digest"][1] if s["digest"] else None for s in seats.values()}
@@ -1095,7 +1102,7 @@ def verdict(summary):
         for k, r in s["phases"].items():
             if r.get("desyncs"):
                 bad.append("%s phase %s (%s): %d desyncs" % (name, k, r["line"], r["desyncs"]))
-            if r["fps_med"] < 55:
+            if r["fps_med"] < floor:
                 bad.append("%s phase %s (%s): %s frames/s" % (name, k, r["line"], r["fps_med"]))
     if not any(s["phases"] for s in seats.values()):
         bad.append("no measured phase")
@@ -1171,7 +1178,8 @@ def main():
     else:
         base = Path(a.out or "/tmp/simtime/full")
         only = set(a.only.split(",")) if a.only else None
-        todo = [(n, kw) for n, kw in FULL if not only or n in only]
+        todo = [(n, dict(kw)) for n, kw in FULL if not only or n in only]
+        floors = dict((n, kw.pop("floor", 55)) for n, kw in todo)
         base.mkdir(parents=True, exist_ok=True)
         procs = []
         for name, kw in todo:           # each row its own process, --jobs at once
@@ -1188,7 +1196,7 @@ def main():
         rows = [(n, json.loads((base / n / "report.json").read_text())) for n, _ in procs
                 if (base / n / "report.json").exists()]
         matrix(rows)
-        bad = [(n, verdict(s)) for n, s in rows]
+        bad = [(n, verdict(s, floors[n])) for n, s in rows]
         for n, b in bad:
             for x in b:
                 print("  %s: %s" % (n, x))
