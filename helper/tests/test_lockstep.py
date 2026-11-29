@@ -545,6 +545,45 @@ class FeedV2(unittest.TestCase):
             self.assertEqual([r for _, r in out[:f.sent]], rows[:f.sent])
         self.assertGreaterEqual(f.sent, 390)
 
+    def test_seven_two_byte_pads_all_changing_never_overrun_a_fifo_read_once_a_field(self):
+        """Death Tank's largest bundle is 18 bytes: whole, it reaches a 16-byte FIFO between two reads a quarter of the
+        time at 14400. Cut at the window, it crosses a read."""
+        clock = Clock()
+        seats = 7
+        f = sb.LsFeed(0, seats, 6, clock, width=2)
+        rows = [bytes((fr + s) & 0xFF for s in range(2 * seats)) for fr in range(300)]
+        for fr, row in enumerate(rows):
+            f.add(fr, row)
+        sends, t0 = [], clock.t
+        for run in range(300):
+            f.feed(sb.ls_up(run, 0, 0, 2, v2=True, lead=0x20))
+            for _ in range(17):
+                clock.t += 0.001
+                data = f.out()
+                if data:
+                    sends.append((clock.t, data))
+        char = 10 / 14400.0
+        arrive, nxt = [], 0.0
+        for t, data in sends:
+            for b in data:
+                nxt = max(nxt, t + 0.03) + char
+                arrive.append((nxt, b))
+        for phase in range(0, 17, 2):
+            read, lost, fifo, got, k, out = t0 + phase / 1000.0, 0, [], sb.LsDownParser(seats, 2), 0, []
+            while k < len(arrive):
+                read += sb.LS_FIELD_S
+                while k < len(arrive) and arrive[k][0] <= read:
+                    if len(fifo) >= 16:
+                        lost += 1
+                    else:
+                        fifo.append(arrive[k][1])
+                    k += 1
+                out += got.feed(bytes(fifo))
+                fifo = []
+            self.assertEqual((lost, got.bad), (0, 0), "phase %d ms" % phase)
+            self.assertEqual([r for _, r in out], rows[:len(out)])
+        self.assertGreater(f.sent, 150)
+
     def test_a_skipped_run_plays_the_pad_before_it(self):
         f = sb.LsFeed(0, 1, 4)
         self.assertEqual(self.feed(f, 0, 7), [(4, 7)])
@@ -645,6 +684,35 @@ class FeedV3(unittest.TestCase):
             if data[k] == sb.LS_RATE and k + 3 < len(data) and sb.ls_chk(data[k + 1:k + 3]) == data[k + 3]:
                 out.append(data[k + 2])
         return out
+
+    def test_a_go_back_after_a_skipped_packet_ending_in_a9_is_taken(self):
+        """The hooks take the byte after any A9 as RESET's second byte. A hook that lost a bundle skips the packets after
+        it; when the last of them ends in A9 the go-back's first sync is swallowed, and every go-back after it is the
+        same bytes: frozen for good (10-seat Bomberman 5780DD1F, both Beetle hooks at RESET's first state)."""
+        x = next(v for v in range(256) if sb.ls_down(2, bytes([2]), bytes([v]))[-1] == sb.LS_RESET)
+        clock = Clock()
+        f = sb.LsFeed(0, 1, 2, clock)
+        for fr in range(40):
+            f.add(fr, bytes([1 if fr == 0 else 2 if fr == 1 else x]))
+        f.feed(sb.ls_up(0, 0, 0, v2=True, lead=0 | sb.LS_LEAD_EVERY))
+        f.rate_t = clock.t + 100
+        first = f.out()
+        self.assertEqual(f.sent, 3)
+        hook = sb.LsDownParser(1)
+        hook.feed(first[5:])                            # bundle 0 lost to an overrun: 1 and 2 are skipped
+        for _ in range(3):
+            clock.t += 3.0
+            f.feed(sb.ls_up(0, 0, sb.LS_STALL, v2=True, lead=0 | sb.LS_LEAD_EVERY))
+            hook.feed(f.out())
+        self.assertGreater(hook.next, 0)
+        self.assertEqual(hook.resets, 0)
+
+    def test_the_parser_loses_the_sync_after_a_stray_a9_as_the_hooks_do(self):
+        p = sb.LsDownParser(1)
+        self.assertEqual(p.feed(bytes([0x11, sb.LS_RESET]) + sb.ls_down(0, b"\0", b"\x07")), [])
+        self.assertEqual(p.feed(bytes([sb.LS_RESET, 0]) + sb.ls_down(0, b"\0", b"\x07")), [(0, b"\x07")])
+        self.assertEqual(p.feed(sb.ls_reset()), [])
+        self.assertEqual(p.resets, 1)
 
     def test_lead_and_rate_survive_the_codecs(self):
         p = sb.LsUpParser()

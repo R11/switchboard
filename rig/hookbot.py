@@ -11,7 +11,7 @@ import time
 
 from modemline import ModemLine, Uart16550
 
-SYNC, SPAN, UPSYNC2, RATE, UPSYNC3 = 0xA5, 0xA7, 0xA6, 0xA8, 0xA4
+SYNC, SPAN, UPSYNC2, RATE, UPSYNC3, RESET = 0xA5, 0xA7, 0xA6, 0xA8, 0xA4, 0xA9
 NONE, EVERY = 31, 0x20
 STALL, VALID = 0x80, 0x40
 QN, UPK = 32, 5
@@ -87,8 +87,12 @@ class HookConsole:
                 self.c = rol(0x5A, b)
                 self.st = 2 if st == 1 else 7
             else:
-                self.st = 1 if b == SYNC else 6 if b in (SPAN, RATE) else 0
+                self.st = 1 if b == SYNC else 6 if b in (SPAN, RATE) else 9 if b == RESET else 0
                 self.rate = b == RATE
+        elif st >= 9:                       # the hooks' RESET check: the byte after an A9 is taken, sync or not
+            self.st = st + 1 if b == (0x52, 0x53, 0x9E)[st - 9] else 0
+            if self.st == 12:
+                self.st = 0
         elif st in (2, 5):
             lo = st == 2
             if b >> (min(self.seats, 8) if lo else self.seats - 8):

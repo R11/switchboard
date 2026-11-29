@@ -2537,6 +2537,12 @@ def ls_reset():
     return bytes([LS_RESET]) + body + bytes([ls_chk(body)])
 
 
+def ls_pad_reset(pkt):
+    """A packet ending in A9 gets a 00 after it: a hook that skips the packet takes the A9 as RESET's first byte and
+    the byte after it as RESET's second, so the next packet's sync would be lost (every go-back from there, too)."""
+    return pkt + b"\x00" if pkt[-1] == LS_RESET else pkt
+
+
 def ls_span(frame, n):
     """n bundles from frame on, each the same as the one before it (a v2 hook)."""
     body = bytes([frame & 0xFF, n])
@@ -2624,6 +2630,7 @@ class LsDownParser:
         self.rate = None                # the runs of the last LS_RATE (a v3 hook then sends A4)
         self.is_rate = False
         self.masks = 2 if seats > 8 else 1
+        self.resets = 0
 
     def feed(self, data):
         out = []
@@ -2632,8 +2639,13 @@ class LsDownParser:
                 if self.st and b == self.next & 0xFF:
                     self.body, self.st = bytearray([b]), 2 if self.st == 1 else 7
                 else:
-                    self.st = 1 if b == SYNC else 6 if b in (LS_SPAN, LS_RATE) else 0
+                    self.st = 1 if b == SYNC else 6 if b in (LS_SPAN, LS_RATE) else 9 if b == LS_RESET else 0
                     self.is_rate = b == LS_RATE
+            elif self.st >= 9:              # the hooks take the byte after any A9 as RESET's 52, sync or not
+                self.st = self.st + 1 if b == (0x52, 0x53, 0x9E)[self.st - 9] else 0
+                if self.st == 12:
+                    self.resets += 1
+                    self.st = 0
             elif self.st == 7:
                 self.body.append(b)
                 self.st = 8
@@ -2888,7 +2900,7 @@ class LsFeed:
         # every packet must earn room for the largest bundle, or a bundle where every pad changed is never sent
         self.burst = max(LS_BURST, 4 + (seats > 8) + seats * width)
         self.burst_max = max(LS_BURST_MAX, self.burst)
-        self.fifo = max(LS_FIFO, 4 + (seats > 8) + seats * width)
+        self.tail = b""                # the rest of a packet the FIFO window cut (A6, A4): sent before anything else
         self.win = collections.deque()  # (time, bytes) sent to an A6/A4 hook within the last LS_FIFO_WIN_S
         self.win_bytes = 0
         self.stalled = False            # its last packet said it waits for a bundle
@@ -3081,7 +3093,7 @@ class LsFeed:
             return self.credit
         while self.win and self.win[0][0] <= now - LS_FIFO_WIN_S:
             self.win_bytes -= self.win.popleft()[1]
-        return self.fifo - self.win_bytes
+        return LS_FIFO - self.win_bytes
 
     def _spend(self, now, n):
         if self.v2:
@@ -3102,17 +3114,25 @@ class LsFeed:
         now = self.clock()
         if self.run < 0:
             return data
+        if self.tail:
+            n = max(0, min(len(self.tail), self.room(now)))
+            data, self.tail = self.tail[:n], self.tail[n:]
+            self._spend(now, n)
+            if self.tail:
+                self.down_bytes += n
+                return data
         if not self.v2 and (self.probe_t is None or now - self.probe_t >= LS_PROBE_S):
             self.probe_t = now
-            data += ls_span(self.sent, 0)
+            data += ls_pad_reset(ls_span(self.sent, 0))
         want = self.want_every()
         every = LS_RATE_S if self.v3 or self.rate_tries < LS_RATE_TRIES else LS_RATE_SLOW_S
         if self.v2 and (self.v3 and self.every != want or not self.v3) and \
-                (self.rate_t is None or now - self.rate_t >= every) and self.room(now) >= 4:
+                (self.rate_t is None or now - self.rate_t >= every) and self.room(now) >= 5:
             self.rate_t = now
             self.rate_tries += not self.v3
-            self._spend(now, 4)
-            data += ls_rate(self.sent, 1 if want else LS_UPK)
+            pkt = ls_pad_reset(ls_rate(self.sent, 1 if want else LS_UPK))
+            self._spend(now, len(pkt))
+            data += pkt
         end = self.run + self.queue          # first frame past the window
         while self.sent < self.have and self.sent < end:
             prev = self.bundles.get(self.sent - 1, idle) if self.sent else idle
@@ -3124,14 +3144,20 @@ class LsFeed:
                 pkt = ls_span(self.sent, n)
             else:
                 pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
-            if len(pkt) > self.room(now):
+            pkt = ls_pad_reset(pkt)
+            room = self.room(now)
+            if len(pkt) > room and not (self.v2 and len(pkt) > LS_FIFO and room > 0):
                 break
+            if len(pkt) > room:             # a 16-byte FIFO read once a field takes a larger bundle over two reads
+                pkt, self.tail = pkt[:room], pkt[room:]
             data += pkt
             self._spend(now, len(pkt))
             for fr in range(self.sent, self.sent + n):
                 self.sent_at[fr] = now
                 self.sent_at.pop(fr - self.queue, None)
             self.sent += n
+            if self.tail:
+                break
         self.down_bytes += len(data)
         return data
 
@@ -6577,8 +6603,6 @@ class Helper:
 
     def next_due(self):
         due = [t for t in (self.launch_at, self.pick_until, self.loading_until) if t is not None]
-        if self.client_games is not None and self.away_since is not None:
-            due.append(self.away_since + GONE_LEAVE_S)
         lt = self.lt.next_due()
         if lt is not None:
             due.append(self.clock() + lt)
@@ -6599,9 +6623,6 @@ class Helper:
             if self.links:
                 self.links.loading = self.links.want_launch = False
                 self.links._info_all()
-        if self.client_games is not None and self.away_since is not None and now - self.away_since >= GONE_LEAVE_S:
-            log.info("the Saturn's game list lapsed: away %.0f s", now - self.away_since)
-            self.client_games, self.client_part = None, {}
 
     def _launch(self, now):
         """Send the pending load_core, or wait while Main restarts (a core loading, MiSTer_cmd without a reader)."""
@@ -6863,6 +6884,10 @@ class Helper:
                 return self._error(seq, E_BAD_BODY)
             call.update(hello=True, ver=ver, caps=caps)
             self.saturn_ver, self.saturn_caps = ver, caps
+            if self.client_games is not None and not caps & CAP_LOADS_DISCS and self.game and \
+                    self.game not in self.client_games:
+                log.info("the Saturn's game list dropped: %08X %r is not in it", self.game, self.title)
+                self.client_games, self.client_part = None, {}
             if self.links:
                 self.links.rooms_client = bool(caps & CAP_ROOMS)
             was = call.pop("relay_game", 0)

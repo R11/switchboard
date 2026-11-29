@@ -175,7 +175,7 @@ def mister_busy(on):
         ssh("rm -f /tmp/mbusy.stop; cat > /tmp/mbusy.py <<'EOF'\n%s\nEOF\n(nohup python3 /tmp/mbusy.py > /dev/null 2>&1 &)"
             % MBUSY)
     else:
-        ssh("touch /tmp/mbusy.stop; sleep 1; pkill -f /tmp/mbusy.py; rm -f /tmp/mbusy.py /tmp/mbusy.stop")
+        ssh("touch /tmp/mbusy.stop; sleep 1; kill $(ps | grep /tmp/mbusy.py | grep -v grep | awk '{print $1}') 2>/dev/null; rm -f /tmp/mbusy.py /tmp/mbusy.stop")
 
 
 def mister_press(btn, n=1, gap=1.0):
@@ -186,7 +186,7 @@ def mister_press(btn, n=1, gap=1.0):
 
 def mister_stop():
     mister_busy(False)
-    print(ssh("echo quit > /tmp/padfifo; sleep 1; pkill -f /tmp/padd.py; rm -f /tmp/padfifo /tmp/padd.py /tmp/pad.py "
+    print(ssh("echo quit > /tmp/padfifo; sleep 1; kill $(ps | grep /tmp/padd.py | grep -v grep | awk '{print $1}') 2>/dev/null; rm -f /tmp/padfifo /tmp/padd.py /tmp/pad.py "
               "/tmp/padd.log; echo 'load_core /media/fat/menu.rbf' > /dev/MiSTer_cmd; sleep 4; for b in $(ls "
               "/sys/bus/hid/devices | grep %s); do [ -e /sys/bus/hid/drivers/nintendo/$b ] || echo $b > "
               "/sys/bus/hid/drivers/nintendo/bind 2>/dev/null; done; sleep 2; echo bound: $(ls "

@@ -636,9 +636,11 @@ as deltas on the previous one. At a sync point (a console's pad is FF: its game 
 port with no console reads FF too, and the host also waits for every watching console's pad: until each is FF, port 1
 reads 0, so no console leaves the wait before a watcher reaches it. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles past
-its run. To a v2 or v3 hook it sends never more than 16 bytes (or the largest bundle, if larger) in any 1.5 fields and
-never more than 31 bundles past its run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has
-room, 24 in a field, and these hooks read the 16-byte FIFO once a field. A repeat for a
+its run. To a v2 or v3 hook it sends never more than 16 bytes in any 1.5 fields and never more than 31 bundles past its
+run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has room, 24 in a field, and these hooks
+read the 16-byte FIFO once a field. A bundle larger than 16 bytes (Death Tank's seven 2-byte pads: 18) goes in two
+pieces a window apart. A packet that ends in A9 is followed by 00: the hooks take the byte after any A9 they meet outside
+a packet as RESET's second byte, so a skipped packet ending in A9 would cost the next packet its sync. A repeat for a
 bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trips ago (a modem line holds bundles
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
 Saturn's waits (bundle sent to the wait's end) and asks the host for round trip x frames/s + 3 frames of delay (+4 while
