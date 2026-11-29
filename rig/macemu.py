@@ -108,7 +108,8 @@ def start(a):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(k), NLB=str(NLB))
     if a.satiator:
         env["SS_SATIATOR_DIR"] = os.path.abspath(a.satiator)
-    line = (["--line", a.line] if a.line else []) + (["--drop-on-boot", str(a.drop_on_boot)] if a.drop_on_boot else [])
+    line = (["--line", a.line] if a.line else []) + (["--drop-on-boot", str(a.drop_on_boot)] if a.drop_on_boot else []) + \
+        (["--fifo-hold"] if a.fifo_hold else [])
     p = subprocess.Popen([str(k / ".venv/bin/python"), str(HERE / "dlink.py"), str(M / "discs.m3u"), "--out",
                           str(mac), "--control", str(DL), "--ini", str(ini), "--real-lan"] + line,
                          stdout=open(mac / "stdout.log", "w"), stderr=subprocess.STDOUT, env=env, start_new_session=True)
@@ -321,6 +322,7 @@ def main():
     ap.add_argument("--kit", help="the Beetle kit (default rig/kit.py's; the fake Satiator needs one that has it)")
     ap.add_argument("--line", metavar="BPS,MS")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS")
+    ap.add_argument("--fifo-hold", action="store_true", help="dlink.py --fifo-hold: the line model without the modem's DTE")
     ap.add_argument("--busy-seat", type=int, default=0, help="busy mode's pattern (rig/lsbots.busy_pad's seat)")
     ap.add_argument("--ports", default="7792,7793,20012,7927,20011", help="DL,CTL,UDP,WEB[,CALL]: the dlink control, "
                     "pad, helper UDP, page and local-call ports")

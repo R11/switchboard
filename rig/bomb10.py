@@ -220,7 +220,8 @@ def start(a):
         (d / "state").mkdir(parents=True, exist_ok=True)
         (d / "state" / "netlink_player.txt").write_text(c["name"] + "\n")
         subprocess.run(["/usr/bin/python3", str(HERE / "macemu.py"), "start", "--dir", str(d), "--name", c["name"],
-                        "--kit", KIT, "--line", a.line, "--drop-on-boot", "22", "--busy-seat", str(i),
+                        "--kit", KIT, "--line", a.line, "--drop-on-boot", "22", "--busy-seat", str(i)] +
+                       (["--fifo-hold"] if a.fifo_hold else []) + [
                         "--ports", "%d,%d,%d,%d,%d" % (c["dl"], c["ctl"], c["udp"], c["web"], c["call"])] + where +
                        (["--helper", a.helper] if a.helper else []), env=env, check=True)
     nb = a.bots
@@ -314,8 +315,8 @@ def menus(out, cs, mister):
                 mctl(c, "idle")
 
 
-def busy(out, cs, names, mister, on):
-    mode = "busy" if on else "idle"
+def busy(out, cs, names, mister, on, pads="busy"):
+    mode = pads if on else "idle"
     if names:
         bots_ctl(out, mode)
     for c in cs:
@@ -342,7 +343,7 @@ def run(a):
         room_up(out, cs, names, not a.no_mister)
         t["go"] = time.time()
         menus(out, cs, not a.no_mister)
-        busy(out, cs, names, not a.no_mister, True)
+        busy(out, cs, names, not a.no_mister, True, a.pads)
         t["p1"] = time.time()
         phase(out, cs, a.secs, "p1")
         t["p1_end"] = time.time()
@@ -444,11 +445,11 @@ def report(out, sid=None):
         for tag, t0, t1 in wins:
             if not t0:
                 continue
-            sel = [r for r in rows if t0 <= time.mktime(time.strptime(r["t"][:19], "%Y-%m-%d %H:%M:%S")) <= t1 + 10]
+            sel = [r for r in rows if t0 <= time.mktime(time.strptime(r["t"][:19], "%Y-%m-%d %H:%M:%S")) <= t1]
             if name == "R11":       # the MiSTer's log is in UTC; its rows are picked by the Mac window shifted
                 off = time.localtime(t0).tm_gmtoff
                 sel = [r for r in rows if t0 <= time.mktime(time.strptime(r["t"][:19], "%Y-%m-%d %H:%M:%S")) + off
-                       <= t1 + 10]
+                       <= t1]
             if len(sel) < 2:
                 continue
             a, b = sel[0], sel[-1]
@@ -495,6 +496,8 @@ def main():
     ap.add_argument("--secs", type=float, default=600)
     ap.add_argument("--secs2", type=float, default=0)
     ap.add_argument("--no-mister", action="store_true")
+    ap.add_argument("--pads", default="busy", choices=("busy", "play"), help="every pad in battle (play: bot_pad)")
+    ap.add_argument("--fifo-hold", action="store_true", help="Beetle consoles without the modem's DTE (dlink --fifo-hold)")
     ap.add_argument("--helper", help="the sbhelper every Mac seat runs (default this checkout's)")
     ap.add_argument("--keep", action="store_true", help="leave everything running at the end")
     ap.add_argument("--sid")
