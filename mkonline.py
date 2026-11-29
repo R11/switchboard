@@ -61,6 +61,8 @@ GAMES = {
               ["--dial", "#166#", "--wait", "#066#"], "719e1ff1422f0051f4e8eba5cd19e7db"),
     "SBDEC": ("Decathlete for SegaNet (Japan)", "1a0b6e9a5e8214b6b3b390fda106e06a", None,
               ["--dial", "#167#", "--wait", "#067#"], "477f9feb6e63c5db1d04948da644d22f"),
+    "SBPUYO": ("Puyo Puyo Sun for SegaNet (Japan)", "9e6bf1712a802ead8d2d1d87cbe37a5d", None,
+               ["--dial", "#168#", "--wait", "#068#"], "e40f6b1ddaaa5563d407ec0fa1b9a055"),
     "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
                ("bomberman/mkbomb.py", "bomb", ["--loader", str(H2H_LIB / "LOADER.BIN")]), SB,
                "b8de9ac86991163daf07eea43262c1dd"),

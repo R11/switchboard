@@ -48,10 +48,12 @@ version, because a different version would make a disc that does not work online
   SBRALJ    Sega Rally Championship Plus (Japan)               18ef32c494da9957aea796ce04e2abf5
   SBVFR     Virtua Fighter Remix for SegaNet (Japan)           f205e50169703a8a00adc8d54717f73c
   SBDEC     Decathlete for SegaNet (Japan)                     1a0b6e9a5e8214b6b3b390fda106e06a
+  SBPUYO    Puyo Puyo Sun for SegaNet (Japan)                  9e6bf1712a802ead8d2d1d87cbe37a5d
 
-  SBRALJ, SBVFR and SBDEC are for Japanese consoles only (the others above boot anywhere); a Satiator
-  boots them on any console from the menu or a room. SBRALJ's image needs a .cue: one FILE per
-  track, Track 1 MODE1/2352, the rest AUDIO with INDEX 00 00:00:00 and INDEX 01 00:02:00.
+  SBRALJ, SBVFR, SBDEC and SBPUYO are for Japanese consoles only (the others above boot
+  anywhere); a Satiator boots them on any console from the menu or a room. SBRALJ's image needs a
+  .cue: one FILE per track, Track 1 MODE1/2352, the rest AUDIO with INDEX 00 00:00:00 and
+  INDEX 01 00:02:00.
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
