@@ -36,7 +36,7 @@ os.environ.setdefault("SIM_CORE", "/tmp/dhsmpc/mednafen_saturn_libretro.dylib")
 import realsat as rs  # noqa: E402
 from kit import kit  # noqa: E402
 
-MENU = "/private/tmp/rhw/satmenu/tools/testdisc/build/menutest.cue"
+MENU = rs.MENU
 MEDIA = "/tmp/macemu/online"
 GAMES = {
     "bomberman": dict(disc="SBBOMB", title="BOMBERMAN", pad=("06006070", 2, 0, 0x01), runs=("06005D24", "06005FF8")),

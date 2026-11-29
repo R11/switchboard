@@ -4,7 +4,7 @@ DreamPi (rig/dlink.py --drop-on-boot): a reset or an image boot drops the call, 
 until the helper ends it or the DreamPi notices (~22 s). Mac-only: a local matchmaker and STUN (rig/fakemm.py), links
 and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTer on the LAN never sees these players.
 
-  /usr/bin/python3 rig/realsat.py start OUT --menu MENU_CUE --media DIR [--disc SBBOMB] [--helper2 PATH] [--stale 22]
+  /usr/bin/python3 rig/realsat.py start OUT [--menu MENU_CUE] --media DIR [--disc SBBOMB] [--helper2 PATH] [--stale 22]
                                   [--players N] [--line BPS,MS] [--line1 BPS,MS] [--line2 BPS,MS] [--helper PATH]
   /usr/bin/python3 rig/realsat.py tap OUT N BTN...            presses on player N (1 to 5): A B C X Y Z L R START UP...
   /usr/bin/python3 rig/realsat.py hold OUT N BTN FRAMES
@@ -20,7 +20,8 @@ of a running image can boot that image again (the fake Satiator puts the menu ba
 --helper2: another sbhelper for player 2 (an older one: a helper that never ends a call itself).
 --players: 1 to 5 (default 2). --line: every player's call as a modem line (dlink.py --line), e.g. 2400,120 for the
 measured DreamPi call; --lineN: player N's.
---helper: the sbhelper both players run (default this checkout's; --helper2 still overrides player 2's)."""
+--helper: the sbhelper both players run (default this checkout's; --helper2 still overrides player 2's).
+--menu: default $SB_MENU_CUE, else out/satmenu/menutest.cue (rig/satmenu.sh builds it)."""
 
 import json
 import os
@@ -37,6 +38,7 @@ SWB = HERE.parent
 sys.path.insert(0, str(HERE))
 from kit import kit  # noqa: E402
 
+MENU = os.environ.get("SB_MENU_CUE", str(SWB / "out/satmenu/menutest.cue"))   # rig/satmenu.sh builds it
 NLB = Path(os.environ.get("NLB", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/bridge"))
 BTN = dict(A=0, X=1, START=3, UP=4, DOWN=5, LEFT=6, RIGHT=7, B=8, Y=9, Z=10, C=11, L=12, R=13)
 MM_HTTP, MM_STUN = 18779, 18778
@@ -44,7 +46,7 @@ PLAYERS = dict((n, dict(name="SAT%d" % n, ctl=17800 + n, tcp=21001 + 10 * n, udp
                for n in range(1, 6))
 
 
-def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=None, players=2):
+def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=None, players=2, fifo_hold=False):
     out = Path(out).resolve()
     out.mkdir(parents=True)
     k = kit()
@@ -75,7 +77,8 @@ def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=N
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(k), NLB=str(NLB), SS_SATIATOR_DIR=str(d / "sd"))
         q = subprocess.Popen([str(k / ".venv/bin/python"), str(HERE / "dlink.py"), str(m3u), "--out", str(mac),
                               "--control", str(p["ctl"]), "--ini", str(ini), "--drop-on-boot", str(stale)] +
-                             (["--line", lines[n]] if lines and lines.get(n) else []),
+                             (["--line", lines[n]] if lines and lines.get(n) else []) +
+                             (["--fifo-hold"] if fifo_hold else []),
                              stdout=open(mac / "stdout.log", "w"), stderr=subprocess.STDOUT, env=env,
                              start_new_session=True)
         pids.append(q.pid)
@@ -143,7 +146,7 @@ def main():
         return a[a.index(name) + 1] if name in a else default
     if cmd == "start":
         n = int(opt("--players", "2"))
-        start(out, opt("--menu"), opt("--media"), float(opt("--stale", "22")), opt("--helper2"), opt("--disc", "SBBOMB"),
+        start(out, opt("--menu", MENU), opt("--media"), float(opt("--stale", "22")), opt("--helper2"), opt("--disc", "SBBOMB"),
               dict((k, opt("--line%d" % k, opt("--line"))) for k in range(1, n + 1)), opt("--helper"), n)
     elif cmd == "tap":
         tap(int(a[2]), a[3:])

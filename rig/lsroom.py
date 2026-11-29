@@ -37,7 +37,7 @@ import dh2  # noqa: E402
 import dtplay  # noqa: E402
 import whplay  # noqa: E402
 
-MENU = "/private/tmp/rhw/satmenu/tools/testdisc/build/menutest.cue"
+MENU = rs.MENU
 BOT_CTL = 7894
 BOT_PORT = 20013
 GH_S, FM_S = 0x06003DEC, 0x06002200        # patches/*/build/hook.sym _S (the hook's run is its first word)

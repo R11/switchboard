@@ -28,7 +28,7 @@ import realsat as rs  # noqa: E402
 from dh2 import Ctl  # noqa: E402
 import dtplay  # noqa: E402
 
-MENU = "/private/tmp/rhw/satmenu/tools/testdisc/build/menutest.cue"
+MENU = rs.MENU
 TITLE = "DEATH TANK ZWEI"
 
 
