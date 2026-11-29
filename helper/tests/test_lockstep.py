@@ -439,6 +439,10 @@ class Feed(unittest.TestCase):
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
         self.assertFalse(any(k in "WINTER HEAT" for k in sb.TITLE_START))
 
+    def test_nba_jam_te_is_a_four_seat_lockstep_title(self):
+        self.assertEqual(sb.game_seats("NBA JAM TE"), (4, sb.K_LOCKSTEP, 2, 6))
+        self.assertTrue(any(k in "NBA JAM TE" for k in sb.TITLE_START))
+
     def test_die_hard_lockstep_is_its_own_title(self):
         self.assertEqual(sb.game_seats("DIE HARD ARCADE 2P"), (2, sb.K_LOCKSTEP, 2, 6))
         self.assertEqual(sb.game_seats("DIE HARD ARCADE"), (2, sb.K_RELAY, 1, 0))     # the XBAND build relays

@@ -254,7 +254,7 @@ LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few 
 LS_QUIET_WAIT_S = 6.0       # ... unless its last packet said it waits for a bundle (it repeats that only every ~2 s)
 LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
 TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE 2P", "DEATH TANK ZWEI",   # title waits for START
-               "WINTER HEAT 4P")
+               "WINTER HEAT 4P", "NBA JAM TE")
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
 LS_RESEND_S = 0.05
 LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for was lost, not in flight
@@ -303,7 +303,8 @@ K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
 ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
               ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE 2P", 2, K_LOCKSTEP, 2, 6),
-              ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6))
+              ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6),
+              ("NBA JAM TE", 4, K_LOCKSTEP, 2, 6))
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20

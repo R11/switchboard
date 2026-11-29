@@ -7,7 +7,7 @@ SATURN_LIBS="${SATURN_LIBS:-/Users/r11/Projects/retro/saturn/libs}"
 H2H="${H2H_LIB:-/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library}"
 OUT="$1"
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
-mkdir -p "$OUT"/{bin,lib,patches/bomberman,patches/guardian-heroes,patches/megamix,patches/die-hard,patches/death-tank,patches/winter-heat}
+mkdir -p "$OUT"/{bin,lib,patches/bomberman,patches/guardian-heroes,patches/megamix,patches/die-hard,patches/death-tank,patches/winter-heat,patches/nba-jam}
 cp "$HERE/mkonline.py" "$HERE/mkdisc.py" "$HERE/mkdesc.py" "$SATURN_LIBS/saturn-io/examples/netlink-dialtest/mkcue.py" "$OUT/"
 cp "$HERE/rig/patchkit-README.txt" "$OUT/README.txt"
 cp "$HERE/patches/bomberman/mkbomb.py" "$OUT/patches/bomberman/"
@@ -16,8 +16,9 @@ cp "$HERE/patches/megamix/mkfm.py" "$OUT/patches/megamix/"
 cp "$HERE/patches/die-hard/mkdh.py" "$OUT/patches/die-hard/"
 cp "$HERE/patches/death-tank/mkdt.py" "$OUT/patches/death-tank/"
 cp "$HERE/patches/winter-heat/mkwh.py" "$OUT/patches/winter-heat/"
+cp "$HERE/patches/nba-jam/mknba.py" "$OUT/patches/nba-jam/"
 cp "$HERE/build/switchboard.bin" "$OUT/bin/"
-for p in bomberman:bomb guardian-heroes:gh megamix:mega die-hard:dh death-tank:dt winter-heat:wh; do
+for p in bomberman:bomb guardian-heroes:gh megamix:mega die-hard:dh death-tank:dt winter-heat:wh nba-jam:nba; do
     cp "$HERE/patches/${p%%:*}/build/hook.bin" "$OUT/bin/hook-${p##*:}.bin"
     cp "$HERE/patches/${p%%:*}/build/hook.sym" "$OUT/bin/hook-${p##*:}.sym"
 done

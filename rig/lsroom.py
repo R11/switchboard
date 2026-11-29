@@ -4,7 +4,7 @@
 rig/botround.py bots behind --line (rig/hookbot.py) on realsat's local matchmaker. SAT1 hosts; the game's driver plays
 every Beetle console; after --secs the --mixed seats move to --line2 for --secs2.
 
-  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus [--players 2] [--bots 5]
+  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|nba [--players 2] [--bots 5]
                                  [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60] [--secs 600] [--secs2 480]
                                  [--helper PY] [--media DIR]
   /usr/bin/python3 rig/lsroom.py report OUT [--sid SID]
@@ -48,6 +48,7 @@ GAMES = {
     "fm": dict(disc="SBMEGA", title="FIGHTERS MEGAMIX", hook=FM_S, bots="idle"),
     "gh-story": dict(disc="SBGH", title="GUARDIAN HEROES", hook=GH_S, bots="idle"),
     "gh-versus": dict(disc="SBGH", title="GUARDIAN HEROES", hook=GH_S, bots="idle"),
+    "nba": dict(disc="SBNBA", title="NBA JAM TE", hook=0x06002200, bots="nba"),
 }
 
 
@@ -145,7 +146,12 @@ def drive(out, a, g, stop):
     """The game's driver on every Beetle console (threads or a child process); returns what to stop."""
     ports = [rs.PLAYERS[n]["ctl"] for n in range(1, a.players + 1)]
     procs, ts = [], []
-    if a.game in ("dt", "wh", "dh"):
+    if a.game == "nba":
+        for i, p in enumerate(ports):
+            t = threading.Thread(target=nba_play, args=(Ctl(p), i, g["hook"], stop, out), daemon=True)
+            t.start()
+            ts.append(t)
+    elif a.game in ("dt", "wh", "dh"):
         ctls = [Ctl(p) for p in ports]
 
         class A:
@@ -177,6 +183,25 @@ def drive(out, a, g, stop):
         procs.append(subprocess.Popen(cmd, stdout=open(Path(out) / "driver.log", "w"), stderr=subprocess.STDOUT,
                                       start_new_session=True))
     return ts, procs
+
+
+def nba_play(ctl, i, s, stop, out=None):
+    """rig/lsharness.py's nba_bits for seat i by its hook's run: every button of the runs since the last look; a
+    screenshot every 60 s (in this thread: a second control client can stall the driver)."""
+    from lsharness import PAD_BITS, nba_bits
+    last, shot = None, time.time() + 60
+    while not stop.is_set():
+        run = int.from_bytes(ctl.peek(s, 4) or b"\0" * 4, "big")
+        run = run if run < 1000000 else 0
+        v = 0
+        for r in range(run if last is None or not last < run < last + 60 else last + 1, run + 1):
+            v |= nba_bits(r, i)
+        last = run
+        req = dict(frames=2, buttons=[rs.BTN[n.upper()] for n, b in PAD_BITS.items() if v & b and n.upper() in rs.BTN])
+        if out and time.time() >= shot:
+            shot += 60
+            req["shot"] = "%s_run%06d.png" % (time.strftime("%H%M%S"), run)
+        ctl(**req)
 
 
 def gh_boot(ctl, s):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make the switchboard's online discs from your own disc images.
 
-  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDH, SBDHL, SBTANK, SBWH4, SBLB, ... or 'list')
+  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDH, SBDHL, SBTANK, SBWH4, SBNBA, SBLB, ... or 'list')
   mkonline.py all SOURCE_DIR OUTDIR      every known image found under SOURCE_DIR
 
 Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
@@ -84,6 +84,10 @@ GAMES = {
               ("winter-heat/mkwh.py", "wh", ["--lib", str(H2H_LIB)]),
               SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
               "a26a1f757988adc0390744990379535d"),
+    "SBNBA": ("NBA Jam - Tournament Edition (USA) (3S)", "0b0d85c3ede75eb4409619d3af26368f",
+              ("nba-jam/mknba.py", "nba", ["--lib", str(H2H_LIB)]),
+              SB + ["--mailbox", "06003FFC", "--save", "NBA JAM SAT:060FE000:5D2"],
+              "bec9691346a42fb275a3185c812e7e22"),
 }
 
 

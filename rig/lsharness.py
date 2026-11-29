@@ -35,6 +35,7 @@ GAMES = {
     "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py"),
     "wh": dict(dir="winter-heat", hook_base=0x06003400, mailbox=0x06003FF8, boot=(), mk="mkwh.py", mb=0x06003E00,
                save=0x002FC000),
+    "nba": dict(dir="nba-jam", hook_base=0x06002F10, mailbox=0x06003FF8, boot=(), mk="mknba.py", save=0x060FE000),
 }
 
 
@@ -130,7 +131,32 @@ def wh_bot(frame, seat=1):
     return wh_bits(frame, seat)
 
 
-SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot)}
+def nba_bits(run, seat):
+    """NBA Jam TE, every seat by run (2-byte pad): seat 1 skips the intros and takes the title, MULTI PLAY and NO to
+    initials; every seat joins with START; then each mashes shoot (A), turbo (C) and steals (B) while running about,
+    and every seat presses START twice, a second apart, every 600 runs."""
+    if run < 2400:
+        if seat and run % 120 < 4 and run >= 1680:
+            return 0x0800
+        return 0x0800 if not seat and run % 120 < 4 else 0
+    k = run % 600
+    if k < 4 or 60 <= k < 64:                       # team picks and the matchup; in play a pause, then play on
+        return 0x0800
+    d = (0x8000, 0x8000 | 0x1000, 0, 0x4000, 0x4000 | 0x2000, 0)[((run + 11 * seat) // 40) % 6]
+    b = (0x0400, 0x0200, 0x0100, 0)[((run + 5 * seat) // 9) % 4] if (run + seat) % 18 < 3 else 0
+    return d | b
+
+
+def nba_local(run):
+    v = nba_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def nba_bot(frame, seat=1):
+    return nba_bits(frame, seat)
+
+
+SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "nba": (nba_local, nba_bot)}
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
 DH_LOGIC = ((0x06094000, 0x060AB000), (0x060CB970, 0x060F8000))
@@ -148,7 +174,17 @@ DT_NOISE = ((0x0602EDA4, 0x0602EDAC), (0x0602EDB4, 0x0602EDB8), (0x0603C52C, 0x0
 # busy retries, GFS's work area.
 WH_LOGIC = ((0x06052000, 0x060C0000), (0x00200000, 0x00300000), (0x060FFF3C, 0x060FFF40))
 WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
-LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE)}
+# NBA Jam: the game's data and bss, the module above it, low RAM. NBA_NOISE is each console's own timing: the INTBACK
+# buffer and its offsets, the parse's and the peripheral code's work (word-aligned: work RAM is held in byte-swapped
+# pairs), the field count, the sound driver's command slot pointers and the CD block library's status (the 68K's
+# and the drive's pace), and the peripheral library's tables
+# (0x0604F744, called only by the vblank-in; nothing else reads them).
+NBA_LOGIC = ((0x06050000, 0x06080100), (0x060F0000, 0x060F9000), (0x00200000, 0x00300000))
+NBA_NOISE = ((0x06075414, 0x06075514), (0x06072314, 0x06072316), (0x06068740, 0x06068742), (0x060736B4, 0x060736B6),
+             (0x060577B2, 0x060577B4), (0x06074C44, 0x06074C46), (0x06072410, 0x06072412), (0x06073CE8, 0x06073CEA),
+             (0x0606F618, 0x0606F61A), (0x06068778, 0x06068794), (0x0606D79C, 0x0606E4BC), (0x0607E3B0, 0x0607E3F2))
+LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE),
+         "nba": (NBA_LOGIC, NBA_NOISE)}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 

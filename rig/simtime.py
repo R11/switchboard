@@ -251,7 +251,30 @@ class Bomberman:
             self.sim.say("SAT1 taps", op[1], "at run", host.run)
 
 
-GAMES = {"dt": DeathTank, "bomb": Bomberman}
+class NbaJam(DeathTank):
+    """NBA Jam TE's plain disc (simtime.py discs), seeds in the hook's mailbox as Death Tank's. Every seat, Beetle or
+    bot, plays rig/lsharness.py's nba_bits by its run: seat 1 takes the intros, the title and initials, all join, then
+    play; measured from GO. Play runs at 30 frames/s (two fields a frame)."""
+    key, title, width, d = "nba", "NBA JAM TE", 2, "nba-jam"
+    HOOK_BASE, MAILBOX = 0x06002F10, 0x06003FF8
+
+    def __init__(self, sim):
+        self.sim = sim
+        self.disc = DISCS / "nba" / "SIMNBA.cue"
+        self.sbdisc = Path(os.environ.get("SIMTIME_SBNBA", "/tmp/nba/out/online/SBNBA/SBNBA.cue"))
+        self.hook16 = _hook(self.d)[:16].hex()
+        self.S = _sym(self.d)["_S"]
+
+    def driver(self, b):
+        from lsharness import PAD_BITS, nba_bits
+        return lambda: [BTN[n] for n, bit in PAD_BITS.items() if nba_bits(max(0, b.run), b.index) & bit]
+
+    def bot_pad(self, bot, run):
+        from lsharness import nba_bits
+        return nba_bits(run, bot.seat)
+
+
+GAMES = {"dt": DeathTank, "bomb": Bomberman, "nba": NbaJam}
 
 
 # -- the clock and the event queue --
@@ -768,7 +791,7 @@ class Sim:
         game, the rest join in order, SAT1 starts; each console is then on the game's switchboard, and says GO."""
         sb, g = self.sb, self.game
         got = sb.read_disc(str(g.sbdisc)) if g.sbdisc.exists() else None
-        gid, title = got or (0x7AC60B37 if g.key == "dt" else 0x35F3A276, g.title)
+        gid, title = got or (dict(dt=0x7AC60B37, bomb=0x35F3A276, nba=0xE7EB2601)[g.key], g.title)
         for i, n in enumerate(self.names()):
             self.helpers.append(SimHelper(self, n, i + 1))
             self.advance(1.0)
@@ -1064,8 +1087,14 @@ def compare(sim_out, ref, quiet=False):
 def build_discs():
     """Both hooks built in this checkout; Death Tank's plain disc (its stock image, that hook, the system IP). Bomberman
     boots its stock image (SIMTIME_BOMB_STOCK) and gets the hook in RAM."""
-    for d in ("death-tank", "bomberman"):
+    for d in ("death-tank", "bomberman", "nba-jam"):
         subprocess.run([str(SWB / "patches" / d / "build.sh")], check=True, stdout=subprocess.DEVNULL)
+    nba = Path(os.environ.get("NBA_SRC", "/tmp/nba/src/NBA Jam - Tournament Edition (USA) (3S)/"
+                                         "NBA Jam - Tournament Edition (USA) (3S).cue"))
+    if nba.exists():
+        subprocess.run(["/usr/bin/python3", "-I", str(SWB / "patches" / "nba-jam" / "mknba.py"), str(nba),
+                        str(DISCS / "nba"), "--name", "SIMNBA", "--plain",
+                        "--hook", str(SWB / "patches" / "nba-jam" / "build" / "hook.bin")], check=True)
     src = Path(os.environ.get("DT_SRC", "/tmp/dt/src/Duke Nukem 3D (USA).cue"))
     out = DISCS / "dt"
     subprocess.run(["/usr/bin/python3", "-I", str(SWB / "patches" / "death-tank" / "mkdt.py"), str(src), str(out),
