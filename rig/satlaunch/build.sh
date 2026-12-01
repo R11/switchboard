@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds build/PROBE<variant>/ discs (rig/satlaunch/run.py); OWNHW: the satiator-menu checkout's ownhw (MIT), read-only.
+# Builds build/p<variant>-<target>[-naive]/disc/ (variants: probe.c; target link = /online/SBLINK, bomb = /online/SBBOMB)
+# for run.py and a real Satiator; OWNHW: the satiator-menu checkout's ownhw (MIT), read-only.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SWB=$(cd "$HERE/../.." && pwd)
@@ -10,13 +11,12 @@ set -e
 SDK=/opt/saturn-sdk; CC=$SDK/bin/sh-elf-gcc; OC=$SDK/bin/sh-elf-objcopy
 F="-m2 -O2 -ffreestanding -fno-common -Wall -I/ownhw/include -I."
 mkdir -p build
-for v in sblink:/online/SBLINK sbbomb:/online/SBBOMB; do
-  n=${v%%:*}; dir=${v#*:}
-  for mode in low naive; do
-    o=build/$n-$mode; mkdir -p $o
-    X=""; B=""
-    [ $mode != low ] && X=-DNAIVE
-    [ $mode = naive ] && B=-DCANARY
+for t in link:/online/SBLINK bomb:/online/SBBOMB; do
+  tn=${t%%:*}; dir=${t#*:}
+  for v in a b c d a-naive; do
+    X="-DVARIANT_$(echo ${v%%-*} | tr a-z A-Z)"; B=""; mode=low; o=build/p$v-$tn
+    case $v in *-naive) mode=naive; X="$X -DNAIVE"; B=-DCANARY; o=build/p${v%%-*}-$tn-naive;; esac
+    mkdir -p $o
     $CC $F $X -DTARGET_DIR="\"$dir\"" -c probe.c -o $o/probe.o
     $CC $F $B -c boot.c -o $o/boot.o
     $CC $F -c /ownhw/src/cdb.c -o $o/cdb.o

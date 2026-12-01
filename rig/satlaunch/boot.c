@@ -10,7 +10,7 @@
 #endif
 #define IPBUF ((uint8_t *)IPBUF_ADDR)
 
-static void step(uint32_t s, int32_t v) { RES->step = s; RES->val = v; probe_colour(s); }
+static void step(uint32_t s, int32_t v) { RES->step = s; RES->val = v; probe_colour(s, v); }
 
 void probe_boot(void)
 {

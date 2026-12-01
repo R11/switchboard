@@ -20,18 +20,43 @@
 
 extern uint8_t __low_start[], __low_end[], __low_load[];
 
-static void step(uint32_t s, int32_t v) { RES->step = s; RES->val = v; probe_colour(s); }
-static void fail(uint32_t s, int32_t v) { step(s, v); for (;;) {} }
+/* VARIANT: A bounded waits; B libsatiator-exact (each command masked, unbounded); C as B with the drive stopped and
+ * idle first; D as B without the first 9300 knock. */
+#if defined(VARIANT_B) || defined(VARIANT_C) || defined(VARIANT_D)
+#define LIMIT 0u
+#define MASKED 1
+#else
+#define LIMIT SPINS
+#define MASKED 0
+#endif
 
-static int cmd(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t wait)
+static void step(uint32_t s, int32_t v) { RES->step = s; RES->val = v; probe_colour(s, v); }
+static void fail(uint32_t s, int32_t v) { step(s, v); for (;;) {} }
+static int cmd(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t wait);
+/* The screen first: in B-D the way back to CD-ROM mode may never return. */
+static void fail_api(uint32_t s, int32_t v) { step(s, v); (void)cmd(0x9300, 1, 0, 0, MPED); for (;;) {} }
+
+static int poll(uint16_t bits)
 {
     uint32_t i;
+    for (i = 0; !(HIRQ & bits); i++)
+        if (LIMIT && i >= LIMIT) { RES->spins = i; return -1; }
+    RES->spins = i;
+    return 0;
+}
+
+/* 0, 1 when the CD block never took the command (no CMOK), 2 when it never raised `wait`. */
+static int cmd(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t wait)
+{
+    uint32_t sr = 0;
+    int r;
+    if (MASKED) { __asm__ volatile("stc sr, %0" : "=r"(sr)); __asm__ volatile("ldc %0, sr" : : "r"(sr | 0xF0)); }
     HIRQ = (uint16_t)~(CMOK | wait);
     CR(0) = a; CR(1) = b; CR(2) = c; CR(3) = d;
-    for (i = 0; i < SPINS && !(HIRQ & CMOK); i++) {}
-    if (!(HIRQ & CMOK)) return -1;
-    for (i = 0; wait && i < SPINS && !(HIRQ & wait); i++) {}
-    return wait && !(HIRQ & wait) ? -1 : 0;
+    r = poll(CMOK) ? 1 : wait && poll(wait) ? 2 : 0;
+    if (MASKED) __asm__ volatile("ldc %0, sr" : : "r"(sr));
+    if (r) { RES->hirq = HIRQ; RES->cr[0] = CR(0); RES->cr[1] = CR(1); RES->cr[2] = CR(2); RES->cr[3] = CR(3); }
+    return r;
 }
 
 static int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }
@@ -80,9 +105,25 @@ int main(void)
     step(0x01, 0);
     delay(2000000);
 
-    if (cmd(0x9300, 0x0001, 0, 0, MPED)) fail(0xA1, 0);
-    if (cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS)) { (void)cmd(0x9300, 1, 0, 0, MPED); fail(0xA2, 0); }
-    if (cmd(0x0100, 0, 0, 0, 0) || (CR(2) & 0xFF) != 2) { (void)cmd(0x9300, 1, 0, 0, MPED); fail(0xA3, CR(2)); }
+#ifdef VARIANT_C
+    step(0x14, 0);
+    (void)cmd(0x0400, 0x0001, 0x0000, 0x040F, 0);
+    for (i = 0; i < 100000u; i++) {
+        if (cmd(0x0000, 0, 0, 0, 0)) continue;
+        r = (CR(0) >> 8) & 0x0F;
+        if (r == 0x01 || r == 0x02) break;
+    }
+    RES->idle_polls = (uint16_t)(i < 0xFFFFu ? i : 0xFFFFu);
+#endif
+#ifndef VARIANT_D
+    step(0x11, 0);
+    if ((r = cmd(0x9300, 0x0001, 0, 0, MPED))) fail(0xA1, r);
+#endif
+    step(0x12, 0);
+    if ((r = cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS))) fail_api(0xA2, r);
+    step(0x13, 0);
+    if ((r = cmd(0x0100, 0, 0, 0, 0))) fail_api(0xA3, r);
+    if ((CR(2) & 0xFF) != 2) fail_api(0xA8, CR(2) & 0xFF);
     (void)cmd(0x0400, 0x0001, 0x0000, 0x040F, 0);
     step(0x02, 0);
 
@@ -93,7 +134,7 @@ int main(void)
     for (i = 0; i < 100000u && present(); i++) RES->lid_polls++;
     for (i = 0; i < 100000u && !present(); i++) RES->lid_polls++;
     if (!present()) fail(0xA6, (int32_t)RES->lid_polls);
-    if (cmd(0x9300, 0x0001, 0, 0, MPED)) fail(0xA7, 0);
+    if ((r = cmd(0x9300, 0x0001, 0, 0, MPED))) fail(0xA7, r);
     step(0x04, 0);
 
 #ifdef NAIVE

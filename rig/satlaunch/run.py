@@ -2,8 +2,9 @@
 """run.py OUT [CASE...]: boots each probe disc in Beetle with the fake Satiator, an SD card holding online/SBLINK and
 online/SBBOMB (with the .desc mkdesc.py writes), and checks the probe's own disc hands over to the target image.
 
-CASE: sblink-low sblink-naive sbbomb-low sbbomb-naive (default all); a suffix makes a control that must fail cleanly
-(the probe reports the step, nothing hangs): -nosat (no fake Satiator), -nodesc (the target folder has no .desc). MEDIA (env): holds SBLINK/ and SBBOMB/
+CASE: p<variant>-<target>[-naive] as build.sh builds them, e.g. pa-link pb-bomb pa-link-naive (default: every variant,
+both targets); a suffix makes a control that must fail cleanly (the probe reports the step, nothing hangs): -nosat (no
+fake Satiator), -nodesc (the target folder has no .desc); controls need variant a (b-d wait forever by design). MEDIA (env): holds SBLINK/ and SBBOMB/
 (default /private/tmp/lobby-media; hard-linked, never written). RIG (env): a beetle-modem kit with the fake Satiator.
 The referent for "booted" is the target image itself, read on the host: its IP at 0x06002000 and its 1st read file at
 the IP's first-read address, byte for byte. Exit 0 when every case passes."""
@@ -17,7 +18,10 @@ MEDIA = Path(os.environ.get("MEDIA", "/private/tmp/lobby-media"))
 RES = 0x002EF000
 STEPS = {0x01: "probe running", 0x02: "API mode (knock + MPEG version 2)", 0x03: "chdir + emulate accepted",
          0x04: "lid cycled, CD-ROM mode", 0x20: "auth done", 0x21: "IP in the CD buffer, BIOS boot called",
-         0xA1: "no answer to the CD-ROM knock", 0xA2: "no EFLS on the API knock", 0xA3: "not a Satiator",
+         0x11: "waiting: 9300 CD-ROM knock", 0x12: "waiting: E000 API knock", 0x13: "waiting: 0100 MPEG version",
+         0x14: "waiting: drive stop + idle",
+         0xA1: "no answer to the CD-ROM knock", 0xA2: "no EFLS on the API knock", 0xA3: "no answer to 0100",
+         0xA8: "MPEG version not 2 (val)",
          0xA4: "chdir failed", 0xA5: "emulate failed", 0xA6: "lid never cycled", 0xA7: "no CD-ROM mode",
          0xE1: "IP read failed", 0xE2: "IP put failed", 0xE3: "unknown BIOS", 0xE4: "BIOS boot refused"}
 sys.path.insert(0, str(HERE.parent.parent))
@@ -91,9 +95,12 @@ class Worker:
 
 
 def run_case(case, out):
-    target = case.split("-")[0].upper()
-    build = "-".join(case.split("-")[:2])
-    control = {"nosat": (0xA1, 0xA2, 0xA3), "nodesc": (0xA5,)}.get(case.split("-")[2] if case.count("-") > 1 else "")
+    parts = case.split("-")
+    target = {"link": "SBLINK", "bomb": "SBBOMB"}[parts[1]]
+    naive = len(parts) > 2 and parts[2] == "naive"
+    build = "-".join(parts[:3 if naive else 2])
+    ctl = parts[3 if naive else 2] if len(parts) > (3 if naive else 2) else ""
+    control = {"nosat": (0xA1, 0xA2, 0xA3), "nodesc": (0xA5,)}.get(ctl)
     cdir = out / case
     sd = cdir / "sd"
     for t in ("SBLINK", "SBBOMB"):
@@ -107,16 +114,18 @@ def run_case(case, out):
     ip, addr, fname, fdata = first_read(MEDIA / target)
     disc = HERE / "build" / build / "disc" / (build.replace("-", "").upper() + ".cue")
     w = Worker(disc, cdir, None if control and case.endswith("nosat") else sd)
-    log, last, frame, ok = [], None, 0, False
+    log, last, frame, ok, w_idle = [], None, 0, False, None
     try:
         while frame < 3600:
-            r = w.ask({"frames": 1 if last and last[0] in (0x04, 0x20, 0x21) else 20, "peek": [["res", "%08X" % RES, 44], ["ip", "06002000", 16],
+            r = w.ask({"frames": 1 if last and last[0] in (0x04, 0x20, 0x21) else 20, "peek": [["res", "%08X" % RES, 60], ["ip", "06002000", 16],
                                              ["fr", "%08X" % addr, 64]]})
             frame = r["frame"]
             res = bytes.fromhex(r["mem"]["res"])
             magic, st, val, calls, polls = struct.unpack_from(">IIiII", res)
             lo, hi = struct.unpack_from(">II", res, 36)
             cur = (st, val, calls, lo, hi) if magic == 0x534C4E43 else ("gone",)
+            if magic == 0x534C4E43 and st in (0x02, 0x03, 0x04):
+                w_idle = res[54:56]
             if cur != last:
                 log.append((frame, cur, polls))
                 last = cur
@@ -133,6 +142,8 @@ def run_case(case, out):
                 break
             if magic == 0x534C4E43 and st >= 0xA1:
                 w.ask({"frames": 1, "shot": "fail.png"})
+                reg = struct.unpack_from(">HHHHH", bytes.fromhex(w.ask({"frames": 0, "peek": [["r", "%08X" % (RES + 44), 16]]})["mem"]["r"]))
+                log.append((frame, ("HIRQ %04X CR %04X %04X %04X %04X at the failed command" % reg,), 0))
                 if control:
                     # the probe must still be running its own code: its step block stays put for 10 s
                     r2 = w.ask({"frames": 600, "peek": [["res", "%08X" % RES, 36]]})
@@ -142,6 +153,8 @@ def run_case(case, out):
             w.ask({"frames": 1, "shot": "timeout.png"})
     finally:
         w.quit()
+    if case.startswith("pc"):
+        print("  drive idle after %s GET_STATUS polls" % (struct.unpack(">H", w_idle)[0] if w_idle else "?"))
     sat = [ln for ln in w.stderr.read_text(errors="replace").splitlines() if ln.startswith("[satiator]")]
     print("%s %s (target %s, %d frames)" % ("PASS" if ok else "FAIL", case, target, frame), flush=True)
     for fr, cur, polls in log:
@@ -161,7 +174,7 @@ def main():
         print(__doc__)
         return 2
     out = Path(sys.argv[1]).resolve()
-    cases = sys.argv[2:] or ["sblink-low", "sblink-naive", "sbbomb-low", "sbbomb-naive"]
+    cases = sys.argv[2:] or ["p%s-%s" % (v, t) for t in ("link", "bomb") for v in "abcd"] + ["pa-link-naive", "pa-bomb-naive"]
     return 0 if all([run_case(c, out) for c in cases]) else 1
 
 
