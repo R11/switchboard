@@ -6,12 +6,14 @@ compiler runs inside a Docker image, so nothing else gets installed on the host.
 ## 1. The toolchain image (once)
 
 ```sh
-docker build --platform linux/amd64 -t lobby-saturn-build:latest docker/
+docker build --platform linux/amd64 -t switchboard-build docker/
+echo 'export SB_BUILD_IMAGE=switchboard-build' >> ~/.bashrc && export SB_BUILD_IMAGE=switchboard-build
 ```
 
 `docker/Dockerfile` builds binutils 2.34, gcc 9.3.0 (C only) and newlib 4.1.0 for `sh-elf` on Ubuntu 22.04,
-installed to `/opt/saturn-sdk`. It contains no Sega SDK files. The scripts run this image as
-`lobby-saturn-build:latest`; set `SB_BUILD_IMAGE` to use another tag. `--platform linux/amd64` runs natively on
+installed to `/opt/saturn-sdk`. It contains no Sega SDK files. The scripts run `$SB_BUILD_IMAGE`, or
+`lobby-saturn-build:latest` when it is unset (the original developer's image, which also carries SGL; do not tag
+this one over it). `--platform linux/amd64` runs natively on
 an x86-64 PC. On Apple Silicon or ARM Windows it runs under emulation: a cold build took 55 minutes on an Apple
 Silicon Mac. A native x86-64 build has not been timed.
 

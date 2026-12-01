@@ -1,5 +1,5 @@
 # The sh-elf toolchain build.sh and patches/*/build.sh run in: binutils 2.34, gcc 9.3.0, newlib 4.1.0. No SGL.
-#   docker build --platform linux/amd64 -t lobby-saturn-build:latest docker/   (an hour under emulation)
+#   docker build --platform linux/amd64 -t switchboard-build docker/   (then SB_BUILD_IMAGE=switchboard-build)   (an hour under emulation)
 
 FROM --platform=linux/amd64 ubuntu:22.04
 

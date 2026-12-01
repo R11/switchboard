@@ -46,7 +46,8 @@ Update the helper.
 
 - `build.sh: set SATURN_LIBS ...`: clone saturn-libs beside this repo, or set `SATURN_LIBS` to its path
   ([building.md](building.md)).
-- `Unable to find image 'lobby-saturn-build:latest'`: build the toolchain image first, or set `SB_BUILD_IMAGE`.
+- `Unable to find image 'lobby-saturn-build:latest'`: `SB_BUILD_IMAGE` is not set. Build the toolchain image and set
+  it ([building.md](building.md), step 1).
 - `$'\r': command not found` from a script: the checkout has Windows line endings. Clone inside WSL, not under
   `/mnt/c` with Windows git.
 - `missing .../lib/LOADER.BIN`: the lockstep discs need Sega's XBAND files ([patch-your-own.md](patch-your-own.md)).
