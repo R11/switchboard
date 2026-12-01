@@ -204,7 +204,8 @@ def main():
         dst = out / f
         if not dst.exists():
             link_or_copy(src_cue.parent / f, dst)
-    (out / (stem + ".cue")).write_text(cue_text)
+    with open(str(out / (stem + ".cue")), "w", newline="\n") as f:     # LF on Windows too: same bytes everywhere
+        f.write(cue_text)
 
     check = Track(out / t1_name)
     got = find(check, xb_dir[2], xb_dir[3], "XBAND.BIN")
