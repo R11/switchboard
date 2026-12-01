@@ -1,0 +1,113 @@
+#!/usr/bin/env python
+"""DreamPi's own dreampi.py, run unchanged except that answering a call to the switchboard's code gives up when the
+modem says NO CARRIER, or after SB_ANSWER_S, so DreamPi listens again for the Saturn's redial.
+  python dreampi_answer.py [dreampi.py's arguments]      (dreampi.service's ExecStart; see install-dreampi.sh)
+Python 2.7 (DreamPi's python) and 3."""
+
+import logging
+import os
+import sys
+import time
+
+try:
+    import __builtin__ as builtins
+except ImportError:
+    import builtins
+
+DREAMPI = os.environ.get("SB_DREAMPI", "/home/pi/dreampi/dreampi.py")
+CODES = set(c for c in os.environ.get("SB_ANSWER_CODES", "7926").split(",") if c)
+ANSWER_S = float(os.environ.get("SB_ANSWER_S", "25"))
+ABORT_S = 1.0
+FAILS = (b"NO CARRIER", b"ERROR", b"BUSY", b"NO ANSWER", b"NO DIALTONE", b"NO DIAL TONE")
+
+log = logging.getLogger("dreampi")
+now, pause = time.time, time.sleep
+
+
+def _text(line):
+    return line.decode("ascii", "replace")
+
+
+def answer(ser, limit=None):
+    """ATA on DreamPi's non-blocking modem port. True at CONNECT (the port is left just past that line); False at a
+    failure result, or after limit seconds (the answer is then cut short and the modem left to DreamPi's reset)."""
+    limit = ANSWER_S if limit is None else limit
+    clock, sleep = now, pause
+    ser.write(b"ATA\r\n")
+    log.info("ATA")
+    start, line = clock(), b""
+    while clock() - start < limit:
+        c = ser.read(1)
+        if not c:
+            sleep(0.01)
+            continue
+        if c != b"\n":
+            line += c
+            continue
+        text, line = line.strip(), b""
+        if not text:
+            continue
+        if b"CONNECT" in text:
+            log.info(_text(text))
+            return True
+        if any(f in text for f in FAILS):
+            log.info("ATA: %s after %.1f s", _text(text), clock() - start)
+            return False
+        log.info("ATA: %s", _text(text))
+    ser.write(b"\r")                     # any character ends a handshake still under way
+    end = clock() + ABORT_S
+    while clock() < end:
+        c = ser.read(1)
+        if not c:
+            sleep(0.01)
+        elif c == b"\n" and line.strip():
+            break
+        else:
+            line += c
+    log.info("ATA: no CONNECT in %.0f s; listening again%s", limit,
+             " (%s)" % _text(line.strip()) if line.strip() else "")
+    return False
+
+
+def patch(mod):
+    """netlink.Netlink.modem_answer, for CODES only. False (DreamPi unchanged) if upstream no longer has it."""
+    cls = getattr(mod, "Netlink", None)
+    orig = getattr(cls, "modem_answer", None)
+    if orig is None:
+        log.warning("sbhelper: netlink has no Netlink.modem_answer; answers to %s wait as long as DreamPi's own",
+                    ",".join(sorted(CODES)))
+        return False
+
+    def modem_answer(self):
+        if getattr(self, "dial_string", None) not in CODES:
+            return orig(self)
+        return answer(self.modem._serial)
+
+    cls.modem_answer = modem_answer
+    return True
+
+
+_import = builtins.__import__
+
+
+def _hook(name, *args, **kwargs):
+    m = _import(name, *args, **kwargs)
+    if name == "netlink" and getattr(m, "_sb_answer", None) is None:
+        try:
+            m._sb_answer = patch(m)
+        except Exception:
+            m._sb_answer = False
+            log.exception("sbhelper: patching netlink failed; DreamPi answers as before")
+    return m
+
+
+def main(argv):
+    import runpy
+    builtins.__import__ = _hook
+    sys.argv = [DREAMPI] + list(argv)
+    sys.path[0] = os.path.dirname(os.path.realpath(DREAMPI))     # dreampi's own modules, never this folder's
+    runpy.run_path(DREAMPI, run_name="__main__")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

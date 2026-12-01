@@ -472,7 +472,9 @@ class MenuClient(PickBase):
         self.assertEqual(self.poll()[0], sb.T_STATE)
         self.assertEqual(self.h.pick, LAST_BRONX)
         self.assertIsNotNone(self.h.loading_until)
-        self.run_for(sb.PICK_S + 1)
+        self.run_for(sb.LOAD_HOLD_S - 1)
+        self.assertEqual((self.h.pick, self.h.links.loading if self.h.links else True), (LAST_BRONX, True))
+        self.run_for(2)
         self.assertIsNone(self.h.loading_until)                  # no HELLO from the disc: LOADING lapses
 
     def test_the_new_disc_hello_ends_the_load(self):

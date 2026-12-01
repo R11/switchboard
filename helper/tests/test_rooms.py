@@ -781,6 +781,82 @@ class Saturn(Rooms):
         self.assertIn(b"\x01A", body)                           # the partner's name: the other seat
 
 
+class SlowCallBack(Rooms):
+    """A Satiator Saturn told to load a room's start: LOADING, its call ends, and the disc's first call to the helper
+    is not answered, so it calls back in minutes later (real hardware, DreamPi, 2026-12-01)."""
+
+    def satiator(self, l):
+        pf = os.path.join(self.dir, l.name + ".txt")
+        with open(pf, "w") as f:
+            f.write(l.name + "\n")
+        h = sb.Helper(pf, links=l, shelf=sb.GameShelf(folders=[]), clock=self.clock)
+        h.call = h.new_call()
+        hello = bytes([5]) + struct.pack(">II", 0x5F | sb.CAP_LOADS_DISCS | sb.CAP_ROOMS, 0) + b"\x0dSATIATOR MENU"
+        self.assertEqual(sb.Decoder().feed(h.handle(h.call, sb.T_HELLO, 1, hello))[0][0], sb.T_WELCOME)
+        return h
+
+    def run_for(self, h, secs, dt=0.5):
+        end = self.clock.t + secs
+        while self.clock.t < end:
+            self.step(dt)
+            h.tick()
+
+    def started_and_away(self):
+        a, b = self.group("A", "B")
+        ha = self.satiator(a)
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start()[0], 0)
+        self.advance(1.0)
+        t, _, body = sb.Decoder().feed(ha.handle(ha.call, sb.T_POLL, 2, b"\0\0"))[0]
+        self.assertEqual((t, body[:4]), (sb.T_LOAD, struct.pack(">I", DH)))
+        t, _, _ = sb.Decoder().feed(ha.handle(ha.call, sb.T_LOADING, 3, struct.pack(">IB", DH, 0)))[0]
+        self.assertEqual(t, sb.T_OK)
+        self.run_for(ha, sb.LOADING_DROP_S)
+        ha.call_ended(ha.call)                              # the image boot: the helper ends the call
+        ha.set_presence(False)
+        return a, b, ha
+
+    def test_the_room_and_start_wait_past_two_minutes_for_a_saturn_calling_back_in(self):
+        a, b, ha = self.started_and_away()
+        sid = a.rooms.room().start["sid"]
+        self.run_for(ha, sb.START_LOAD_S + 5)
+        self.until(lambda: "A still loading - seat held" in b.rooms.news[1], 5, "B told why A is not there")
+        self.run_for(ha, sb.GONE_LEAVE_S + 30 - sb.START_LOAD_S)       # past the old two minutes
+        r = a.rooms.room()
+        self.assertEqual((a.lobby_state(), r is not None and r.host == a.hid), (sb.LB_IN, True))
+        self.assertEqual((r.start["sid"], r.phase in (sb.PH_LOADING, sb.PH_WAITING)), (sid, True))
+        self.assertEqual(self.room_of(b, a).rid, r.rid)
+        self.assertTrue(b.rooms.room() is not None and b.rooms.room().rid == r.rid)
+        self.assertTrue(a.loading and b.peers[a.hid].lflags & sb.L_LOADING)
+        ha.call = ha.new_call()                             # the disc's switchboard gets through at last
+        hello = bytes([5]) + struct.pack(">II", 0x5F | sb.CAP_LOADS_DISCS | sb.CAP_ROOMS, DH) + b"\x0fDIE HARD ARCADE"
+        self.assertEqual(sb.Decoder().feed(ha.handle(ha.call, sb.T_HELLO, 1, hello))[0][0], sb.T_WELCOME)
+        self.run_for(ha, 2.0)
+        self.assertFalse(a.loading)
+        self.assertEqual((a.rooms.room().start["sid"], a.rooms._ready(a.hid, a.rooms.room().start)), (sid, True))
+
+    def test_a_saturn_that_never_calls_back_still_leaves_in_the_end(self):
+        a, b, ha = self.started_and_away()
+        self.run_for(ha, sb.LOAD_HOLD_S - 10)
+        self.assertEqual(a.lobby_state(), sb.LB_IN)
+        self.run_for(ha, 15)
+        self.assertEqual((a.lobby_state(), a.rooms.room(), a.loading), (sb.LB_GONE_LEFT, None, False))
+        self.until(lambda: b.rooms.room() is None or b.rooms.room().host == b.hid, 15, "B's room goes on without A")
+
+    def test_the_lobby_bounds_a_load_by_itself(self):
+        a, b = self.group("A", "B")
+        a.loading = True                                    # no Helper here to lapse it
+        a.set_present(False)
+        self.advance(sb.LOAD_HOLD_S - 5, dt=1.0)
+        self.assertEqual(a.lobby_state(), sb.LB_IN)
+        self.advance(10, dt=1.0)
+        self.assertEqual(a.lobby_state(), sb.LB_GONE_LEFT)
+
+
 class RoomsC(Rooms):
     """sbc.c's room calls (csbc_main.c) against a real Helper: every page, and the STATE gens."""
     @classmethod
