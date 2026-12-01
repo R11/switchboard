@@ -2,8 +2,8 @@
 """run.py OUT [CASE...]: boots each probe disc in Beetle with the fake Satiator, an SD card holding online/SBLINK and
 online/SBBOMB (with the .desc mkdesc.py writes), and checks the probe's own disc hands over to the target image.
 
-CASE: p<variant>-<target>[-naive] as build.sh builds them, e.g. pa-link pb-bomb pa-link-naive (default: every variant,
-both targets); a suffix makes a control that must fail cleanly (the probe reports the step, nothing hangs): -nosat (no
+CASE: p<variant>-<target>[-naive|-riglid] as build.sh builds them, e.g. pa-link pb-bomb pa-link-naive (default: every
+variant, both targets; ph-*-riglid is ph with a status command a frame in the lid wait, which the fake's lid needs); a suffix makes a control that must fail cleanly (the probe reports the step, nothing hangs): -nosat (no
 fake Satiator), -nodesc (the target folder has no .desc); controls need variant a (b-d wait forever by design). MEDIA (env): holds SBLINK/ and SBBOMB/
 (default /private/tmp/lobby-media; hard-linked, never written). RIG (env): a beetle-modem kit with the fake Satiator.
 The referent for "booted" is the target image itself, read on the host: its IP at 0x06002000 and its 1st read file at
@@ -19,7 +19,7 @@ RES = 0x002EF000
 STEPS = {0x01: "probe running", 0x02: "API mode (knock + MPEG version 2)", 0x03: "chdir + emulate accepted",
          0x04: "lid cycled, CD-ROM mode", 0x20: "auth done", 0x21: "IP in the CD buffer, BIOS boot called",
          0x11: "waiting: 9300 CD-ROM knock", 0x12: "waiting: E000 API knock", 0x13: "waiting: 0100 MPEG version",
-         0x14: "waiting: drive stop + idle",
+         0x14: "waiting: drive stop + idle", 0x15: "waiting: CD block quiesce",
          0xA1: "no answer to the CD-ROM knock", 0xA2: "no EFLS on the API knock", 0xA3: "no answer to 0100",
          0xA8: "MPEG version not 2 (val)",
          0xA4: "chdir failed", 0xA5: "emulate failed", 0xA6: "lid never cycled", 0xA7: "no CD-ROM mode",
@@ -98,7 +98,7 @@ class Worker:
 def run_case(case, out):
     parts = case.split("-")
     target = {"link": "SBLINK", "bomb": "SBBOMB"}[parts[1]]
-    naive = len(parts) > 2 and parts[2] == "naive"
+    naive = len(parts) > 2 and parts[2] in ("naive", "riglid")
     build = "-".join(parts[:3 if naive else 2])
     ctl = parts[3 if naive else 2] if len(parts) > (3 if naive else 2) else ""
     control = {"nosat": (0xA1, 0xA2, 0xA3), "nodesc": (0xA5,)}.get(ctl)
@@ -179,7 +179,7 @@ def main():
         print(__doc__)
         return 2
     out = Path(sys.argv[1]).resolve()
-    cases = sys.argv[2:] or ["p%s-%s" % (v, t) for t in ("link", "bomb") for v in "abcdefg"] + ["pa-link-naive", "pa-bomb-naive"]
+    cases = sys.argv[2:] or ["p%s-%s" % (v, t) for t in ("link", "bomb") for v in "abcdefgh"] + ["pa-link-naive", "pa-bomb-naive"]
     return 0 if all([run_case(c, out) for c in cases]) else 1
 
 

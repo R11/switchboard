@@ -13,9 +13,10 @@ F="-m2 -O2 -ffreestanding -fno-common -Wall -I/ownhw/include -I."
 mkdir -p build
 for t in link:/online/SBLINK bomb:/online/SBBOMB; do
   tn=${t%%:*}; dir=${t#*:}
-  for v in a b c d e f g a-naive; do
+  for v in a b c d e f g h a-naive h-riglid; do
     X="-DVARIANT_$(echo ${v%%-*} | tr a-z A-Z)"; B=""; mode=low; o=build/p$v-$tn
-    case $v in *-naive) mode=naive; X="$X -DNAIVE"; B=-DCANARY; o=build/p${v%%-*}-$tn-naive;; esac
+    case $v in *-naive) mode=naive; X="$X -DNAIVE"; B=-DCANARY; o=build/p${v%%-*}-$tn-naive;;
+               *-riglid) X="$X -DRIG_LID"; o=build/p${v%%-*}-$tn-riglid;; esac
     mkdir -p $o
     $CC $F $X -DTARGET_DIR="\"$dir\"" -c probe.c -o $o/probe.o
     $CC $F $B -DVARIANT_$(echo ${v%%-*} | tr a-z A-Z) -c boot.c -o $o/boot.o

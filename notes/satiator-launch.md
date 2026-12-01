@@ -228,4 +228,7 @@ game's hook resets it. Rig-tested only; the real-hardware questions above stand.
 - **Region**: patch from the SMPC area code, as jhloader does, so out-of-region images boot as
   they do from the menu.
 - **Getting out**: Reset re-boots the last game started. "Back to the Satiator menu" (`satret.c`)
-  stays the way to the stock menu.
+  stays the way to the stock menu. But its BIOS `get_mpeg_rom` load fails (-67) on firmware 158 and
+  later (Aether's HWF-58, from Rings issue #16 and Kai v6.464). Aether's way back, proven on hardware
+  from inside games (`igrstub.c`): stop the game's CD block, knock, `s_emulate("")`, wait for the disc
+  to go, `s_chdir("/")`, `9300`, then SMPC SYSRES; the Satiator then starts its own menu.
