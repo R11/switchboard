@@ -25,7 +25,7 @@ sys.path.insert(0, str(HERE.parent / "bomberman"))
 from mkdisc import SECTOR, USER, Track, link_or_copy, mode1_sector, parse_cue, records  # noqa: E402
 from mkbomb import rewrite_file, symbols  # noqa: E402
 
-LIB = Path("/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library")
+LIB = HERE.parent.parent / "lib"     # Sega's XBAND H2H library files; never committed
 LIB_MD5 = {"LOADER.BIN": "24302e3f9f63a0dcf94ac76704d980e5"}
 IP_BASE = 0x06002000
 IP_SIZE = 0x2000

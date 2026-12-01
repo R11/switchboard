@@ -9,9 +9,10 @@ the title, so the helper and the Satiator menu list the disc as an online game (
 import argparse, os, struct, sys
 from pathlib import Path
 
-SATURN_LIBS = Path(os.environ.get("SATURN_LIBS", "/Users/r11/Projects/retro/saturn/libs"))
-DIALTEST = SATURN_LIBS / "saturn-io" / "examples" / "netlink-dialtest"
-sys.path.insert(0, str(DIALTEST))
+if "SATURN_LIBS" not in os.environ:
+    sys.exit("set SATURN_LIBS to a saturn-libs checkout (build.sh does)")
+DIALTEST = Path(os.environ["SATURN_LIBS"]) / "saturn-io" / "examples" / "netlink-dialtest"   # its IP.BIN
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mkcue import mode1_sector  # noqa: E402
 
 USER = 2048
