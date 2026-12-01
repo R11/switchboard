@@ -164,7 +164,8 @@ so it never collides with upstream's 20001/20002 or TCP 65432.
   first; a plain side can play anything the other lists.
 - **Leaving.** A helper leaves the lobby (BYE to every lobby link, `timeout`) when its player goes
   offline (ONLINE 0), after 10 minutes untouched, or when its Saturn has been away 2 minutes outside
-  a game (a DreamPi left on). Household links stay, and its INFO says it left (lobby flag 80): peers list it
+  a game (a DreamPi left on); 4 minutes after it said LOADING, which also holds its pick, seat and room
+  start that long while it calls back in (the room's host is told it is still loading). Household links stay, and its INFO says it left (lobby flag 80): peers list it
   nowhere, never invite it, and an offline helper shows no invite. A touch, ONLINE 1, or the Saturn coming back
   rejoins. Stopping the helper says BYE (stopping: peers keep it to relink) and sends `timeout`. A dead
   helper's entry lasts about 15 minutes on the server; each newcomer that draws it pops it.

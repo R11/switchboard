@@ -23,7 +23,7 @@ if [ -n "$HOST" ]; then
     [ $PURGE = 1 ] && flags+=(--purge)
     [ $RESTART = 0 ] && flags+=(--no-restart)
     ssh "$HOST" 'rm -rf /tmp/sbhelper-install && mkdir /tmp/sbhelper-install'
-    scp -q "$HERE/install-dreampi.sh" "$HERE/sbhelper.py" "$HOST:/tmp/sbhelper-install/"
+    scp -q "$HERE/install-dreampi.sh" "$HERE/sbhelper.py" "$HERE/dreampi_answer.py" "$HOST:/tmp/sbhelper-install/"
     exec ssh "$HOST" "sudo bash /tmp/sbhelper-install/install-dreampi.sh ${flags[*]-}; rc=\$?; rm -rf /tmp/sbhelper-install; exit \$rc"
 fi
 
@@ -38,6 +38,8 @@ CODE=${SB_CODE:-7926}
 PORT=${SB_PORT:-20011}
 NAME="Switchboard helper"
 UNIT=/etc/systemd/system/sbhelper.service
+# dreampi.service runs dreampi.py through dreampi_answer.py, which DreamPi's updater never replaces
+DROPIN=/etc/systemd/system/dreampi.service.d/sbhelper-answer.conf
 STAMP=$(date +%Y%m%d-%H%M%S)
 # netlink.py reads /boot's copy in preference to its own folder's
 CONFIG="$DREAMPI/netlink_config.ini"
@@ -74,20 +76,30 @@ dreampi_busy() {
     return 1
 }
 
-# netlink.py reads its config only when dreampi starts.
+# netlink.py reads its config, and systemd the drop-in, only when dreampi starts.
+# Called once, after every change: a restart before the last change would leave that one unread.
+NEED_RELOAD=0
 reload_dreampi() {
+    [ $NEED_RELOAD = 1 ] || return 0
     systemctl is-active -q dreampi || { say "dreampi is not running; the route applies when it starts"; return 0; }
     if [ $RESTART = 0 ]; then
         say "not restarting dreampi (--no-restart): the change applies at its next start or a reboot"
     elif dreampi_busy; then
         say "dreampi has a call up: NOT restarting it. Re-run this script when it is idle, or reboot later"
     else
-        say "restarting dreampi (idle) so netlink.py reads the config"
+        say "restarting dreampi (idle) so the change applies"
         systemctl restart dreampi
     fi
 }
 
 if [ $UNINSTALL = 1 ]; then
+    if [ -f "$DROPIN" ]; then
+        rm -f "$DROPIN"
+        rmdir --ignore-fail-on-non-empty "$(dirname "$DROPIN")"
+        systemctl daemon-reload
+        say "removed $DROPIN"
+        NEED_RELOAD=1
+    fi
     if [ -f "$UNIT" ]; then
         systemctl disable --now sbhelper 2>/dev/null || true
         rm -f "$UNIT"
@@ -120,7 +132,7 @@ with open(path, "w") as f:
     f.writelines(out)
 EOF
         say "removed [server:$CODE] from $CONFIG"
-        reload_dreampi
+        NEED_RELOAD=1
     fi
     if [ $PURGE = 1 ]; then
         rm -rf "$DEST"
@@ -128,11 +140,14 @@ EOF
     elif [ -d "$DEST" ]; then
         say "kept $DEST (player name and links; --purge removes it)"
     fi
+    reload_dreampi
     say "uninstalled"
     exit 0
 fi
 
-[ -f "$HERE/sbhelper.py" ] || { echo "no sbhelper.py beside $0" >&2; exit 1; }
+for f in sbhelper.py dreampi_answer.py; do
+    [ -f "$HERE/$f" ] || { echo "no $f beside $0" >&2; exit 1; }
+done
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 5))' || { echo "needs python3 >= 3.5" >&2; exit 1; }
 [ -f "$DREAMPI/netlink.py" ] || { echo "no $DREAMPI/netlink.py: not a DreamPi with netlink support" >&2; exit 1; }
 if [ -f /boot/noautoupdates.txt ]; then
@@ -148,6 +163,14 @@ if ! cmp -s "$HERE/sbhelper.py" "$DEST/sbhelper.py"; then
     install -m 644 -o "$SB_USER" -g "$(id -gn "$SB_USER")" "$HERE/sbhelper.py" "$DEST/sbhelper.py"
     say "installed $DEST/sbhelper.py"
     changed=1
+fi
+
+answer_changed=0
+if ! cmp -s "$HERE/dreampi_answer.py" "$DEST/dreampi_answer.py"; then
+    answer_changed=1
+    backup "$DEST/dreampi_answer.py"
+    install -m 644 -o "$SB_USER" -g "$(id -gn "$SB_USER")" "$HERE/dreampi_answer.py" "$DEST/dreampi_answer.py"
+    say "installed $DEST/dreampi_answer.py"
 fi
 
 unit="[Unit]
@@ -175,12 +198,33 @@ systemctl enable -q sbhelper
 if [ $changed = 1 ]; then systemctl restart sbhelper; else systemctl start sbhelper; fi
 say "sbhelper service $(systemctl is-active sbhelper); log: journalctl -u sbhelper"
 
+# Only over the start line this script knows: anything else is someone's own change, left alone.
+frag=$(systemctl show -p FragmentPath --value dreampi 2>/dev/null || true)
+dropin="[Service]
+Environment=SB_DREAMPI=$DREAMPI/dreampi.py SB_ANSWER_CODES=$CODE
+ExecStart=
+ExecStart=/usr/bin/env python $DEST/dreampi_answer.py --no-daemon"
+if [ "$(cat "$DROPIN" 2>/dev/null)" = "$dropin" ]; then
+    say "$DROPIN already in place"
+    [ $answer_changed = 0 ] || NEED_RELOAD=1
+elif [ -n "$frag" ] && grep -qx 'ExecStart=/usr/local/bin/dreampi --no-daemon' "$frag"; then
+    backup "$DROPIN"
+    install -d "$(dirname "$DROPIN")"
+    printf '%s\n' "$dropin" > "$DROPIN"
+    systemctl daemon-reload
+    say "wrote $DROPIN: a call to $CODE that does not connect frees the line within 25 s"
+    NEED_RELOAD=1
+else
+    echo "dreampi.service does not start /usr/local/bin/dreampi --no-daemon ($frag): not adding $DROPIN" >&2
+fi
+
 cur=$(section)
 want="127.0.0.1:$PORT:$NAME"
 if [ "$cur" = "$want" ]; then
     say "[server:$CODE] already in $CONFIG"
 elif [ -n "$cur" ]; then
     echo "[server:$CODE] in $CONFIG points elsewhere ($cur); not changing it" >&2
+    reload_dreampi
     exit 1
 else
     backup "$CONFIG"
@@ -188,6 +232,7 @@ else
     printf '\n[server:%s]\nname = %s\nhost = 127.0.0.1\nport = %s\nhandler = transparent\n' \
         "$CODE" "$NAME" "$PORT" >> "$CONFIG"
     say "added [server:$CODE] -> 127.0.0.1:$PORT to $CONFIG"
-    reload_dreampi
+    NEED_RELOAD=1
 fi
+reload_dreampi
 say "installed"

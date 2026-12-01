@@ -211,6 +211,7 @@ GONE_LEAVE_S = 120.0        # the Saturn has not been back on the helper call fo
 PRESENT_S = 4.0             # a Saturn in control mode that sends nothing for this long is not in the switchboard
 BYE_LINGER_S = 5.0          # after the Saturn's BYE its hang-up, not our close, ends a DreamPi's session
 LOADING_DROP_S = 3.0        # silent this long after LOADING: it is booting the disc, and a real modem's line is gone
+LOAD_HOLD_S = 240.0         # a Saturn that said LOADING keeps its room, seat and start this long while it calls back in
 HOUSE_BLOCK_S = 150.0       # a household member whose Saturn left this recently may be in a stock wait (120 s)
 WANT_S = 300.0              # a picked game waits this long for both systems to load it
 DECLINED_S = 10.0
@@ -723,6 +724,7 @@ class Links:
         self.touch_counts = True        # False for a Saturn that cannot say it was touched (idle never applies)
         self.idle_left = self.gone_left = False
         self.loading = False            # we sent a load_core; the next HELLO ends it
+        self.hold_said = False
         self.phase = None               # "look" or "listen" while in the lobby
         self.look_kind = None           # "join", "heal" (once, if the join look found nobody) or "refresh"
         self.look_tries = self.look_nobody = 0
@@ -2168,7 +2170,7 @@ class Links:
         if present:
             self.ever_present, self.absent_since, self.gone_left = True, None, False
         else:
-            self.absent_since = now
+            self.absent_since, self.hold_said = now, False
         log.info("our Saturn is %s", "here" if present else "away")
         self._update_ready(quiet=True)
         self._info_all()
@@ -2407,8 +2409,13 @@ class Links:
                 # a room member waiting for friends stays: idleness shows, it never drops a seat from a start
                 why, self.idle_left = "idle for %.0f minutes" % (IDLE_LEAVE_S / 60), True
             elif (not self.present and not self._playing() and self.absent_since is not None and
+                  now - self.absent_since >= (LOAD_HOLD_S if self.loading else GONE_LEAVE_S)):
+                why, self.gone_left = "our Saturn has been away %.0f minutes" % ((now - self.absent_since) // 60), True
+            elif (not self.present and self.loading and self.absent_since is not None and not self.hold_said and
                   now - self.absent_since >= GONE_LEAVE_S):
-                why, self.gone_left = "our Saturn has been away %.0f minutes" % (GONE_LEAVE_S / 60), True
+                self.hold_said = True
+                log.info("our Saturn has been away %.0f minutes, loading: its room and seat are held up to %.0f minutes",
+                         GONE_LEAVE_S / 60, LOAD_HOLD_S / 60)
             if why:
                 self.leave_lobby(why)
         elif self.online and self.present and not self.idle_left and not self.gone_left:
@@ -4424,6 +4431,13 @@ class Rooms:
         return (p is not None and p.state == "linked" and p.sess is not None and p.where == W_SWITCHBOARD and
                 p.game == st["game"])
 
+    def _still_loading(self, h):
+        """That console's helper says it is loading a disc (its Saturn said LOADING and has not said HELLO)."""
+        if h == self.L.hid:
+            return bool(self.L.loading)
+        p = self.L.peers.get(h)
+        return p is not None and p.state == "linked" and bool(p.lflags & L_LOADING)
+
     def missing(self, r):
         st = r.start
         return [h for h in self._included(st) if not self._ready(h, st)] if st else []
@@ -4470,6 +4484,9 @@ class Rooms:
                 return True
             missing = self.missing(r)
             if r.phase == PH_LOADING and missing and not st.get("go") and r.deadline is not None and now >= r.deadline:
+                slow = [h for h in missing if self._still_loading(h)]
+                if slow:
+                    self._say(r, "%s still loading - seat held" % ", ".join(self.name_of(h, r) for h in slow))
                 return self._set_phase(r, PH_WAITING, "not loaded after %.0f s: %s; the host decides" % (
                     START_LOAD_S, ", ".join(self.name_of(h, r) for h in missing)))
         elif r.phase == PH_PLAYING:
@@ -6442,7 +6459,7 @@ class Helper:
         self.client_games = None        # {id: title} from MY_GAMES: used instead of the online folders
         self.client_part = {}
         self.load = None                # (game, LOAD_ why): a LOAD answers the next POLL
-        self.loading_until = None
+        self.loading_until = self.loading_s = None
         self.loaded_t = None            # the pending start (want_t) our Saturn last said LOADING for
         self.away_since = self.clock()
         self.list_key, self.list_gen = None, random.randrange(256)
@@ -6603,9 +6620,9 @@ class Helper:
             rows = pick_rows(mine, theirs)
         return rows, self.list_gens("pick", (p.idx if p else 0, rows))
 
-    def _set_pick(self, game):
+    def _set_pick(self, game, hold=PICK_S):
         self.pick = game
-        self.pick_until = self.clock() + PICK_S if game else None
+        self.pick_until = self.clock() + hold if game else None
         if self.links:
             self.links.set_local(pick=game)
 
@@ -6625,7 +6642,7 @@ class Helper:
             log.info("pick %08X expired: no HELLO from that disc", self.pick)
             self._set_pick(0)
         if self.loading_until is not None and now >= self.loading_until:
-            log.info("LOADING lapsed: no HELLO in %.0f s", PICK_S)
+            log.info("LOADING lapsed: no HELLO in %.0f s", self.loading_s)
             self.loading_until = None
             self.lobby_loading = False
             if self.links:
@@ -6643,7 +6660,7 @@ class Helper:
                 if self.launch_lobby:
                     self.launch_lobby = 0
                     self.lobby_loading = True
-                    self.loading_until = now + PICK_S
+                    self.loading_until, self.loading_s = now + PICK_S, PICK_S
                 elif self.links:
                     self.links.loading = True
                     self.links._info_all()
@@ -6819,12 +6836,12 @@ class Helper:
             self.loaded_t = L.want_t
         call["loading"] = True
         self.launch_at = None
-        self.loading_until = self.clock() + PICK_S
+        self.loading_until, self.loading_s = self.clock() + LOAD_HOLD_S, LOAD_HOLD_S
         if L:
             L.loading = True
             L.want_launch = bool(game) and L.want == game
         if game:
-            self._set_pick(game)
+            self._set_pick(game, LOAD_HOLD_S)
         if L:
             L._info_all()
         return self._ok(seq)
