@@ -6,12 +6,14 @@
 
 Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
 SOURCE and OUTDIR share a drive, else copies), and out.desc: the Satiator's description of the image, which a disc's
-switchboard mounts to start another game (the Satiator menu writes the same bytes when it boots one). Never writes to SOURCE. Runs mkdisc.py and patches/*/mk*.py; in the
-PATCH-YOUR-OWN kit they find the prebuilt images in bin/ and Sega's XBAND files in lib/.
+switchboard mounts to start another game (the Satiator menu writes the same bytes when it boots one). Never writes to SOURCE. Runs mkdisc.py and patches/*/mk*.py.
+The switchboard and hooks come from bin/ (the PATCH-YOUR-OWN kit) or build/ and patches/*/build/ (a checkout, after
+./build.sh and patches/*/build.sh). The six lockstep discs also need Sega's XBAND files in lib/ (--lib, SB_XBAND_LIB).
 """
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -22,8 +24,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from mkdesc import desc  # noqa: E402
 KIT = (HERE / "bin").is_dir()
-H2H_LIB = HERE / "lib" if KIT else Path("/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library")
+H2H_LIB = Path(os.environ.get("SB_XBAND_LIB", str(HERE / "lib")))
+H2H_FILES = ("LOADER.BIN", "FLD_KNL.BIN", "XBLIBUS.BIN", "XBAND.BIN", "DRAMDB.BIN", "XBAND.DAT", "GAMEINFO.BIN", "XBMAP.BIN")
 IMAGE = HERE / ("bin/switchboard.bin" if KIT else "build/switchboard.bin")
+# The images the reference Track 01 md5s below were made with (the 2026-11-27 kit); other builds make other bytes.
+REF_IMAGES = {"switchboard": "281cba7c1f5ab89228aaf2fced65f100", "bomb": "7df04cdd0bc5f8e63510aef2838ef355",
+              "gh": "cfc08ea06898aefe768557c14c2fc743", "mega": "e229c352f6a772fe32a57b5558a026bb",
+              "dh": "d3d8b21d7aa641d64b90078e8ad76867", "dt": "71967d190f63896f6b959cedd83fd760",
+              "wh": "b7089262301b761d603a196d66b57f82"}
 SB = ["--dial", "#199#", "--wait", "#099#"]
 
 
@@ -64,24 +72,24 @@ GAMES = {
     "SBPUYO": ("Puyo Puyo Sun for SegaNet (Japan)", "9e6bf1712a802ead8d2d1d87cbe37a5d", None,
                ["--dial", "#168#", "--wait", "#068#"], "e40f6b1ddaaa5563d407ec0fa1b9a055"),
     "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
-               ("bomberman/mkbomb.py", "bomb", ["--loader", str(H2H_LIB / "LOADER.BIN")]), SB,
+               ("bomberman/mkbomb.py", "bomb", ["--loader", "{lib}/LOADER.BIN"]), SB,
                "b8de9ac86991163daf07eea43262c1dd"),
     "SBGH": ("Guardian Heroes (USA), Redump", "bfd0671f56d4580627f3a607cf1044a8",
-             ("guardian-heroes/mkgh.py", "gh", ["--lib", str(H2H_LIB)]), SB + ["--mailbox", "060033FC"],
+             ("guardian-heroes/mkgh.py", "gh", ["--lib", "{lib}"]), SB + ["--mailbox", "060033FC"],
              "1dc88c5ed25b6b072da9f8b9679d532b"),
     "SBMEGA": ("Fighters Megamix (USA) (RE), Redump", "ce4bfcd83a6efdba045d0ced146b9fa4",
-               ("megamix/mkfm.py", "mega", ["--lib", str(H2H_LIB)]),
+               ("megamix/mkfm.py", "mega", ["--lib", "{lib}"]),
                SB + ["--mailbox", "06003FFC", "--save", "FIGHTERS_MM:06003A58:574"],
                "f9c708683842f5dfb04b9dcd68e8ad26"),
     "SBDHL": ("Die Hard Arcade (USA), retail", "cf92e7e4283e4b00a74855d5ec98a35f",
-              ("die-hard/mkdh.py", "dh", ["--lib", str(H2H_LIB)]), SB + ["--mailbox", "06003FFC"],
+              ("die-hard/mkdh.py", "dh", ["--lib", "{lib}"]), SB + ["--mailbox", "06003FFC"],
               "b59904a89be2a0316114afa704f4ec81"),
     "SBTANK": ("Duke Nukem 3D (USA) (Death Tank Zwei)", "653f4d65c053e2f5b44ab1bd09ceb69a",
-               ("death-tank/mkdt.py", "dt", ["--lib", str(H2H_LIB)]),
+               ("death-tank/mkdt.py", "dt", ["--lib", "{lib}"]),
                SB + ["--mailbox", "06003FFC", "--save", "_DEATHTANK_:060FE000:C80"],
                "c667e8aa83e754a06e874ce24fe14ec5"),
     "SBWH4": ("Winter Heat (USA), retail", "3a10f37b8fec880a0981868242809b28",
-              ("winter-heat/mkwh.py", "wh", ["--lib", str(H2H_LIB)]),
+              ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
               SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
               "a26a1f757988adc0390744990379535d"),
 }
@@ -111,8 +119,21 @@ def run(script, *args):
     return r.stdout
 
 
+def need(path, how):
+    if not Path(path).is_file():
+        raise SystemExit("missing %s: %s" % (path, how))
+    return md5(path)
+
+
 def make(name, cue, out, force=False):
     title, want_in, patch, args, want_out = GAMES[name]
+    ref = need(IMAGE, "run ./build.sh") == REF_IMAGES["switchboard"]
+    if patch:
+        script, short, extra = patch
+        h = hook(script.split("/")[0], short)
+        ref &= need(h, "run patches/%s/build.sh" % script.split("/")[0]) == REF_IMAGES[short]
+        for f in H2H_FILES:
+            need(H2H_LIB / f, "Sega's XBAND files go in %s (or --lib DIR); see docs/patch-your-own.md" % H2H_LIB)
     t1 = first_file(cue)
     got = md5(t1)
     if got != want_in:
@@ -126,9 +147,8 @@ def make(name, cue, out, force=False):
     with tempfile.TemporaryDirectory(dir=str(out)) as tmp:
         src = Path(cue)
         if patch:
-            script, short, extra = patch
-            h = hook(script.split("/")[0], short)
-            run("patches/" + script, cue, Path(tmp) / "p", "--hook", h, "--name", name, *extra)
+            run("patches/" + script, cue, Path(tmp) / "p", "--hook", h, "--name", name,
+                *[e.format(lib=H2H_LIB) for e in extra])
             src = Path(tmp) / "p" / (name + ".cue")
         run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args)
         made = next((Path(tmp) / "d").glob("* SWITCHBOARD.cue"))
@@ -137,9 +157,14 @@ def make(name, cue, out, force=False):
         shutil.move(str(Path(tmp) / "d"), str(dest))
     (dest / "out.desc").write_bytes(desc(dest / (name + ".cue")))
     got = md5(first_file(dest / (name + ".cue")))
-    ok = "matches this kit's reference build" if got == want_out else "DIFFERS from this kit's reference %s" % want_out
+    if not ref:
+        ok = "no reference: this switchboard or hook is not the 2026-11-27 kit's build"
+    elif got == want_out:
+        ok = "matches this kit's reference build"
+    else:
+        ok = "DIFFERS from this kit's reference %s" % want_out
     print("%-8s %s  Track 01 %s (%s)" % (name, dest, got, ok))
-    return got == want_out
+    return got == want_out or not ref
 
 
 def main():
@@ -148,7 +173,11 @@ def main():
     ap.add_argument("source", nargs="?", help="the game's .cue, or for 'all' a folder searched for .cue files")
     ap.add_argument("outdir", nargs="?")
     ap.add_argument("--force", action="store_true", help="build even if Track 01 is not the tested image")
+    ap.add_argument("--lib", help="folder holding Sega's XBAND files (default: lib/ here, or $SB_XBAND_LIB)")
     a = ap.parse_args()
+    global H2H_LIB
+    if a.lib:
+        H2H_LIB = Path(a.lib)
     g = a.game.upper()
     if g == "LIST" or not a.source or not a.outdir:
         for n, v in GAMES.items():

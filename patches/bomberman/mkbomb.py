@@ -35,7 +35,7 @@ STEP_LIT = 0x060070D0            # literal loaded by the input task at 0x0600702
 POWER_CYCLE, UART_INIT = 0x060038C4, 0x06004880
 LIB_LITS = ((0x06004B1C, POWER_CYCLE, "_hook_power_cycle"), (0x06004B58, POWER_CYCLE, "_hook_power_cycle"),
             (0x06004634, UART_INIT, "_hook_uart_init"), (0x06004C10, UART_INIT, "_hook_uart_init"))
-LOADER = Path("/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library/LOADER.BIN")
+LOADER = HERE.parent.parent / "lib" / "LOADER.BIN"
 LOADER_MD5 = "24302e3f9f63a0dcf94ac76704d980e5"
 LOADER_ADDR = 0x00280000
 IP_FIRST_READ = 0xF0

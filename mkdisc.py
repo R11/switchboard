@@ -21,9 +21,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SATURN_LIBS = Path(os.environ.get("SATURN_LIBS", "/Users/r11/Projects/retro/saturn/libs"))
-sys.path.insert(0, str(SATURN_LIBS / "saturn-io" / "examples" / "netlink-dialtest"))   # same checkout build.sh uses
-sys.path.insert(0, str(HERE))           # the PATCH-YOUR-OWN kit carries mkcue.py beside this file
+sys.path.insert(0, str(HERE))           # mkcue.py, a copy of saturn-io examples/netlink-dialtest/mkcue.py
 from mkcue import mode1_sector  # noqa: E402
 
 SECTOR = 2352
@@ -206,7 +204,8 @@ def main():
         dst = out / f
         if not dst.exists():
             link_or_copy(src_cue.parent / f, dst)
-    (out / (stem + ".cue")).write_text(cue_text)
+    with open(str(out / (stem + ".cue")), "w", newline="\n") as f:     # LF on Windows too: same bytes everywhere
+        f.write(cue_text)
 
     check = Track(out / t1_name)
     got = find(check, xb_dir[2], xb_dir[3], "XBAND.BIN")

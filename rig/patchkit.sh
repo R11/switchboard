@@ -3,12 +3,11 @@
 # Usage: rig/patchkit.sh OUTDIR   (after ./build.sh and each patches/*/build.sh)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SATURN_LIBS="${SATURN_LIBS:-/Users/r11/Projects/retro/saturn/libs}"
-H2H="${H2H_LIB:-/Users/r11/Projects/retro/saturn/reference/docs/SATURN_DOCUMENTATION/NETLINK/H2H/library}"
+H2H="${H2H_LIB:-$HERE/lib}"     # Sega's XBAND H2H library files
 OUT="$1"
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
 mkdir -p "$OUT"/{bin,lib,patches/bomberman,patches/guardian-heroes,patches/megamix,patches/die-hard,patches/death-tank,patches/winter-heat}
-cp "$HERE/mkonline.py" "$HERE/mkdisc.py" "$HERE/mkdesc.py" "$SATURN_LIBS/saturn-io/examples/netlink-dialtest/mkcue.py" "$OUT/"
+cp "$HERE/mkonline.py" "$HERE/mkdisc.py" "$HERE/mkdesc.py" "$HERE/mkcue.py" "$OUT/"
 cp "$HERE/rig/patchkit-README.txt" "$OUT/README.txt"
 cp "$HERE/patches/bomberman/mkbomb.py" "$OUT/patches/bomberman/"
 cp "$HERE/patches/guardian-heroes/mkgh.py" "$OUT/patches/guardian-heroes/"
@@ -24,4 +23,7 @@ done
 for f in LOADER.BIN FLD_KNL.BIN XBLIBUS.BIN XBAND.BIN DRAMDB.BIN XBAND.DAT GAMEINFO.BIN XBMAP.BIN; do
     cp "$H2H/$f" "$OUT/lib/"
 done
-(cd "$OUT" && find . -type f ! -name MD5SUMS.txt | sort | xargs md5 -r > MD5SUMS.txt)
+(cd "$OUT" && find . -type f ! -name MD5SUMS.txt | LC_ALL=C sort | python3 -c '
+import hashlib, sys
+for f in sys.stdin.read().splitlines():
+    print(hashlib.md5(open(f, "rb").read()).hexdigest(), f)' > MD5SUMS.txt)
