@@ -61,7 +61,9 @@ In both, the probe is still running 10 s later.
 All waits must be bounded. libsatiator's `exec_cmd` spins forever with interrupts masked (see
 `satret.c`).
 
-1. `9300 0001 0000 0000`, wait MPED. This is CD-ROM mode, libsatiator's first knock.
+1. ~~`9300 0001 0000 0000`, wait MPED~~. **Not from a running disc**: on a real Satiator in CD-ROM mode the CD
+   block takes 9300 (CMOK) but never raises MPED (probe PALINK/PBLINK, 2026-11-30). 9300 is answered only in API
+   mode, so it is the way *out* of API mode (step 8), never the way in. Knock with step 2 alone.
 2. `E000 0000 00C1 05E7`, wait EFLS. This switches to API mode.
 3. `0100 0000 0000 0000`, then CR3 low byte == 2. Only a Satiator answers 2.
 4. `0400 0001 0000 040F`. This stops the emulated drive.

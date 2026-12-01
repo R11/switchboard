@@ -21,7 +21,10 @@
 extern uint8_t __low_start[], __low_end[], __low_load[];
 
 /* VARIANT: A bounded waits; B libsatiator-exact (each command masked, unbounded); C as B with the drive stopped and
- * idle first; D as B without the first 9300 knock. */
+ * idle first; D as B without the first 9300 knock (real hardware: no MPED for it from a running disc); E-G as D. */
+#if defined(VARIANT_E) || defined(VARIANT_F) || defined(VARIANT_G)
+#define VARIANT_D
+#endif
 #if defined(VARIANT_B) || defined(VARIANT_C) || defined(VARIANT_D)
 #define LIMIT 0u
 #define MASKED 1
@@ -30,7 +33,7 @@ extern uint8_t __low_start[], __low_end[], __low_load[];
 #define MASKED 0
 #endif
 
-static void step(uint32_t s, int32_t v) { RES->step = s; RES->val = v; probe_colour(s, v); }
+static void step(uint32_t s, int32_t v) { RES->step = s; RES->val = v; probe_colour(s, v, 0); }
 static void fail(uint32_t s, int32_t v) { step(s, v); for (;;) {} }
 static int cmd(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t wait);
 /* The screen first: in B-D the way back to CD-ROM mode may never return. */

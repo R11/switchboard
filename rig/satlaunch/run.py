@@ -23,7 +23,8 @@ STEPS = {0x01: "probe running", 0x02: "API mode (knock + MPEG version 2)", 0x03:
          0xA1: "no answer to the CD-ROM knock", 0xA2: "no EFLS on the API knock", 0xA3: "no answer to 0100",
          0xA8: "MPEG version not 2 (val)",
          0xA4: "chdir failed", 0xA5: "emulate failed", 0xA6: "lid never cycled", 0xA7: "no CD-ROM mode",
-         0xE1: "IP read failed", 0xE2: "IP put failed", 0xE3: "unknown BIOS", 0xE4: "BIOS boot refused"}
+         0xE1: "IP read failed (sub: which part)", 0xE2: "IP put failed", 0xE3: "unknown BIOS",
+         0xE4: "BIOS boot refused"}
 sys.path.insert(0, str(HERE.parent.parent))
 from mkdesc import desc  # noqa: E402
 
@@ -114,10 +115,10 @@ def run_case(case, out):
     ip, addr, fname, fdata = first_read(MEDIA / target)
     disc = HERE / "build" / build / "disc" / (build.replace("-", "").upper() + ".cue")
     w = Worker(disc, cdir, None if control and case.endswith("nosat") else sd)
-    log, last, frame, ok, w_idle = [], None, 0, False, None
+    log, last, frame, ok, w_idle, w_auth, w_sub = [], None, 0, False, None, None, 0
     try:
         while frame < 3600:
-            r = w.ask({"frames": 1 if last and last[0] in (0x04, 0x20, 0x21) else 20, "peek": [["res", "%08X" % RES, 60], ["ip", "06002000", 16],
+            r = w.ask({"frames": 1 if last and last[0] in (0x04, 0x20, 0x21) else 20, "peek": [["res", "%08X" % RES, 72], ["ip", "06002000", 16],
                                              ["fr", "%08X" % addr, 64]]})
             frame = r["frame"]
             res = bytes.fromhex(r["mem"]["res"])
@@ -126,6 +127,8 @@ def run_case(case, out):
             cur = (st, val, calls, lo, hi) if magic == 0x534C4E43 else ("gone",)
             if magic == 0x534C4E43 and st in (0x02, 0x03, 0x04):
                 w_idle = res[54:56]
+            if magic == 0x534C4E43 and (st in (0x20, 0x21) or st >= 0xE0):
+                w_auth, w_sub = struct.unpack_from(">iI", res, 60)
             if cur != last:
                 log.append((frame, cur, polls))
                 last = cur
@@ -153,6 +156,8 @@ def run_case(case, out):
             w.ask({"frames": 1, "shot": "timeout.png"})
     finally:
         w.quit()
+    if w_auth is not None:
+        print("  step 20's authentication / BIOS init result %d; failure sub-step %d" % (w_auth, w_sub))
     if case.startswith("pc"):
         print("  drive idle after %s GET_STATUS polls" % (struct.unpack(">H", w_idle)[0] if w_idle else "?"))
     sat = [ln for ln in w.stderr.read_text(errors="replace").splitlines() if ln.startswith("[satiator]")]
@@ -174,7 +179,7 @@ def main():
         print(__doc__)
         return 2
     out = Path(sys.argv[1]).resolve()
-    cases = sys.argv[2:] or ["p%s-%s" % (v, t) for t in ("link", "bomb") for v in "abcd"] + ["pa-link-naive", "pa-bomb-naive"]
+    cases = sys.argv[2:] or ["p%s-%s" % (v, t) for t in ("link", "bomb") for v in "abcdefg"] + ["pa-link-naive", "pa-bomb-naive"]
     return 0 if all([run_case(c, out) for c in cases]) else 1
 
 

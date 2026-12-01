@@ -26,8 +26,8 @@ static void cd_mode(void) { (void)cmd(0x9300, 0x0001, 0, 0, MPED); }
 int satiator_return(void)
 {
     typedef int (*mpeg_rom_fn)(uint32_t index, uint32_t size, uint32_t addr);
-    if (cmd(0x9300, 0x0001, 0, 0, MPED)) return -1;                 /* CD-ROM mode, the Satiator's first knock */
-    if (cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS)) { cd_mode(); return -2; }   /* API mode */
+    /* No 9300 first: from a running disc it gets no MPED on real hardware (CD-ROM mode); it only leaves API mode. */
+    if (cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS)) { cd_mode(); return -1; }   /* API mode */
     if (cmd(0x0100, 0, 0, 0, 0) || (CR(2) & 0xFF) != 2) { cd_mode(); return -3; }   /* MPEG version 2: a Satiator */
     (void)cmd(0x0400, 0x0001, 0x0000, 0x040F, 0);                   /* stop the emulated drive */
     int r = (*(mpeg_rom_fn*)0x06000298u)(2, 2, 0x200000u);         /* BIOS: its menu into low work RAM */

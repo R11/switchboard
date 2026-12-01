@@ -78,10 +78,11 @@ static int str_call(uint8_t op, const char* s, uint16_t flags, uint32_t* out)
     return call(op, 0, flags, (uint32_t)len, out);
 }
 
+/* From a running disc the Satiator is in CD-ROM mode, where 9300 never raises MPED on real hardware: knock with
+ * E000 alone. 9300 only leaves API mode, so a failed knock sends it bounded. */
 static int api(void)
 {
-    if (cmd(0x9300, 0x0001, 0, 0, MPED, KNOCK_SPINS)) return 0;
-    if (cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS, SPINS)) { cd_mode(); return 0; }
+    if (cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS, SPINS)) { (void)cmd(0x9300, 0x0001, 0, 0, MPED, KNOCK_SPINS); return 0; }
     if (cmd(0x0100, 0, 0, 0, 0, SPINS) || (CR(2) & 0xFF) != 2) { cd_mode(); return 0; }
     return 1;
 }
