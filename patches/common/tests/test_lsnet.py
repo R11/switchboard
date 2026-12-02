@@ -134,7 +134,7 @@ class Transport(unittest.TestCase):
         self.assertEqual(st["resets"], 0)
 
     def test_a_skipped_packet_ending_A9_and_its_padding_do_not_cost_the_next_bundle(self):
-        """The go-back livelock (59dc12d): the hook skips a packet (not its frame) whose check byte is A9."""
+        """The hook skips a packet (not its frame) whose check byte is A9."""
         for seats_max, width, seats in ((7, 2, 7), (10, 1, 10), (2, 2, 2)):
             with self.subTest(seats=seats):
                 pad = next(p for p in range(1 << (8 * width))
@@ -156,6 +156,22 @@ class Transport(unittest.TestCase):
             with self.subTest(cut=cut):
                 got, _, st = self.hook(7, 2).run(7, ["rx " + data[:cut].hex(), "rx " + data[cut:].hex(), "take"])
                 self.assertEqual(got, [(0, row), (1, row)])
+
+    def test_a_packet_across_an_overrun_is_dropped_even_when_its_check_collides(self):
+        """The overrun cuts a bundle after a pad's first byte; the next span's A7 and frame byte would read as that pad's
+        low byte and a matching check."""
+        z = bytes(14)
+        x = next(x for x in range(256) if sb.ls_chk(bytes([3, 0x40, x, 0xA7])) == 4)
+        row = z[:12] + bytes([x, 0])
+        cut = sb.ls_down(3, z, row, 2)
+        fifo = sb.ls_down(0, z, z, 2) + sb.ls_span(1, 1) + sb.ls_span(2, 1) + cut[:4]
+        self.assertEqual(len(fifo), 16)                 # an overrun means a full FIFO: the bytes lost came after these
+        after = sb.ls_span(4, 1)
+        got, _, st = self.hook(7, 2).run(7, ["ov " + fifo.hex(), "rx " + after.hex(), "take"])
+        self.assertEqual((got, st["rx_bad"]), ([], 1))   # the FIFO's bytes went with the gap: the helper goes back
+        got, _, st = self.hook(7, 2).run(7, ["ov " + fifo.hex(), "rx " + after.hex(), "take",
+                                             "rx " + (fifo[:12] + cut + after).hex(), "take"])
+        self.assertEqual(got, [(0, z), (1, z), (2, z), (3, row), (4, row)])
 
     def test_a_bad_check_is_counted_and_the_resent_bundle_taken(self):
         good = sb.ls_down(0, bytes(4), b"\x00\x10\x00\x20", 2)

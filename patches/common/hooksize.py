@@ -6,7 +6,7 @@
 import sys
 
 REGIONS = (("code", "_hook_start", "_hook_end", "_hook_max"), ("bss", "_bss_start", "_bss_end", "_bss_max"),
-           ("text2", "_text2", "_text2_end", "_text2_max"))
+           ("text2", "_text2", "_text2_end", "_text2_max"), ("tail", "_tail", "_tail_end", "_tail_max"))
 
 
 def regions(path):

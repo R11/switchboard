@@ -257,16 +257,27 @@ LS_FN void LS_RX_ATTR ls_rx_byte(unsigned char b)
     }
 }
 
+/* LSR. An overrun lost bytes after those the FIFO holds: they go too, and the parser resyncs after the gap. */
+LS_FN unsigned char __attribute__((noinline)) ls_lsr(void)
+{
+    unsigned char s = ls_rd(LS_LSR);
+
+    if (s & 2) {
+        S.aux[LS_RX_BAD]++;
+        S.st = LS_IDLE;
+        while (ls_rd(LS_LSR) & 1)
+            (void)ls_rd(LS_RBR);
+        s &= ~1;
+    }
+    return s;
+}
+
 LS_FN void ls_rx(void)
 {
     int n = 48;
-    unsigned char s;
 
-    while (n-- && ((s = ls_rd(LS_LSR)) & 1)) {
-        if (s & 2)
-            S.aux[LS_RX_BAD]++;
+    while (n-- && (ls_lsr() & 1))
         ls_rx_byte(ls_rd(LS_RBR));
-    }
 }
 
 LS_FN unsigned char __attribute__((noinline)) ls_out(unsigned char c, unsigned char b)
@@ -284,7 +295,7 @@ LS_FN void ls_send(ls_pad pad, unsigned char info)
     unsigned long sr = ls_mask_irq();
 #endif
 
-    for (i = 20000; i && !(ls_rd(LS_LSR) & 0x20); i--)
+    for (i = 20000; i && !(ls_lsr() & 0x20); i--)
         ;
     ls_wr(S.v3 ? LS_UPSYNC3 : S.v2 ? LS_UPSYNC : LS_SYNC);
     c = ls_out(0x5A, (unsigned char)S.run);

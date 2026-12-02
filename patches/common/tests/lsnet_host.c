@@ -1,6 +1,7 @@
 /* Host build of lsnet.h for test_lsnet.py (-DLS_SEATS, -DLS_PADW). stdin, one command per line:
  *   seats N        START's seed for an N-seat room
  *   rx HEX         those bytes in the FIFO, then one ls_rx() read
+ *   ov HEX         those bytes in the FIFO, the next LSR read reporting an overrun (bytes lost after them)
  *   take           every run whose bundle is in is played
  *   v FLAGS        v2 v3 every (0/1 each)
  *   pad HEX        a step: S.local, ls_offer(), and the run is played if its bundle is in
@@ -12,14 +13,17 @@
 
 #define LS_HOST
 static unsigned char fifo[4096];
-static int fifo_head, fifo_tail, resets;
+static int fifo_head, fifo_tail, resets, overrun;
 static unsigned char tx[4096];
 static int ntx;
 
 static unsigned char ls_rd(int r)
 {
-    if (r == 20)
-        return 0x60 | (fifo_head != fifo_tail);
+    if (r == 20) {
+        r = overrun;
+        overrun = 0;
+        return 0x60 | (fifo_head != fifo_tail) | (r ? 2 : 0);
+    }
     if (r == 24)
         return 0x80;
     return fifo_head != fifo_tail ? fifo[fifo_tail++] : 0;
@@ -91,6 +95,9 @@ int main(void)
     while (fgets(line, sizeof(line), stdin)) {
         if (sscanf(line, "seats %u", &a) == 1) {
             ls_take_seed((unsigned long)LS_MAGIC << 16 | a << 8 | LS_PADW);
+        } else if (sscanf(line, "ov %8191s", arg) == 1) {
+            hex_in(arg);
+            overrun = 1;
         } else if (sscanf(line, "rx %8191s", arg) == 1) {
             hex_in(arg);
             ls_rx();

@@ -27,6 +27,7 @@ MUTATIONS = [
     ("no LEAD", "    if (S.v3) {\n        c = ls_out", "    if (0) {\n        c = ls_out"),
     ("unchanged pad never repeated", "S.every || !S.upk || S.local", "S.every || S.local"),
     ("changed pad not sent", "S.local != S.up_pad || S.waited", "S.waited"),
+    ("an overrun's FIFO kept", "        while (ls_rd(LS_LSR) & 1)\n            (void)ls_rd(LS_RBR);\n        s &= ~1;", "        ;"),
 ]
 
 

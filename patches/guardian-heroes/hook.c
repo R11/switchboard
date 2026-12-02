@@ -41,7 +41,7 @@ typedef int (*load_fn)(const char *name, void *addr);
 #endif
 #include "lsnet.h"
 
-/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch. */
+/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch; G below the mailbox (hook.ld). */
 static struct {
     unsigned char gap;                                  /* dropped frames since the last step */
     unsigned char framed;                               /* a main-loop frame completed since the last step */
