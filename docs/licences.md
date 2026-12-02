@@ -2,8 +2,8 @@
 
 ## This repository
 
-**There is no LICENSE file.** Until the owner adds one, the code is all rights reserved: you may read it, but
-not redistribute it. Ask the owner before you ship anything built from it.
+BSD-3-Clause: see [`LICENSE`](../LICENSE), Copyright (c) 2026 R11. Files that came from elsewhere keep their own
+notice and licence (below); `satboot.c` is the owner's own code and is marked MIT.
 
 ## Dependencies
 
