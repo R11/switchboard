@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Room rules from Aether: Keriotosse 4P, the wait line and its rotation, leaving or dropping mid-game, the host
+dropping mid-game, no rejoining a running game. python3 -m unittest -v test_room_rules"""
+
+import os
+import struct
+import unittest
+
+import test_rooms
+
+sb = test_rooms.sb
+DH, BM = test_rooms.DH, test_rooms.BM
+
+
+class Aether(test_rooms.Rooms):
+    bm_room = test_rooms.StartFlow.bm_room
+    on_disc = test_rooms.StartFlow.on_disc
+    playing = test_rooms.Friction.playing
+    helper = test_rooms.Saturn.helper
+    do = test_rooms.Saturn.do
+
+    def line(self, l):
+        r = l.rooms.room()
+        return [l.rooms.name_of(h, r) for h in r.line]
+
+    def duel(self):
+        """ANNA hosts a 2-seat game (Die Hard: P3 on sit out); BEN, CARL and DORA join in that order."""
+        ls = self.group("ANNA", "BEN", "CARL", "DORA")
+        a = ls[0]
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        for l in ls[1:]:
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 4, 5, "joined")
+        return ls
+
+    def round(self, a, natural=False):
+        """A game is played and ends: by the host's end, or by itself."""
+        self.assertEqual(a.rooms.start(), (0, 2))
+        r = a.rooms.room()
+        r.phase, r.playing = sb.PH_PLAYING, True
+        if natural:
+            self.advance(sb.ROOM_OVER_S + 1)
+        else:
+            self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.assertEqual(r.phase, sb.PH_IDLE)
+        self.advance(1.0)
+
+
+class Games(unittest.TestCase):
+    def test_keriotosse_4p_is_a_four_seat_lockstep_game_and_the_relay_disc_keeps_two(self):
+        self.assertEqual(sb.game_seats("KERIOTOSSE 4P"), (4, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("KERIOTOSSE")[:2], (2, sb.K_RELAY))     # the two-seat relay disc's title
+
+
+class Pack(unittest.TestCase):
+    def test_the_line_travels_at_the_end_of_the_room_and_an_older_body_has_none(self):
+        r = sb.Room(0x1234, b"H" * 8, 0.0)
+        r.members = [b"H" * 8, b"W" * 8, b"X" * 8]
+        r.line = [b"X" * 8, b"W" * 8]
+        r.dmode = sb.DM_FIXED
+        body = sb.room_pack(r, 0.0)
+        u = sb.room_unpack(body, 0.0)
+        self.assertEqual((u.line, u.dmode), ([b"X" * 8, b"W" * 8], sb.DM_FIXED))
+        old = sb.room_unpack(body[:-17], 0.0)                   # an older helper's room: it ends at the mode
+        self.assertEqual((old.line, old.dmode), ([], sb.DM_FIXED))
+
+
+class Line(Aether):
+    def test_a_watcher_waits_and_the_line_rotates_like_onroom(self):
+        a, b, c, d = self.duel()
+        self.assertEqual(self.seats(a)[:4], ["ANNA", "BEN", "CARL", "DORA"])    # CARL and DORA sit out
+        self.assertEqual(b.rooms.wait(True), (0, 0))           # BEN plays: refused by the host
+        self.assertEqual(c.rooms.wait(True), (0, 0))           # DORA just watches
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["CARL"])
+        self.until(lambda: self.line(d) == ["CARL"], 5, "everyone sees the line")
+        self.round(a)
+        self.assertEqual(self.seats(a)[:4], ["CARL", "ANNA", None, "DORA"])     # longest waiting first; seat order
+        self.assertEqual(self.line(a), ["BEN"])
+        self.assertTrue(a.rooms.room().detached(b.hid))         # BEN watches, next in line
+        self.assertEqual(a.rooms.room().host, a.hid)            # the host rotates too, and stays host
+        self.until(lambda: self.line(d) == ["BEN"] and self.seats(d)[:2] == ["CARL", "ANNA"], 5, "they see it")
+        self.round(a)
+        self.assertEqual(self.seats(a)[:2], ["BEN", "CARL"])
+        self.assertEqual(self.line(a), ["ANNA"])
+        self.assertEqual(a.rooms.wait(False), (0, 0))           # the host stops waiting, keeps watching
+        self.assertEqual(self.line(a), [])
+        self.round(a)
+        self.assertEqual(self.seats(a)[:2], ["BEN", "CARL"])    # nobody waiting: the same players stay
+
+    def test_a_natural_end_rotates_too(self):
+        a, b, c, d = self.duel()
+        self.assertEqual(a.rooms.wait(True), (sb.E_SEAT, 0))   # the host plays: refused
+        d.rooms.wait(True)
+        self.advance(1.0)
+        self.round(a, natural=True)
+        self.assertEqual(self.seats(a)[:4], ["DORA", "ANNA", "CARL", None])
+        self.assertEqual(self.line(a), ["BEN"])
+
+    def test_nobody_waiting_keeps_the_seats_and_an_unwait_leaves_the_line(self):
+        a, b, c, d = self.duel()
+        c.rooms.wait(True)
+        self.advance(1.0)
+        c.rooms.wait(False)
+        self.advance(1.0)
+        self.assertEqual(self.line(a), [])
+        self.round(a)
+        self.assertEqual(self.seats(a)[:4], ["ANNA", "BEN", "CARL", "DORA"])
+
+    def test_waiting_is_allowed_while_a_game_plays_and_a_seat_taken_leaves_the_line(self):
+        a, b, c, d = self.duel()
+        self.assertEqual(a.rooms.start(), (0, 2))
+        r = a.rooms.room()
+        r.phase, r.playing = sb.PH_PLAYING, True
+        a.rooms._still_playing = lambda r: True                 # its relay game runs on
+        d.rooms.wait(True)
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["DORA"])
+        a.rooms.end_game()
+        self.assertEqual(self.line(a), ["BEN"])
+        self.assertEqual(self.seats(a)[:2], ["DORA", "ANNA"])
+        self.assertEqual(b.rooms.wait(True), (0, 0))            # already in line: nothing changes
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["BEN"])
+        a.rooms.seat(b.hid, 4)                                  # the host seats BEN in P5: sitting out, still waiting
+        self.assertEqual(self.line(a), ["BEN"])
+        a.rooms.seat(b.hid, 0)                                  # into a game seat: out of the line
+        self.assertEqual(self.line(a), [])
+
+    def test_the_saturn_waits_and_unwaits_with_ops_17_and_18(self):
+        a, b, c, d = self.duel()
+        hd, cd = self.helper(d)
+        self.assertEqual((sb.RO_WAIT, sb.RO_UNWAIT), (17, 18))
+        self.assertEqual(self.do(hd, cd, sb.RO_WAIT), (0, 0))
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["DORA"])
+        self.assertEqual(self.do(hd, cd, sb.RO_UNWAIT), (0, 0))
+        self.advance(1.0)
+        self.assertEqual(self.line(a), [])
+        self.assertEqual(a.rooms.view()["room"]["waiting"], [])
+
+    def test_a_member_leaving_the_room_leaves_the_line(self):
+        a, b, c, d = self.duel()
+        c.rooms.wait(True)
+        d.rooms.wait(True)
+        self.advance(1.0)
+        c.rooms.leave()
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["DORA"])
+        self.assertEqual([w["name"] for w in a.rooms.view()["room"]["waiting"]], ["DORA"])
+
+
+class LineC(Aether):
+    """sbc.c (csbc_main.c) sends ROOM_DO 17 / 18 and reads each row's place in the line from ROOM."""
+    setUpClass = classmethod(test_rooms.RoomsC.setUpClass.__func__)
+    tearDownClass = classmethod(test_rooms.RoomsC.tearDownClass.__func__)
+    client = test_rooms.RoomsC.client
+
+    def places(self, c):
+        self.assertEqual(c("poll")[0], "1")
+        return dict(x.split(":") for x in c("line").split("|")[1:])
+
+    def test_the_saturn_waits_unwaits_and_reads_the_line(self):
+        a, b, c3, d = self.group("ANNA", "BEN", "CARL", "DORA")
+        hc, c = self.client(c3)
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "BEN in")
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("do %d 1 0" % sb.RO_JOIN), "0")
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "CARL in")
+        d.rooms.join(self.room_of(d, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 4, 5, "DORA in")
+        self.advance(1.0)
+        self.assertEqual(self.places(c), {"ANNA": "0", "BEN": "0", "CARL": "0", "DORA": "0"})
+        self.assertEqual(c("dmode"), str(sb.DM_ADAPTIVE))      # no line: R11's layout, as before
+        self.assertEqual(c("wait 1"), "0")                     # ROOM_DO 17
+        self.assertIn((sb.T_ROOM_DO, bytes([17, 0, 0, 0, 0, 0])), c.sent)
+        self.advance(1.0)
+        d.rooms.wait(True)
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["CARL", "DORA"])
+        self.assertEqual(self.places(c), {"ANNA": "0", "BEN": "0", "CARL": "1", "DORA": "2"})
+        self.assertEqual(c("dmode"), str(sb.DM_ADAPTIVE))      # the places come after the mode
+        self.assertEqual(c("wait 0"), "0")                     # ROOM_DO 18
+        self.assertIn((sb.T_ROOM_DO, bytes([18, 0, 0, 0, 0, 0])), c.sent)
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["DORA"])
+        self.assertEqual(self.places(c), {"ANNA": "0", "BEN": "0", "CARL": "0", "DORA": "1"})
+
+    def test_an_older_reader_stops_before_the_places(self):
+        a, b = self.group("ANNA", "BEN")
+        hb, c = self.client(b)
+        a.rooms.create()
+        self.advance(2.5)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("do %d 1 0" % sb.RO_JOIN), "0")
+        self.advance(1.0)
+        a.rooms.seat(b.hid, None)
+        a.rooms.set_delay_mode(sb.DM_BREAKS)
+        b.rooms.wait(True)
+        self.advance(1.0)
+        tail = b.rooms.room_tail()
+        self.assertEqual(tail[-3:], bytes([2, 0, 1]))           # after the mode: two rows, ANNA 0, BEN first
+        self.assertEqual(tail[-4], sb.DM_BREAKS)
+        self.assertEqual(len(tail), 2 + 2 + len(b.rooms.news_now(True)[1]) + 1 + 1 + 3)
+        self.assertEqual(c("dmode"), str(sb.DM_BREAKS))
+
+
+class MidGame(Aether):
+    def over(self, *ls):
+        box = {l.name: [] for l in ls}
+        for l in ls:
+            l.on_game_over = (lambda b: lambda game, why: b.append(why))(box[l.name])
+        return box
+
+    def test_a_drop_with_two_saturns_left_plays_on_and_with_one_left_ends_cleanly(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.playing(a, b, c)
+        over = self.over(a, b, c)
+        b.ls.end("our Saturn went quiet", over=False)          # B drops: A and C play on, B's pad idle
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        self.assertIsNotNone(a.ls.sid)
+        self.assertIn(1, a.ls.relay.dead)
+        self.assertEqual(a.rooms.room().seat_of(b.hid), 1)      # B keeps its seat, idle
+        c.rooms.leave()                                         # C leaves: only A would play on
+        self.advance(1.0)
+        self.assertIsNone(a.ls.sid)
+        self.assertTrue(over["A"])
+        self.assertEqual(a.rooms.room().phase, sb.PH_IDLE)
+        self.until(lambda: b.rooms.room().phase == sb.PH_IDLE, 5, "B is back in the room")
+        self.assertIn(b.hid, a.rooms.room().members)
+
+    def test_a_watcher_leaving_never_ends_the_game(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        a.rooms.seat(c.hid, None)                               # C watches
+        self.playing(a, b, c)
+        c.ls.end("our Saturn went quiet", over=False)
+        self.advance(1.0)
+        self.assertIsNotNone(a.ls.sid)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+
+    def test_the_host_dropping_mid_game_ends_it_cleanly_and_the_next_member_hosts(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.playing(a, b, c)
+        over = self.over(b, c)
+        self.net.down.add(a.sock)                               # A's helper dies mid-game
+        self.until(lambda: b.rooms.hosting(), sb.LOSS_S + sb.ROOM_LOST_S + 5, "B takes over", dt=0.5)
+        self.advance(1.0)
+        for l in (b, c):
+            self.assertIsNone(l.ls.sid, l.name)                 # ended, not playing on alone
+            self.assertFalse(l.ls.solo, l.name)
+            self.assertTrue(over[l.name], l.name)               # back to the room
+            self.assertEqual(l.rooms.room().phase, sb.PH_IDLE, l.name)
+            self.assertEqual(l.rooms.room().host, b.hid, l.name)
+        self.assertIsNone(b.rooms.cur)
+        self.assertIsNone(c.rooms.cur)
+        r = b.rooms.room()
+        self.assertEqual(r.ended, r.start["stamp"])             # the members' copies end that start
+
+    def test_no_rejoining_a_running_game(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.playing(a, b, c)
+        b.ls.end("our Saturn went quiet", over=False)          # B drops
+        self.advance(1.0)
+        self.on_disc(b)                                         # B's Saturn is back on the disc
+        self.advance(3.0)
+        self.assertIsNone(b.ls.sid)                             # no session for it mid-game
+        self.assertIn(1, a.ls.relay.dead)
+        self.assertEqual(b.rooms.seat(b.hid, 5), (sb.E_PLAYING, 0))         # no seat of its own
+        self.assertEqual(a.rooms.seat(b.hid, 2), (sb.E_NOT_IN_GAME, 0))     # nor from the host
+        self.assertIn(b.hid, a.rooms.room().members)            # it waits in the room
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.advance(1.0)
+        for l in (a, b, c):
+            l.set_local(where=sb.W_SWITCHBOARD)
+        self.assertEqual(a.rooms.start(), (0, 3))               # back in for the next game
+        self.assertIn(b.hid, a.rooms.room().start["plays"])
+
+
+if __name__ == "__main__":
+    unittest.main()

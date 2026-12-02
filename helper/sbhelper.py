@@ -304,7 +304,9 @@ K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
 ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
               ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE 2P", 2, K_LOCKSTEP, 2, 6),
-              ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6))
+              ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6),
+              ("KERIOTOSSE 4P", 4, K_LOCKSTEP, 2, 6))  # Aether's 4-seat lockstep disc; plain KERIOTOSSE is the relay one
+LS_ALONE = "only one Saturn is left playing"   # why a room's game ended
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -315,9 +317,11 @@ RO_PRIVATE, RO_SEAT, RO_REQUEST, RO_GRANT, RO_START, RO_DECIDE = 7, 8, 9, 10, 11
 RO_END, RO_KICK = 13, 14
 RO_SWITCH = 15              # b: the game everyone switches to (0: restart the room's game)
 RO_DELAY = 16               # a: the input delay mode (DM_*)
+RO_WAIT, RO_UNWAIT = 17, 18  # a member not in a game seat joins / leaves the wait line
 DEC_GO, DEC_WAIT, DEC_CANCEL = 1, 2, 3     # RO_DECIDE: consoles that did not load
 PH_IDLE, PH_LOADING, PH_WAITING, PH_PLAYING = 0, 1, 2, 3   # a room's start: none, loading, the host decides, playing
 RQ_JOIN, RQ_LEAVE, RQ_TAKE, RQ_DETACH, RQ_REQUEST, RQ_DECLINE = 1, 2, 3, 4, 5, 6
+RQ_WAIT, RQ_UNWAIT = 7, 8
 # Short titles by match id (the switchboard's k_titles holds the first six).
 SHORT_TITLES = {0xA007FED9: "DIE HARD ARCADE", 0x299ABC16: "LAST BRONX", 0xACDC7656: "TOUGE KING",
                 0xF9E58058: "HERC'S ADVENTURES", 0x3FF25F22: "WINTER HEAT", 0x15899F14: "KERIOTOSSE",
@@ -3524,7 +3528,8 @@ class Lockstep:
         return "Waiting for %s to press START" % name
 
     def seat_left(self, src, why):
-        """Host: a console left the game; the rest play on with an idle pad in its port, if it plays one."""
+        """Host: a console left the game; the rest play on with an idle pad in its port, if it plays one. In a room's
+        game, a player leaving only one Saturn playing ends it for everyone."""
         name = self._src_name(src)
         port = self.relay.ports.index(src) if src in self.relay.ports else None
         if port is None:
@@ -3532,6 +3537,10 @@ class Lockstep:
             return
         log.info("lockstep %08X: seat %d (%s): %s at frame %d; it plays on as an idle pad", self.sid, port + 1, name, why,
                  self.relay.next)
+        if self.stop is None and self.rcfg is not None and self.rcfg["sid"] == self.sid and \
+                len(set(self.relay._played())) < 2:
+            self.end(LS_ALONE)
+            return
         self.L.rooms.game_news("%s left - playing on as an idle pad" % name, "%s left: an idle pad now" % name)
 
     def seat_gone(self, seat):
@@ -3791,7 +3800,8 @@ class Lockstep:
                 if src is not None and src not in self.relay.dead:
                     self.relay.dead.add(src)
                     self.seat_left(src, "left (%s)" % p.label())
-                    self._emit()
+                    if self.sid is not None:
+                        self._emit()
             elif p.hid == self.host_hid and not self.solo:
                 if self.stop is not None:
                     self.end("the host switches the game", tell=False)
@@ -4049,6 +4059,8 @@ class Lockstep:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
+                if self.sid is None:
+                    return
             self._adapt_delay()
             self._emit()
             if now >= self.next_health:
@@ -4126,6 +4138,7 @@ class Room:
         self.host_lost = False
         self.news = (0, "")             # (seq, text): what the host last told the room happened
         self.ended = 0                  # the start stamp the host ended by hand
+        self.line = []                  # the wait line, longest waiting first: the next game's free seats go to it
 
     def seat_of(self, hid):
         return next((i for i, s in enumerate(self.seats) if s and s[0] == hid), None)
@@ -4146,8 +4159,8 @@ def _secs(t, now):
 
 
 def room_pack(r, now):
-    """The trailer after the start (phase, seconds to the host's question and to the lapse, go, news, then the delay
-    mode): an older helper stops reading before it."""
+    """The trailer after the start (phase, seconds to the host's question and to the lapse, go, news, the delay mode,
+    then the wait line): an older helper stops reading before it."""
     fl = (RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) | (RF_CLOSED if r.closed else 0)
     b = struct.pack(">II", r.rid, r.ver) + r.host + bytes([fl]) + struct.pack(">I", r.game) + _pack_str(r.title, TITLE_MAX)
     b += bytes([len(r.seats)]) + b"".join((s[0] + bytes([s[1]])) if s else NO_HID + b"\0" for s in r.seats)
@@ -4158,7 +4171,7 @@ def room_pack(r, now):
     st = r.start
     trailer = bytes([r.phase]) + struct.pack(">HH", _secs(r.deadline, now), _secs(r.expires, now)) + \
         bytes([int(bool(st and st.get("go")))]) + struct.pack(">BI", r.news[0] & 0xFF, r.ended) + \
-        _pack_str(r.news[1], NEWS_MAX) + bytes([r.dmode])
+        _pack_str(r.news[1], NEWS_MAX) + bytes([r.dmode]) + (bytes([len(r.line)]) + b"".join(r.line) if r.line else b"")
     if not st:
         return b + struct.pack(">I", 0) + trailer
     plays = [h or NO_HID for h in st["plays"]]
@@ -4227,6 +4240,11 @@ def room_unpack(body, now):
                 r.news = (seq, _ascii(t) if t is not None else "")
                 if t is not None and end < len(body) and body[end] < len(DELAY_MODES):
                     r.dmode = body[end]
+                if t is not None and end + 1 < len(body):
+                    line, off = _hids(body, end + 2, body[end + 1])
+                    if off > len(body):
+                        return None
+                    r.line = line
         else:
             r.phase = PH_PLAYING if r.playing else PH_IDLE
         return r
@@ -4402,6 +4420,7 @@ class Rooms:
 
     def _flags(self, r):
         now = self.L.clock()
+        r.line = [h for h in r.line if h in r.members and not self._in_game_seat(r, h)]
         for h in r.members:
             f = r.mflags.get(h, 0) & M_DETACHED
             p = self.L.peers.get(h)
@@ -4464,11 +4483,54 @@ class Rooms:
         return p is not None and p.state == "linked" and p.where == W_PLAYING and p.game == st["game"]
 
     def _set_phase(self, r, phase, why):
+        over = r.phase == PH_PLAYING and phase == PH_IDLE
         r.phase, r.playing = phase, phase != PH_IDLE
         if phase == PH_IDLE:
             r.deadline = r.expires = None
         log.info("room %08X: %s", r.rid, why)
+        if over and r.line:
+            self._rotate(r)
         return True
+
+    def _in_game_seat(self, r, h):
+        s = r.seat_of(h)
+        return s is not None and s < self.used(r)
+
+    def _rotate(self, r):
+        """Host, a game over with someone waiting: its players go to the back of the line in seat order, then
+        the game's free seats, lowest first, go to whoever has waited longest (and has the game)."""
+        used = self.used(r)
+        for i in range(used):
+            s = r.seats[i]
+            if s:
+                r.seats[i] = None
+                r.mflags[s[0]] = r.mflags.get(s[0], 0) | M_DETACHED
+                if s[0] not in r.line:
+                    r.line.append(s[0])
+        for i in range(used):
+            h = next((h for h in r.line if h in r.members and (not r.game or self.has_game(h, r.game))), None)
+            if h is None:
+                break
+            if r.seats[i] is None:
+                r.line.remove(h)
+                self._move(r, h, i)
+        self._fill(r)
+        log.info("room %08X: next game %s; waiting: %s", r.rid, ", ".join(
+            "P%d %s" % (i + 1, self.name_of(s[0], r)) for i, s in enumerate(r.seats[:used]) if s),
+            ", ".join(self.name_of(h, r) for h in r.line) or "nobody")
+
+    def _wait(self, r, hid, yes):
+        """Host: hid joins (yes) or leaves the wait line; a member in a game seat cannot wait."""
+        if yes == (hid in r.line):
+            return 0
+        if yes:
+            if self._in_game_seat(r, hid):
+                return E_SEAT
+            r.line.append(hid)
+        else:
+            r.line.remove(hid)
+        self._changed(r, "%s %s" % (self.name_of(hid, r), "waits to play" if yes else "stops waiting"))
+        return 0
 
     def _step(self, r, now):
         """Host: the start's phase from where its consoles are. True when it changed."""
@@ -4523,7 +4585,8 @@ class Rooms:
         if r.phase == PH_PLAYING:
             self._set_phase(r, PH_IDLE, "its game is over (%s)" % why)
             if not (self.switching and self.switching[0] == r.rid):
-                self._say(r, "%s ended the game - back to the room" % self.name_of(self.L.hid), me_too=False)
+                self._say(r, "Only one Saturn left - back to the room" if why == LS_ALONE else
+                          "%s ended the game - back to the room" % self.name_of(self.L.hid), me_too=why == LS_ALONE)
             self._changed(r)
             if self.cur and self.cur[0] == r.rid:
                 self._unstart("the game is over")
@@ -4746,6 +4809,10 @@ class Rooms:
                 self._no(p, rid, op, E_NO_ROOM)
         elif op == RQ_LEAVE:
             self._remove(r, p.hid, "%s left" % p.label())
+        elif op in (RQ_WAIT, RQ_UNWAIT):
+            err = self._wait(r, p.hid, op == RQ_WAIT)
+            if err:
+                self._no(p, rid, op, err)
         elif r.playing and op in (RQ_TAKE, RQ_DETACH):
             self._no(p, rid, op, self._busy(r))
         elif op == RQ_TAKE:
@@ -4927,8 +4994,18 @@ class Rooms:
                 r.requests.pop(old, None)
                 if r.phase in (PH_LOADING, PH_WAITING):
                     self._cancel(r, "the host is gone", send=False)
+                st = r.start if r.phase == PH_PLAYING else None
+                if st:                  # its game ends for everyone
+                    r.ended = st["stamp"]
+                    self._say(r, "%s is gone - game over, %s hosts" % (self.name_of(old, r), self.name_of(me)),
+                              me_too=False)
+                    self._set_phase(r, PH_IDLE, "the host is gone: its game is over")
                 self._fill(r)
                 self._changed(r)
+                if st:
+                    self._end_here(st, "the room's host is gone")
+                    for _ in range(2):
+                        self._send_room(r)
         if self.mate and not self.L.want:
             self.mate = None
         if self.asked:
@@ -5299,6 +5376,15 @@ class Rooms:
             self.name_of(self.L.hid), name))
         return 0, 0
 
+    def wait(self, yes=True):
+        """Join (or leave) the room's wait line: the next game's free seats go to it."""
+        r = self.room()
+        if r is None:
+            return E_NO_ROOM, 0
+        if r.host == self.L.hid:
+            return self._wait(r, self.L.hid, yes), 0
+        return self._req(r, RQ_WAIT if yes else RQ_UNWAIT), 0
+
     def countdown(self):
         """Seconds our room's start has left (to the host's question while loading, to its lapse while the host
         decides); while it plays without us, until our side of a relay game gives up waiting for it; or None."""
@@ -5317,7 +5403,7 @@ class Rooms:
               "answer": self.answer, "game": self.set_game, "private": self.set_private, "delay": self.set_delay_mode,
               "seat": self.seat,
               "request": self.request, "grant": self.grant, "start": self.start, "decide": self.decide,
-              "end": self.end_game, "kick": self.kick, "switch": self.switch}[op]
+              "end": self.end_game, "kick": self.kick, "switch": self.switch, "wait": self.wait}[op]
         return fn(**kw)
 
     def leave_all(self, why):
@@ -5350,12 +5436,13 @@ class Rooms:
                           for i, s in enumerate(r.seats)],
                 "watching": [dict(who(h, r), flags=r.mflags.get(h, 0)) for h in r.members if r.seat_of(h) is None],
                 "invited": [who(h, r) for h in r.invites],
+                "waiting": [who(h, r) for h in r.line],
                 "requests": [dict(who(h, r), seat=s) for h, s in r.requests.items()],
                 "phase": ("idle", "loading", "waiting", "playing")[r.phase], "secs": self.countdown(),
                 "used": game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX,
                 "not_loaded": [who(h, r) for h in (self.missing(r) if r.phase in (PH_LOADING, PH_WAITING) else [])],
-                "can": (["game", "private", "delay", "seat", "grant", "invite", "start", "leave"] if host else
-                        ["take", "detach", "request", "leave"])}
+                "can": (["game", "private", "delay", "seat", "grant", "invite", "start", "wait", "leave"] if host else
+                        ["take", "detach", "request", "wait", "leave"])}
         return out
 
     def _idx(self, h):
@@ -5429,8 +5516,13 @@ class Rooms:
             return bytes([PH_IDLE, 0]) + news + bytes([0xFF, DM_ADAPTIVE])
         nxt = self.next_host(r)
         nxt = self._idx(nxt) if nxt is not None else None
-        return (bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news +
+        tail = (bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news +
                 bytes([0xFF if nxt is None else nxt, r.dmode]))
+        if not r.line:
+            return tail
+        # then each row's place in the wait line, 0: not waiting, in the rows' order (an older client stops before it)
+        rows = [s[0] for s in r.seats if s] + [h for h in r.members if r.seat_of(h) is None] + list(r.invites)
+        return tail + bytes([min(len(rows), 255)] + [r.line.index(h) + 1 if h in r.line else 0 for h in rows[:255]])
 
     def room_body(self, start):
         """One page of rows; the whole tail on the first page only (later ones end after phase and seats used)."""
@@ -7148,6 +7240,8 @@ class Helper:
             err, arg = R.switch(b)
         elif op == RO_DELAY:
             err, arg = R.set_delay_mode(a)
+        elif op in (RO_WAIT, RO_UNWAIT):
+            err, arg = R.wait(op == RO_WAIT)
         else:
             return self._error(seq, E_BAD_BODY)
         log.info("ROOM_DO %d %d %08X -> %s", op, a, b, "error %d" % err if err else "OK %d" % arg)

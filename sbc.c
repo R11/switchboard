@@ -449,7 +449,8 @@ bool sbc_rooms(sb_rooms_t* out)
 
 bool sbc_room(sb_room_t* out)
 {
-    uint8_t r[SB_MAX_BODY];
+    uint8_t r[SB_MAX_BODY], places[SB_ROOM_ROWS];
+    int n_places = 0;
     out->n = 0;
     for (int start = 0; start < 255;) {
         uint8_t b = (uint8_t)start;
@@ -489,6 +490,13 @@ bool sbc_room(sb_room_t* out)
         if (off + 4 <= got && off + 5 + r[off + 3] <= got) out->next = r[off + 4 + r[off + 3]];   /* first page only */
         if (off + 4 <= got && off + 6 + r[off + 3] <= got && r[off + 5 + r[off + 3]] < SB_DM_COUNT)
             out->dmode = r[off + 5 + r[off + 3]];
+        if (start == 0 && off + 4 <= got && off + 7 + r[off + 3] <= got) {   /* then each row's place in the line */
+            int at = off + 6 + r[off + 3];
+            n_places = r[at] < SB_ROOM_ROWS ? r[at] : SB_ROOM_ROWS;
+            if (at + 1 + n_places > got) n_places = 0;
+            for (int i = 0; i < n_places; i++) places[i] = r[at + 1 + i];
+        }
+        for (int i = 0; i < out->n; i++) out->row[i].line = i < n_places ? places[i] : 0;
         start += r[13];
         if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;
     }
@@ -501,4 +509,9 @@ int sbc_room_do(uint8_t op, uint8_t a, uint32_t b)
     int got = request(SB_T_ROOM_DO, q, 6, SB_T_OK, r, sizeof(r), 3);
     if (got < 0) return -1;
     return got >= 2 ? r[1] : 0;
+}
+
+int sbc_room_wait(bool yes)
+{
+    return sbc_room_do(yes ? SB_RO_WAIT : SB_RO_UNWAIT, 0, 0);
 }

@@ -117,7 +117,7 @@ enum { SB_PH_IDLE = 0, SB_PH_LOADING = 1, SB_PH_WAITING = 2, SB_PH_PLAYING = 3 }
 /* ROOM_DO ops: a and b as in notes/design.md; peer idx 0 is this console. */
 enum { SB_RO_CREATE = 1, SB_RO_JOIN = 2, SB_RO_LEAVE = 3, SB_RO_INVITE = 4, SB_RO_ANSWER = 5, SB_RO_GAME = 6,
        SB_RO_PRIVATE = 7, SB_RO_SEAT = 8, SB_RO_REQUEST = 9, SB_RO_GRANT = 10, SB_RO_START = 11, SB_RO_DECIDE = 12,
-       SB_RO_END = 13, SB_RO_KICK = 14, SB_RO_DELAY = 16 };
+       SB_RO_END = 13, SB_RO_KICK = 14, SB_RO_DELAY = 16, SB_RO_WAIT = 17, SB_RO_UNWAIT = 18 };
 /* The room's input delay mode (ROOM's tail; SB_RO_DELAY's a). */
 enum { SB_DM_ADAPTIVE = 0, SB_DM_FIXED = 1, SB_DM_BREAKS = 2, SB_DM_COUNT = 3, SB_DM_NONE = 0xFF };
 /* SB_RO_DECIDE's a, while the start waits for consoles that did not load. */
@@ -143,6 +143,7 @@ typedef struct {
 
 typedef struct {
     uint8_t idx, seat, flags, req;    /* seat: 0-based, SB_SEAT_NONE watching, SB_SEAT_INVITED; req: seat asked for */
+    uint8_t line;                     /* its place in the wait line (1: next), 0: not waiting */
     char    name[13];
 } sb_member_t;
 
@@ -214,6 +215,7 @@ extern uint8_t sbc_room_secs;         /* seconds our room's start has left (STAT
 bool sbc_rooms(sb_rooms_t* out);              /* every page of ROOMS */
 bool sbc_room(sb_room_t* out);                /* our room, every page */
 int  sbc_room_do(uint8_t op, uint8_t a, uint32_t b);     /* -1: refused (sbc_error); else OK's arg */
+int  sbc_room_wait(bool yes);                  /* join (or leave) the wait line: SB_RO_WAIT / SB_RO_UNWAIT */
 /* Our save for this disc, in pieces (n 0: there is none). Helpers with SB_CAP_SAVE. */
 bool sbc_save_put(const uint8_t* save, int n);
 /* The session's shared save into out: its length, or -1 when the session has none (or no answer). */
