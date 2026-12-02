@@ -1,8 +1,3 @@
 #!/usr/bin/env bash
-# Builds build/hook.bin in the lobby-saturn-build image.
-set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-docker run --rm --platform linux/amd64 -v "$HERE:/workspace" -w /workspace "${SB_BUILD_IMAGE:-lobby-saturn-build:latest}" make clean all HARNESS=${HARNESS:-}
-B="$HERE/build${HARNESS:+-harness}"
-cat "$B/hook.sym"
-ls -l "$B/hook.bin"
+# Builds build/hook.bin (HARNESS=1: build-harness/; DIAG=1: the bench dump) with patches/common/build-hook.sh.
+exec "$(dirname "${BASH_SOURCE[0]}")/../common/build-hook.sh" "$(dirname "${BASH_SOURCE[0]}")"

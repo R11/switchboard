@@ -3,9 +3,12 @@ ENTRY(_hook_getper)
 SECTIONS
 {
     . = 0x06003400;
+    _hook_start = .;
     .text : { *(.text.hook_getper) *(.text*) *(.rodata*) }
     .data : { *(.data*) }
-    .bss : { *(.bss*) *(COMMON) }
+    .bss : { *(.bss.S) *(.bss*) *(COMMON) }
     _hook_end = .;
     /DISCARD/ : { *(.comment) *(.eh_frame*) }
 }
+_hook_max = 0x06004000;         /* 0KRNL.BIN */
+ASSERT(_hook_end <= _hook_max, "hook runs into 0KRNL.BIN")
