@@ -89,9 +89,9 @@ One local call, two modes, switched by the helper:
   reset drops (no MiSTer launcher) the helper ends the call itself when that is known to come:
   BYE, 3 s of silence after LOADING, and a reset (silence) while the game waits in a lockstep call.
   The DreamPi then listens again within ~1.5 s. A dial that nobody answers (S7 ran out) is tried
-  again, up to four times, and "A" on the role menu calls the helper while one is expected.
+  again, up to four times (B stops it), and "Call the helper again" on the panel calls it.
 - **DCD high but no helper answers** (for example a stock game's call left up). Try re-attach
-  twice. If neither works and no AT*NL daemon holds it, do a local `+++`/`ATH0` (with guard times;
+  twice. If neither works, do a local `+++`/`ATH0` (with guard times;
   the real modem and SaturnPort both act on it locally), then dial the helper.
 - **Back to the Satiator menu.** A Satiator boots the same image again on Reset, so a game disc's
   panel has "Back to the Satiator menu" (not on a MiSTer): BYE (the helper ends the call), then
@@ -891,8 +891,8 @@ re-attach and return to the menu.
 - `connect_to()` becomes FIND.
 - `start_game()` becomes START, GO, then the SIOF agree with fixed roles.
 - Point the record's redial strings at the helper code (phase 5).
-- The UI moves onto saturn-app's scene, font and keyboard widget as its own app (decision 6).
-- The legacy Dial/Wait menu stays as the no-helper fallback.
+- Every screen is the shared panel (`panel/`), drawn on VDP1 as the lobby disc draws it.
+- The Dial/Wait calls stay as the no-helper fallback: rows on the panel while no helper answers.
 - `mkdisc.py` adds the helper code to the payload, keeping per-disc `dial`/`wait` for the fallback.
 
 **sbhelper (new, Python 3, `/usr/bin/python3`-safe, one package for both platforms).**

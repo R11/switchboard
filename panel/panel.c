@@ -22,7 +22,7 @@ static void pnum(pb_t* s, unsigned v)
 }
 
 enum { R_INFO, R_PEER, R_GAME, R_ONLINE, R_RESCAN, R_CALL, R_LEAVE, R_ACCEPT, R_DECLINE, R_ASK, R_UNASK, R_BACK,
-       R_LOBBY, R_RENAME, R_EXIT, R_PLAYERS, R_GAMES, R_MORE, R_LINKTEST, R_OFFLINE,
+       R_LOBBY, R_RENAME, R_EXIT, R_PLAYERS, R_GAMES, R_MORE, R_LINKTEST, R_OFFLINE, R_DIAL,
        R_ROOM, R_CREATE, R_RGAME, R_RPRIV, R_SEAT, R_MEMBER, R_START, R_RINVITE, R_WATCH, R_RLEAVE, R_JOIN, R_JWATCH,
        R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE, R_DGO, R_DWAIT, R_DCANCEL,
        R_OPEN, R_SEATOWN, R_END, R_KICK, R_SITOUT, R_TAKE, R_CYES, R_CNO, R_RDELAY };
@@ -428,6 +428,7 @@ static void lobby_rows(panel_t* p)
     else { pb_t s = add(p, R_INFO, 0); lobby_text(p, &s); }
     if (!p->online) {
         line(p, R_CALL, 0, "Call the helper again");
+        for (int i = 0; i < p->host->n_offline_rows; i++) line(p, R_DIAL, (uint32_t)i, p->host->offline_rows[i]);
         exit_row(p);
         if (p->host->can_leave) line(p, R_LEAVE, 0, "Back");
         return;
@@ -1244,6 +1245,13 @@ static void set_text(char* out, int size, const char* a, const char* b)
     if (b) ps(&s, b);
 }
 
+void panel_rename(panel_t* p)
+{
+    set_text(p->edit, sizeof(p->edit), p->me, 0);
+    p->edit_pos = (uint8_t)(strlen(p->edit) < 12 ? strlen(p->edit) : 11);
+    go(p, PANEL_S_NAME);
+}
+
 /* "question" with up to two info rows, then yes_label / Cancel; yes does row (kind, arg, arg2). */
 static void confirm(panel_t* p, int kind, uint32_t arg, uint32_t arg2, const char* q, const char* info0, const char* info1,
                     const char* yes_label, int cancel_first)
@@ -1262,7 +1270,7 @@ static void confirm(panel_t* p, int kind, uint32_t arg, uint32_t arg2, const cha
 
 static void loading(panel_t* p, uint32_t id)
 {
-    char cap[40];
+    char cap[PANEL_CAPTION_MAX];
     pb_t s;
     pb(&s, cap, sizeof(cap));
     ps(&s, "Loading ");
@@ -1753,15 +1761,16 @@ static int select_row(panel_t* p, const panel_row_t* r)
         return PANEL_EV_POLL;
     case R_CALL:
         return PANEL_EV_CALL;
+    case R_DIAL:
+        p->offline_pick = (uint8_t)r->arg;
+        return PANEL_EV_OFFLINE;
     case R_LEAVE:
         return PANEL_EV_LEAVE;
     case R_EXIT:
         return PANEL_EV_EXIT;
     case R_RENAME:
         if (p->host->can_rename != 2) return PANEL_EV_RENAME;
-        set_text(p->edit, sizeof(p->edit), p->me, 0);
-        p->edit_pos = (uint8_t)(strlen(p->edit) < 12 ? strlen(p->edit) : 11);
-        go(p, PANEL_S_NAME);
+        panel_rename(p);
         return PANEL_EV_NONE;
     case R_LOBBY:
         if (sbc_pick(SB_PICK_LOBBY) != 1) {
@@ -1937,6 +1946,24 @@ static const char* hints(const panel_t* p)
     return "A: OK  B: Back";
 }
 
+/* The progress box's title bar holds BUSY_W characters: a longer caption breaks at a space, the rest below the bar. */
+#define BUSY_W 29
+
+static const char* busy_split(const char* cap, char bar[BUSY_W + 1])
+{
+    int len = (int)strlen(cap), cut = len;
+    if (len > BUSY_W) {
+        cut = BUSY_W;
+        while (cut > 0 && cap[cut] != ' ') cut--;
+        if (!cut) cut = BUSY_W;
+    }
+    memcpy(bar, cap, (size_t)cut);
+    bar[cut] = '\0';
+    cap += cut;
+    while (*cap == ' ') cap++;
+    return cap;
+}
+
 void panel_draw(panel_t* p, const panel_draw_t* d)
 {
     p->dirty = 0;
@@ -1944,8 +1971,11 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
     if (p->screen == PANEL_S_MESSAGE) {
         draw_message(p, d);
     } else if (p->screen == PANEL_S_BUSY) {
+        char bar[BUSY_W + 1];
+        const char* rest = busy_split(p->caption, bar);
         d->window(d->user, 40, 88, 240, 48);
-        d->text(d->user, 46, 92, PANEL_CAPTION, p->caption);
+        d->text(d->user, 46, 92, PANEL_CAPTION, bar);
+        if (*rest) d->text(d->user, 52, 102, PANEL_INK, rest);
         if (p->loading && p->loading != SB_PICK_LOBBY && my_room(p))
             d->text(d->user, 52, 112, PANEL_INK, back_text());
     } else {

@@ -1,4 +1,4 @@
-/* nlc.c - AT*NL client (see nlc.h). */
+/* nlc.c - modem command lines (see nlc.h). */
 
 #include <string.h>
 
@@ -88,90 +88,4 @@ nlc_result_t nlc_modem_reset(bool* at_ok)
     bool ok = nlc_cmd("AT", 0, 0) == NLC_OK;
     if (at_ok) *at_ok = ok;
     return nlc_cmd("ATZ", 0, 0);
-}
-
-static uint32_t hex_field(const char** p)
-{
-    uint32_t v = 0;
-    for (;;) {
-        char c = **p;
-        int d = (c >= '0' && c <= '9') ? c - '0' : (c >= 'A' && c <= 'F') ? c - 'A' + 10 :
-                (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
-        if (d < 0) break;
-        v = (v << 4) | (uint32_t)d;
-        (*p)++;
-    }
-    if (**p == ',') (*p)++;
-    return v;
-}
-
-/* Reads "<name>" and the comma after it; returns the position after both. */
-static const char* quoted(const char* p, char out[13])
-{
-    int n = 0;
-    if (*p == '"') p++;
-    while (*p && *p != '"') { if (n < 12) out[n++] = *p; p++; }
-    out[n] = '\0';
-    if (*p == '"') p++;
-    if (*p == ',') p++;
-    return p;
-}
-
-bool nlc_version(void)
-{
-    char info[24];
-    if (nlc_cmd("AT*NLV?", info, sizeof(info)) != NLC_OK || !info[0]) return false;
-    const char* p = info;
-    return hex_field(&p) >= 2;
-}
-
-bool nlc_status(nlc_status_t* st)
-{
-    char info[180];
-    if (nlc_cmd("AT*NLS?", info, sizeof(info)) != NLC_OK || !info[0]) return false;
-    const char* p = info;
-    memset(st, 0, sizeof(*st));
-    st->link = (int)hex_field(&p);
-    st->held = (int)hex_field(&p);
-    st->match = hex_field(&p);
-    int n = (int)hex_field(&p);
-    for (int i = 0; i < n && *p; i++) {
-        nlc_peer_t pe;
-        pe.state = (int)hex_field(&p);
-        pe.game = hex_field(&p);
-        pe.ready = hex_field(&p) != 0;
-        p = quoted(p, pe.name);
-        if (st->npeers < NLC_MAX_PEERS) st->peer[st->npeers++] = pe;
-    }
-    return true;
-}
-
-bool nlc_get_name(char out[13])
-{
-    char info[24];
-    out[0] = '\0';
-    if (nlc_cmd("AT*NLN?", info, sizeof(info)) != NLC_OK || !info[0]) return false;
-    quoted(info, out);
-    return true;
-}
-
-bool nlc_set_name(const char* name)
-{
-    char cmd[24] = "AT*NLN=";
-    strncat(cmd, name, 12);
-    return nlc_cmd(cmd, 0, 0) == NLC_OK;
-}
-
-bool nlc_report_game(uint32_t id)
-{
-    char cmd[20] = "AT*NLG=";
-    int n = (int)strlen(cmd);
-    for (int s = 28; s >= 0; s -= 4) cmd[n++] = "0123456789ABCDEF"[(id >> s) & 0xF];
-    cmd[n] = '\0';
-    return nlc_cmd(cmd, 0, 0) == NLC_OK;
-}
-
-bool nlc_set_ready(bool on)
-{
-    return nlc_cmd(on ? "AT*NLR=1" : "AT*NLR=0", 0, 0) == NLC_OK;
 }

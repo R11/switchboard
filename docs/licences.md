@@ -9,7 +9,7 @@ not redistribute it. Ask the owner before you ship anything built from it.
 
 | Part | Licence | Notes |
 |---|---|---|
-| saturn-libs (saturn-io, saturn-base, saturn-app, saturn-vdp1, saturn-vdp2) | MIT | compiled from a checkout; `mkcue.py` here is a copy of `saturn-io/examples/netlink-dialtest/mkcue.py` |
+| saturn-libs (saturn-io, saturn-base, saturn-vdp1) | MIT | compiled from a checkout; `mkcue.py` here is a copy of `saturn-io/examples/netlink-dialtest/mkcue.py` |
 | satiator-menu (upstream satiator/satiator-menu, our fork R11/satiator-menu) | MPL-2.0 | file-level copyleft: a copied or modified MPL file stays MPL, and its source goes with the binary |
 | libsatiator (inside satiator-menu) | public domain | the Satiator's command set |
 | iapetus (inside satiator-menu) | GPL-2.0-or-later | the stock menu links it, so a menu binary built with it is GPL as a whole |

@@ -38,7 +38,7 @@ new ones beside them. Nothing commercial is in this repository.
 
 | Path | What |
 |---|---|
-| `main.c`, `sbc.c`, `nlc.c`, `sbframe.c`, `xos_launch.c`, `sat*.c`, `ui.c` | the switchboard on each disc (`build/switchboard.bin`) |
+| `main.c`, `sbc.c`, `nlc.c`, `sbframe.c`, `xos_launch.c`, `sat*.c` | the switchboard on each disc (`build/switchboard.bin`) |
 | `panel/` | the shared lobby/rooms panel: portable C, drawn through callbacks |
 | `lobby/`, `linktest/` | the SATURN ONLINE lobby disc (SBLOBBY) and the LINK TEST disc (SBLINK) |
 | `helper/` | the helper (Python 3, stdlib only) and its DreamPi installer |

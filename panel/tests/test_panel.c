@@ -46,7 +46,7 @@ static void d_end(void* u) { (void)u; }
 
 static const panel_draw_t screen = { 0, d_begin, d_window, d_text, d_list, d_end };
 
-static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0 };
+static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0 };
 static panel_t P;
 
 static int fails, checks;
@@ -113,6 +113,9 @@ static void start(const char* name)
     host.loads_discs = 0;
     host.can_leave = 0;
     host.back_to_lobby = host.can_rename = 0;
+    host.exit_row = 0;
+    host.offline_rows = 0;
+    host.n_offline_rows = 0;
     panel_init(&P, &host);
     panel_set_online(&P, 1, 0, "R11");
 }
@@ -1061,6 +1064,74 @@ static void test_solo_pick_opens_a_room(void)
     CHECK(choose(" GUARDIAN HEROES") == PANEL_EV_LOADING, "loads");
 }
 
+/* A game disc with no helper: its own calls (join, wait, an address) and the way out, in the panel. */
+static void test_offline_calls(void)
+{
+    static const char* const calls[] = { "Join a waiting player", "Wait for a player", "Call 10.0.0.22" };
+    start("no helper: the disc's own calls and the Satiator row");
+    host.exit_row = "Back to the Satiator menu";
+    host.offline_rows = calls;
+    host.n_offline_rows = 3;
+    panel_init(&P, &host);
+    panel_busy(&P, "Calling the helper...");
+    draw();
+    CHECK(P.screen == PANEL_S_BUSY && !strcmp(shot.text[0], "Calling the helper...") && shot.ww == 240,
+          "connecting is the progress box: '%s'", shot.text[0]);
+    panel_busy(&P, "Calling again... (B: stop)");
+    draw();
+    CHECK(!strcmp(shot.text[0], "Calling again... (B: stop)"), "the retry says so: '%s'", shot.text[0]);
+    panel_busy(&P, "Starting DIE HARD ARCADE with R11");
+    draw();
+    CHECK(shot.n_text == 2 && !strcmp(shot.text[0], "Starting DIE HARD ARCADE with") &&
+          shot.text_colour[0] == PANEL_CAPTION && !strcmp(shot.text[1], "R11") && shot.text_colour[1] == PANEL_INK,
+          "a long caption breaks at a space under the bar: '%s' / '%s'", shot.text[0], shot.text[1]);
+    for (int i = 0; i < shot.n_text; i++)
+        CHECK(strlen(shot.text[i]) <= 29, "inside the 240-pixel box: '%s'", shot.text[i]);
+    panel_busy(&P, "Starting SATURN BOMBERMAN with BOT2");
+    draw();
+    CHECK(shot.n_text == 2 && !strcmp(shot.text[0], "Starting SATURN BOMBERMAN") && !strcmp(shot.text[1], "with BOT2"),
+          "past 29 the break moves back a word: '%s' / '%s'", shot.text[0], shot.text[1]);
+    panel_busy(&P, "Starting SATURN BOMBERMAN with 2 PLAYERS");
+    draw();
+    CHECK(shot.n_text == 2 && !strcmp(shot.text[1], "with 2 PLAYERS"), "a lockstep start keeps its whole caption: '%s'",
+          shot.text[1]);
+    panel_busy(&P, "Calling the helper...");
+    draw();
+    CHECK(shot.n_text == 1, "a short caption is one line");
+    panel_busy(&P, 0);
+    panel_set_online(&P, 0, "No helper answered on 7926", 0);
+    static const char* const want[] = { "No helper answered on 7926", "Call the helper again", "Join a waiting player",
+                                        "Wait for a player", "Call 10.0.0.22", "Back to the Satiator menu" };
+    expect_rows(want, 6);
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Call the helper again"), "the cursor starts on the helper: '%s'",
+          shot.rows[shot.cursor].text);
+    CHECK(choose("Wait for a player") == PANEL_EV_OFFLINE && P.offline_pick == 1, "wait: pick %d", P.offline_pick);
+    CHECK(choose("Call 10.0.0.22") == PANEL_EV_OFFLINE && P.offline_pick == 2, "an address: pick %d", P.offline_pick);
+    CHECK(choose("Back to the Satiator menu") == PANEL_EV_EXIT, "the way out");
+    panel_busy(&P, "Waiting for a call...");
+    panel_busy(&P, 0);
+    panel_message(&P, "Online", "No call: NO CARRIER");
+    draw();
+    CHECK(P.screen == PANEL_S_MESSAGE && !strcmp(shot.text[0], "Online"), "a failed call is a message box");
+    press(PANEL_A);
+    CHECK(P.screen == PANEL_S_LOBBY && row_of("Wait for a player") >= 0, "then the calls again");
+    panel_set_online(&P, 1, 0, "R11");
+    lobby_of_four();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("Join a waiting player") < 0 && row_of("Call the helper again") < 0, "online: no offline calls");
+
+    start("a name asked for at boot: the panel's own editor over the lobby");
+    host.can_rename = 2;
+    panel_init(&P, &host);
+    panel_set_online(&P, 1, 0, "");
+    panel_rename(&P);
+    CHECK(P.screen == PANEL_S_NAME && row_of("   _") >= 0, "the editor opens on an empty name");
+    press(PANEL_DOWN);
+    CHECK(panel_input(&P, PANEL_A) == PANEL_EV_NAMED && !strcmp(panel_name(&P), "A"), "named: '%s'", panel_name(&P));
+    CHECK(P.screen == PANEL_S_LOBBY, "back on the lobby");
+    host.can_rename = 0;
+}
+
 static void test_game_disc_host(void)
 {
     start("a game disc's panel: Back to lobby (when the helper has the lobby disc) and Change your name");
@@ -1838,6 +1909,7 @@ int main(void)
     test_menu_host();
     test_partner_pick_loads();
     test_offline();
+    test_offline_calls();
     test_scroll();
     test_cursor_skips_headings();
     test_solo_pick_opens_a_room();

@@ -1,4 +1,4 @@
-/* nlc.h - the MiSTer NetLink daemon's AT*NL commands (Saturn_NetLink netlink/notes/front-door-contract.md).
+/* nlc.h - modem command lines (AT, ATZ, ATH0, the Hayes escape) on the open link.
  * Talks through saturn_io_read_raw/write_raw, so the library must be opened or connected. */
 
 #ifndef NLC_H
@@ -15,22 +15,6 @@ bool before(uint32_t deadline);
 
 typedef enum { NLC_NONE = 0, NLC_OK, NLC_ERROR, NLC_CONNECT, NLC_NO_CARRIER } nlc_result_t;
 
-#define NLC_MAX_PEERS 4
-
-typedef struct {
-    int      state;             /* 0 unknown, 1 in data state, 2 attached, 3 present in game */
-    uint32_t game;
-    bool     ready;
-    char     name[13];
-} nlc_peer_t;
-
-typedef struct {
-    int        link, held;
-    uint32_t   match;
-    int        npeers;          /* groups kept, at most NLC_MAX_PEERS */
-    nlc_peer_t peer[NLC_MAX_PEERS];
-} nlc_status_t;
-
 /* One command line (CR added). info gets the text after "*NLx: " if such a line came.
  * NO CARRIER is not taken as the answer; it is returned only if nothing else came in 2 s. */
 nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max);
@@ -43,12 +27,6 @@ void nlc_escape(void);
 nlc_result_t nlc_modem_reset(bool* at_ok);
 
 void nlc_drain(void);
-bool nlc_version(void);          /* contract version 2 or later */
-bool nlc_status(nlc_status_t* st);
-bool nlc_get_name(char out[13]);
-bool nlc_set_name(const char* name);
-bool nlc_report_game(uint32_t id);  /* AT*NLG=: presence only, clears ready */
-bool nlc_set_ready(bool on);         /* AT*NLR=1 / AT*NLR=0 */
 
 /* Set when a NO CARRIER went past during the last command. */
 extern bool nlc_saw_no_carrier;

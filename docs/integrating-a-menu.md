@@ -28,7 +28,7 @@ From saturn-libs (https://github.com/R11/saturn-libs, MIT):
 | `saturn-io/src/connect_async.c` | the non-blocking dial |
 | `saturn-io/include/saturn_io/*.h` | headers |
 
-You do not need `main.c`, `ui.c`, `xos_launch.c`, `bupraw.c` or `smpcpad.c`: they are the switchboard on a game
+You do not need `main.c`, `xos_launch.c`, `bupraw.c` or `smpcpad.c`: they are the switchboard on a game
 disc. Nor do you need `satlaunch.c`, `satret.c` or `satboot.c`, with which a running game disc mounts another SD
 image or returns to the Satiator menu. That disc-to-disc path is **being fixed: real-Satiator probes are pending**.
 The fix (knock with E000 alone) is on the unmerged branch `claude/probe-colours`.
