@@ -1077,9 +1077,9 @@ static void test_offline_calls(void)
     draw();
     CHECK(P.screen == PANEL_S_BUSY && !strcmp(shot.text[0], "Calling the helper...") && shot.ww == 240,
           "connecting is the progress box: '%s'", shot.text[0]);
-    panel_busy(&P, "No answer. Calling again (B: stop)");
+    panel_busy(&P, "Calling again... (B: stop)");
     draw();
-    CHECK(!strcmp(shot.text[0], "No answer. Calling again (B: stop)"), "the retry says so: '%s'", shot.text[0]);
+    CHECK(!strcmp(shot.text[0], "Calling again... (B: stop)"), "the retry says so: '%s'", shot.text[0]);
     panel_busy(&P, 0);
     panel_set_online(&P, 0, "No helper answered on 7926", 0);
     static const char* const want[] = { "No helper answered on 7926", "Call the helper again", "Join a waiting player",
