@@ -445,6 +445,16 @@ class MidGame(Aether):
             l.set_local(where=sb.W_SWITCHBOARD)
         self.assertEqual(a.rooms.start(), (0, 3))               # C plays the next game
 
+    def test_no_joining_while_a_start_loads(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.advance(1.0)
+        self.until(lambda: c.rooms.room().phase == sb.PH_LOADING, 5, "C sees the start loading")
+        rid = c.rooms.room().rid
+        c.rooms.leave()
+        self.advance(1.0)
+        self.assertEqual(c.rooms.join(rid), (sb.E_STARTING, 0))         # back in only when it plays or is idle
+
     def test_no_rejoining_a_running_game(self):
         a, b, c = self.bm_room("A", "B", "C")
         self.playing(a, b, c)

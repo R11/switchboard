@@ -364,7 +364,7 @@ MUTATIONS = [
     (PY, "rooms: watchers are not started", "watchers = [h for h in r.members if kind == K_LOCKSTEP",
      "watchers = [h for h in [] if kind == K_LOCKSTEP"),
     (PY, "rooms: a start is acted on again", "or self.done.get(r.rid) == st[\"stamp\"]:", ":"),
-    (PY, "rooms: joins mid-game", "        if r.playing:\n            return self._busy(r), 0\n        if self.mine is not None:",
+    (PY, "room rules: joins while a start loads", "        if r.phase in (PH_LOADING, PH_WAITING):\n            return self._busy(r), 0\n        if self.mine is not None:",
      "        if self.mine is not None:"),
     (PY, "rooms: a relay start has no partner", "if self.rooms.mate is not None and self.want:", "if False:"),
     (PY, "rooms: a decline keeps the invite", "            if p.hid in r.invites:\n                r.invites.remove(p.hid)",
@@ -437,7 +437,7 @@ MUTATIONS = [
      '                self._say(r, news or "%s left - %s is host now" % (gone, self.name_of(r.host, r)), me_too=False)',
      "                pass"),
     (PY, "rooms: no news when the host's game ends",
-     '            self._say(r, "%s ended the game - back to the room" % self.name_of(self.L.hid), me_too=False)\n            self._changed(r)',
+     '            self._say(r, "Only one Saturn left - back to the room" if why == LS_ALONE else\n                          "%s ended the game - back to the room" % self.name_of(self.L.hid), me_too=why == LS_ALONE)\n            self._changed(r)',
      "            self._changed(r)"),
     (PY, "rooms: news never lapses", "return (seq, brief if short else text) if seq and self.L.clock() < until else (0, \"\")",
      "return (seq, brief if short else text) if seq else (0, \"\")"),
@@ -566,6 +566,26 @@ MUTATIONS = [
     (PY, "web: delay mode: not shown on the page", "               \"delay_mode\": DELAY_MODES[r.dmode],", ""),
     (SBC, "sbc room: the delay mode not read", "            out->dmode = r[off + 5 + r[off + 3]];", "            (void)0;"),
     (SBC, "sbc room: an older helper reads as adaptive", "            out->dmode = SB_DM_NONE;", "            out->dmode = 0;"),
+    (PY, "room rules: the line never rotates", "        if over and r.line:\n            self._rotate(r)", "        if 0:\n            self._rotate(r)"),
+    (PY, "room rules: the line not sent with the room", "bytes([r.dmode]) + (bytes([len(r.line)]) + b\"\".join(r.line) if r.line else b\"\")", "bytes([r.dmode])"),
+    (PY, "room rules: the line not read from the room", "                    r.line = line\n", "                    pass\n"),
+    (PY, "room rules: a guest's wait ignored", "            err = self._wait(r, p.hid, op == RQ_WAIT)", "            err = 0"),
+    (PY, "room rules: a player in a game seat waits", "            if self._in_game_seat(r, hid):\n                return E_SEAT", "            if 0:\n                return E_SEAT"),
+    (PY, "room rules: one Saturn left plays on", "                len(set(self.relay._played())) < 2:", "                False:"),
+    (PY, "room rules: the host gone, its game plays on", "                st = r.start if r.phase == PH_PLAYING else None", "                st = None"),
+    (PY, "room rules: Keriotosse's relay disc gets four seats", "(\"KERIOTOSSE 4P\", 4, K_LOCKSTEP", "(\"KERIOTOSSE\", 4, K_LOCKSTEP"),
+    (PY, "room rules: no places on the Saturn's ROOM", "        if not r.line and not self.L.aether_client:\n            return tail", "        if 1:\n            return tail"),
+    (PY, "room rules: pings: no round trip measured", "                if echo and x < 60000:", "                if False:"),
+    (PY, "room rules: pings: every program gets them", "self.links.aether_client = self.title == AETHER_TITLE", "self.links.aether_client = True"),
+    (PY, "room rules: pings: none on STATE", "        if lobby and self.aether_client:", "        if False:"),
+    (PY, "room rules: a mid-game join takes a seat", "watch=bool(a) or r.phase == PH_PLAYING", "watch=bool(a)"),
+    (PY, "status: a game reads as a call", "            s = \"in game\"", "            s = \"in call\""),
+    (PY, "status: not written before the first wait", "        self._write_status(self.conn)       #", "        pass       #"),
+    (SBC, "sbc rules: the line not read", "            for (int i = 0; i < n_places; i++) places[i] = r[at + 1 + i];", "            (void)0;"),
+    (SBC, "sbc rules: STATE pings not read", "? (uint16_t)(p[at + 1 + 2 * i] << 8 | p[at + 2 + 2 * i]) : SB_PING_NONE;", "? SB_PING_NONE : SB_PING_NONE;"),
+    (SBC, "sbc rules: ROOM pings not read", "for (int i = 0; i < n_pings; i++) pings[i] = (uint16_t)(r[at + 1 + 2 * i] << 8 | r[at + 2 + 2 * i]);", "for (int i = 0; i < n_pings; i++) pings[i] = 0;"),
+    (SBC, "sbc step: a resend gets a new seq", "        seq = s_pend_seq;", "        seq = ++s_seq;"),
+    (SBC, "sbc step: every try in one call", "        if (sbc_step && tries && n <= PEND_MAX) {", "        if (0) {"),
 ]
 
 
@@ -598,6 +618,10 @@ def main():
                 mods = ["test_rooms"]
             elif what.startswith("sbc room"):
                 mods = ["test_rooms.RoomsC"]
+            elif what.startswith("room rules") or what.startswith("sbc rules"):
+                mods = ["test_room_rules"]
+            elif what.startswith("status"):
+                mods = ["test_status"]
             elif "idle" in what:
                 mods = ["test_lobby"]
             elif what.startswith("lobby return"):
