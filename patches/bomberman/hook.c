@@ -1,5 +1,5 @@
 /* Saturn Bomberman (USA) MK-81070 V1.003: online play from the offline multitap battle (NOTES.md).
- * Wire format and pacing: helper/sbhelper.py (ls_up, ls_down, LsDownParser, LsFeed). */
+ * The lockstep transport is patches/common/lsnet.h. */
 
 typedef struct {
     unsigned char id, size;
@@ -50,290 +50,51 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define STREAM_OLD  0xA0020009      /* bra, nop */
 #define STREAM_BUSY ((int (*)(void))0x06009EDA)
 #define SLEEP       ((void (*)(int))0x06006D36)
-#define BARRIER     0xFF            /* pads no D-pad can press (helper LS_SYNC, LS_ABSENT) */
-#define ABSENT      0xFE
 #define TAP6        0x10            /* SBL port type: six-player tap */
+#define NP          10              /* the game's most players: a full tap on port 1, four pads on port 2 */
 
-#define UART       ((volatile unsigned char *)0x25895001)    /* 16550, registers 4 bytes apart */
-#define QUIRK      (*(volatile unsigned char *)0x2582503D)
-#define RBR 0
-#define THR 0
-#define LSR 20
-#define MSR 24
-
-#define SYNC   0xA5                 /* a bundle (down) */
-#define SPAN   0xA7                 /* runs of bundles equal to the last one (down) */
-#define UPSYNC 0xA6                 /* our packets once a span of 0 said the helper takes A6 (v2) */
-#define RATE   0xA8                 /* the helper sets how often we send (down): A8 | frame | runs (1 or UPK) | chk */
-#define UPSYNC3 0xA4                /* our packets once a RATE came (v3): one more byte, LEAD, before the check */
-#define NONE   31                   /* LEAD: bundles held at a step, fewest since the last packet (NONE: no step) */
-#define EVERY  0x20                 /* LEAD: we send every run */
-#define RESET   0xA9                /* the helper: reset the console (a switch or restart) */
-#define RESETS  0x40                /* LEAD: we take RESET */
-#define STALL  0x80
-#define VALID  0x40
+#define LS_SEATS NP
+#define LS_PADW  1
+#define LS_TX_MASKED
+#define LS_KEEPALIVE
+#define LS_EARLY_WAIT
 #ifdef HARNESS
-#define QN     8                    /* harness.py's mailbox needs the room (its feed holds 8 too) */
-#else
-#define QN     32                   /* bundles held; the helper never sends one QN or more past our run */
+volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
+#define LS_MB    ((unsigned long)mb | 0x20000000)
+#define LS_QN    8                  /* harness.py's feed holds 8 too */
 #endif
-#define UPK    5                    /* an unchanged pad goes up every UPK runs (5: the info kinds take turns; helper LS_UPK) */
-#define NP     10                   /* the game's most players: a full tap on port 1, four pads on port 2 */
+#include "lsnet.h"
 
-/* Loaded with the file, so 0 at boot; S is not (hook.ld) and start() clears it. */
+/* Loaded with the file, so 0 at boot; the bss is not (hook.ld) and start() clears it. */
 static unsigned char started __attribute__((section(".data")));
 
-/* Byte fields first: SH-2 reaches them only at displacements 0-15. */
 static struct {
-    unsigned char seats, local, st, k, c, extra, extra_hi;      /* seats 0: play as the stock disc */
     unsigned char wait, ready, go;  /* in a stream wait; our stream is ready; every seat said ready */
-    unsigned char latch, p1, quiet; /* P1's START not yet seen by the title; P1's last pad; fields since we sent */
-    unsigned char now;              /* this field's pad; local also keeps presses since the last send */
-    unsigned char up_pad, waited;   /* the pad of the last run we sent; we waited since then */
-    unsigned short rem, absent, stalls, drops, rx_bad;
-    unsigned long run, rx_next, vbin_off, up_run;
-    unsigned char v2;               /* the helper sent a span of 0: send rarely, as A6 (else as an older hook) */
-    unsigned char v3, every, rate, lo;  /* a RATE came: A4; it said every run; parsing one; LEAD's count */
-    unsigned char q[QN][NP], last[NP], cur[NP];
+    unsigned char latch, p1;        /* P1's START not yet seen by the title; P1's last pad */
+    unsigned char now, local;       /* this field's pad; presses since the last send */
+    unsigned short absent;          /* seats whose tap port is empty for the session */
+    unsigned long vbin_off;
     per_rec recs[12];
     unsigned char ports[4];
-} S;
+} G;
 
-#ifdef HARNESS
-/* harness.py: a RAM mailbox in place of the UART (it finds _mb in hook.sym). Rx head (driver), rx tail, tx head; rx
- * ring +0x10, tx ring +0x90. */
-volatile unsigned char mb[0xD0];
-#define MB ((volatile unsigned char *)((unsigned long)mb | 0x20000000))
-static unsigned char __attribute__((noinline)) rd(int r)
+static unsigned long ls_hash(void)
 {
-    unsigned char v;
-
-    if (r != RBR)
-        return r == LSR ? 0x60 | (MB[0] != MB[1]) : 0x80;
-    v = MB[0x10 + MB[1]];
-    MB[1] = (MB[1] + 1) & 0x7F;
-    return v;
-}
-
-static void __attribute__((noinline)) wr(unsigned char v)
-{
-    MB[0x90 + MB[2]] = v;
-    MB[2] = (MB[2] + 1) & 0x3F;
-}
-#else
-static unsigned char __attribute__((noinline)) rd(int r)
-{
-    unsigned char v = UART[r];
-    QUIRK = 0;
-    return v;
-}
-
-static void __attribute__((noinline)) wr(unsigned char v)
-{
-    UART[THR] = v;
-    QUIRK = 0;
-}
-#endif
-
-static unsigned char __attribute__((noinline)) chk(unsigned char a, unsigned char b)
-{
-    return (unsigned char)(((a << 1) | (a >> 7)) ^ b);
-}
-
-static unsigned long mask_irq(void)
-{
-    unsigned long sr;
-    __asm__ volatile("stc sr,%0" : "=r"(sr));
-    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0) : "memory");
-    return sr;
-}
-
-static void restore_irq(unsigned long sr)
-{
-    __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
-}
-
-#ifdef DIAG
-/* Bench only: a stall held past about 2 s sends DUMP 4 times, then work RAM high (1 MB) up, raw. */
-#define DUMP 0xD6
-static void __attribute__((noinline)) dump(void)
-{
-    const volatile unsigned char *p = (const volatile unsigned char *)0x26000000 - 4;
-
-    do {
-        while (!(rd(LSR) & 0x20))
-            ;
-        UART[THR] = (unsigned long)p < 0x26000000 ? DUMP : *p;
-        QUIRK = 0;
-    } while ((unsigned long)++p < 0x26100000);
-}
-#endif
-
-/* RESET from the helper (a switch or restart): SMPC SYSRES, as the console's own reset; never returns. */
-static void __attribute__((noinline, noreturn)) sysres(void)
-{
+    unsigned long v = 0;
     int i;
 
-    __asm__ volatile("stc sr,r0\n\tor #0xF0,r0\n\tldc r0,sr" : : : "r0", "memory");
-    for (i = 400000; i && (*(volatile unsigned char *)0x20100063 & 1); i--)
-        ;
-    *(volatile unsigned char *)0x20100063 = 1;
-    *(volatile unsigned char *)0x2010001F = 0x0D;
-    for (;;)
-        ;
-}
-
-static void rx_byte(unsigned char b)
-{
-    int i;
-
-    if (S.st == 0 || S.st == 1 || S.st == 6) {
-        if (S.st && b == (unsigned char)S.rx_next && S.rx_next - S.run < QN) {
-            S.c = chk(0x5A, b);
-            S.st = S.st == 1 ? 2 : 7;
-        } else {
-            S.st = b == SYNC ? 1 : b == SPAN || b == RATE ? 6 : b == RESET ? 9 : 0;
-            S.rate = b == RATE;
-        }
-    } else if (S.st >= 9) {                 /* RESET 52 53 check */
-        S.st = b == (S.st == 9 ? 0x52 : S.st == 10 ? 0x53 : 0x9E) ? S.st + 1 : 0;
-        if (S.st == 12)
-            sysres();
-    } else if (S.st == 2 || S.st == 5) {     /* the mask: seats 1-8, then (past 8 seats) a byte for 9-10 */
-        if (b & (S.st == 2 ? S.extra : S.extra_hi)) {
-            S.st = 0;
-#ifndef DIAG
-            S.rx_bad++;
-#endif
-            return;
-        }
-        S.c = chk(S.c, b);
-        if (S.st == 2) {
-            S.rem = b;
-            if (S.seats > 8) {
-                S.st = 5;
-                return;
-            }
-        } else {
-            S.rem |= (unsigned short)(b << 8);
-        }
-        for (i = 0; i < NP; i++)
-            S.cur[i] = S.last[i];
-        S.k = 0;
-        S.st = S.rem ? 3 : 4;
-    } else if (S.st == 3) {
-        while (!(S.rem & 1)) {
-            S.rem >>= 1;
-            S.k++;
-        }
-        S.cur[S.k++] = b;
-        S.rem >>= 1;
-        S.c = chk(S.c, b);
-        if (!S.rem)
-            S.st = 4;
-    } else if (S.st == 7) {                 /* a span's count */
-        S.k = b;
-        S.c = chk(S.c, b);
-        S.st = 8;
-    } else {
-        i = S.st;
-        S.st = 0;
-        if (b != S.c) {
-#ifndef DIAG
-            S.rx_bad++;
-#endif
-            return;
-        }
-        if (i == 4) {
-            for (i = 0; i < NP; i++)
-                S.q[S.rx_next % QN][i] = S.last[i] = S.cur[i];
-            S.rx_next++;
-        } else if (S.rate) {
-            S.v2 = S.v3 = 1;
-            S.every = S.k == 1;
-        } else {
-            if (!S.k)
-                S.v2 = 1;
-            for (; S.k && S.rx_next - S.run < QN; S.k--, S.rx_next++)
-                for (i = 0; i < NP; i++)
-                    S.q[S.rx_next % QN][i] = S.last[i];
-        }
-    }
-}
-
-/* Only ever with interrupts masked, or from the vblank interrupt itself. */
-static void rx(void)
-{
-    int n = 48;
-    unsigned char s;
-    while (n-- && ((s = rd(LSR)) & 1)) {
-#ifndef DIAG
-        if (s & 2)
-            S.rx_bad++;
-#endif
-        rx_byte(rd(RBR));
-    }
-}
-
-static void send_pkt(unsigned char run, unsigned char pad, unsigned char info)
-{
-    unsigned char p[6];
-    unsigned long sr;
-    int i, n = 5;
-
-    p[0] = S.v3 ? UPSYNC3 : S.v2 ? UPSYNC : SYNC;
-    p[1] = run;
-    p[2] = pad;
-    p[3] = info;
-    p[4] = chk(chk(chk(0x5A, p[1]), p[2]), p[3]);
-    if (S.v3) {
-        i = S.lo | (S.every ? EVERY : 0) | RESETS;
-        p[5] = chk(p[4], (unsigned char)i);
-        p[4] = (unsigned char)i;
-        S.lo = NONE;
-        n = 6;
-    }
-    sr = mask_irq();
-    for (i = 20000; i && !(rd(LSR) & 0x20); i--)
-        ;
-    for (i = 0; i < n; i++)
-        wr(p[i]);
-    restore_irq(sr);
-    S.quiet = 0;
-}
-
-static void send_up(unsigned char info)
-{
-    unsigned long v;
-    int i;
-
-    switch (S.run & 3) {
-    case 0:
-        for (v = 0, i = 0; i < 56; i++)
-            v += RNG[i];
-        v ^= v >> 16;
-        v ^= v >> 8;
-        break;
-    case 1: v = S.stalls; break;
-    case 2: v = S.drops; break;
-    default: v = S.rx_bad;
-    }
-    /* A stall in the pad read sends this run's pad before its step: the sync pad if ready, and no state hash. The
-     * helper takes a run's first packet only, so a later one for the same run must not change what we think it has. */
-    if (S.up_run != S.run) {
-        S.up_pad = S.ready ? BARRIER : S.local;
-        S.up_run = S.run;
-        S.waited = 0;
-    }
-    send_pkt((unsigned char)S.run, S.ready ? BARRIER : S.local, info & STALL ? info : info | VALID | (v & 0x3F));
+    for (i = 0; i < 56; i++)
+        v += RNG[i];
+    v ^= v >> 16;
+    return v ^ v >> 8;
 }
 
 /* SBL's own records for two six-player taps: a pad, or an empty connector (as SBL reads one). */
 static void set_rec(int i, int pad)
 {
-    S.recs[i].id = pad ? 0x00 : 0xF0;
-    S.recs[i].size = pad ? 2 : 0x0F;
-    S.recs[i].data = pad ? 0xFFFF : 0;
+    G.recs[i].id = pad ? 0x00 : 0xF0;
+    G.recs[i].size = pad ? 2 : 0x0F;
+    G.recs[i].data = pad ? 0xFFFF : 0;
 }
 
 static void hook_streamwait(void);
@@ -361,71 +122,32 @@ static void patch(int stock)
 static void start(void)
 {
     unsigned long seed = SEED;
-    int i, n = (seed >> 8) & 0xFF;
+    unsigned long *p;
+    int i;
 
     started = 1;
     SEED = 0;                       /* a warm reset must not find it again */
-    for (i = 0; i < (int)sizeof(S); i++)
-        ((unsigned char *)&S)[i] = 0;
-    if ((seed >> 16) != 0x4C53 || (seed & 0xFF) != 1 || n < 1 || n > NP)
+    for (p = (unsigned long *)&S; p < (unsigned long *)(&S + 1); p++)
+        *p = 0;
+    for (p = (unsigned long *)&G; p < (unsigned long *)(&G + 1); p++)
+        *p = 0;
+    if (!ls_take_seed(seed))
         return;
-    S.seats = (unsigned char)n;
-    S.vbin_off = VBIN - TICKS;
-    S.up_run = ~0UL;
-    S.lo = NONE;
+    G.vbin_off = VBIN - TICKS;
     patch(0);
-    S.extra = S.extra_hi = 0xFF;
-    for (i = 0; i < n; i++) {
-        if (i < 8)
-            S.extra <<= 1;
-        else
-            S.extra_hi <<= 1;
-    }
     for (i = 0; i < 12; i++)
-        set_rec(i, i < n);
-    S.ports[0] = S.ports[2] = TAP6;
-    S.ports[1] = S.ports[3] = 6;
-    while (rd(LSR) & 1)
-        (void)rd(RBR);
+        set_rec(i, i < S.seats);
+    G.ports[0] = G.ports[2] = TAP6;
+    G.ports[1] = G.ports[3] = 6;
+    ls_arm();
 }
 
-/* With every interrupt masked: the whole game, its interrupt work included, is frozen while this waits. */
+/* Only with every interrupt masked: the whole game, its interrupt work included, is frozen while this waits. */
 static void wait_bundle(void)
 {
-    unsigned short spins = 0;
-    unsigned char reps = 0;
-#ifdef DIAG
-    unsigned char held = 0;
-#endif
-
-    S.stalls++;
-    S.lo = 0;
-    send_up(STALL);
-    S.waited = 1;
-    for (;;) {
-        rx();
-        if (S.rx_next > S.run) {
-            if (S.v2)
-                send_pkt((unsigned char)S.run, S.up_pad, 0);    /* the bundle came: the helper times its round trip */
-            return;
-        }
-#ifndef DIAG
-        if (!(rd(MSR) & 0x80)) {            /* the call is gone: play on as the stock disc */
-            S.seats = 0;
-            patch(1);
-            return;
-        }
-#endif
-        if (++spins == 0x2000) {            /* about 30 ms of A-bus polls; nothing else counts while masked */
-            spins = 0;
-            if (!S.v2 || !(++reps & 15))    /* v2: a repeat each half second, as every packet queues on a modem line */
-                send_up(STALL);
-#ifdef DIAG
-            if (++held == 64)
-                dump();
-#endif
-        }
-    }
+    ls_wait();
+    if (!S.seats)                           /* the call is gone: play on as the stock disc */
+        patch(1);
 }
 
 /* A tick only while the input task sleeps and the scheduler has counted the last one: the game's clocks then count
@@ -452,7 +174,7 @@ static int in_session(void)
 {
     unsigned long s = SEED;
 
-    return started ? S.seats != 0 : (s >> 16) == 0x4C53 && (s & 0xFF) == 1;
+    return started ? S.seats != 0 : ls_seed_seats(s) != 0;
 }
 
 void hook_power_cycle(void)
@@ -478,25 +200,25 @@ int hook_getper(per_rec **r, unsigned char **p)
     if (!S.seats)
         return ret;
     if (!tick_wanted()) {
-        S.drops++;
+        S.aux[LS_DROPS]++;
         TICKS--;                            /* counted when we return */
     }
-    VBIN = TICKS + S.vbin_off;
-    rx();
-    if (S.rx_next <= S.run) {               /* before this field is counted: a stall costs no game time */
-        unsigned long sr = mask_irq();
+    VBIN = TICKS + G.vbin_off;
+    ls_rx();
+    if (!ls_have()) {                       /* before this field is counted: a stall costs no game time */
+        unsigned long sr = ls_mask_irq();
+        S.local = G.ready ? LS_PAD_SYNC : G.local;     /* this run's pad, before its step */
         wait_bundle();
-        restore_irq(sr);
+        ls_unmask_irq(sr);
     }
-    if (++S.quiet >= (S.v2 ? 30 : 8) && S.run >= 2)  /* alive while it loads: an old run the helper ignores */
-        send_pkt((unsigned char)(S.run - 2), 0, 0);
+    ls_keepalive();                         /* alive while it loads */
     b = *r && (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;     /* no read this field: the game */
-    S.now = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                           /* still gets every pad */
-    S.local |= S.now;
-    if ((S.local & 0xF0) == 0xF0)
-        S.local &= 0x3F;
-    *r = S.recs;
-    *p = S.ports;
+    G.now = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                           /* still gets every pad */
+    G.local |= G.now;
+    if ((G.local & 0xF0) == 0xF0)
+        G.local &= 0x3F;
+    *r = G.recs;
+    *p = G.ports;
     return ret;
 }
 
@@ -511,40 +233,35 @@ void hook_step(void)
     GAME_STEP();
     if (!S.seats)
         return;
-    b = S.ready ? BARRIER : S.local;
-    sr = mask_irq();
-    rx();
-    if (S.rx_next - S.run < S.lo)
-        S.lo = S.rx_next - S.run;
-    /* the helper plays a run we skip with the pad of the run before it */
-    if (!S.v2 || (S.up_run != S.run &&
-                  (S.every || !S.run || b != S.up_pad || !(S.run % UPK) || S.waited || S.rx_next <= S.run)))
-        send_up(0);
-    S.local = S.now;
-    if (S.rx_next <= S.run)
+    sr = ls_mask_irq();
+    S.local = G.ready ? LS_PAD_SYNC : G.local;
+    ls_poll();
+    ls_offer();                             /* the helper plays a run we skip with the pad of the run before it */
+    G.local = G.now;
+    if (!ls_have())
         wait_bundle();
-    restore_irq(sr);
+    ls_unmask_irq(sr);
     if (!S.seats)
         return;
-    b = S.q[S.run % QN][0];
-    if (b != BARRIER && b != ABSENT) {
-        if (b & ~S.p1 & START_BIT)
-            S.latch = 1;
-        S.p1 = b;
+    b = ls_pad_of(0);
+    if (b != LS_PAD_SYNC && b != LS_PAD_ABSENT) {
+        if (b & ~G.p1 & START_BIT)
+            G.latch = 1;
+        G.p1 = b;
     }
     for (all = 1, i = 0, bit = 1; i < S.seats; i++, bit <<= 1) {
-        b = S.q[S.run % QN][i];
-        if (!S.run && b == ABSENT) {        /* an empty tap port for the whole session */
-            S.absent |= bit;
+        b = ls_pad_of(i);
+        if (!S.run && b == LS_PAD_ABSENT) { /* an empty tap port for the whole session */
+            G.absent |= bit;
             set_rec(i, 0);
         }
-        if (!(S.absent & bit))
-            LOGICAL[i] = b == BARRIER ? 0 : (unsigned short)(b << 8);
-        all &= b == BARRIER;
+        if (!(G.absent & bit))
+            LOGICAL[i] = b == LS_PAD_SYNC ? 0 : (unsigned short)(b << 8);
+        all &= b == LS_PAD_SYNC;
     }
-    if (S.wait && all) {
-        S.go = 1;
-        S.ready = 0;
+    if (G.wait && all) {
+        G.go = 1;
+        G.ready = 0;
     }
     S.run++;
 }
@@ -553,13 +270,13 @@ void hook_step(void)
  * the first bundle in which every seat said ready, however long its own drive took. */
 static void hook_streamwait(void)
 {
-    S.wait = 1;
-    while (S.seats && !S.go) {
-        if (!S.ready && !STREAM_BUSY())
-            S.ready = 1;
+    G.wait = 1;
+    while (S.seats && !G.go) {
+        if (!G.ready && !STREAM_BUSY())
+            G.ready = 1;
         SLEEP(2);
     }
-    S.wait = S.ready = S.go = 0;
+    G.wait = G.ready = G.go = 0;
     while (STREAM_BUSY())                   /* a dropped call: the stock wait */
         SLEEP(2);
 }
@@ -568,7 +285,7 @@ static void hook_streamwait(void)
  * counts P1's STARTs from here. */
 void hook_title(void)
 {
-    S.latch = 0;
+    G.latch = 0;
     FLYIN();
 }
 
@@ -577,8 +294,8 @@ unsigned long hook_title_poll(void)
 {
     unsigned long e = P1_EDGES;
 
-    if (S.latch) {
-        S.latch = 0;
+    if (G.latch) {
+        G.latch = 0;
         e |= START_BIT << 8;
     }
     return e;

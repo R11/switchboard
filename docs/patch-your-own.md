@@ -63,7 +63,7 @@ same disc made anywhere else, whichever switchboard build made it.
 
 To make exactly the reference discs, build at switchboard `a3bd4e5` with `LOBBY_VERSION=261127` and saturn-libs
 `060f2d3`, using `docker/Dockerfile`. That gives `switchboard.bin` md5 `281cba7c1f5ab89228aaf2fced65f100`. The
-current hooks already match the reference.
+hooks too: build them at `a3bd4e5`; later hooks share one transport (`patches/common/lsnet.h`) and make other bytes.
 
 ## Where the output goes
 

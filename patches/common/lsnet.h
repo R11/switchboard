@@ -1,0 +1,456 @@
+/* The lockstep transport every game hook includes; the wire is helper/sbhelper.py's (ls_up, ls_down, LsDownParser).
+ * The hook defines LS_SEATS (1-10), LS_PADW (bytes per pad) and as needed LS_QN, LS_TX_MASKED (its UART work also runs
+ * in an interrupt), LS_KEEPALIVE, LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
+ * LS_IO_INLINE, and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run. */
+
+#ifndef LS_QN
+#define LS_QN 32
+#endif
+#ifndef LS_RX_ATTR
+#define LS_RX_ATTR
+#endif
+#define LS_FN static __attribute__((unused))
+#ifdef LS_IO_INLINE
+#define LS_IO
+#else
+#define LS_IO __attribute__((noinline))
+#endif
+
+#define LS_MAGIC    0x4C53          /* START's seed: LS_MAGIC << 16 | seats << 8 | LS_PADW */
+#define LS_SYNC     0xA5            /* a bundle (down); our packets before a span of 0 (v1) */
+#define LS_UPSYNC   0xA6            /* our packets once a span of 0 came (v2) */
+#define LS_SPAN     0xA7            /* bundles equal to the last one (down) */
+#define LS_RATE     0xA8            /* how often we send (down): A8 | frame | runs (1 or LS_UPK) | chk */
+#define LS_RESET    0xA9            /* the helper: reset the console (A9 52 53 9E) */
+#define LS_UPSYNC3  0xA4            /* our packets once a RATE came (v3): LEAD before the check */
+#define LS_NONE     31              /* LEAD: fewest bundles held at a step since our last packet (NONE: no step) */
+#define LS_EVERY    0x20            /* LEAD: we send every run */
+#define LS_RESETS   0x40            /* LEAD: we take RESET */
+#define LS_STALL    0x80            /* info: we wait for this run's bundle */
+#define LS_VALID    0x40            /* info: the low 6 bits are S.aux[run & 3], or the hash at run & 3 == 0 */
+#define LS_UPK      5               /* an unchanged pad goes up every LS_UPK runs (helper LS_UPK) */
+#define LS_STALLS   1               /* S.aux indexes, as helper LS_AUX */
+#define LS_DROPS    2
+#define LS_RX_BAD   3
+
+#if LS_PADW == 2
+typedef unsigned short ls_pad;
+#define LS_PAD_SYNC   0xFFFF        /* helper LS_SYNC, LS_ABSENT: pads no player can send */
+#define LS_PAD_ABSENT 0xFFFE
+#else
+typedef unsigned char ls_pad;
+#define LS_PAD_SYNC   0xFF
+#define LS_PAD_ABSENT 0xFE
+#endif
+#if LS_SEATS > 8
+typedef unsigned short ls_mask;
+#else
+typedef unsigned char ls_mask;
+#endif
+
+enum { LS_IDLE, LS_GOT_SYNC, LS_GOT_SPAN, LS_MASK_LO, LS_MASK_HI, LS_PAD_HI, LS_PAD_LO, LS_BUNDLE_CHK, LS_COUNT,
+       LS_SPAN_CHK, LS_RESET1 };
+
+/* run first and armed at +5: rig scripts read them. Byte fields at +4..+15: SH-2 reaches bytes only there. */
+static struct {
+    unsigned long run;
+    unsigned char seats, armed, st, k, c, rate, v2, v3, every, lo, waited, upk;
+    ls_mask rem, extra;             /* extra: mask bits past the room's seats */
+    unsigned short aux[4];          /* sent in turn after the hash: [0] unused */
+    ls_pad local, up_pad;           /* this run's pad; the pad of the last run that went up */
+    unsigned long rx_next, up_run;
+#ifdef LS_KEEPALIVE
+    unsigned char quiet;            /* fields since our last packet */
+#endif
+    ls_pad q[LS_QN][LS_SEATS], last[LS_SEATS], cur[LS_SEATS];
+} S;
+
+LS_FN unsigned long ls_hash(void);
+
+#define LS_UART  ((volatile unsigned char *)0x25895001)    /* 16550, registers 4 bytes apart */
+#define LS_QUIRK (*(volatile unsigned char *)0x2582503D)
+#define LS_RBR 0
+#define LS_THR 0
+#define LS_LSR 20
+#define LS_MSR 24
+
+#if defined(HARNESS)
+/* Rx head (driver), rx tail, tx head; rx ring +0x10, tx ring +0x90. */
+#define LS_MBP ((volatile unsigned char *)(LS_MB))
+LS_FN unsigned char ls_rd(int r)
+{
+    unsigned char v;
+
+    if (r != LS_RBR)
+        return r == LS_LSR ? 0x60 | (LS_MBP[0] != LS_MBP[1]) : 0x80;
+    v = LS_MBP[0x10 + LS_MBP[1]];
+    LS_MBP[1] = (LS_MBP[1] + 1) & 0x7F;
+    return v;
+}
+
+LS_FN void ls_wr(unsigned char v)
+{
+    LS_MBP[0x90 + LS_MBP[2]] = v;
+    LS_MBP[2] = (LS_MBP[2] + 1) & 0x3F;
+}
+#define LS_SNAP() do { if (LS_MBP[0x151]) { LS_MBP[0x150] = 1; while (LS_MBP[0x150]) ; } } while (0)
+#elif !defined(LS_HOST)
+LS_FN unsigned char LS_IO ls_rd(int r)
+{
+    unsigned char v = LS_UART[r];
+    LS_QUIRK = 0;
+    return v;
+}
+
+LS_FN void LS_IO ls_wr(unsigned char v)
+{
+    LS_UART[LS_THR] = v;
+    LS_QUIRK = 0;
+}
+#define LS_SNAP()
+#endif
+
+#ifndef LS_HOST
+LS_FN unsigned long ls_mask_irq(void)
+{
+    unsigned long sr;
+    __asm__ volatile("stc sr,%0" : "=r"(sr));
+    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0) : "memory");
+    return sr;
+}
+
+LS_FN void ls_unmask_irq(unsigned long sr)
+{
+    __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
+}
+
+/* RESET from the helper (a switch or restart): SMPC SYSRES, as the console's own reset; never returns. */
+LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
+{
+    int i;
+
+    __asm__ volatile("stc sr,r0\n\tor #0xF0,r0\n\tldc r0,sr" : : : "r0", "memory");
+    for (i = 400000; i && (*(volatile unsigned char *)0x20100063 & 1); i--)
+        ;
+    *(volatile unsigned char *)0x20100063 = 1;
+    *(volatile unsigned char *)0x2010001F = 0x0D;
+    for (;;)
+        ;
+}
+#endif
+
+LS_FN unsigned char __attribute__((noinline)) ls_chk(unsigned char a, unsigned char b)
+{
+    return (unsigned char)(((a << 1) | (a >> 7)) ^ b);
+}
+
+/* START's seed: the room's seats, if it is a session of this game's wire. */
+LS_FN int ls_seed_seats(unsigned long d)
+{
+    int n = (d >> 8) & 0xFF;
+
+    return (d >> 16) == LS_MAGIC && (d & 0xFF) == LS_PADW && n >= 1 && n <= LS_SEATS ? n : 0;
+}
+
+LS_FN int ls_take_seed(unsigned long d)
+{
+    int i, n = ls_seed_seats(d);
+
+    S.seats = (unsigned char)n;
+    S.extra = (ls_mask)~0U;
+    for (i = 0; i < n; i++)                 /* no shift by a variable: SH-2's is libgcc's */
+        S.extra <<= 1;
+    return n;
+}
+
+/* A bundle: A5 | frame & FF | mask of changed seats (1-8, then 9-10 past 8 seats) | each changed pad, high byte first |
+   chk. A span: A7 | frame | n | chk, n bundles equal to the last (n 0: the helper takes A6). A rate: A8 | frame |
+   runs | chk. The byte after any A9 is taken as RESET's second, so the helper puts a 00 after a packet ending A9. */
+LS_FN void LS_RX_ATTR ls_rx_byte(unsigned char b)
+{
+    int i;
+
+    if (S.st <= LS_GOT_SPAN) {
+        if (S.st && b == (unsigned char)S.rx_next && S.rx_next - S.run < LS_QN) {
+            S.c = ls_chk(0x5A, b);
+            S.st = S.st == LS_GOT_SYNC ? LS_MASK_LO : LS_COUNT;
+        } else {
+            S.st = b == LS_SYNC ? LS_GOT_SYNC : b == LS_SPAN || b == LS_RATE ? LS_GOT_SPAN :
+                   b == LS_RESET ? LS_RESET1 : LS_IDLE;
+            S.rate = b == LS_RATE;
+        }
+    } else if (S.st >= LS_RESET1) {
+        S.st = b == (S.st == LS_RESET1 ? 0x52 : S.st == LS_RESET1 + 1 ? 0x53 : 0x9E) ? S.st + 1 : LS_IDLE;
+        if (S.st == LS_RESET1 + 3)
+            ls_sysres();
+    } else if (S.st <= LS_MASK_HI) {
+#if LS_SEATS > 8
+        if (b & (ls_mask)(S.st == LS_MASK_LO ? S.extra : S.extra >> 8)) {
+#else
+        if (b & S.extra) {
+#endif
+            S.st = LS_IDLE;
+            S.aux[LS_RX_BAD]++;
+            return;
+        }
+        S.c = ls_chk(S.c, b);
+#if LS_SEATS > 8
+        if (S.st == LS_MASK_HI) {
+            S.rem |= (ls_mask)(b << 8);
+        } else {
+            S.rem = b;
+            if (S.seats > 8) {
+                S.st = LS_MASK_HI;
+                return;
+            }
+        }
+#else
+        S.rem = b;
+#endif
+        for (i = 0; i < LS_SEATS; i++)
+            S.cur[i] = S.last[i];
+        S.k = 0;
+        S.st = S.rem ? LS_PAD_HI : LS_BUNDLE_CHK;
+    } else if (S.st <= LS_PAD_LO) {
+        while (!(S.rem & 1)) {
+            S.rem >>= 1;
+            S.k++;
+        }
+        S.c = ls_chk(S.c, b);
+#if LS_PADW == 2
+        if (S.st == LS_PAD_HI) {
+            S.cur[S.k] = (ls_pad)(b << 8);
+            S.st = LS_PAD_LO;
+            return;
+        }
+        S.cur[S.k++] |= b;
+#else
+        S.cur[S.k++] = b;
+#endif
+        S.rem >>= 1;
+        S.st = S.rem ? LS_PAD_HI : LS_BUNDLE_CHK;
+    } else if (S.st == LS_COUNT) {
+        S.k = b;
+        S.c = ls_chk(S.c, b);
+        S.st = LS_SPAN_CHK;
+    } else {
+        i = S.st;
+        S.st = LS_IDLE;
+        if (b != S.c) {
+            S.aux[LS_RX_BAD]++;
+            return;
+        }
+        if (i == LS_BUNDLE_CHK) {           /* stored as a span of 1 */
+            for (i = 0; i < LS_SEATS; i++)
+                S.last[i] = S.cur[i];
+            S.k = 1;
+        } else if (S.rate) {
+            S.v2 = S.v3 = 1;
+            S.every = S.k == 1;
+            return;
+        } else if (!S.k) {
+            S.v2 = 1;
+        }
+        for (; S.k && S.rx_next - S.run < LS_QN; S.k--, S.rx_next++)
+            for (i = 0; i < LS_SEATS; i++)
+                S.q[S.rx_next % LS_QN][i] = S.last[i];
+    }
+}
+
+LS_FN void ls_rx(void)
+{
+    int n = 48;
+    unsigned char s;
+
+    while (n-- && ((s = ls_rd(LS_LSR)) & 1)) {
+        if (s & 2)
+            S.aux[LS_RX_BAD]++;
+        ls_rx_byte(ls_rd(LS_RBR));
+    }
+}
+
+LS_FN unsigned char __attribute__((noinline)) ls_out(unsigned char c, unsigned char b)
+{
+    ls_wr(b);
+    return ls_chk(c, b);
+}
+
+/* An up packet: sync | run & FF | pad, high byte first | info | (v3) LEAD | chk. */
+LS_FN void ls_send(ls_pad pad, unsigned char info)
+{
+    unsigned char c;
+    int i;
+#ifdef LS_TX_MASKED
+    unsigned long sr = ls_mask_irq();
+#endif
+
+    for (i = 20000; i && !(ls_rd(LS_LSR) & 0x20); i--)
+        ;
+    ls_wr(S.v3 ? LS_UPSYNC3 : S.v2 ? LS_UPSYNC : LS_SYNC);
+    c = ls_out(0x5A, (unsigned char)S.run);
+#if LS_PADW == 2
+    c = ls_out(c, (unsigned char)(pad >> 8));
+#endif
+    c = ls_out(ls_out(c, (unsigned char)pad), info);
+    if (S.v3) {
+        c = ls_out(c, S.lo | (S.every ? LS_EVERY : 0) | LS_RESETS);
+        S.lo = LS_NONE;
+    }
+    ls_wr(c);
+#ifdef LS_TX_MASKED
+    ls_unmask_irq(sr);
+#endif
+#ifdef LS_KEEPALIVE
+    S.quiet = 0;
+#endif
+}
+
+/* info 0: a step's packet, with S.aux[run & 3] or the hash; else LS_STALL, with neither (one may go before the run's
+   step). The helper takes a run's first packet only: later ones carry the pad that one had. */
+LS_FN void ls_send_up(unsigned char info)
+{
+    unsigned long v;
+
+    if (S.up_run != S.run) {
+        S.up_run = S.run;
+        S.up_pad = S.local;
+        S.waited = 0;
+    }
+    if (!info) {
+        v = S.run & 3 ? S.aux[S.run & 3] : ls_hash();
+        info = LS_VALID | (v & 0x3F);
+    }
+    ls_send(S.up_pad, info);
+}
+
+#ifdef DIAG
+/* Bench only: held about 2 s at one run, send D7 x4, a byte count and work RAM high (rig/sbdiag.py writes it to a
+   file). */
+LS_FN void ls_put(unsigned char b)
+{
+    while (!(ls_rd(LS_LSR) & 0x20))
+        ;
+    LS_UART[LS_THR] = b;
+    LS_QUIRK = 0;
+}
+
+LS_FN void ls_dump(void)
+{
+    const volatile unsigned char *p;
+    int i;
+
+    for (i = 0; i < 4; i++)
+        ls_put(0xD7);
+    ls_put(0);                              /* the byte count, 0x100000 */
+    ls_put(0x10);
+    ls_put(0);
+    ls_put(0);
+    for (p = (const volatile unsigned char *)0x26000000; p < (const volatile unsigned char *)0x26100000; p++)
+        ls_put(*p);
+}
+#endif
+
+LS_FN int ls_have(void)
+{
+    return S.rx_next > S.run;
+}
+
+LS_FN ls_pad ls_pad_of(int seat)
+{
+    return S.q[S.run % LS_QN][seat];
+}
+
+/* Read what has come, and note the fewest bundles held at a step for LEAD. */
+LS_FN void ls_poll(void)
+{
+    ls_rx();
+    if (S.rx_next - S.run < S.lo)
+        S.lo = (unsigned char)(S.rx_next - S.run);
+}
+
+/* Once per run, S.local set: send it if it must go up (v2: changed, every LS_UPK runs, after a wait, or before
+   one; else the helper plays the pad of the run before). */
+LS_FN void ls_offer(void)
+{
+#ifdef LS_PADLOG
+    ((volatile unsigned short *)(LS_MBP + 0xD0))[S.run & 63] = S.local;
+#endif
+#ifdef LS_EARLY_WAIT
+    if (S.v2 && S.up_run == S.run)          /* a wait in the pad read already sent it */
+        ;
+    else
+#endif
+    if (!S.v2 || S.every || !S.upk || S.local != S.up_pad || S.waited || S.rx_next <= S.run)
+        ls_send_up(0);
+    if (++S.upk == LS_UPK)
+        S.upk = 0;
+}
+
+/* Until this run's bundle is in, or the call is gone (then S.seats is 0: play on as the stock disc). */
+LS_FN void ls_wait(void)
+{
+    unsigned short spins = 0;
+    unsigned char reps = 0;
+#ifdef DIAG
+    unsigned char held = 0;
+#endif
+
+    S.aux[LS_STALLS]++;
+#ifdef LS_EARLY_WAIT
+    S.lo = 0;
+#endif
+    ls_send_up(LS_STALL);                   /* v1: earns the helper's budget for this bundle */
+    S.waited = 1;
+    for (;;) {
+        ls_rx();
+        if (S.rx_next > S.run) {
+            if (S.v2)
+                ls_send(S.up_pad, 0);   /* the bundle came: the helper times its round trip */
+            return;
+        }
+        if (!(ls_rd(LS_MSR) & 0x80)) {
+            S.seats = 0;
+            return;
+        }
+        if (++spins == 0x2000) {            /* about 30 ms of A-bus polls */
+            spins = 0;
+            if (!S.v2 || !(++reps & 15))    /* v2: every ~0.5 s, as every packet queues on a modem line */
+                ls_send_up(LS_STALL);
+#ifdef DIAG
+            if (++held == 64)
+                ls_dump();
+#endif
+        }
+    }
+}
+
+/* A step's whole exchange: S.local goes up if it must, then this run's bundle is waited for. */
+LS_FN void ls_next(void)
+{
+    ls_poll();
+    ls_offer();
+    if (!ls_have())
+        ls_wait();
+}
+
+/* Lockstep starts: bytes from before it are dropped. */
+LS_FN void ls_arm(void)
+{
+    while (ls_rd(LS_LSR) & 1)
+        (void)ls_rd(LS_RBR);
+    S.up_run = ~0UL;
+    S.lo = LS_NONE;
+    S.armed = 1;
+}
+
+#ifdef LS_KEEPALIVE
+/* Every field while nothing else went up: an old run the helper ignores, so it can tell a reset console. */
+LS_FN void ls_keepalive(void)
+{
+    if (++S.quiet >= (S.v2 ? 30 : 8) && S.run >= 2) {
+        S.run -= 2;                         /* in the vblank interrupt: no step sees it */
+        ls_send(0, 0);
+        S.run += 2;
+    }
+}
+#endif

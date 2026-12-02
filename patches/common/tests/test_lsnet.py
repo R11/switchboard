@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""patches/common/lsnet.h, the hooks' shared transport, built for the host and fed what the helper's own encoders
+(helper/sbhelper.py ls_down, ls_span, ls_rate, ls_reset, ls_pad_reset) send; its packets read back with LsUpParser.
+
+  /usr/bin/python3 -m unittest -v test_lsnet      (from patches/common/tests; needs a host cc)"""
+
+import importlib.util
+import os
+import random
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.environ.get("LSNET_REPO") or os.path.dirname(os.path.dirname(os.path.dirname(HERE)))   # prove_fail.py
+_spec = importlib.util.spec_from_file_location("sbhelper", os.path.join(REPO, "helper", "sbhelper.py"))
+sb = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sb)
+
+# (seats the build allows, bytes per pad): the six hooks' builds
+BUILDS = ((10, 1), (2, 2), (4, 2), (6, 2), (7, 2))
+
+
+class Hook:
+    """One host build of lsnet.h; run() feeds it commands (see lsnet_host.c)."""
+    _exe = {}
+
+    def __init__(self, tmp, seats_max, width):
+        key = (seats_max, width)
+        if key not in Hook._exe:
+            exe = os.path.join(tmp, "lsnet-%d-%d" % key)
+            subprocess.check_call([shutil.which("cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
+                                   "-DLS_SEATS=%d" % seats_max, "-DLS_PADW=%d" % width, "-o", exe,
+                                   os.path.join(HERE, "lsnet_host.c")])
+            Hook._exe[key] = exe
+        self.exe, self.width = Hook._exe[key], width
+
+    def run(self, seats, cmds):
+        out = subprocess.run([self.exe], input="seats %d\n%s\n" % (seats, "\n".join(cmds)), stdout=subprocess.PIPE,
+                             universal_newlines=True, check=True).stdout.split("\n")
+        rows = [(int(l.split()[1]), bytes.fromhex(l.split()[2])) for l in out if l.startswith("B ")]
+        sent = [bytes.fromhex(l.split()[1]) for l in out if l.startswith("T ")]
+        end = [int(x) for x in next(l for l in out if l.startswith("E ")).split()[1:]]
+        return rows, sent, dict(zip(("rx_bad", "resets", "v2", "v3", "every"), end))
+
+
+def rx(data, chunk=16):
+    """The bytes as the hook's reads take them, a 16-byte FIFO read at a time, each followed by the runs it let play."""
+    return [c for i in range(0, len(data), chunk) for c in ("rx " + data[i:i + chunk].hex(), "take")]
+
+
+def stream(rows, width, start=0):
+    """Rows as the helper sends them: a bundle, or a span when a row repeats the one before."""
+    seats = len(rows[0]) // width
+    prev, out = bytes(seats * width), b""
+    for f, row in enumerate(rows, start):
+        out += sb.ls_pad_reset(sb.ls_span(f, 1) if row == prev and f else sb.ls_down(f, prev, row, width))
+        prev = row
+    return out
+
+
+def random_rows(rng, seats, width, n):
+    rows, row = [], bytearray(seats * width)
+    for _ in range(n):
+        for s in range(seats):
+            if rng.random() < 0.3:
+                row[s * width:(s + 1) * width] = rng.getrandbits(8 * width).to_bytes(width, "big")
+        rows.append(bytes(row))
+    return rows
+
+
+class Transport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("cc"):
+            raise unittest.SkipTest("no host cc")
+        cls.tmp = tempfile.mkdtemp()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def hook(self, seats_max, width):
+        return Hook(self.tmp, seats_max, width)
+
+    def test_bundles_for_2_4_6_7_and_10_seats_come_out_as_sent(self):
+        rng = random.Random(1)
+        for seats_max, width in BUILDS:
+            for seats in sorted({2, seats_max} | ({9, 10} if seats_max == 10 else set())):
+                with self.subTest(seats=seats, build=(seats_max, width)):
+                    rows = random_rows(rng, seats, width, 200)
+                    data = stream(rows, width)
+                    got, _, st = self.hook(seats_max, width).run(seats, rx(data))
+                    self.assertEqual(got, list(enumerate(rows)))
+                    self.assertEqual(st["rx_bad"], 0)
+                    want = [r for _, r in sb.LsDownParser(seats, width).feed(data)]
+                    self.assertEqual([r for _, r in got], want)     # the helper's model of the receiver agrees
+
+    def test_past_8_seats_the_second_mask_byte_carries_seats_9_and_10(self):
+        prev, row = bytes(10), bytes(8) + b"\x11\x22"
+        data = sb.ls_down(0, prev, row, 1)
+        self.assertEqual(data[2:4], b"\x00\x03")
+        got, _, st = self.hook(10, 1).run(10, rx(data))
+        self.assertEqual(got, [(0, row)])
+
+    def test_a_mask_bit_past_the_room_is_refused(self):
+        for seats_max, width, seats, bad_seat in ((7, 2, 4, 5), (10, 1, 9, 9), (2, 2, 1, 1)):
+            with self.subTest(seats=seats, bad=bad_seat):
+                prev = bytes((bad_seat + 1) * width)
+                row = bytes(bad_seat * width) + b"\x01" * width
+                bad = sb.ls_down(0, prev, row, width)      # a mask for bad_seat + 1 seats, sent to a smaller room
+                good = sb.ls_down(0, bytes(seats * width), bytes(seats * width - 1) + b"\x05", width)
+                got, _, st = self.hook(seats_max, width).run(seats, rx(bad + good))
+                self.assertEqual(st["rx_bad"], 1)
+                self.assertEqual(got, [(0, bytes(seats * width - 1) + b"\x05")])
+
+    def test_spans_repeat_the_last_bundle_and_a_span_of_0_is_v2(self):
+        row = b"\x12\x34\x56\x78"
+        data = sb.ls_down(0, bytes(4), row, 2) + sb.ls_span(1, 5) + sb.ls_span(6, 0)
+        got, _, st = self.hook(2, 2).run(2, rx(data))
+        self.assertEqual(got, [(f, row) for f in range(6)])
+        self.assertEqual((st["v2"], st["v3"]), (1, 0))
+
+    def test_a_rate_is_v3_and_every_run_only_at_1(self):
+        for runs, every in ((1, 1), (sb.LS_UPK, 0)):
+            _, _, st = self.hook(7, 2).run(3, rx(sb.ls_rate(0, runs)))
+            self.assertEqual((st["v2"], st["v3"], st["every"]), (1, 1, every))
+
+    def test_reset_marker_resets_once(self):
+        _, _, st = self.hook(4, 2).run(4, rx(sb.ls_reset()))
+        self.assertEqual(st["resets"], 1)
+        _, _, st = self.hook(4, 2).run(4, rx(sb.ls_reset()[:3] + b"\x00"))
+        self.assertEqual(st["resets"], 0)
+
+    def test_a_skipped_packet_ending_A9_and_its_padding_do_not_cost_the_next_bundle(self):
+        """The go-back livelock (59dc12d): the hook skips a packet (not its frame) whose check byte is A9."""
+        for seats_max, width, seats in ((7, 2, 7), (10, 1, 10), (2, 2, 2)):
+            with self.subTest(seats=seats):
+                pad = next(p for p in range(1 << (8 * width))
+                           if sb.ls_down(5, bytes(seats * width), p.to_bytes(width, "big") + bytes((seats - 1) * width),
+                                         width)[-1] == sb.LS_RESET)
+                skipped = sb.ls_pad_reset(sb.ls_down(5, bytes(seats * width),
+                                                     pad.to_bytes(width, "big") + bytes((seats - 1) * width), width))
+                self.assertEqual(skipped[-2:], b"\xa9\x00")
+                row = b"\x01" * (seats * width)
+                data = skipped + sb.ls_down(0, bytes(seats * width), row, width)
+                got, _, st = self.hook(seats_max, width).run(seats, rx(data))
+                self.assertEqual((got, st["resets"]), ([(0, row)], 0))
+
+    def test_a_bundle_over_16_bytes_across_two_reads_at_every_split(self):
+        prev, row = bytes(14), bytes(range(1, 15))     # seven changed two-byte pads: 19 bytes
+        data = sb.ls_down(0, prev, row, 2) + sb.ls_span(1, 1)
+        self.assertGreater(len(data), 16)
+        for cut in range(1, len(data)):
+            with self.subTest(cut=cut):
+                got, _, st = self.hook(7, 2).run(7, ["rx " + data[:cut].hex(), "rx " + data[cut:].hex(), "take"])
+                self.assertEqual(got, [(0, row), (1, row)])
+
+    def test_a_bad_check_is_counted_and_the_resent_bundle_taken(self):
+        good = sb.ls_down(0, bytes(4), b"\x00\x10\x00\x20", 2)
+        bad = good[:-1] + bytes([good[-1] ^ 1])
+        got, _, st = self.hook(2, 2).run(2, rx(bad + good))
+        self.assertEqual((got, st["rx_bad"]), ([(0, b"\x00\x10\x00\x20")], 1))
+
+    def test_packets_up_read_back_as_sent(self):
+        for width, (v2, v3) in ((1, (0, 0)), (1, (1, 1)), (2, (0, 0)), (2, (1, 0)), (2, (1, 1))):
+            with self.subTest(width=width, v=(v2, v3)):
+                pad = 0xC3 if width == 1 else 0xBEE8
+                _, sent, _ = self.hook(10 if width == 1 else 7, width).run(2, ["v %d %d 0" % (v2, v3),
+                                                                               "up %x c0" % pad])
+                p = sb.LsUpParser(width)
+                self.assertEqual(p.feed(sent[0]), [(0, pad, 0xC0, (sb.LS_LEAD_NONE | sb.LS_LEAD_RESET) if v3 else None)])
+                self.assertEqual((p.bad, sent[0][0]), (0, (sb.LS_UPSYNC3, sb.LS_UPSYNC2, sb.SYNC)[(not v3) + (not v2)]))
+
+    def test_v2_sends_a_changed_pad_and_an_unchanged_one_every_upk_runs(self):
+        cmds = ["rx " + (sb.ls_down(0, bytes(4), bytes(4), 2) + sb.ls_span(1, 30)).hex(), "v 1 1 0"]
+        pads = [0x1000] * 7 + [0x2000] * 7
+        _, sent, _ = self.hook(2, 2).run(2, cmds + ["pad %x" % p for p in pads])
+        runs = [p[0][0] for p in (sb.LsUpParser(2).feed(s) for s in sent)]
+        self.assertEqual(runs, [0, 5, 7, 10])                 # run 0, every LS_UPK, the change at run 7
+        _, sent, _ = self.hook(2, 2).run(2, cmds[:1] + ["v 1 1 1"] + ["pad %x" % p for p in pads])
+        self.assertEqual(len(sent), len(pads))                # a rate of 1: every run
+
+
+if __name__ == "__main__":
+    unittest.main()
