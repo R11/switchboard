@@ -189,6 +189,9 @@ MUTANTS = [
      "        exit_row(p);\n        for (int i = 0; i < p->host->n_offline_rows; i++) line(p, R_DIAL, (uint32_t)i, p->host->offline_rows[i]);"),
     ("rename: the editor does not open", "    p->edit_pos = (uint8_t)(strlen(p->edit) < 12 ? strlen(p->edit) : 11);\n    go(p, PANEL_S_NAME);",
      "    p->edit_pos = (uint8_t)(strlen(p->edit) < 12 ? strlen(p->edit) : 11);"),
+    ("busy: a long caption runs past the box", "        if (*rest) d->text(d->user, 52, 102, PANEL_INK, rest);",
+     "        (void)rest; d->text(d->user, 46, 92, PANEL_CAPTION, p->caption);"),
+    ("busy: the caption breaks mid-word", "        while (cut > 0 && cap[cut] != ' ') cut--;", ""),
 ]
 
 

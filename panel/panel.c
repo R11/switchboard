@@ -1946,6 +1946,24 @@ static const char* hints(const panel_t* p)
     return "A: OK  B: Back";
 }
 
+/* The progress box's title bar holds BUSY_W characters: a longer caption breaks at a space, the rest below the bar. */
+#define BUSY_W 29
+
+static const char* busy_split(const char* cap, char bar[BUSY_W + 1])
+{
+    int len = (int)strlen(cap), cut = len;
+    if (len > BUSY_W) {
+        cut = BUSY_W;
+        while (cut > 0 && cap[cut] != ' ') cut--;
+        if (!cut) cut = BUSY_W;
+    }
+    memcpy(bar, cap, (size_t)cut);
+    bar[cut] = '\0';
+    cap += cut;
+    while (*cap == ' ') cap++;
+    return cap;
+}
+
 void panel_draw(panel_t* p, const panel_draw_t* d)
 {
     p->dirty = 0;
@@ -1953,8 +1971,11 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
     if (p->screen == PANEL_S_MESSAGE) {
         draw_message(p, d);
     } else if (p->screen == PANEL_S_BUSY) {
+        char bar[BUSY_W + 1];
+        const char* rest = busy_split(p->caption, bar);
         d->window(d->user, 40, 88, 240, 48);
-        d->text(d->user, 46, 92, PANEL_CAPTION, p->caption);
+        d->text(d->user, 46, 92, PANEL_CAPTION, bar);
+        if (*rest) d->text(d->user, 52, 102, PANEL_INK, rest);
         if (p->loading && p->loading != SB_PICK_LOBBY && my_room(p))
             d->text(d->user, 52, 112, PANEL_INK, back_text());
     } else {

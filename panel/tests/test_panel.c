@@ -1080,6 +1080,20 @@ static void test_offline_calls(void)
     panel_busy(&P, "Calling again... (B: stop)");
     draw();
     CHECK(!strcmp(shot.text[0], "Calling again... (B: stop)"), "the retry says so: '%s'", shot.text[0]);
+    panel_busy(&P, "Starting DIE HARD ARCADE with R11");
+    draw();
+    CHECK(shot.n_text == 2 && !strcmp(shot.text[0], "Starting DIE HARD ARCADE with") &&
+          shot.text_colour[0] == PANEL_CAPTION && !strcmp(shot.text[1], "R11") && shot.text_colour[1] == PANEL_INK,
+          "a long caption breaks at a space under the bar: '%s' / '%s'", shot.text[0], shot.text[1]);
+    for (int i = 0; i < shot.n_text; i++)
+        CHECK(strlen(shot.text[i]) <= 29, "inside the 240-pixel box: '%s'", shot.text[i]);
+    panel_busy(&P, "Starting SATURN BOMBERMAN with BOT2");
+    draw();
+    CHECK(shot.n_text == 2 && !strcmp(shot.text[0], "Starting SATURN BOMBERMAN") && !strcmp(shot.text[1], "with BOT2"),
+          "past 29 the break moves back a word: '%s' / '%s'", shot.text[0], shot.text[1]);
+    panel_busy(&P, "Calling the helper...");
+    draw();
+    CHECK(shot.n_text == 1, "a short caption is one line");
     panel_busy(&P, 0);
     panel_set_online(&P, 0, "No helper answered on 7926", 0);
     static const char* const want[] = { "No helper answered on 7926", "Call the helper again", "Join a waiting player",
