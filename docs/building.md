@@ -19,8 +19,8 @@ Silicon Mac. A native x86-64 build has not been timed.
 
 ## 2. saturn-libs
 
-The build compiles saturn-io (the NetLink modem library) and parts of saturn-base, saturn-app, saturn-vdp1 and
-saturn-vdp2 from a saturn-libs checkout. It mounts that checkout read-only and copies nothing from it. Clone it
+The build compiles saturn-io (the NetLink modem library) and parts of saturn-base and saturn-vdp1 from a
+saturn-libs checkout. It mounts that checkout read-only and copies nothing from it. Clone it
 beside this repo:
 
 ```sh
