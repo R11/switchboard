@@ -297,6 +297,79 @@ class Pings(Aether):
             self.assertEqual(got, [a.ping_ms(p) for p in everyone[start:start + rows]])
 
 
+class FullRoom(Aether):
+    """A full room (ROOM_MEMBERS, 12-letter names, a NEWS_MAX line, a wait line, invites still pending): every ROOM
+    page fits MAX_LEN, the first one with a row, for Aether's menu and any other program."""
+
+    def full(self):
+        ls = self.group(*["PLAYERNAME%02d" % i for i in range(sb.MAX_PEERS)])
+        a, rest = ls[0], ls[1:]
+        a.rooms.create()
+        self.advance(2.5)
+        guests, invited = rest[:sb.ROOM_MEMBERS - 1], rest[sb.ROOM_MEMBERS - 1:]
+        for l in invited:                                       # invited while there was room; never answered
+            self.assertEqual(a.rooms.invite(l.hid), (0, 0))
+        for l in guests:
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.3)
+        self.until(lambda: len(a.rooms.room().members) == sb.ROOM_MEMBERS, 10, "full")
+        r = a.rooms.room()
+        self.assertEqual(r.invites, [l.hid for l in invited])
+        r.line = [h for h in r.members if r.seat_of(h) is None]
+        self.assertTrue(r.line)
+        a.rooms._say(r, "N" * sb.NEWS_MAX)
+        a.rooms._changed(r)
+        self.advance(2.0)
+        return ls, guests[0], len(invited)
+
+    def pages(self, l):
+        rows, start, first = 0, 0, None
+        while True:
+            body = l.rooms.room_body(start)
+            self.assertLessEqual(len(body), sb.MAX_LEN - 2, (l.name, start))
+            n = body[13]
+            first = n if first is None else first
+            rows += n
+            start += n
+            if n == 0 or start >= body[11]:
+                return first, rows, body[11]
+
+    def test_every_page_fits_for_aether_and_other_programs(self):
+        ls, b, n_inv = self.full()
+        a = ls[0]
+        for l in (a, b):
+            self.assertEqual(len(l.rooms.news_now(True)[1]), sb.NEWS_MAX, l.name)
+        for aether in (True, False):
+            for l in (a, b):
+                l.aether_client = aether
+                first, rows, total = self.pages(l)
+                self.assertGreaterEqual(first, 1, (l.name, aether))
+                self.assertEqual((rows, total), (sb.ROOM_MEMBERS + n_inv,) * 2, (l.name, aether))
+
+    def test_more_invites_than_links_still_page_and_the_tail_counts_members_only(self):
+        ls, b, n_inv = self.full()
+        a = ls[0]
+        r = a.rooms.room()
+        r.invites += [bytes([0xEE, i]) * 4 for i in range(8)]  # past what MAX_PEERS links allow today
+        for aether in (True, False):
+            a.aether_client = aether
+            first, rows, total = self.pages(a)
+            self.assertGreaterEqual(first, 1, aether)
+            self.assertEqual((rows, total), (sb.ROOM_MEMBERS + n_inv + 8,) * 2, aether)
+        a.aether_client = True
+        tail = a.rooms.room_tail()
+        self.assertEqual(tail[2 + 2 + tail[3] + 2], sb.ROOM_MEMBERS)     # places: the member rows only
+        self.assertEqual(len(tail_pings(tail)), sb.ROOM_PINGS)
+
+    def test_a_full_room_takes_no_more_invites(self):
+        ls, b, n_inv = self.full()
+        a = ls[0]
+        self.assertEqual(a.rooms.invite(ls[-1].hid), (0, 0))   # already invited: no change
+        r = a.rooms.room()
+        r.invites.remove(ls[-1].hid)
+        self.assertEqual(a.rooms.invite(ls[-1].hid), (sb.E_FULL, 0))
+
+
 class PingsC(Aether):
     """sbc.c (csbc_main.c) reads the pings into its STATE peers and ROOM members."""
     setUpClass = classmethod(test_rooms.RoomsC.setUpClass.__func__)

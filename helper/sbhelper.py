@@ -5120,6 +5120,8 @@ class Rooms:
         if hid in r.members:
             return 0, 0
         if hid not in r.invites:
+            if len(r.members) + len(r.invites) >= ROOM_MEMBERS:
+                return E_FULL, 0
             r.invites.append(hid)
             self._changed(r, "invited %s" % p.label())
         return 0, 0
@@ -5554,14 +5556,14 @@ class Rooms:
                 bytes([0xFF if nxt is None else nxt, r.dmode]))
         if not r.line and not self.L.aether_client:
             return tail
-        # then each row's place in the wait line, 0: not waiting, in the rows' order (an older client stops before it)
-        rows = [s[0] for s in r.seats if s] + [h for h in r.members if r.seat_of(h) is None] + list(r.invites)
-        tail += bytes([min(len(rows), 255)] + [r.line.index(h) + 1 if h in r.line else 0 for h in rows[:255]])
+        # then each member row's place in the wait line, 0: not waiting, in the rows' order (an older client stops
+        # before it); the invited rows after them carry none, so the first page always has room for a row
+        rows = ([s[0] for s in r.seats if s] + [h for h in r.members if r.seat_of(h) is None])[:ROOM_MEMBERS]
+        tail += bytes([len(rows)] + [r.line.index(h) + 1 if h in r.line else 0 for h in rows])
         if not self.L.aether_client:
             return tail
-        # then, for Aether's menu, each member's ping (ms, 0xFFFF unknown, ours too; the invited carry none): at most
-        # ROOM_PINGS, so the first page keeps room for a row
-        held = rows[:min(len(rows) - len(r.invites), ROOM_PINGS)]
+        # then, for Aether's menu, each member's ping (ms, 0xFFFF unknown, ours too): at most ROOM_PINGS
+        held = rows[:ROOM_PINGS]
         pings = [0xFFFF if h == self.L.hid else self.L.ping_ms(self.L.peers.get(h)) for h in held]
         return tail + bytes([len(pings)]) + b"".join(struct.pack(">H", v) for v in pings)
 
