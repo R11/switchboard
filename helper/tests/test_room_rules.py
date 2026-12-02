@@ -398,6 +398,35 @@ class MidGame(Aether):
         r = b.rooms.room()
         self.assertEqual(r.ended, r.start["stamp"])             # the members' copies end that start
 
+    def test_the_host_dropping_while_it_watches_a_relay_game_leaves_that_game_playing(self):
+        a, b, c = self.group("A", "B", "C")
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        a.rooms.seat(a.hid, None)                               # A watches; B and C play
+        a.rooms.seat(c.hid, 0)
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        for l in (b, c):
+            l.set_local(game=DH, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        self.assertTrue(b.go(b.patch.idx, DH) and c.go(c.patch.idx, DH))
+        self.advance(3.0)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        over = self.over(b, c)
+        self.net.down.add(a.sock)                               # A's helper dies mid-game
+        self.until(lambda: b.rooms.hosting(), sb.LOSS_S + sb.ROOM_LOST_S + 5, "B takes over", dt=0.5)
+        self.advance(3.0)
+        for l in (b, c):
+            self.assertTrue(l.patch and l.patch.active, l.name)
+            self.assertFalse(over[l.name], l.name)
+            self.assertEqual(l.rooms.room().phase, sb.PH_PLAYING, l.name)
+            self.assertEqual(l.rooms.room().host, b.hid, l.name)
+
     def late(self):
         """A and B play Bomberman in A's room; C, in the lobby, has not joined."""
         a, b, c = self.group("A", "B", "C")

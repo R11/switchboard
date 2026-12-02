@@ -5027,6 +5027,8 @@ class Rooms:
                 if r.phase in (PH_LOADING, PH_WAITING):
                     self._cancel(r, "the host is gone", send=False)
                 st = r.start if r.phase == PH_PLAYING else None
+                if st and st["kind"] != K_LOCKSTEP and old not in st["plays"]:
+                    st = None           # a relay game the host only watched runs on between its two seats
                 if st:                  # its game ends for everyone
                     r.ended = st["stamp"]
                     self._say(r, "%s is gone - game over, %s hosts" % (self.name_of(old, r), self.name_of(me)),
