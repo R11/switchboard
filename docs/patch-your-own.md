@@ -29,7 +29,7 @@ It never changes your images. The patcher is pure Python 3 (3.7 or newer) and ne
   | GAMEINFO.BIN | c94f2500ef2685719026e77f19abd1a6 |
   | XBMAP.BIN | 373e0df8378953b574697ff9a33c72c6 |
 
-The 15 relay discs need only your image.
+The 13 relay discs need only your image.
 
 ## Run it
 

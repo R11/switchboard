@@ -2,7 +2,7 @@
 """A headless player for bench runs: an sbhelper with its own name, ports and state, and a scripted version 5
 switchboard on its local side (helper/tests/test_e2e.LobbySaturn) sitting in the lobby on GAME.
 
-  /usr/bin/python3 rig/peer.py DIR NAME --port 20012 [--game dh] [--matchmaker URL --stun HOST:PORT] [--real-lan]
+  /usr/bin/python3 rig/peer.py DIR NAME --port 20012 [--game lb] [--matchmaker URL --stun HOST:PORT] [--real-lan]
 
 The helper's peer links and LAN announces stay on 127.0.0.1 (a Mac-only run with rig/fakemm.py) unless --real-lan.
 Without --matchmaker the helper uses saturn.dreampipe.net (room -1) and Google's STUN, as installed: --real-lan only.
@@ -25,8 +25,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "helper", "tests"))
 import test_e2e  # noqa: E402
 
 sb = test_e2e.sb
-GAMES = {"dh": (test_e2e.DIE_HARD, b"DIE HARD ARCADE"), "lb": (test_e2e.LAST_BRONX, b"LAST BRONX"),
-         "touge": (0xACDC7656, b"TOUGE KING")}
+GAMES = {"lb": (test_e2e.LAST_BRONX, b"LAST BRONX"), "touge": (0xACDC7656, b"TOUGE KING")}
 WHERE = {0: "joining", 1: "menu", 2: "with-me", 3: "playing", 4: "OFF", 5: "lost", 6: "gone", 7: "switching",
          8: "LOADING", 9: "IDLE"}
 
@@ -72,7 +71,7 @@ def main():
     ap.add_argument("dir")
     ap.add_argument("name")
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--game", choices=sorted(GAMES), default="dh")
+    ap.add_argument("--game", choices=sorted(GAMES), default="lb")
     ap.add_argument("--matchmaker")
     ap.add_argument("--stun")
     ap.add_argument("--real-lan", action="store_true", help="peer links and LAN announces on the real network")
