@@ -183,6 +183,12 @@ MUTANTS = [
     ("delay mode: a guest can change it", "        line(p, host ? R_RDELAY : R_INFO, 0, name[r->dmode]);", "        line(p, R_RDELAY, 0, name[r->dmode]);"),
     ("delay mode: A does not move it on", "(uint8_t)((p->room.dmode + 1) % SB_DM_COUNT)", "(uint8_t)p->room.dmode"),
     ("delay mode: the line says another mode", "        line(p, R_INFO, 0, help[r->dmode]);", "        line(p, R_INFO, 0, help[0]);"),
+    ("offline calls: not listed", "        for (int i = 0; i < p->host->n_offline_rows; i++) line(p, R_DIAL", "        for (int i = 0; 0; i++) line(p, R_DIAL"),
+    ("offline calls: every row is the first call", "        p->offline_pick = (uint8_t)r->arg;", "        p->offline_pick = 0;"),
+    ("offline calls: listed after the way out", "        for (int i = 0; i < p->host->n_offline_rows; i++) line(p, R_DIAL, (uint32_t)i, p->host->offline_rows[i]);\n        exit_row(p);",
+     "        exit_row(p);\n        for (int i = 0; i < p->host->n_offline_rows; i++) line(p, R_DIAL, (uint32_t)i, p->host->offline_rows[i]);"),
+    ("rename: the editor does not open", "    p->edit_pos = (uint8_t)(strlen(p->edit) < 12 ? strlen(p->edit) : 11);\n    go(p, PANEL_S_NAME);",
+     "    p->edit_pos = (uint8_t)(strlen(p->edit) < 12 ? strlen(p->edit) : 11);"),
 ]
 
 

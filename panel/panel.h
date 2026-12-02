@@ -52,6 +52,8 @@ typedef struct {
     uint8_t     back_to_lobby;                        /* a game disc: "Back to lobby" when the helper has the disc */
     uint8_t     can_rename;                           /* "Change your name": 1 PANEL_EV_RENAME, 2 the panel's own editor */
     const char* exit_row;                             /* a row that leaves this program (PANEL_EV_EXIT) off a MiSTer */
+    const char* const* offline_rows;                  /* the program's own calls while not online (PANEL_EV_OFFLINE) */
+    uint8_t     n_offline_rows;
 } panel_host_t;
 
 /* PANEL_S_LOBBY is the first screen: with rooms, the room list; Players, Games and More open from it. */
@@ -74,7 +76,8 @@ enum { PANEL_EV_NONE = 0,
        PANEL_EV_ACCEPTED,     /* we accepted an ask: open the panel if it is closed */
        PANEL_EV_RENAME,       /* "Change your name": the program asks for one, then panel_set_online */
        PANEL_EV_NAMED,        /* the panel's own editor: set panel_name(); then panel_set_online */
-       PANEL_EV_EXIT };       /* host->exit_row */
+       PANEL_EV_EXIT,         /* host->exit_row */
+       PANEL_EV_OFFLINE };    /* host->offline_rows[p->offline_pick] */
 
 typedef struct {
     const panel_host_t* host;
@@ -106,6 +109,7 @@ typedef struct {
     char        cf_q[40], cf_yes[PANEL_ROW_W + 1], cf_info[2][PANEL_ROW_W + 1];
     char        edit[13];             /* the name editor */
     uint8_t     edit_pos;
+    uint8_t     offline_pick;
 
     int         screen, stack[4], stack_sel[4], stack_kind[4], depth;
     uint32_t    stack_arg[4];
@@ -132,6 +136,7 @@ void panel_busy(panel_t* p, const char* caption);                     /* NULL: b
 int  panel_asking(const panel_t* p);         /* the Accept/Decline prompt is up */
 uint32_t panel_loading(const panel_t* p);    /* the disc a helper is loading here (0: none) */
 const char* panel_name(const panel_t* p);    /* the name the panel's editor finished with (PANEL_EV_NAMED) */
+void panel_rename(panel_t* p);               /* opens the panel's name editor over the current screen */
 const char* panel_title(panel_t* p, uint32_t id);
 
 #endif
