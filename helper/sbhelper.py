@@ -8526,8 +8526,8 @@ class Server:
             self.web.tick()
 
     def _write_status(self, c):
-        """STATUS_FILE says idle, in call or in game when that changes, for a service that updates the helper: it
-        restarts us only while it says idle (Aether's online/service/aether_service.py does)."""
+        """STATUS_FILE says idle, in call or in game when that changes: a service that updates the helper restarts it
+        only while it says idle."""
         L = self.links
         if (L and ((L.ls and L.ls.sid is not None) or L.patch is not None)) or (
                 c and c["mode"] in ("relay", "lockstep")):

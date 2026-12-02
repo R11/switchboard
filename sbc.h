@@ -171,7 +171,8 @@ typedef struct {
 
 /* A menu that keeps drawing sets sbc_step: a request then waits one try (g_fps frames) at most, and one left
  * unanswered with tries to spare fails with SB_E_PENDING; the same request (type and body) made next resends it with
- * its seq, the tries it had left. Any other request forgets it. Off (the default): every try in one call. */
+ * its seq, the tries it had left. Any other request forgets it. Off (the default), or a body over 40 bytes
+ * (sbc.c's PEND_MAX, e.g. SAVE_PUT's pieces): every try in one call. */
 extern bool sbc_step;
 
 /* Why the last request failed: an SB_E_* (helper ERROR code, no answer, or the call ended). */
