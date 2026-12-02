@@ -341,7 +341,10 @@ class Start(Rooms):
         d = self.make("D")
         self.until(lambda: self.room_of(d, a) is not None, 30, "D lists the room")
         self.until(lambda: self.room_of(d, a).playing, 5, "D sees it playing")
-        self.assertEqual(d.rooms.join(self.room_of(d, a).rid), (sb.E_PLAYING, 0))   # no joining mid-game
+        self.assertEqual(d.rooms.join(self.room_of(d, a).rid), (0, 0))   # joins mid-game, watching
+        self.until(lambda: d.hid in a.rooms.room().members, 5, "D is in")
+        self.assertTrue(a.rooms.room().detached(d.hid))
+        self.assertNotIn(d.hid, a.rooms.room().start["plays"])
 
     def test_a_lockstep_room_starts_every_seat_and_watcher_and_the_watcher_never_holds_a_frame(self):
         a, b, c, d = self.group("A", "B", "C", "D")

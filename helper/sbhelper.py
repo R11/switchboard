@@ -4822,12 +4822,13 @@ class Rooms:
                 return
             if r.private and p.hid not in r.invites:
                 return self._no(p, rid, op, E_PRIVATE)
-            if r.playing:
+            if r.phase in (PH_LOADING, PH_WAITING):
                 return self._no(p, rid, op, self._busy(r))
             if len(r.members) >= ROOM_MEMBERS:
                 return self._no(p, rid, op, E_FULL)
             invited = p.hid in r.invites
-            self._add(r, p.hid, watch=bool(a))
+            # while the game runs: in as a watcher, not into that game; a seat or the line for the next one
+            self._add(r, p.hid, watch=bool(a) or r.phase == PH_PLAYING)
             self._say(r, "%s %s" % (self.name_of(p.hid, r), "accepted the invite" if invited else "joined the room"))
             self._changed(r, "%s joined%s" % (p.label(), " (invited)" if invited else ""))
         elif op == RQ_DECLINE:
@@ -5067,7 +5068,7 @@ class Rooms:
             return 0, 0
         if r.private and not self.invited(r):
             return E_PRIVATE, 0
-        if r.playing:
+        if r.phase in (PH_LOADING, PH_WAITING):
             return self._busy(r), 0
         if self.mine is not None:
             self.leave()

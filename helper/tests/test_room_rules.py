@@ -398,6 +398,53 @@ class MidGame(Aether):
         r = b.rooms.room()
         self.assertEqual(r.ended, r.start["stamp"])             # the members' copies end that start
 
+    def late(self):
+        """A and B play Bomberman in A's room; C, in the lobby, has not joined."""
+        a, b, c = self.group("A", "B", "C")
+        for l in (a, b, c):
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "B joined")
+        self.playing(a, b)
+        return a, b, c
+
+    def test_joining_a_running_game_watches_and_the_line_seats_it_next(self):
+        a, b, c = self.late()
+        hc, cc = self.helper(c)
+        self.assertEqual(self.do(hc, cc, sb.RO_JOIN, c.rooms.handle(self.room_of(c, a).rid)), (0, 0))   # op 2
+        self.until(lambda: c.hid in a.rooms.room().members, 5, "C is in")
+        r = a.rooms.room()
+        self.assertIsNone(r.seat_of(c.hid))                     # watching: no seat
+        self.assertTrue(r.detached(c.hid))
+        self.assertNotIn(c.hid, r.start["plays"] + r.start["watchers"])     # not in the running game
+        self.assertNotIn(c.hid, a.ls.recv)
+        self.advance(2.0)
+        self.assertEqual((c.want, c.ls.rcfg, c.ls.sid, c.rooms.cur), (0, None, None, None))
+        self.assertEqual(c.rooms.seat(c.hid, 3), (sb.E_PLAYING, 0))         # no seat mid-game
+        self.assertEqual(c.rooms.wait(True), (0, 0))
+        self.advance(1.0)
+        self.assertEqual(self.line(a), ["C"])
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.assertEqual(r.seat_of(c.hid), 0)                   # waited longest: P1
+        self.assertEqual(self.seats(a)[:3], ["C", "A", "B"])
+
+    def test_joining_a_running_game_then_taking_a_free_seat_after_it(self):
+        a, b, c = self.late()
+        self.assertEqual(c.rooms.join(self.room_of(c, a).rid), (0, 0))
+        self.until(lambda: c.rooms.room() is not None, 5, "C is in")
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)  # the game runs on
+        a.rooms.end_game()
+        self.advance(1.0)
+        self.assertEqual(c.rooms.seat(c.hid, 3), (0, 0))
+        self.until(lambda: self.seats(a)[3] == "C", 5, "C takes P4")
+        for l in (a, b, c):
+            l.set_local(where=sb.W_SWITCHBOARD)
+        self.assertEqual(a.rooms.start(), (0, 3))               # C plays the next game
+
     def test_no_rejoining_a_running_game(self):
         a, b, c = self.bm_room("A", "B", "C")
         self.playing(a, b, c)
