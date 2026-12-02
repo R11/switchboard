@@ -36,7 +36,7 @@ enum { SB_E_NONE = 0, SB_E_VERSION = 1, SB_E_BAD_NAME = 2, SB_E_NEED_HELLO = 3, 
        SB_E_NO_MATCH = 11, SB_E_LAUNCH = 12, SB_E_NOT_PARTNER = 13, SB_E_NOT_PLAYABLE = 14,
        SB_E_NOT_HOST = 15, SB_E_NO_ROOM = 16, SB_E_PRIVATE = 17, SB_E_PLAYING = 18, SB_E_NO_GAME = 19,
        SB_E_NOBODY = 20, SB_E_SEAT = 21, SB_E_STARTING = 22,
-       SB_E_NO_ANSWER = 0x100, SB_E_CALL_ENDED = 0x101 };
+       SB_E_NO_ANSWER = 0x100, SB_E_CALL_ENDED = 0x101, SB_E_PENDING = 0x102 };
 
 /* STATE flags: a find in progress, and how the last one ended. */
 enum { SB_F_FINDING = 0x01, SB_F_FIND_NONE = 0x04, SB_F_FIND_ERROR = 0x08, SB_F_FIND_KNOWN = 0x10,
@@ -168,6 +168,11 @@ typedef struct {
     uint8_t  why;
     char     title[25], partner[13];
 } sb_load_t;
+
+/* A menu that keeps drawing sets sbc_step: a request then waits one try (g_fps frames) at most, and one left
+ * unanswered with tries to spare fails with SB_E_PENDING; the same request (type and body) made next resends it with
+ * its seq, the tries it had left. Any other request forgets it. Off (the default): every try in one call. */
+extern bool sbc_step;
 
 /* Why the last request failed: an SB_E_* (helper ERROR code, no answer, or the call ended). */
 extern int sbc_error;

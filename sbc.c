@@ -56,15 +56,35 @@ static int await(uint8_t seq, uint8_t want, uint8_t* out, int max, uint32_t fram
     return -1;
 }
 
+/* sbc_step's request left unanswered: resent with its seq when the same one is made next (sbc.h) */
+bool sbc_step;
+#define PEND_MAX 40
+static uint8_t s_pend_type, s_pend_seq, s_pend_left, s_pend_n, s_pend_body[PEND_MAX];
+
 /* One request, resent with the same seq until answered; the helper's answer is idempotent. */
 static int request(uint8_t type, const uint8_t* body, int n, uint8_t want, uint8_t* out, int max, int tries)
 {
-    uint8_t seq = ++s_seq;
+    uint8_t seq;
+    if (s_pend_left && s_pend_type == type && s_pend_n == n && (!n || !memcmp(s_pend_body, body, (size_t)n))) {
+        seq = s_pend_seq;                    /* the same request: its seq, the tries it had left */
+        tries = s_pend_left;
+    } else
+        seq = ++s_seq;
+    s_pend_left = 0;
     sb_dec_reset(&s_dec);
     while (tries--) {
         send_frame(type, seq, body, n);
         int r = await(seq, want, out, max, g_fps);
         if (r >= 0 || sbc_error != SB_E_NO_ANSWER) return r;
+        if (sbc_step && tries && n <= PEND_MAX) {   /* one try a call: the menu draws in between */
+            s_pend_type = type;
+            s_pend_seq = seq;
+            s_pend_left = (uint8_t)tries;
+            s_pend_n = (uint8_t)n;
+            if (n) memcpy(s_pend_body, body, (size_t)n);
+            sbc_error = SB_E_PENDING;
+            return -1;
+        }
     }
     return -1;
 }

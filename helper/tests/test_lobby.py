@@ -662,6 +662,7 @@ class CClient:
 
     def __init__(self, exe, helper):
         self.h, self.sent, self.dec, self.mute = helper, [], sb.Decoder(), False
+        self.seqs = []                  # each sent frame's seq
         self.to_c, self.c_in = os.pipe()
         self.c_out, self.from_c = os.pipe()
         self.p = subprocess.Popen([exe, str(self.to_c), str(self.from_c)], stdin=subprocess.PIPE,
@@ -680,6 +681,7 @@ class CClient:
             if self.c_out in ready:
                 for t, seq, body in self.dec.feed(os.read(self.c_out, 4096)):
                     self.sent.append((t, body))
+                    self.seqs.append(seq)
                     reply = self.h.handle(self.h.call, t, seq, body)
                     if reply and not self.mute:
                         os.write(self.c_in, reply)
@@ -768,6 +770,29 @@ class MenuClientC(Lobby):
         self.assertEqual(c("poll")[0], "3")
         c.mute = True
         self.assertEqual(c("poll"), "0 256")      # SB_E_NO_ANSWER
+
+    def test_one_try_a_call_then_the_same_request_resends_with_its_seq(self):
+        """sbc_step: a menu that keeps drawing gets SB_E_PENDING after one unanswered try; the same request made next
+        goes again with the same seq and the tries it had left."""
+        a, b = self.pair(GAME_B)
+        ha, c = self.client(a)
+        self.assertEqual(c("step 1"), "1")
+        c.mute = True
+        n = len(c.sent)
+        self.assertEqual(c("poll"), "0 258")      # SB_E_PENDING, after one frame
+        self.assertEqual(len(c.sent), n + 1)
+        c.mute = False
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual((len(c.sent), c.seqs[-1]), (n + 2, c.seqs[-2]))     # its seq kept
+        c.mute = True
+        self.assertEqual(c("poll"), "0 258")
+        self.assertEqual(c("poll"), "0 256")      # its last try: SB_E_NO_ANSWER
+        self.assertEqual(c.seqs[-1], c.seqs[-2])
+        self.assertEqual(c("poll"), "0 258")      # a new request: a new seq
+        self.assertNotEqual(c.seqs[-1], c.seqs[-2])
+        c.mute = False
+        self.assertEqual(c("step 0"), "0")
+        self.assertEqual(c("poll")[0], "1")
 
     def test_a_menu_that_cannot_load_says_so(self):
         a, b = self.pair(GAME_B)

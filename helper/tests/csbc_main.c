@@ -9,7 +9,8 @@
  *   rooms -> "N|handle flags game seats taken members host idx,idx name|..." or "fail ERR"
  *   room  -> "handle flags game seats my_seat host note N|idx seat flags req name|..." or "fail ERR"
  *   wait Y -> R (ROOM_DO 17 / 18) | line -> "N|name:place|..." (each row's place in the wait line, 0: none)
- *   pings -> "N|name:ms|..." (the last poll's peers, 65535: unknown) | rping -> the same for our room's rows */
+ *   pings -> "N|name:ms|..." (the last poll's peers, 65535: unknown) | rping -> the same for our room's rows
+ *   step Y -> sets sbc_step (one try a call) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,6 +134,10 @@ int main(int argc, char** argv)
         } else if (strcmp(cmd, "do") == 0) {
             sscanf(rest, "%lu %lu %lx", &a, &b, &c);
             printf("%d\n", sbc_room_do((uint8_t)a, (uint8_t)b, (uint32_t)c));
+        } else if (strcmp(cmd, "step") == 0) {
+            sscanf(rest, "%lu", &a);
+            sbc_step = a != 0;
+            printf("%d\n", sbc_step);
         } else if (strcmp(cmd, "wait") == 0) {
             sscanf(rest, "%lu", &a);
             printf("%d\n", sbc_room_wait(a != 0));
