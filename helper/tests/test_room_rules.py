@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Room rules from Aether: Keriotosse 4P, the wait line and its rotation, leaving or dropping mid-game, the host
-dropping mid-game, no rejoining a running game. python3 -m unittest -v test_room_rules"""
+dropping mid-game, no rejoining a running game; and the round trips Aether's menu shows. python3 -m unittest -v
+test_room_rules"""
 
 import os
 import struct
@@ -210,6 +211,139 @@ class LineC(Aether):
         self.assertEqual(tail[-4], sb.DM_BREAKS)
         self.assertEqual(len(tail), 2 + 2 + len(b.rooms.news_now(True)[1]) + 1 + 1 + 3)
         self.assertEqual(c("dmode"), str(sb.DM_BREAKS))
+
+
+def tail_pings(tail):
+    """A ROOM tail's pings: after the mode come the places (a count, one a row), then a count and a u16 a member."""
+    news = tail[3]
+    at = 2 + 2 + news + 2
+    at += 1 + tail[at]
+    n = tail[at]
+    return list(struct.unpack(">%dH" % n, tail[at + 1:at + 1 + 2 * n]))
+
+
+class Pings(Aether):
+    """Each linked peer's round trip, measured by the helpers' INFO (a stamp, the echo of the other's, how long
+    it was held), and each row's ping (ms, 0xFFFF unknown) appended to the Saturn's STATE rows and ROOM members when
+    the Saturn is Aether's menu (HELLO title AETHER); any other program gets the layout without them."""
+
+    def group(self, *names, **k):
+        ls = super().group(*names, **k)
+        for l in ls:
+            l.aether_client = True
+        return ls
+
+    def test_info_measures_a_round_trip_to_each_linked_peer(self):
+        a, b = self.group("ANNA", "BEN")
+        self.advance(4.0)
+        pb, pa = a.peers[b.hid], b.peers[a.hid]
+        self.assertIsNotNone(pb.rtt)
+        self.assertIsNotNone(pa.rtt)
+        self.assertLess(a.ping_ms(pb), 0xFFFF)
+        self.assertEqual(a.ping_ms(pb), min(0xFFFE, int(round(pb.rtt * 1000))))
+
+    def test_an_older_helpers_info_has_no_stamp_and_its_ping_stays_unknown(self):
+        a, b = self.group("ANNA", "BEN")
+        sent = []
+        real = b._send
+        def cut(t, body, p, *x, **k):
+            if t == sb.D_INFO:
+                body = body[:-10]               # the INFO an older helper sends: it ends at its members
+                sent.append(body)
+            return real(t, body, p, *x, **k)
+        b._send = cut
+        self.advance(2.0)                       # what it sent before is in
+        a.peers[b.hid].rtt = None
+        self.advance(4.0)
+        self.assertTrue(sent)
+        self.assertIsNone(a.peers[b.hid].rtt)
+        self.assertEqual(a.ping_ms(a.peers[b.hid]), 0xFFFF)
+
+    def test_another_program_gets_no_pings(self):
+        a, b = self.group("ANNA", "BEN")
+        a.rooms.create()
+        self.advance(3.0)
+        a.aether_client = False
+        self.assertEqual(len(a.rooms.room_tail()), 2 + 2 + len(a.rooms.news_now(True)[1]) + 2)   # ends at the mode
+        body = a.state_body(True, 0, sb.LOBBY_SATURN_VERSION, 0)
+        self.assertEqual(len(body), 2 + 20 * body[1] + 13)
+
+    def test_the_room_tail_carries_each_members_ping_and_ours_is_unknown(self):
+        a, b = self.group("ANNA", "BEN")
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "BEN in")
+        self.advance(3.0)
+        self.assertEqual(tail_pings(a.rooms.room_tail()), [0xFFFF, a.ping_ms(a.peers[b.hid])])
+        self.assertEqual(tail_pings(b.rooms.room_tail()), [b.ping_ms(b.peers[a.hid]), 0xFFFF])
+        self.assertLess(a.ping_ms(a.peers[b.hid]), 0xFFFF)
+
+    def test_each_state_page_ends_with_its_rows_pings(self):
+        names = ["ANNA"] + ["P%d" % i for i in range(6)]
+        ls = self.group(*names)
+        a = ls[0]
+        self.advance(4.0)
+        everyone = a.shown()
+        self.assertGreater(len(everyone), sb.STATE_PAGE)
+        for start in (0, sb.STATE_PAGE):
+            body = a.state_body(True, 0, sb.LOBBY_SATURN_VERSION, start)
+            rows = body[1]
+            self.assertLessEqual(len(body) + 2, sb.MAX_LEN)
+            at = 2 + 20 * rows + 13
+            self.assertEqual(body[at], rows)
+            got = list(struct.unpack(">%dH" % rows, body[at + 1:at + 1 + 2 * rows]))
+            self.assertEqual(got, [a.ping_ms(p) for p in everyone[start:start + rows]])
+
+
+class PingsC(Aether):
+    """sbc.c (csbc_main.c) reads the pings into its STATE peers and ROOM members."""
+    setUpClass = classmethod(test_rooms.RoomsC.setUpClass.__func__)
+    tearDownClass = classmethod(test_rooms.RoomsC.tearDownClass.__func__)
+
+    def client(self, l):
+        pf = os.path.join(self.dir, l.name + ".txt")
+        with open(pf, "w") as f:
+            f.write(l.name + "\n")
+        h = sb.Helper(pf, links=l, shelf=sb.GameShelf(folders=[]), clock=self.clock)
+        h.call = h.new_call()
+        c = test_rooms.test_lobby.CClient(self.exe, h)
+        self.addCleanup(c.close)
+        self.assertEqual(c("hello 35F 4 0 AETHER")[:4], "ok " + l.name[0])    # Aether's menu (onglue.h)
+        self.assertTrue(l.aether_client)
+        return h, c
+
+    def test_the_saturn_reads_the_pings_of_the_lobby_and_of_its_room(self):
+        a, b, c3 = self.group("ANNA", "BEN", "CARL")
+        hc, c = self.client(c3)
+        a.rooms.create()
+        a.rooms.set_game(DH)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "BEN in")
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("do %d 1 0" % sb.RO_JOIN), "0")
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "CARL in")
+        self.advance(3.0)
+        self.assertEqual(c("poll")[0], "1")
+        want = {p.name: str(c3.ping_ms(p)) for p in c3.shown()}
+        self.assertEqual(dict(x.split(":") for x in c("pings").split("|")[1:]), want)
+        self.assertNotIn("65535", want.values())
+        rp = dict(x.split(":") for x in c("rping").split("|")[1:])
+        self.assertEqual(rp, {"ANNA": str(c3.ping_ms(c3.peers[a.hid])), "BEN": str(c3.ping_ms(c3.peers[b.hid])),
+                              "CARL": "65535"})
+
+    def test_an_older_helpers_state_leaves_every_ping_unknown(self):
+        a, b = self.group("ANNA", "BEN")
+        hb, c = self.client(b)
+        self.advance(3.0)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertNotEqual(c("pings"), "1|ANNA:65535")
+        state = b.state_body
+        b.state_body = lambda *x, **k: state(*x, **k)[:-3]      # one row: its ping trailer cut off
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("pings"), "1|ANNA:65535")
 
 
 class MidGame(Aether):

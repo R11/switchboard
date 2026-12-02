@@ -300,6 +300,8 @@ ROOM_NOTE_S = 10.0
 NEWS_S = 15.0               # what just happened in our room ("R11 left - BOT6 is host now") shows this long
 NEWS_MAX = 40
 ROOM_PAGE = 6               # ROOM rows per frame
+AETHER_TITLE = "AETHER"     # the HELLO title of Aether's menu: its STATE and ROOM carry each row's ping
+ROOM_PINGS = 12             # members whose ping the first ROOM page carries: room left there for a row
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
 ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
@@ -600,6 +602,8 @@ class Peer:
         self.games_asked = 0.0
         self.declined_until = 0.0       # it declined our ask: shown this long
         self.hide_ask = False           # we declined its ask: not shown again until it asks anew
+        self.rtt = None                 # the round trip to its helper, s, smoothed; None: not measured
+        self.echo, self.echo_at = 0, 0.0    # its last INFO stamp (ms), and when it came: echoed in our next INFO
 
     def label(self):
         return "%s#%d(%s %s:%d)" % (self.name or "?", self.idx, self.hid.hex()[:8], self.addr[0], self.addr[1])
@@ -771,6 +775,7 @@ class Links:
         self.my_save_game = 0
         self.save_due = False           # our Saturn said it sends one (HELLO cap) and has not yet
         self.rooms_client = False       # our Saturn's program shows rooms
+        self.aether_client = False      # it is Aether's menu (HELLO title AETHER): STATE / ROOM carry pings
         self.rooms = Rooms(self)
 
     # -- identity and recent peers, kept across restarts --
@@ -894,9 +899,23 @@ class Links:
         body += (bytes([self._lflags(plain)]) + struct.pack(">H", self._absent_out()) + ext + (self.ask or NO_HID) +
                  struct.pack(">IIB", self.want, self.want_t if self.want_pick else 0, gen & 0xFF) +
                  bytes([len(members)]) + b"".join(members))
+        # then our stamp, the echo of its last one and how long we held it (ms): its round trip to us. An
+        # older helper stops reading at the members.
+        hold = min(0xFFFF, int((now - p.echo_at) * 1000)) if p.echo else 0
+        body += struct.pack(">IIH", self._ms(now), p.echo, hold)
         self._send(D_INFO, body, p)
         self.stats["info_tx"] += 1
         p.next_info = self.clock() + INFO_S
+
+    @staticmethod
+    def _ms(now):
+        return (int(now * 1000) & 0xFFFFFFFF) or 1
+
+    def ping_ms(self, p):
+        """the round trip to a linked peer's helper in ms, 0xFFFF when unknown."""
+        if p is None or p.state != "linked" or p.rtt is None:
+            return 0xFFFF
+        return min(0xFFFE, int(round(p.rtt * 1000)))
 
     def _where_out(self):
         where = self.local["where"]
@@ -1001,6 +1020,9 @@ class Links:
             body += bytes(self.rooms.gens())    # rooms gen, our room's gen (a client re-reads ROOMS?/ROOM?)
             secs = self.rooms.countdown()
             body += bytes([0xFF if secs is None else min(secs, 0xFE)])
+        if lobby and self.aether_client:
+            # then this page's rows' pings (ms, 0xFFFF unknown): five fill the 126-byte body exactly
+            body += bytes([len(shown)]) + b"".join(struct.pack(">H", self.ping_ms(p)) for p in shown)
         return body
 
     def lobby_state(self):
@@ -1702,6 +1724,14 @@ class Links:
             if off + 25 + 8 * m > len(body):
                 return
             p.members = {bytes(body[off + 25 + 8 * i:off + 33 + 8 * i]) for i in range(m)}
+            at = off + 25 + 8 * m
+            if at + 10 <= len(body):    # its stamp, our echoed one and its hold: a round trip
+                now = self.clock()
+                theirs, echo, hold = struct.unpack(">IIH", body[at:at + 10])
+                p.echo, p.echo_at = theirs, now
+                x = (self._ms(now) - echo - hold) & 0xFFFFFFFF
+                if echo and x < 60000:
+                    p.rtt = x / 1000.0 if p.rtt is None else 0.8 * p.rtt + 0.2 * x / 1000.0
             p.lflags, p.absent = lflags, absent
             p.ext_ip = ext_ip if ext_ip != "0.0.0.0" else None
             p.ask = ask if ask != NO_HID else None
@@ -5518,11 +5548,18 @@ class Rooms:
         nxt = self._idx(nxt) if nxt is not None else None
         tail = (bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news +
                 bytes([0xFF if nxt is None else nxt, r.dmode]))
-        if not r.line:
+        if not r.line and not self.L.aether_client:
             return tail
         # then each row's place in the wait line, 0: not waiting, in the rows' order (an older client stops before it)
         rows = [s[0] for s in r.seats if s] + [h for h in r.members if r.seat_of(h) is None] + list(r.invites)
-        return tail + bytes([min(len(rows), 255)] + [r.line.index(h) + 1 if h in r.line else 0 for h in rows[:255]])
+        tail += bytes([min(len(rows), 255)] + [r.line.index(h) + 1 if h in r.line else 0 for h in rows[:255]])
+        if not self.L.aether_client:
+            return tail
+        # then, for Aether's menu, each member's ping (ms, 0xFFFF unknown, ours too; the invited carry none): at most
+        # ROOM_PINGS, so the first page keeps room for a row
+        held = rows[:min(len(rows) - len(r.invites), ROOM_PINGS)]
+        pings = [0xFFFF if h == self.L.hid else self.L.ping_ms(self.L.peers.get(h)) for h in held]
+        return tail + bytes([len(pings)]) + b"".join(struct.pack(">H", v) for v in pings)
 
     def room_body(self, start):
         """One page of rows; the whole tail on the first page only (later ones end after phase and seats used)."""
@@ -7007,6 +7044,7 @@ class Helper:
                 self.client_games, self.client_part = None, {}
             if self.links:
                 self.links.rooms_client = bool(caps & CAP_ROOMS)
+                self.links.aether_client = self.title == AETHER_TITLE
             was = call.pop("relay_game", 0)
             name = self.player.load()
             returning = self.launch_lobby if self.launch_at is not None else 0

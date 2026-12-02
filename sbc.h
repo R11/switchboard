@@ -64,7 +64,9 @@ typedef struct {
     uint32_t game;
     uint8_t  i_ready, they_ready;    /* we chose to start this game with them / they chose us */
     char     name[13];
+    uint16_t ping;                   /* the round trip to its helper, ms; SB_PING_NONE: unknown */
 } sb_peer_t;
+#define SB_PING_NONE 0xFFFFu
 
 typedef struct {
     uint8_t   flags;
@@ -145,6 +147,7 @@ typedef struct {
     uint8_t idx, seat, flags, req;    /* seat: 0-based, SB_SEAT_NONE watching, SB_SEAT_INVITED; req: seat asked for */
     uint8_t line;                     /* its place in the wait line (1: next), 0: not waiting */
     char    name[13];
+    uint16_t ping;                    /* ms, SB_PING_NONE: unknown (ours, the invited, a helper that sends none) */
 } sb_member_t;
 
 typedef struct {

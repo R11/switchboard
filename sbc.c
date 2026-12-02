@@ -224,6 +224,11 @@ int sbc_poll_menu(sb_state_t* st, sb_start_t* start, sb_load_t* load, uint8_t pa
         sbc_rooms_gen = p[2 + 20 * p[1] + 10];
         sbc_room_gen = p[2 + 20 * p[1] + 11];
         sbc_room_secs = got >= 2 + 20 * p[1] + 13 ? p[2 + 20 * p[1] + 12] : 0xFF;
+        /* then this page's rows' pings: a count, a u16 each (a helper that sends none: unknown) */
+        int at = 2 + 20 * p[1] + 13, start = p[2 + 20 * p[1] + 1];
+        for (int i = 0; i < p[1] && start + i < SB_MAX_PEERS; i++)
+            st->peer[start + i].ping = at < got && i < p[at] && at + 3 + 2 * i <= got
+                                       ? (uint16_t)(p[at + 1 + 2 * i] << 8 | p[at + 2 + 2 * i]) : SB_PING_NONE;
     }
     if (r || s_type != SB_T_LOAD) return r;
     if (got < 6) { sbc_error = SB_E_BAD_BODY; return 0; }
@@ -450,7 +455,8 @@ bool sbc_rooms(sb_rooms_t* out)
 bool sbc_room(sb_room_t* out)
 {
     uint8_t r[SB_MAX_BODY], places[SB_ROOM_ROWS];
-    int n_places = 0;
+    uint16_t pings[SB_ROOM_ROWS];
+    int n_places = 0, n_pings = 0;
     out->n = 0;
     for (int start = 0; start < 255;) {
         uint8_t b = (uint8_t)start;
@@ -495,8 +501,17 @@ bool sbc_room(sb_room_t* out)
             n_places = r[at] < SB_ROOM_ROWS ? r[at] : SB_ROOM_ROWS;
             if (at + 1 + n_places > got) n_places = 0;
             for (int i = 0; i < n_places; i++) places[i] = r[at + 1 + i];
+            at += 1 + r[at];                     /* then each member's ping: a count, a u16 each */
+            if (n_places && at < got) {
+                n_pings = r[at] < SB_ROOM_ROWS ? r[at] : SB_ROOM_ROWS;
+                if (at + 1 + 2 * n_pings > got) n_pings = 0;
+                for (int i = 0; i < n_pings; i++) pings[i] = (uint16_t)(r[at + 1 + 2 * i] << 8 | r[at + 2 + 2 * i]);
+            }
         }
-        for (int i = 0; i < out->n; i++) out->row[i].line = i < n_places ? places[i] : 0;
+        for (int i = 0; i < out->n; i++) {
+            out->row[i].line = i < n_places ? places[i] : 0;
+            out->row[i].ping = i < n_pings ? pings[i] : SB_PING_NONE;
+        }
         start += r[13];
         if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;
     }
