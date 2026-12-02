@@ -37,7 +37,7 @@ SIM_CORE = os.environ.get("SIM_CORE", "/tmp/dhsmpc/mednafen_saturn_libretro.dyli
 MISTER_WEB = "http://10.0.0.60:7926"
 MDIR = "/media/fat/Scripts/.netlink"
 PRO = "0003:057E:2009"
-HOOK_RUN = 0x06005DB4           # patches/bomberman hook.c S.run (build/hook.sym _S + 28) on the NAS SBBOMB
+HOOK_SYM = SWB / "patches" / "bomberman" / "build" / "hook.sym"    # the build the NAS SBBOMB was made with
 UDP = (20011, 20012, 20013, 20014, 20015, 20016, 20017, 20018, 20019)    # the LAN announce range (sbhelper LAN_PORTS)
 TITLE = "BOMBERMAN"
 # from the title (P1's START goes to Battle) to a Wide battle: (tap, then runs to wait, a screenshot label)
@@ -111,10 +111,16 @@ def dl(c, req):
     return r
 
 
+def hook_run():
+    """lsnet.h's S.run, S's first word."""
+    return next(int(w[0], 16) for w in (l.split() for l in open(HOOK_SYM)) if len(w) == 3 and w[2] == "_S")
+
+
 def run_of(c):
     try:
-        r = json.loads(mctl(c, "peek", "%08X" % HOOK_RUN, "4"))
-        return int((r.get("mem") or {}).get("%08X" % HOOK_RUN, "0") or "0", 16)
+        a = hook_run()
+        r = json.loads(mctl(c, "peek", "%08X" % a, "4"))
+        return int((r.get("mem") or {}).get("%08X" % a, "0") or "0", 16)
     except (OSError, ValueError):
         return None
 

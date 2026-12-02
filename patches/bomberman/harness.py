@@ -64,7 +64,7 @@ class Harness:
         sym = dict((l.split()[2], int(l.split()[0], 16)) for l in (hook.with_suffix(".sym")).read_text().splitlines()
                    if len(l.split()) == 3)
         assert sym["_hook_getper"] == HOOK_BASE
-        self.hook, self.step, self.S = hook.read_bytes(), sym["_hook_step"], sym["_S"]
+        self.hook, self.step, self.S, self.G = hook.read_bytes(), sym["_hook_step"], sym["_S"], sym["_G"]
         self.MB = sym["_mb"]
         self.RX, self.TX = self.MB + 0x10, self.MB + 0x90
         self.armed = False
@@ -96,7 +96,7 @@ class Harness:
             self.arm()
             return
         head = self.s.peek(self.MB + 2, 1)[0]
-        ready = self.s.peek(self.S + 8, 1)[0]
+        ready = self.s.peek(self.G + 1, 1)[0]     # hook.c's G.ready
         data = b""
         while self.tx != head:
             data += self.s.peek(self.TX + self.tx, 1)
@@ -151,10 +151,10 @@ class Harness:
         self.wait(4, {0: buttons})
 
     def state(self):
-        b = self.s.peek(self.S, 36)     # hook.c's S: bytes 0-15, then rem, absent, stalls, drops, rx_bad, run, rx_next
-        return dict(seats=b[0], run=int.from_bytes(b[28:32], "big"), rx_next=int.from_bytes(b[32:36], "big"),
-                    stalls=int.from_bytes(b[20:22], "big"), drops=int.from_bytes(b[22:24], "big"),
-                    rx_bad=int.from_bytes(b[24:26], "big"), absent=int.from_bytes(b[18:20], "big"))
+        b = self.s.peek(self.S, 36)     # lsnet.h's S: run, seats, bytes to 15, rem, extra, aux[4], pads, rx_next
+        return dict(seats=b[4], run=int.from_bytes(b[0:4], "big"), rx_next=int.from_bytes(b[32:36], "big"),
+                    stalls=int.from_bytes(b[22:24], "big"), drops=int.from_bytes(b[24:26], "big"),
+                    rx_bad=int.from_bytes(b[26:28], "big"), absent=int.from_bytes(self.s.peek(self.G + 8, 2), "big"))
 
 
 def main():

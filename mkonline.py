@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make the switchboard's online discs from your own disc images.
 
-  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDH, SBDHL, SBTANK, SBWH4, SBLB, ... or 'list')
+  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDHL, SBTANK, SBWH4, SBLB, ... or 'list')
   mkonline.py all SOURCE_DIR OUTDIR      every known image found under SOURCE_DIR
 
 Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
@@ -41,16 +41,12 @@ def hook(patch, short):
 
 # name: (source image, its Track 01 md5, patch step or None, mkdisc args, Track 01 md5 made with this kit's image)
 GAMES = {
-    "SBDH": ("Die Hard Arcade (USA), XBAND build H7", "11e8643b0b4f05ddc0f5e170d8e1f33a", None, [],
-             "fb409da5091e37ae558caaf2088f20a9"),
     "SBLB": ("Last Bronx (USA), XBAND build H9 IP1", "9deca82a8b8fefdbeb17194be2aab93d", None, [],
              "fcd3d9eade5dec44359f36994829fa4e"),
     "SBTOUGE": ("Touge King The Spirits (Japan), XBAND build H11", "b837cfc1e395c3e536f2bf5f8fed6e15", None, [],
                 "274c3826fcea3e59608c07479ae7f60b"),
     "SBHERC": ("Herc's Adventures (USA), XBAND build H6", "9b35764647e96c9978ccc3da715d112a", None, [],
                "9d6c17e1ca2d2cee0c45aa80fa92828a"),
-    "SBWHEAT": ("Winter Heat (USA), XBAND build W16 rate2", "950a9d6101cd0ebdc46f3990f4a3d8a8", None, [],
-                "39a1331ccc857868313236deb3cd87a0"),
     "SBKERIO": ("Keriotosse! (Japan), XBAND build val6 rc r2", "b64aef883ceef277aa764575357b142b", None, [],
                 "eb1be3ffebeeaa5af387bc698e344b0a"),
     "SBVON": ("Virtual-On for SegaNet (Japan)", "9a7754533f9ff9fe8715b0e57655a04e", None, ["--dial", "#160#", "--wait", "#060#"],
@@ -169,7 +165,7 @@ def make(name, cue, out, force=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("game", help="SBDH, SBLB, ..., 'all' or 'list'")
+    ap.add_argument("game", help="SBLB, SBBOMB, ..., 'all' or 'list'")
     ap.add_argument("source", nargs="?", help="the game's .cue, or for 'all' a folder searched for .cue files")
     ap.add_argument("outdir", nargs="?")
     ap.add_argument("--force", action="store_true", help="build even if Track 01 is not the tested image")

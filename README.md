@@ -14,7 +14,7 @@ Games go online in one of two ways:
 - **Lockstep.** Retail discs whose offline multiplayer we hook (`patches/`). Every console runs the game, and the
   helpers deliver every pad to every console on the same frame. Two to ten players, depending on the game.
 
-[docs/games.md](docs/games.md) lists the 21 online discs: player counts, the images they need, and what has run on
+[docs/games.md](docs/games.md) lists the 19 online discs: player counts, the images they need, and what has run on
 real hardware.
 
 ## Start here

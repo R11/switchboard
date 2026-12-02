@@ -2,7 +2,7 @@
 
 Disc: Winter Heat (USA) MK-81129 V1.001 (19980105), NAS `mister/Saturn/Winter Heat (USA)/` (Track 01 md5
 3a10f37b8fec880a0981868242809b28, 30 CD-DA tracks); 00EXEC.EXE md5 402ec3902a283e084ac6f04398f57fb5. The XBAND build
-(`7_XBAND/Winter Heat XBAND W16 rate2`, SBWHEAT, two consoles through the relay) is a different disc and stays.
+(`7_XBAND/Winter Heat XBAND W16 rate2`, two consoles through the relay) was the retired disc SBWHEAT.
 
 ## Build
 

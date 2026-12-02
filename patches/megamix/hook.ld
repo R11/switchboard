@@ -4,9 +4,14 @@ ENTRY(_hook_pad)
 SECTIONS
 {
     . = 0x06002E40;
+    _hook_start = .;
     .text : { *(.text.hook_pad) *(.text*) *(.rodata*) }
     .data : { *(.data*) }
     _hook_end = .;
-    .bss 0x06002200 (NOLOAD) : { _bss_start = .; *(.bss*) *(COMMON) _bss_end = .; }
+    .bss 0x06002200 (NOLOAD) : { _bss_start = .; *(.bss.S) *(.bss*) *(COMMON) . = ALIGN(4); _bss_end = .; }
     /DISCARD/ : { *(.comment) *(.eh_frame*) }
 }
+_hook_max = 0x06003A58;         /* the shared save (mkfm.py SAVE_ADDR) */
+_bss_max = 0x06002800;          /* rig/lsharness.py's mailbox */
+ASSERT(_hook_end <= _hook_max, "hook code runs into the shared save")
+ASSERT(_bss_end <= _bss_max, "hook bss runs into the rig's mailbox")

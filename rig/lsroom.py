@@ -40,14 +40,13 @@ import whplay  # noqa: E402
 MENU = rs.MENU
 BOT_CTL = 7894
 BOT_PORT = 20013
-GH_S, FM_S = 0x06003DEC, 0x06002200        # patches/*/build/hook.sym _S (the hook's run is its first word)
 GAMES = {
     "dt": dict(disc="SBTANK", title="DEATH TANK ZWEI", hook=dtplay.HOOK_S, bots="tank"),
     "wh": dict(disc="SBWH4", title="WINTER HEAT 4P", hook=whplay.HOOK_S, bots="heat"),
     "dh": dict(disc="SBDHL", title="DIE HARD ARCADE 2P", hook=dh2.HOOK_S, bots="idle"),
-    "fm": dict(disc="SBMEGA", title="FIGHTERS MEGAMIX", hook=FM_S, bots="idle"),
-    "gh-story": dict(disc="SBGH", title="GUARDIAN HEROES", hook=GH_S, bots="idle"),
-    "gh-versus": dict(disc="SBGH", title="GUARDIAN HEROES", hook=GH_S, bots="idle"),
+    "fm": dict(disc="SBMEGA", title="FIGHTERS MEGAMIX", hook="megamix", bots="idle"),
+    "gh-story": dict(disc="SBGH", title="GUARDIAN HEROES", hook="guardian-heroes", bots="idle"),
+    "gh-versus": dict(disc="SBGH", title="GUARDIAN HEROES", hook="guardian-heroes", bots="idle"),
 }
 
 
@@ -204,7 +203,10 @@ def phase(out, a, g, secs, tag):
 
 
 def run(a):
-    g = GAMES[a.game]
+    g = dict(GAMES[a.game])
+    if isinstance(g["hook"], str):              # the hook's S (run first) in this checkout's build, as the discs are
+        sym = SWB / "patches" / g["hook"] / "build" / "hook.sym"
+        g["hook"] = next(int(w[0], 16) for w in (l.split() for l in open(sym)) if len(w) == 3 and w[2] == "_S")
     out = Path(a.out).resolve()
     names = start(out, a, g)
     t = dict(start=time.time())

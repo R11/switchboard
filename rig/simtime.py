@@ -157,7 +157,7 @@ class Bomberman:
         self.script, self.wait_to, self.tap, self.after = None, None, None, None
 
     def peeks(self):
-        return [["g", "%08X" % self.GETPER_LIT, 4], ["t", "%08X" % self.STEP_LIT, 4], ["s", "%08X" % (self.S + 28), 4]]
+        return [["g", "%08X" % self.GETPER_LIT, 4], ["t", "%08X" % self.STEP_LIT, 4], ["s", "%08X" % self.S, 4]]
 
     def arm(self, mem, seeds):
         if mem.get("g") != "%08x" % self.GETPER or mem.get("t") != "%08x" % self.STEP:

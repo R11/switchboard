@@ -29,7 +29,7 @@ It never changes your images. The patcher is pure Python 3 (3.7 or newer) and ne
   | GAMEINFO.BIN | c94f2500ef2685719026e77f19abd1a6 |
   | XBMAP.BIN | 373e0df8378953b574697ff9a33c72c6 |
 
-The 15 relay discs need only your image.
+The 13 relay discs need only your image.
 
 ## Run it
 
@@ -63,7 +63,7 @@ same disc made anywhere else, whichever switchboard build made it.
 
 To make exactly the reference discs, build at switchboard `a3bd4e5` with `LOBBY_VERSION=261127` and saturn-libs
 `060f2d3`, using `docker/Dockerfile`. That gives `switchboard.bin` md5 `281cba7c1f5ab89228aaf2fced65f100`. The
-current hooks already match the reference.
+hooks too: build them at `a3bd4e5`; later hooks share one transport (`patches/common/lsnet.h`) and make other bytes.
 
 ## Where the output goes
 

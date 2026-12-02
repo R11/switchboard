@@ -21,7 +21,7 @@ import sys
 import time
 import tty
 
-GAMES = {"dh": (0xA007FED9, b"DIE HARD ARCADE"), "lb": (0x299ABC16, b"LAST BRONX")}
+GAMES = {"lb": (0x299ABC16, b"LAST BRONX")}
 WHERE = {0: "connecting", 1: "switchboard", 2: "with me", 3: "with other", 4: "away", 5: "lost", 6: "gone",
          7: "switching"}
 
@@ -129,7 +129,7 @@ def main():
     ap.add_argument("--secs", type=float, default=180)
     ap.add_argument("--hold", type=float, default=0, help="stay in the switchboard this long after WANT appears")
     ap.add_argument("--find", choices=["auto", "wait", "join", "none"], default="auto")
-    ap.add_argument("--game", choices=sorted(GAMES), default="dh")
+    ap.add_argument("--game", choices=sorted(GAMES), default="lb")
     ap.add_argument("--via", choices=["tcp", "netlink"], default="tcp")
     ap.add_argument("--port", type=int, default=20011)
     ap.add_argument("--code", default="7926")

@@ -27,15 +27,13 @@ version, because a different version would make a disc that does not work online
   SBTANK    Duke Nukem 3D (USA) (Death Tank Zwei)             653f4d65c053e2f5b44ab1bd09ceb69a
   SBWH4     Winter Heat (USA), retail                         3a10f37b8fec880a0981868242809b28
 
-  These six need the XBAND build of the game, not the plain retail disc: an image that already
+  These four need the XBAND build of the game, not the plain retail disc: an image that already
   has the XBAND online patch from the XBAND game patch releases. The plain retail images will
   not match and are refused.
 
-  SBDH      Die Hard Arcade (USA), XBAND build H7              11e8643b0b4f05ddc0f5e170d8e1f33a
   SBLB      Last Bronx (USA), XBAND build H9 IP1               9deca82a8b8fefdbeb17194be2aab93d
   SBHERC    Herc's Adventures (USA), XBAND build H6            9b35764647e96c9978ccc3da715d112a
   SBTOUGE   Touge King The Spirits (Japan), XBAND build H11    b837cfc1e395c3e536f2bf5f8fed6e15
-  SBWHEAT   Winter Heat (USA), XBAND build W16 rate2           950a9d6101cd0ebdc46f3990f4a3d8a8
   SBKERIO   Keriotosse! (Japan), XBAND build val6 rc r2        b64aef883ceef277aa764575357b142b
 
   These are the Japanese SegaNet editions (sold for SegaNet, with XBAND on the disc):
@@ -60,7 +58,7 @@ version, because a different version would make a disc that does not work online
 The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL), Death Tank (SBTANK) and Winter Heat (SBWH4)
 steps also check the game's main program file inside the image, so a wrong image stops there too. SBTANK
 is Death Tank Zwei, the bonus game on Duke Nukem 3D: its disc holds only Death Tank's files and Duke's
-music tracks. SBWH4 is Winter Heat for up to four consoles; SBWHEAT stays the two-console XBAND one.
+music tracks. SBWH4 is Winter Heat for up to four consoles.
 
 Make them
 ---------

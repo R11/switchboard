@@ -1,0 +1,121 @@
+/* Host build of lsnet.h for test_lsnet.py (-DLS_SEATS, -DLS_PADW). stdin, one command per line:
+ *   seats N        START's seed for an N-seat room
+ *   rx HEX         those bytes in the FIFO, then one ls_rx() read
+ *   ov HEX         those bytes in the FIFO, the next LSR read reporting an overrun (bytes lost after them)
+ *   take           every run whose bundle is in is played
+ *   v FLAGS        v2 v3 every (0/1 each)
+ *   pad HEX        a step: S.local, ls_offer(), and the run is played if its bundle is in
+ *   up HEX INFO    ls_send() of that pad and info at the current run
+ * stdout: "B run pads" per bundle consumed, "T bytes" per command that sent, then "E rx_bad resets v2 v3 every". */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LS_HOST
+static unsigned char fifo[4096];
+static int fifo_head, fifo_tail, resets, overrun;
+static unsigned char tx[4096];
+static int ntx;
+
+static unsigned char ls_rd(int r)
+{
+    if (r == 20) {
+        r = overrun;
+        overrun = 0;
+        return 0x60 | (fifo_head != fifo_tail) | (r ? 2 : 0);
+    }
+    if (r == 24)
+        return 0x80;
+    return fifo_head != fifo_tail ? fifo[fifo_tail++] : 0;
+}
+
+static void ls_wr(unsigned char v)
+{
+    tx[ntx++] = v;
+}
+
+static void ls_sysres(void);
+
+#include "../lsnet.h"
+
+static unsigned long ls_hash(void)
+{
+    return 0x2A;
+}
+
+static void ls_sysres(void)
+{
+    resets++;
+    S.st = LS_IDLE;
+}
+
+static void hex_in(const char *h)
+{
+    unsigned int b;
+
+    while (sscanf(h, "%2x", &b) == 1) {
+        fifo[fifo_head++] = (unsigned char)b;
+        h += 2;
+    }
+}
+
+static void consume(unsigned long to)
+{
+    int i;
+
+    while (S.run < to && S.run < S.rx_next) {
+        printf("B %lu ", S.run);
+        for (i = 0; i < S.seats; i++)
+            printf(LS_PADW == 2 ? "%04x" : "%02x", ls_pad_of(i));
+        printf("\n");
+        S.run++;
+    }
+}
+
+static void flush_tx(void)
+{
+    int i;
+
+    if (!ntx)
+        return;
+    printf("T ");
+    for (i = 0; i < ntx; i++)
+        printf("%02x", tx[i]);
+    printf("\n");
+    ntx = 0;
+}
+
+int main(void)
+{
+    char line[8192], arg[8192];
+    unsigned int a, b, c;
+
+    S.up_run = ~0UL;
+    S.lo = LS_NONE;
+    while (fgets(line, sizeof(line), stdin)) {
+        if (sscanf(line, "seats %u", &a) == 1) {
+            ls_take_seed((unsigned long)LS_MAGIC << 16 | a << 8 | LS_PADW);
+        } else if (sscanf(line, "ov %8191s", arg) == 1) {
+            hex_in(arg);
+            overrun = 1;
+        } else if (sscanf(line, "rx %8191s", arg) == 1) {
+            hex_in(arg);
+            ls_rx();
+        } else if (!strncmp(line, "take", 4)) {
+            consume(S.rx_next);
+        } else if (sscanf(line, "v %u %u %u", &a, &b, &c) == 3) {
+            S.v2 = (unsigned char)a;
+            S.v3 = (unsigned char)b;
+            S.every = (unsigned char)c;
+        } else if (sscanf(line, "pad %x", &a) == 1) {
+            S.local = (ls_pad)a;
+            ls_offer();
+            consume(S.run + 1);
+        } else if (sscanf(line, "up %x %x", &a, &b) == 2) {
+            ls_send((ls_pad)a, (unsigned char)b);
+        }
+        flush_tx();
+    }
+    printf("E %u %d %u %u %u\n", S.aux[LS_RX_BAD], resets, S.v2, S.v3, S.every);
+    return 0;
+}
