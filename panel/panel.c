@@ -1270,7 +1270,7 @@ static void confirm(panel_t* p, int kind, uint32_t arg, uint32_t arg2, const cha
 
 static void loading(panel_t* p, uint32_t id)
 {
-    char cap[40];
+    char cap[PANEL_CAPTION_MAX];
     pb_t s;
     pb(&s, cap, sizeof(cap));
     ps(&s, "Loading ");

@@ -1091,6 +1091,10 @@ static void test_offline_calls(void)
     draw();
     CHECK(shot.n_text == 2 && !strcmp(shot.text[0], "Starting SATURN BOMBERMAN") && !strcmp(shot.text[1], "with BOT2"),
           "past 29 the break moves back a word: '%s' / '%s'", shot.text[0], shot.text[1]);
+    panel_busy(&P, "Starting SATURN BOMBERMAN with 2 PLAYERS");
+    draw();
+    CHECK(shot.n_text == 2 && !strcmp(shot.text[1], "with 2 PLAYERS"), "a lockstep start keeps its whole caption: '%s'",
+          shot.text[1]);
     panel_busy(&P, "Calling the helper...");
     draw();
     CHECK(shot.n_text == 1, "a short caption is one line");

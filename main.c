@@ -80,7 +80,7 @@ static bool payload_ok(void)
 
 /* ---- text ---- */
 
-#define COLS 40
+#define COLS PANEL_CAPTION_MAX
 
 typedef struct { char b[COLS]; int n; } line_t;
 
@@ -238,12 +238,11 @@ static unsigned pn_presses(void)
     return out;
 }
 
-static void pn_caption(char out[40], const char* a, uint32_t game, const char* b, const char* c)
+static void pn_caption(char out[PANEL_CAPTION_MAX], const char* a, uint32_t game, const char* b, const char* c)
 {
     line_t l = { .n = 0 };
     ls(&l, a); ls(&l, panel_title(&PN, game)); if (b) ls(&l, b); if (c) ls(&l, c);
-    if (l.n > 36) l.n = 36;
-    lout(&l, out, 40);
+    lout(&l, out, PANEL_CAPTION_MAX);
 }
 
 /* "#10*0*0*22#" reads as 10.0.0.22; anything else as dialled. */
@@ -435,8 +434,6 @@ static agree_t agree(bool* master, bool decide, uint32_t* seed, char peer_name[1
 
 /* ---- launch ---- */
 
-static void on_status(const char* msg, void* user) { (void)user; say(msg); }
-
 static void on_frame(const uint8_t* p, uint16_t len, void* user) { (void)p; (void)len; (void)user; }
 
 static char g_init[SATURN_IO_AT_CMD_MAX], g_redial[SATURN_IO_AT_CMD_MAX];
@@ -500,18 +497,14 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
 
 /* ---- the disc's own calls, without a helper: dial or wait, agree, launch ---- */
 
-static void own_call(bool master, const char* number)
+static void own_call(bool master, const char* number, const char* caption)
 {
     saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
-    char peer_name[13] = "PEER", cap[40];
-    line_t l = { .n = 0 };
+    char peer_name[13] = "PEER", cap[PANEL_CAPTION_MAX];
 
-    ls(&l, master ? "Calling " : "Waiting on "); lnumber(&l, number); ls(&l, "...");
-    lout(&l, cap, sizeof(cap));
-    say(cap);
+    say(caption);
     cfg.profile = SATURN_IO_PROFILE_XBAND;
     cfg.on_frame = on_frame;
-    cfg.on_status = on_status;
     cfg.mode = master ? SATURN_IO_MODE_DIAL : SATURN_IO_MODE_ANSWER;
     cfg.dial_number = number;
     cfg.dial_timeout_secs = master ? 40 : 150;
@@ -546,6 +539,7 @@ static const char* g_why = "No helper answered on " SB_HELPER_CODE;   /* the pan
  * there, its line still taken by the call a reset dropped (a DreamPi notices that only ~20 s later). */
 static bool        g_helper_expected;
 static int8_t      g_sat;             /* a Satiator answered (1), did not (-1), not asked yet (0) */
+static bool        g_named;           /* g_me is the helper's name, not the payload's default */
 
 static bool link_open(void)
 {
@@ -583,6 +577,7 @@ static bool helper_hello(void)
         if (g_sat > 0 && !sbc_hello_as(hello_caps(), 4, P->match_id, my_title(), name)) return false;
     }
     memcpy(g_me, name, sizeof(name));
+    g_named = true;
     (void)sbc_my_game(P->match_id, my_title());
     if (g_save_addr && (sbc_helper_caps & SB_CAP_SAVE)) {
         int n = bupraw_find(bupraw_internal, g_save_name, g_save, BUPRAW_DIR + g_save_max);
@@ -748,13 +743,13 @@ static void helper_start(const sb_start_t* s)
 static void pn_online(void)
 {
     if (g_helper) panel_set_online(&PN, 1, 0, g_me);
-    else panel_set_online(&PN, 0, g_why, 0);
+    else panel_set_online(&PN, 0, g_why, g_named ? g_me : 0);
 }
 
 /* A START for this disc: helper_start returns only if the game did not start. */
 static void pn_start(const sb_start_t* s)
 {
-    char cap[40];
+    char cap[PANEL_CAPTION_MAX];
     pn_caption(cap, "Starting ", s->game, " with ", s->name[0] ? s->name : "PLAYER");
     say(cap);
     helper_start(s);
@@ -768,7 +763,7 @@ static void pn_start(const sb_start_t* s)
 static void pn_load(const sb_load_t* l)
 {
     static char dir[SAT_DIR_MAX], own[SAT_DIR_MAX];
-    char cap[40], msg[40];
+    char cap[PANEL_CAPTION_MAX], msg[40];
     pn_caption(cap, "Loading ", l->game, "...", 0);
     say(cap);
     int r = sat_find(l->game, dir, P->match_id, own);
@@ -802,9 +797,13 @@ static void pn_own_call(int pick)
     if (!g_me[0]) { memcpy(g_me, P->name, 12); g_me[12] = '\0'; }
     link_close();
     g_result[0] = '\0';
-    if (pick == 0) own_call(true, P->dial);
-    else if (pick == 1) own_call(false, P->wait);
-    else own_call(true, P->direct[pick - 2]);
+    char cap[PANEL_CAPTION_MAX];
+    line_t l = { .n = 0 };
+    if (pick >= 2) { ls(&l, "Calling "); lnumber(&l, P->direct[pick - 2]); ls(&l, "..."); }
+    lout(&l, cap, sizeof(cap));
+    if (pick == 0) own_call(true, P->dial, "Joining a waiting player...");
+    else if (pick == 1) own_call(false, P->wait, "Waiting for a player...");
+    else own_call(true, P->direct[pick - 2], cap);
     panel_busy(&PN, 0);
     pn_online();
     if (g_result[0]) panel_message(&PN, "Online", g_result);
@@ -822,7 +821,7 @@ static void __attribute__((noreturn)) panel_ui(void)
     if (g_helper && sbc_pending_game == P->match_id && (sbc_helper_caps & SB_CAP_ROOMS)) {
         PN.opening = 2;                         /* a room's start: its screen says who is still loading */
     } else if (g_helper && sbc_pending_game == P->match_id) {     /* both picked this game: straight to the start */
-        char cap[40];
+        char cap[PANEL_CAPTION_MAX];
         memcpy(pending_name, sbc_pending_name, sizeof(pending_name));
         pn_caption(cap, "Starting ", P->match_id, " with ", pending_name);
         panel_busy(&PN, cap);
@@ -851,7 +850,7 @@ static void __attribute__((noreturn)) panel_ui(void)
             in = 0;
         }
         if (!g_helper && (in & PANEL_START) && PN.screen == PANEL_S_LOBBY) {    /* launch test: the game, no call */
-            char cap[40];
+            char cap[PANEL_CAPTION_MAX];
             if (!g_me[0]) { memcpy(g_me, P->name, 12); g_me[12] = '\0'; }
             pn_caption(cap, "Starting ", P->match_id, " (no call)", 0);
             say(cap);

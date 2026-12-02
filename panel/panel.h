@@ -21,6 +21,7 @@ enum { PANEL_INK = 0, PANEL_GREY = 1, PANEL_CAPTION = 2 };
 #define PANEL_LIST_X   32             /* the list's first character; the cursor glyph sits 16 pixels left */
 #define PANEL_LIST_Y   24
 #define PANEL_LIST_ROWS 23            /* 8-pixel rows between the caption and the footer */
+#define PANEL_CAPTION_MAX 48          /* a progress caption breaks under its bar, so it may be longer than a row */
 
 typedef struct {
     uint8_t  kind, grey;
@@ -118,7 +119,7 @@ typedef struct {
     int         n, sel, top;
     uint8_t     want_kind, peer, ask_peer;
     uint32_t    want_arg, asked, loading, loaded, put_in;
-    char        caption[40], msg_title[32], msg[100];
+    char        caption[PANEL_CAPTION_MAX], msg_title[32], msg[100];
     int         dirty;        /* the screen changed since the last panel_draw */
 } panel_t;
 
