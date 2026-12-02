@@ -124,7 +124,7 @@ def main():
     sym = symbols(Path(a.hook).with_suffix(".sym"))
     if sym["_hook_getper"] != HOOK_BASE or sym["_hook_end"] > IP_BASE + IP_SIZE:
         raise SystemExit("hook does not sit in the IP tail (%08X-%08X)" % (HOOK_BASE, sym["_hook_end"]))
-    lo, hi = MAILBOX - IP_BASE, sym["_hook_end"] - IP_BASE
+    lo, hi = sym.get("_tail", MAILBOX) - IP_BASE, sym["_hook_end"] - IP_BASE     # the hook's bss ships as these zeros
     if any(ghip[lo:hi]):
         raise SystemExit("IP tail is not empty")
     ghip[HOOK_BASE - IP_BASE:HOOK_BASE - IP_BASE + len(hook)] = hook

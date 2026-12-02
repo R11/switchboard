@@ -32,7 +32,7 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
   LOADER looked for XBAND in the first batch only (sorted, it was record 490 and never started). The game finds its
   files by name.
 
-## The hook (GHIP.BIN tail, 0x06003400-0x06003F80; mailbox 0x060033F8/0x060033FC)
+## The hook (GHIP.BIN tail 0x06003400-, its game state 0x06003300-0x06003348; mailbox 0x060033F8/0x060033FC)
 
 - Boot (AIP jsr): zeroes 0x0601D6A4-0x06100000 and low RAM below the stack, as a cold boot leaves it; the game reads
   some RAM it never writes, and after a launch that RAM held the switchboard.

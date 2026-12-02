@@ -4,12 +4,15 @@ ENTRY(_hook_getper)
 SECTIONS
 {
     . = 0x06005194;
+    _hook_start = .;
     .text : { *(.text.hook_getper) *(.text*) *(.rodata*) }
     .data : { *(.data*) }
-    _hook_file_end = .;
+    _hook_end = .;
     . = ALIGN(4);
-    .bss (NOLOAD) : { *(.bss*) *(COMMON) }
-    _hook_bss_end = .;
+    .bss (NOLOAD) : { _bss_start = .; *(.bss.S) *(.bss*) *(COMMON) . = ALIGN(4); _bss_end = .; }
     /DISCARD/ : { *(.comment) *(.eh_frame*) }
 }
-ASSERT(_hook_bss_end <= 0x06005FF8, "hook state overlaps the seed")
+_hook_max = 0x06005E00;         /* mkbomb.py's LIB_END: H2HLIBUS.BIN's extent */
+_bss_max = 0x06005FF8;          /* the switchboard's seed */
+ASSERT(_hook_end <= _hook_max, "hook code past H2HLIBUS.BIN's extent")
+ASSERT(_bss_end <= _bss_max, "hook state overlaps the seed")

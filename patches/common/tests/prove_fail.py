@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Break patches/common/lsnet.h one way at a time and check test_lsnet.py fails each time (about 15 s)."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HEADER = os.path.join(os.path.dirname(HERE), "lsnet.h")
+
+MUTATIONS = [
+    ("no second mask byte past 8 seats", "            if (S.seats > 8) {", "            if (0) {"),
+    ("pad bytes low first", "            S.cur[S.k] = (ls_pad)(b << 8);", "            S.cur[S.k] = b;"),
+    ("mask bits past the room taken", "            S.st = LS_IDLE;\n            S.aux[LS_RX_BAD]++;\n            return;\n        }\n        S.c",
+     "            ;\n        }\n        S.c"),
+    ("span one short", "        for (; S.k && S.rx_next - S.run < LS_QN; S.k--, S.rx_next++)",
+     "        for (S.k -= !!S.k; S.k && S.rx_next - S.run < LS_QN; S.k--, S.rx_next++)"),
+    ("span of 0 not v2", "        } else if (!S.k) {\n            S.v2 = 1;", "        } else if (!S.k) {\n            ;"),
+    ("rate not v3", "            S.v2 = S.v3 = 1;", "            S.v2 = 1;"),
+    ("RESET not taken", "        if (S.st == LS_RESET1 + 3)\n            ls_sysres();", "        ;"),
+    ("RESET's check not checked", "S.st == LS_RESET1 + 1 ? 0x53 : 0x9E", "S.st == LS_RESET1 + 1 ? 0x53 : b"),
+    ("bad check taken", "        if (b != S.c) {", "        if (0) {"),
+    ("frame not checked", "        if (S.st && b == (unsigned char)S.rx_next && S.rx_next - S.run < LS_QN) {",
+     "        if (S.st && S.rx_next - S.run < LS_QN) {"),
+    ("no LEAD", "    if (S.v3) {\n        c = ls_out", "    if (0) {\n        c = ls_out"),
+    ("unchanged pad never repeated", "S.every || !S.upk || S.local", "S.every || S.local"),
+    ("changed pad not sent", "S.local != S.up_pad || S.waited", "S.waited"),
+    ("an overrun's FIFO kept", "        while (ls_rd(LS_LSR) & 1)\n            (void)ls_rd(LS_RBR);\n        s &= ~1;", "        ;"),
+]
+
+
+def main():
+    src = open(HEADER).read()
+    survived = []
+    for name, old, new in MUTATIONS:
+        assert src.count(old) == 1, name
+        tmp = tempfile.mkdtemp()
+        try:
+            shutil.copytree(HERE, os.path.join(tmp, "tests"))
+            with open(os.path.join(tmp, "lsnet.h"), "w") as f:
+                f.write(src.replace(old, new))
+            helper = os.path.join(tmp, "helper")
+            os.symlink(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "helper"), helper)
+            r = subprocess.run([sys.executable, "-m", "unittest", "test_lsnet"], cwd=os.path.join(tmp, "tests"),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
+                               env=dict(os.environ, LSNET_REPO=tmp))
+            print("%-36s %s" % (name, "caught" if r.returncode else "SURVIVED"))
+            if not r.returncode:
+                survived.append(name)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    sys.exit(1 if survived else 0)
+
+
+if __name__ == "__main__":
+    main()
