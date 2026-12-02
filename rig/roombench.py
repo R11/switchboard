@@ -2,7 +2,7 @@
 """roombench.py: rooms on the bench. The lobby disc on the MiSTer (R11), the Satiator menu in the Mac rig (MAC), and
 headless room players (rig/roombots.py: BOT3-BOT8 and WATCH), all on saturn.dreampipe.net and the LAN.
 
-  roombench.py start OUT --cue MENU_CUE [--media DIR]   Mac rig (SD: Online/SBDH, Online/SBBOMB) + the bots
+  roombench.py start OUT --cue MENU_CUE [--media DIR]   Mac rig (SD: Online/SBLB, Online/SBBOMB) + the bots
   roombench.py stop [OUT]
   roombench.py bots OUT LINE...                          a command for rig/roombots.py ("all join MAC", "quit")
   roombench.py padd start|stop | mpress BTN...           the MiSTer's one virtual pad (rig/padd.py, /tmp/padfifo)
@@ -13,7 +13,7 @@ headless room players (rig/roombots.py: BOT3-BOT8 and WATCH), all on saturn.drea
 The run, step by step (each step's checks read the helpers' logs): MAC creates a public room and picks Bomberman; R11
 joins it from the room list on the lobby disc; the bots take seats and WATCH watches; MAC (the host) moves R11 to
 another seat; MAC starts and every console goes into Bomberman. Then MAC makes a private room, invites R11, R11
-accepts on the lobby disc, MAC picks Die Hard and starts: both consoles go into the game through the relay.
+accepts on the lobby disc, MAC picks Last Bronx and starts: both consoles go into the game through the relay.
 """
 import os
 import signal
@@ -33,7 +33,7 @@ BOTS = "BOT3,BOT4,BOT5,BOT6,BOT7,BOT8,WATCH"
 def start(out, media, cue):
     out = Path(out).resolve()
     sd, mac = out / "sd", out / "mac"
-    for folder in ("SBDH", "SBBOMB"):
+    for folder in ("SBLB", "SBBOMB"):
         (sd / "Online" / folder).mkdir(parents=True)
         for f in (Path(media) / folder).iterdir():
             if f.suffix.lower() != ".desc":

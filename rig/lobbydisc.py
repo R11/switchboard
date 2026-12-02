@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """lobbydisc.py: the lobby disc (SATURN ONLINE) on the MiSTer against the Satiator menu in the Mac Beetle rig.
 
-  lobbydisc.py start OUT --cue MENU_CUE [--media DIR]   Mac rig: the menu (SD: Online/SBDH, Online/SBLB) + PEER
+  lobbydisc.py start OUT --cue MENU_CUE [--media DIR]   Mac rig: the menu (SD: Online/SBLB, Online/SBTOUGE) + PEER
   lobbydisc.py run OUT --cue MENU_CUE [--media DIR]     the whole bench below, with checks; stops everything after
   lobbydisc.py stop
   lobbydisc.py mac [BTN...] [@FRAMES] [--shot L] | both OUT L | mshot OUT L | mpad LINE... | mload MGL | pro unbind|rebind
 
 run: the MiSTer loads netlink-mgl/sb-lobby.mgl (its helper and daemon as installed); the Mac menu and PEER (a headless
 player, rig/peer.py) join through saturn.dreampipe.net and the LAN. Shots of the lobby disc and the menu's Online panel
-side by side; PEER asks R11 (declined with B on the lobby disc), then MAC asks R11, accepted from the MiSTer pad; R11 picks Die Hard on
-the lobby disc: the MiSTer's helper loads SBDH, the Mac menu gets LOAD and boots SBDH, both reach the game with no
+side by side; PEER asks R11 (declined with B on the lobby disc), then MAC asks R11, accepted from the MiSTer pad; R11 picks Last Bronx on
+the lobby disc: the MiSTer's helper loads SBLB, the Mac menu gets LOAD and boots SBLB, both reach the game with no
 press. Then the Mac is reset: the MiSTer's helper sees MAC leave the game and loads the lobby disc again.
 The MiSTer's Switch Pro pad is unbound for the virtual pad and bound again at the end; the core goes back to the menu.
 """
@@ -25,7 +25,7 @@ CTL = 7788
 BTN = dict(A=0, X=1, START=3, UP=4, DOWN=5, LEFT=6, RIGHT=7, B=8, Y=9, Z=10, C=11, L=12, R=13)
 PRO = "0003:057E:2009"
 MDIR = "/media/fat/Scripts/.netlink"
-DIE_HARD = "A007FED9"
+LAST_BRONX = "299ABC16"
 PEER_LABEL = r"#\d+\([^)]*\)"
 results = []
 
@@ -135,7 +135,7 @@ def mister_log(since):
 def start(out, media, cue):
     out = Path(out).resolve()
     sd, mac = out / "sd", out / "mac"
-    for folder in ("SBDH", "SBLB"):
+    for folder in ("SBLB", "SBTOUGE"):
         (sd / "Online" / folder).mkdir(parents=True)
         for f in (Path(media) / folder).iterdir():
             if f.suffix.lower() != ".desc":
@@ -219,21 +219,21 @@ def run(out, media, cue):
         both(out, "6_partners")
 
         dials = len(re.findall(r"dialing '7926'", text(out / "mac/daemon.log")))
-        mpad("press a")                                 # the first playable game: DIE HARD ARCADE
+        mpad("press a")                                 # the first playable game: LAST BRONX
         for i in range(1, 6):
             time.sleep(6)
             frames(300)
             both(out, "8_after_pick_%d" % i)
         log, mlog = text(hl), mister_log(since)
-        expect("MiSTer: PICK loaded SBDH, its HELLO had the pending start, relay to MAC",
-               all(re.search(p, mlog) for p in (r"PICK %s .*; loading online/SBDH/SBDH.cue" % DIE_HARD,
-                                                r"HELLO ver 5 caps \w+ game %s" % DIE_HARD,
-                                                r"pending start: %s with MAC" % DIE_HARD,
+        expect("MiSTer: PICK loaded SBLB, its HELLO had the pending start, relay to MAC",
+               all(re.search(p, mlog) for p in (r"PICK %s .*; loading online/SBLB/SBLB.cue" % LAST_BRONX,
+                                                r"HELLO ver 5 caps \w+ game %s" % LAST_BRONX,
+                                                r"pending start: %s with MAC" % LAST_BRONX,
                                                 r"relay \w+ to MAC%s begins" % PEER_LABEL)), mlog[-800:])
         expect("Mac: the partner's pick came as LOAD, the disc's HELLO had the pending start, relay to R11",
-               all(re.search(p, log) for p in (r"partner's pick %s: our Saturn is told to load it" % DIE_HARD,
-                                               r"HELLO ver 5 caps \w+ game %s" % DIE_HARD,
-                                               r"pending start: %s with R11" % DIE_HARD,
+               all(re.search(p, log) for p in (r"partner's pick %s: our Saturn is told to load it" % LAST_BRONX,
+                                               r"HELLO ver 5 caps \w+ game %s" % LAST_BRONX,
+                                               r"pending start: %s with R11" % LAST_BRONX,
                                                r"relay \w+ to R11%s begins" % PEER_LABEL)), log[-800:])
         expect("Mac: one dial of 7926 for the whole session",
                dials == 1 == len(re.findall(r"dialing '7926'", text(out / "mac/daemon.log"))), dials)
@@ -246,7 +246,7 @@ def run(out, media, cue):
         mlog = mister_log(since)
         expect("MiSTer: MAC left the game, so its helper loaded the lobby disc again",
                re.search(r"game %s over \(MAC%s left the game\): back to the lobby disc online/SBLOBBY/SBLOBBY.cue"
-                         % (DIE_HARD, PEER_LABEL), mlog) and
+                         % (LAST_BRONX, PEER_LABEL), mlog) and
                len(re.findall(r"HELLO ver 5 caps 0000005F game 00000000 'SATURN ONLINE'", mlog)) >= 2, mlog[-800:])
     finally:
         stop(out)

@@ -7,11 +7,9 @@ column is the disc's folder name and the name `mkonline.py` uses.
 
 | Disc | Game | Image it needs |
 |---|---|---|
-| SBDH | Die Hard Arcade | XBAND build H7 |
 | SBLB | Last Bronx | XBAND build H9 IP1 |
 | SBTOUGE | Touge King The Spirits | XBAND build H11 (Japan) |
 | SBHERC | Herc's Adventures | XBAND build H6 |
-| SBWHEAT | Winter Heat | XBAND build W16 rate2 |
 | SBKERIO | Keriotosse! | XBAND build val6 rc r2 (Japan) |
 | SBVON | Virtual-On | for SegaNet (Japan) |
 | SBDAY | Daytona USA Circuit Edition | Japan |

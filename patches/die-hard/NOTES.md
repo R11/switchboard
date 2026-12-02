@@ -2,8 +2,8 @@
 
 Disc: Die Hard Arcade (USA) MK-81057 V1.001 (19961101), NAS `mister/Saturn/5_OTHER/Die Hard Arcade (USA)/` (Track 01
 data md5 cf92e7e4283e4b00a74855d5ec98a35f, 42 CD-DA tracks); 0.BIN md5 a61f8d27fcf808efa87812f8c0878ebd. No XBAND
-files on the stock disc. The XBAND build H7 (SBDH) is a different disc: its game is this 0.BIN with Catapult's own
-exchange patched in; this patch does not use it.
+files on the stock disc. The XBAND build H7 (its relay disc SBDH, retired for this one) is a different disc: its game is
+this 0.BIN with Catapult's own exchange patched in; this patch does not use it.
 
 ## Build
 
@@ -15,8 +15,9 @@ HARNESS=1 ./build.sh && DH_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_ho
 ```
 
 The disc's title is DIE HARD ARCADE 2P: the helper's rooms give that title two lockstep seats, 2-byte pads, delay 6
-(helper/sbhelper.py ROOM_GAMES), while the XBAND build's DIE HARD ARCADE stays a relay game. mkdh.py --plain builds
-a disc that boots as the stock one with the hook in the system IP (no modem: the hook plays as the stock game).
+(helper/sbhelper.py ROOM_GAMES); an old XBAND-build disc, titled DIE HARD ARCADE, still plays through the relay.
+mkdh.py --plain builds a disc that boots as the stock one with the hook in the system IP (no modem: the hook plays as
+the stock game).
 
 ## The disc
 
