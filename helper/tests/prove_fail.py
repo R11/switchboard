@@ -573,6 +573,7 @@ MUTATIONS = [
     (PY, "room rules: a player in a game seat waits", "            if self._in_game_seat(r, hid):\n                return E_SEAT", "            if 0:\n                return E_SEAT"),
     (PY, "room rules: one Saturn left plays on", "                len(set(self.relay._played())) < 2:", "                False:"),
     (PY, "room rules: the host gone, its game plays on", "                st = r.start if r.phase == PH_PLAYING else None", "                st = None"),
+    (PY, "room rules: the host gone ends a relay game it watched", "                if st and st[\"kind\"] != K_LOCKSTEP and old not in st[\"plays\"]:", "                if False:"),
     (PY, "room rules: Keriotosse's relay disc gets four seats", "(\"KERIOTOSSE 4P\", 4, K_LOCKSTEP", "(\"KERIOTOSSE\", 4, K_LOCKSTEP"),
     (PY, "room rules: no places on the Saturn's ROOM", "        if not r.line and not self.L.aether_client:\n            return tail", "        if 1:\n            return tail"),
     (PY, "room rules: pings: no round trip measured", "                if echo and x < 60000:", "                if False:"),
@@ -620,7 +621,7 @@ def main():
                 mods = ["test_rooms.RoomsC"]
             elif what.startswith("room rules") or what.startswith("sbc rules"):
                 mods = ["test_room_rules"]
-            elif what.startswith("status"):
+            elif what.startswith("status:"):
                 mods = ["test_status"]
             elif "idle" in what:
                 mods = ["test_lobby"]
