@@ -309,7 +309,6 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
               ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE 2P", 2, K_LOCKSTEP, 2, 6),
               ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6),
               ("KERIOTOSSE 4P", 4, K_LOCKSTEP, 2, 6))  # Aether's 4-seat lockstep disc; plain KERIOTOSSE is the relay one
-LS_ALONE = "only one Saturn is left playing"   # why a room's game ended
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -3559,8 +3558,7 @@ class Lockstep:
         return "Waiting for %s to press START" % name
 
     def seat_left(self, src, why):
-        """Host: a console left the game; the rest play on with an idle pad in its port, if it plays one. In a room's
-        game, a player leaving only one Saturn playing ends it for everyone."""
+        """Host: a console left the game; the rest play on with an idle pad in its port, if it plays one."""
         name = self._src_name(src)
         port = self.relay.ports.index(src) if src in self.relay.ports else None
         if port is None:
@@ -3568,10 +3566,6 @@ class Lockstep:
             return
         log.info("lockstep %08X: seat %d (%s): %s at frame %d; it plays on as an idle pad", self.sid, port + 1, name, why,
                  self.relay.next)
-        if self.stop is None and self.rcfg is not None and self.rcfg["sid"] == self.sid and \
-                len(set(self.relay._played())) < 2:
-            self.end(LS_ALONE)
-            return
         self.L.rooms.game_news("%s left - playing on as an idle pad" % name, "%s left: an idle pad now" % name)
 
     def seat_gone(self, seat):
@@ -3831,8 +3825,7 @@ class Lockstep:
                 if src is not None and src not in self.relay.dead:
                     self.relay.dead.add(src)
                     self.seat_left(src, "left (%s)" % p.label())
-                    if self.sid is not None:
-                        self._emit()
+                    self._emit()
             elif p.hid == self.host_hid and not self.solo:
                 if self.stop is not None:
                     self.end("the host switches the game", tell=False)
@@ -4090,8 +4083,6 @@ class Lockstep:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
-                if self.sid is None:
-                    return
             self._adapt_delay()
             self._emit()
             if now >= self.next_health:
@@ -4616,8 +4607,7 @@ class Rooms:
         if r.phase == PH_PLAYING:
             self._set_phase(r, PH_IDLE, "its game is over (%s)" % why)
             if not (self.switching and self.switching[0] == r.rid):
-                self._say(r, "Only one Saturn left - back to the room" if why == LS_ALONE else
-                          "%s ended the game - back to the room" % self.name_of(self.L.hid), me_too=why == LS_ALONE)
+                self._say(r, "%s ended the game - back to the room" % self.name_of(self.L.hid), me_too=False)
             self._changed(r)
             if self.cur and self.cur[0] == r.rid:
                 self._unstart("the game is over")

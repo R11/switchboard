@@ -426,7 +426,7 @@ class MidGame(Aether):
             l.on_game_over = (lambda b: lambda game, why: b.append(why))(box[l.name])
         return box
 
-    def test_a_drop_with_two_saturns_left_plays_on_and_with_one_left_ends_cleanly(self):
+    def test_a_player_leaving_leaves_the_rest_playing_down_to_the_last(self):
         a, b, c = self.bm_room("A", "B", "C")
         self.playing(a, b, c)
         over = self.over(a, b, c)
@@ -436,13 +436,18 @@ class MidGame(Aether):
         self.assertIsNotNone(a.ls.sid)
         self.assertIn(1, a.ls.relay.dead)
         self.assertEqual(a.rooms.room().seat_of(b.hid), 1)      # B keeps its seat, idle
-        c.rooms.leave()                                         # C leaves: only A would play on
+        self.assertEqual(a.rooms.news_now(True)[1], "B left: an idle pad now")
+        c.rooms.leave()                                         # C leaves: A plays on with two idle pads
         self.advance(1.0)
-        self.assertIsNone(a.ls.sid)
-        self.assertTrue(over["A"])
-        self.assertEqual(a.rooms.room().phase, sb.PH_IDLE)
-        self.until(lambda: b.rooms.room().phase == sb.PH_IDLE, 5, "B is back in the room")
-        self.assertIn(b.hid, a.rooms.room().members)
+        self.assertIsNotNone(a.ls.sid)
+        self.assertEqual(a.ls.relay.dead, {1, 2})
+        self.assertFalse(over["A"])
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        frame = a.ls.relay.next
+        for run in range(10, 20):
+            a.ls.from_saturn(sb.ls_up(run, 0))
+            self.advance(0.05, dt=0.05)
+        self.assertGreater(a.ls.relay.next, frame)              # its frames still go out
 
     def test_a_watcher_leaving_never_ends_the_game(self):
         a, b, c = self.bm_room("A", "B", "C")
