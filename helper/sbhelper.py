@@ -4149,6 +4149,15 @@ class Lockstep:
                 self._stop_tick(now)
                 if self.sid is None:
                     return
+            f = self.feed
+            if self.active and f.keepalive and now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S):
+                log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); the game ends for every seat",
+                         self.sid, now - f.last_rx, f.run)      # the host's console is gone: the seats go back to the room
+                self.stop = dict(frame=None, game=LOBBY_PICK, t=now, done=None, sent=0.0)
+                self.end("our Saturn went quiet", over=False)
+                self.L.set_local(where=W_AWAY, partner=NO_HID)
+                self.L.drop_line("our Saturn was reset: its line is free for its next call")
+                return
         else:
             f = self.feed
             if self.active and not self.solo and f.keepalive and \

@@ -582,5 +582,33 @@ class MidGame(Aether):
         self.assertIn(b.hid, a.rooms.room().start["plays"])
 
 
+class HostQuiet(Aether):
+    """The lockstep host's Saturn going quiet (reset, switched off) ends the room's game for everyone, back to the
+    room as the host's own leave does: the seats would otherwise wait for bundles that never come."""
+
+    def test_the_hosts_saturn_going_quiet_sends_every_seat_back_to_the_room(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.playing(a, b, c)
+        sent = {}
+        for l in (a, b, c):
+            sent[l.name] = []
+            l.ls.deliver = sent[l.name].append
+            l.ls.from_saturn(sb.ls_up(10, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+            self.assertTrue(l.ls.feed.can_reset, l.name)
+        a.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))   # a keepalive: an old run
+        self.assertTrue(a.ls.feed.keepalive)
+        for _ in range(int(sb.LS_QUIET_S / 0.25) + 4):         # B and C go on sending; A says nothing
+            for l in (b, c):
+                l.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+            self.advance(0.25, dt=0.25)
+        self.advance(1.0)
+        self.assertEqual([sent[n].count(sb.ls_reset()) for n in "BC"], [3, 3])
+        for l in (a, b, c):
+            self.assertIsNone(l.ls.sid, l.name)
+        self.assertTrue(b.returning and c.returning)
+        r = a.rooms.room()
+        self.assertEqual((r.phase, sorted(r.members)), (sb.PH_IDLE, sorted([a.hid, b.hid, c.hid])))
+
+
 if __name__ == "__main__":
     unittest.main()
