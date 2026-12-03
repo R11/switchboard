@@ -231,7 +231,8 @@ GAMES_ROWS = 40             # entries per D_GAMES datagram
 # lockstep sessions (patches/bomberman): every console is fed the same pads each frame
 LS_MAGIC = 0x4C53           # START's seed is LS_MAGIC << 16 | seats << 8 | wire when master is LS_MASTER
 LS_MASTER = 2
-LS_WIDTHS = (1, 2)          # bytes per pad, which is also the wire version in START's seed
+LS_TRANSPORT = 12           # a transport game's slot (Aether's WarCraft II port): its own protocol bytes, never a pad
+LS_WIDTHS = (1, 2, LS_TRANSPORT)   # bytes per pad, which is also the wire version in START's seed
 LS_SEATS_MAX = 12           # two six-player multitaps
 LS_DELAY = 4                # input delay in frames (a pad sampled at run n is played at run n + delay)
 LS_QUEUE = 8                # bundles the Saturn can hold: never more than LS_QUEUE - 1 sent ahead of its run
@@ -291,8 +292,9 @@ LS_REPORT_S = 10.0
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
-LS_SYNC = {1: 0xFF, 2: 0xFFFF}  # a pad no D-pad can press: the console waits at one of its game's sync points
-LS_ABSENT = {1: 0xFE, 2: 0xFFFE}    # another: no console in this seat at the start, so no pad plugged in
+LS_SYNC = {1: 0xFF, 2: 0xFFFF, LS_TRANSPORT: (1 << 96) - 1}  # a pad no D-pad can press: the console waits at one of
+                                                             # its game's sync points (a transport hook sends none)
+LS_ABSENT = {1: 0xFE, 2: 0xFFFE, LS_TRANSPORT: (1 << 96) - 2}    # no console in this seat at the start: no pad
 LS_SESSION_FILE = "sbhelper_session.json"
 STATUS_FILE = "sbhelper_status.json"   # idle / in call / in game, for the service's updater
 START_LOAD_S = 60.0         # a room's host is asked what to do about the consoles not loaded by then
@@ -322,7 +324,9 @@ K_RELAY, K_LOCKSTEP = 1, 2
 ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
               ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE 2P", 2, K_LOCKSTEP, 2, 6),
               ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6),
-              ("KERIOTOSSE 4P", 4, K_LOCKSTEP, 2, 6))  # Aether's 4-seat lockstep disc; plain KERIOTOSSE is the relay one
+              ("KERIOTOSSE 4P", 4, K_LOCKSTEP, 2, 6),  # Aether's 4-seat lockstep disc; plain KERIOTOSSE is the relay one
+              ("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT, 6))   # Aether's: a transport slot, not a pad (the relay
+                                                                    # disc WARCRAFT II XBAND takes the default)
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -2652,9 +2656,9 @@ def ls_down(frame, prev, cur, width=1):
 
 def ls_pad(b, width=1):
     """A pad the game takes as a pad. One byte (Saturn Bomberman): all four directions at once is its mark for no
-    pad, except LS_SYNC itself; nobody sends LS_ABSENT. Two bytes (Guardian Heroes): as sent."""
-    if width == 2:
-        return b & 0xFFFF
+    pad, except LS_SYNC itself; nobody sends LS_ABSENT. Two bytes (Guardian Heroes) and a transport slot: as sent."""
+    if width >= 2:
+        return b & ((1 << 8 * width) - 1)
     return b & 0x3F if b & 0xF0 == 0xF0 and b != LS_SYNC[1] else b & 0xFF
 
 
@@ -3108,7 +3112,7 @@ class LsFeed:
             self.bundles[frame] = bytes(row)
         while self.have in self.bundles:
             b = self.bundles[self.have]
-            if self.p1_start is None and self.have >= self.delay and b and \
+            if self.p1_start is None and self.have >= self.delay and b and self.width != LS_TRANSPORT and \
                     int.from_bytes(b[:self.width], "big") not in (LS_SYNC[self.width], LS_ABSENT[self.width]) and \
                     b[0] & LS_START_BIT:
                 self.p1_start = self.have
@@ -3222,6 +3226,9 @@ class LsFeed:
         data = b""
         idle = bytes(self.seats * self.width)
         now = self.clock()
+        # a transport game's seat never gets its own slot back (its hook keeps its own): a 2-seat bundle is one FIFO window
+        own = self.seat * self.width if self.width == LS_TRANSPORT and self.seat < self.seats else None
+        row = (lambda b: b[:own] + idle[:self.width] + b[own + self.width:]) if own is not None else (lambda b: b)
         if self.run < 0:
             return data
         if self.tail:
@@ -3245,15 +3252,15 @@ class LsFeed:
             data += pkt
         end = self.run + self.queue          # first frame past the window
         while self.sent < self.have and self.sent < end:
-            prev = self.bundles.get(self.sent - 1, idle) if self.sent else idle
+            prev = row(self.bundles.get(self.sent - 1, idle)) if self.sent else idle
             n = 1
-            if self.v2 and self.bundles[self.sent] == prev:
+            if self.v2 and row(self.bundles[self.sent]) == prev:
                 while (n < 255 and self.sent + n < min(self.have, end) and
-                       self.bundles[self.sent + n] == prev):
+                       row(self.bundles[self.sent + n]) == prev):
                     n += 1
                 pkt = ls_span(self.sent, n)
             else:
-                pkt = ls_down(self.sent, prev, self.bundles[self.sent], self.width)
+                pkt = ls_down(self.sent, prev, row(self.bundles[self.sent]), self.width)
             pkt = ls_pad_reset(pkt)
             room = self.room(now)
             if len(pkt) > room and not (self.v2 and len(pkt) > LS_FIFO and room > 0):
@@ -3387,7 +3394,7 @@ class Lockstep:
             if not 1 <= len(seats) <= LS_SEATS_MAX or len(set(seats)) != len(seats) or not 1 <= cfg["delay"] <= 60:
                 raise ValueError("1-8 distinct seats and a delay of 1-60 frames")
             if cfg["pad"] not in LS_WIDTHS:
-                raise ValueError("pad is the bytes per pad: 1 or 2")
+                raise ValueError("pad is the bytes per pad: %s" % " or ".join(map(str, LS_WIDTHS)))
         except (OSError, ValueError, KeyError, TypeError) as e:
             log.warning("lockstep: %s: %s", self.path, e)
             self.cfg = None
