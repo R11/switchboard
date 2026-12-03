@@ -111,6 +111,9 @@ GAMES = {
     "SBKER4": Game("Keriotosse! 4P (Japan)", "Keriotosse! (Japan), XBAND build K10a",
                    "d0fc4bbcf3741c69739ef2a160dfa4fd", ("keriotosse/mkker4.py", "ker4", []),
                    SB + ["--mailbox", "060F3BFC"], None),
+    "SBWC2": Game("WarCraft II 2P (USA)", "WarCraft II (USA), XBAND build RC2",
+                  "5c03a0c3748e338d2cadc5173dd3dbe6", ("warcraft-ii/mkwc2.py", "wc2", []),
+                  SB + ["--mailbox", "002E5DBC"], None),
 }
 
 

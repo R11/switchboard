@@ -4,7 +4,8 @@
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
  * and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run. S.local is active high,
- * Start A C B in bits 3-0 of its first byte. */
+ * Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT: a slot of the game's own bytes, not a pad; the hook
+ * defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue for the FIFO (ls_tx). */
 
 #ifndef LS_QN
 #define LS_QN 32
@@ -36,12 +37,21 @@
 #define LS_STALLS   1               /* S.aux indexes, as helper LS_AUX */
 #define LS_DROPS    2
 #define LS_RX_BAD   3
+#define LS_TRANSPORT 12             /* helper LS_TRANSPORT: the slot's bytes; its seat never gets its own slot back */
 
 #if LS_PADW == 2
 typedef unsigned short ls_pad;
 #define LS_PAD_SYNC   0xFFFF        /* helper LS_SYNC, LS_ABSENT: pads no player can send */
 #define LS_PAD_ABSENT 0xFFFE
 #define LS_LEAVE      0x0F00        /* Start A C B */
+#elif LS_PADW == LS_TRANSPORT
+typedef union { unsigned char b[16]; unsigned int w[4]; } ls_pad;      /* 16 bytes: rows index by shifts */
+#ifndef LS_LEAVE_OF
+#error "a transport hook defines LS_LEAVE_OF(pad): when its player leaves"
+#endif
+#ifdef LS_KEEPALIVE
+#error "no keepalive at the transport width"
+#endif
 #else
 typedef unsigned char ls_pad;
 #define LS_PAD_SYNC   0xFF
@@ -68,10 +78,16 @@ static struct {
 #ifdef LS_KEEPALIVE
     unsigned char quiet;            /* fields since our last packet */
 #endif
+#if LS_PADW == LS_TRANSPORT
+    unsigned char pb, txh, txt, txq[32];    /* the slot byte being read; the up queue (an up packet is 17 bytes) */
+    unsigned long rxn, txn, ovr;            /* bytes read and written, overruns */
+#endif
     ls_pad q[LS_QN][LS_SEATS], last[LS_SEATS], cur[LS_SEATS];
 } S;
 
+#if LS_PADW != LS_TRANSPORT
 LS_FN unsigned long ls_hash(void);
+#endif
 
 #define LS_UART  ((volatile unsigned char *)0x25895001)    /* 16550, registers 4 bytes apart */
 #define LS_QUIRK (*(volatile unsigned char *)0x2582503D)
@@ -216,6 +232,9 @@ LS_FN void LS_RX_ATTR ls_rx_byte(unsigned char b)
         for (i = 0; i < LS_SEATS; i++)
             S.cur[i] = S.last[i];
         S.k = 0;
+#if LS_PADW == LS_TRANSPORT
+        S.pb = 0;
+#endif
         S.st = S.rem ? LS_PAD_HI : LS_BUNDLE_CHK;
     } else if (S.st <= LS_PAD_LO) {
         while (!(S.rem & 1)) {
@@ -230,6 +249,12 @@ LS_FN void LS_RX_ATTR ls_rx_byte(unsigned char b)
             return;
         }
         S.cur[S.k++] |= b;
+#elif LS_PADW == LS_TRANSPORT
+        S.cur[S.k].b[S.pb] = b;
+        if (++S.pb < LS_PADW)
+            return;
+        S.pb = 0;
+        S.k++;
 #else
         S.cur[S.k++] = b;
 #endif
@@ -270,6 +295,9 @@ LS_FN unsigned char __attribute__((noinline)) ls_lsr(void)
 
     if (s & 2) {
         S.aux[LS_RX_BAD]++;
+#if LS_PADW == LS_TRANSPORT
+        S.ovr++;
+#endif
         S.st = LS_IDLE;
         while (ls_rd(LS_LSR) & 1)
             (void)ls_rd(LS_RBR);
@@ -278,14 +306,79 @@ LS_FN unsigned char __attribute__((noinline)) ls_lsr(void)
     return s;
 }
 
+#if LS_PADW == LS_TRANSPORT
+/* The FIFO takes up to 16 queued bytes once it says empty. */
+LS_FN void ls_tx(void)
+{
+    int n = 16;
+
+    if (S.txh == S.txt || !(ls_lsr() & 0x20))
+        return;
+    while (n-- && S.txh != S.txt) {
+        ls_wr(S.txq[S.txt++ & 31]);
+        S.txn++;
+    }
+}
+#endif
+
 LS_FN void ls_rx(void)
 {
     int n = 48;
 
-    while (n-- && (ls_lsr() & 1))
+    while (n-- && (ls_lsr() & 1)) {
         ls_rx_byte(ls_rd(LS_RBR));
+#if LS_PADW == LS_TRANSPORT
+        S.rxn++;
+#endif
+    }
+#if LS_PADW == LS_TRANSPORT
+    ls_tx();
+#endif
 }
 
+#if LS_PADW == LS_TRANSPORT
+/* A byte for the up queue (full: the FIFO drains and the down bytes are read meanwhile). */
+LS_FN unsigned char __attribute__((noinline)) ls_out(unsigned char c, unsigned char b)
+{
+    long i;
+
+    for (i = 200000; i && (unsigned char)(S.txh - S.txt) >= sizeof S.txq; i--)
+        ls_rx();
+    S.txq[S.txh++ & 31] = b;
+    return ls_chk(c, b);
+}
+
+LS_FN int ls_pad_ne(const ls_pad *a, const ls_pad *b)
+{
+    return a->w[0] != b->w[0] || a->w[1] != b->w[1] || a->w[2] != b->w[2];
+}
+
+/* An up packet: sync | run & FF | the slot | info | (v3) LEAD | chk, queued for ls_tx. */
+LS_FN void ls_send(ls_pad pad, unsigned char info)
+{
+    unsigned char c;
+    int i;
+#ifdef LS_TX_MASKED
+    unsigned long sr = ls_mask_irq();
+#endif
+
+    (void)ls_out(0, S.v3 ? LS_UPSYNC3 : S.v2 ? LS_UPSYNC : LS_SYNC);
+    c = ls_out(0x5A, (unsigned char)S.run);
+    for (i = 0; i < LS_PADW; i++)
+        c = ls_out(c, pad.b[i]);
+    c = ls_out(c, info);
+    if (S.v3) {
+        i = S.lo | (S.every ? LS_EVERY : 0) | LS_RESETS | (LS_LEAVE_OF(pad) ? LS_LEAVING : 0);
+        c = ls_out(c, (unsigned char)i);
+        S.lo = LS_NONE;
+    }
+    (void)ls_out(0, c);
+    ls_tx();
+#ifdef LS_TX_MASKED
+    ls_unmask_irq(sr);
+#endif
+}
+#else
 LS_FN unsigned char __attribute__((noinline)) ls_out(unsigned char c, unsigned char b)
 {
     ls_wr(b);
@@ -325,6 +418,7 @@ LS_FN void ls_send(ls_pad pad, unsigned char info)
     S.quiet = 0;
 #endif
 }
+#endif
 
 /* info 0: a step's packet, with S.aux[run & 3] or the hash; else LS_STALL, with neither (one may go before the run's
    step). The helper takes a run's first packet only: later ones carry the pad that one had. */
@@ -338,8 +432,13 @@ LS_FN void ls_send_up(unsigned char info)
         S.waited = 0;
     }
     if (!info) {
+#if LS_PADW == LS_TRANSPORT
+        v = S.aux[S.run & 3];               /* no hash: each console runs its own side of a transport game */
+        info = S.run & 3 ? LS_VALID | (v & 0x3F) : 0;
+#else
         v = S.run & 3 ? S.aux[S.run & 3] : ls_hash();
         info = LS_VALID | (v & 0x3F);
+#endif
     }
     ls_send(S.up_pad, info);
 }
@@ -401,7 +500,11 @@ LS_FN void ls_offer(void)
         ;
     else
 #endif
+#if LS_PADW == LS_TRANSPORT
+    if (!S.v2 || S.every || !S.upk || ls_pad_ne(&S.local, &S.up_pad) || S.waited || S.rx_next <= S.run)
+#else
     if (!S.v2 || S.every || !S.upk || S.local != S.up_pad || S.waited || S.rx_next <= S.run)
+#endif
         ls_send_up(0);
     if (++S.upk == LS_UPK)
         S.upk = 0;

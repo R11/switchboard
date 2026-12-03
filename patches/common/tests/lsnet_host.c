@@ -10,6 +10,8 @@
  *   dcdseq BITS HEX the carrier on the next MSR reads, one per character (0 low, 1 up), then dcd's again; HEX
  *                  in the FIFO with the last of them
  *   wait           ls_wait() for the current run's bundle: only with the bundle in or the carrier lost (else it spins)
+ *   leave N        (-DLS_PADW=12) LS_LEAVE_OF from now on: 1 our player leaves, 0 not
+ *   tx             ls_tx(): the up queue's next FIFO window (-DLS_PADW=12; a pad or slot is HEX of its bytes)
  * stdout: "B run pads" per bundle consumed, "T bytes" per command that sent, then
  * "E rx_bad resets v2 v3 every seats". -DLS_DROP_RESETS builds it as a hook that resets on a lost call. */
 #include <stdio.h>
@@ -49,13 +51,17 @@ static void ls_wr(unsigned char v)
 }
 
 static void ls_sysres(void);
+static int leave;
+#define LS_LEAVE_OF(pad) leave
 
 #include "../lsnet.h"
 
+#if LS_PADW != LS_TRANSPORT
 static unsigned long ls_hash(void)
 {
     return 0x2A;
 }
+#endif
 
 static void ls_sysres(void)
 {
@@ -79,8 +85,15 @@ static void consume(unsigned long to)
 
     while (S.run < to && S.run < S.rx_next) {
         printf("B %lu ", S.run);
-        for (i = 0; i < S.seats; i++)
+        for (i = 0; i < S.seats; i++) {
+#if LS_PADW == LS_TRANSPORT
+            int k;
+            for (k = 0; k < LS_PADW; k++)
+                printf("%02x", ls_pad_of(i).b[k]);
+#else
             printf(LS_PADW == 2 ? "%04x" : "%02x", ls_pad_of(i));
+#endif
+        }
         printf("\n");
         S.run++;
     }
@@ -98,6 +111,21 @@ static void flush_tx(void)
     printf("\n");
     ntx = 0;
 }
+
+#if LS_PADW == LS_TRANSPORT
+static ls_pad pad_in(const char *h)
+{
+    ls_pad p;
+    unsigned int b, k;
+
+    memset(&p, 0, sizeof p);
+    for (k = 0; k < LS_PADW && sscanf(h + 2 * k, "%2x", &b) == 1; k++)
+        p.b[k] = (unsigned char)b;
+    return p;
+}
+#else
+#define pad_in(h) ((ls_pad)strtoul((h), NULL, 16))
+#endif
 
 int main(void)
 {
@@ -121,14 +149,20 @@ int main(void)
             S.v2 = (unsigned char)a;
             S.v3 = (unsigned char)b;
             S.every = (unsigned char)c;
-        } else if (sscanf(line, "pad %x", &a) == 1) {
-            S.local = (ls_pad)a;
+        } else if (sscanf(line, "pad %8191s", arg) == 1) {
+            S.local = pad_in(arg);
             ls_offer();
             consume(S.run + 1);
-        } else if (sscanf(line, "up %x %x", &a, &b) == 2) {
-            ls_send((ls_pad)a, (unsigned char)b);
+        } else if (sscanf(line, "up %8191s %x", arg, &b) == 2) {
+            ls_send(pad_in(arg), (unsigned char)b);
         } else if (sscanf(line, "dcdseq %63s %8191s", seq, later) == 2) {
             seq_at = seq;
+        } else if (sscanf(line, "leave %u", &a) == 1) {
+            leave = (int)a;
+#if LS_PADW == LS_TRANSPORT
+        } else if (!strncmp(line, "tx", 2)) {
+            ls_tx();
+#endif
         } else if (sscanf(line, "dcd %u", &a) == 1) {
             dcd = (int)a;
         } else if (!strncmp(line, "wait", 4)) {
