@@ -15,7 +15,8 @@ Its name and identity (state dir) are kept across runs, so peers see the same pl
 --online: a folder of disc folders (each with one .cue), e.g. SBLOBBY (build/SBLOBBY) and SBBOMB; the first disc booted is
 SBLOBBY.
 --satiator SD: a Satiator console instead (the kit's fake Satiator, RIG): SD holds online/<disc>/ with out.desc, the
-helper has no launcher (as a DreamPi's), and the console boots --boot (a folder in SD/online) first.
+helper has no launcher (as a DreamPi's), and the console boots --boot (a folder in SD/online, or a .cue in SD such as
+autoboot.cue for a menu on the card, e.g. Aether) first.
 --cd: a plain CD console (no launcher, no Satiator): it boots --boot from --online and its player swaps discs by hand.
 --line BPS,MS and --drop-on-boot SECS: rig/dlink.py's line model. --ports DL,CTL,UDP,WEB[,CALL]: more players on one Mac.
 The companion page for this player is on the Mac's LAN address, http://10.0.0.22:7927/ on the bench (join rooms there,
@@ -24,6 +25,7 @@ or with the pad)."""
 import argparse
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -83,6 +85,8 @@ def start(a):
         ds = [c for c in discs(a.online) if c.parent.name.upper() == a.boot.upper()]
         if not ds:
             raise SystemExit("%s/%s: no disc to boot" % (a.online, a.boot))
+    elif a.satiator and (Path(a.satiator) / a.boot).is_file():
+        ds = [Path(a.satiator) / a.boot] + discs(Path(a.satiator) / "AetherOnlineGames")
     elif a.satiator:
         ds = [c for c in discs(Path(a.satiator) / "online") if c.parent.name.upper() == a.boot.upper()]
         if not ds:
@@ -200,6 +204,31 @@ def swap(pad, n, name):
     say("disc %d (%s) in, reset" % (n, name))
 
 
+def lid(pad, log, ds):
+    """A card menu's launch (Aether): the fake Satiator shows a mounted image only after a status command, and Aether
+    waits on the periodic status, so each s_emulate is followed by the tray with that image's disc (s_emulate '': disc 0)."""
+    by_dir = {str(Path(d).parent.resolve()).lower(): i for i, d in enumerate(ds)}
+    sd = Path(ds[0]).parent.resolve()
+    with open(log) as f:
+        f.seek(0, 2)
+        while True:
+            line = f.readline()
+            if not line:
+                time.sleep(0.1)
+                continue
+            m = re.match(r"\[satiator\] emulate '(.*)'$", line.strip())
+            if not m:
+                continue
+            n = 0 if not m.group(1) else by_dir.get(str((sd / m.group(1).lstrip("/")).parent).lower())
+            if n is None:
+                say("lid: %s is not in the disc list" % m.group(1))
+                continue
+            for raw in (dict(eject=True), dict(disc=n), dict(eject=False)):
+                pad.do(dict(raw=raw))
+                pad.do(dict(frames=10))
+            say("lid: s_emulate '%s' -> disc %d (%s) in" % (m.group(1), n, Path(ds[n]).parent.name))
+
+
 def handle(pad, w, ds):
     if w[0] in MODES:
         with pad.lock:
@@ -254,6 +283,8 @@ def serve(a):
         except OSError:
             time.sleep(1)
     threading.Thread(target=pad.run, daemon=True).start()
+    if a.satiator and len(ds) > 1 and Path(ds[0]).parent.resolve() == Path(a.satiator).resolve():
+        threading.Thread(target=lid, args=(pad, M / "current/mac/worker-stderr.log", ds), daemon=True).start()
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", CTL))

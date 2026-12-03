@@ -3,7 +3,7 @@
 that shows rooms (HELLO caps 25F, game 0). When a room it is in starts a game it "puts in the disc" (a new call as
 that disc's switchboard) and, for a lockstep game, plays like rig/lsbots.py (watchers send pads that are never played).
 
-  /usr/bin/python3 rig/roombots.py DIR --names BOT3,BOT4 --port 20014 [--real-lan | --matchmaker URL --stun H:P]
+  /usr/bin/python3 rig/roombots.py DIR --names BOT3,BOT4 --port 20014 [--real-lan | --matchmaker URL --stun H:P] [--web PORT]
 
 Commands are lines in DIR/cmd (read once a second, then removed), each for one bot or for all:
   NAME|all join HOST    join the room HOST hosts       NAME|all watch HOST   join it to watch
@@ -65,7 +65,7 @@ class Bot:
             f.write(name + "\n")
         env = dict(os.environ, SBHELPER_HOST="127.0.0.1", SBHELPER_PORT=str(port), SBHELPER_PLAYER_FILE=pf,
                    SBHELPER_UDP_PORT=str(port), SBHELPER_STATE_FILE=os.path.join(self.dir, "sbhelper_state.json"),
-                   PYTHONDONTWRITEBYTECODE="1", SBHELPER_WEB_PORT="0")
+                   PYTHONDONTWRITEBYTECODE="1", SBHELPER_WEB_PORT=str(a.web + index - 2 if a.web else 0))
         if not a.real_lan:
             env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
         args = (["--matchmaker", a.matchmaker] if a.matchmaker else []) + (["--stun", a.stun] if a.stun else [])
@@ -196,6 +196,7 @@ def main():
     ap.add_argument("--matchmaker")
     ap.add_argument("--stun")
     ap.add_argument("--real-lan", action="store_true")
+    ap.add_argument("--web", type=int, metavar="PORT", help="a companion page for each bot, from PORT up (notes, joins)")
     a = ap.parse_args()
     if not a.real_lan and not (a.matchmaker and a.stun):
         ap.error("off the real LAN the helpers need --matchmaker and --stun (rig/fakemm.py); or give --real-lan")
