@@ -636,7 +636,7 @@ def resetting(self, *ls):
 
 class Drain(Aether):
     """Bytes our Saturn sent that this process has not read yet (it was held up) are read before its silence is
-    called (Aether's bench, 2026-12-02): a seat's and the host's own."""
+    called: a seat's and the host's own."""
     resetting = resetting
 
     def test_the_server_reads_what_waits_on_the_call(self):
@@ -683,8 +683,7 @@ class Drain(Aether):
 
 class HeldUp(Aether):
     """A helper held up (its process stopped for seconds: a loaded machine) counts no silence over that time, neither
-    its own Saturn's nor the seats' helpers' (Aether's bench, 2026-12-03: a 7 s stall of the PC ended a game it
-    should not have, and gave a seat up)."""
+    its own Saturn's nor the seats' helpers'."""
     resetting = resetting
 
     def test_a_held_up_host_ends_nothing_and_gives_no_seat_up(self):
@@ -714,8 +713,7 @@ class HeldUp(Aether):
         self.assertIsNone(a.ls.sid)
 
 class Flush(unittest.TestCase):
-    """The line is never dropped right after a RESET went to our Saturn: the DreamPi must pass the bytes on first
-    (Aether's hardware test, 2026-12-02: the reset went out 20 ms before the hang-up)."""
+    """The line is never dropped right after a RESET went to our Saturn: the DreamPi must pass the bytes on first."""
 
     def test_a_reset_holds_the_drop_for_the_quiet_time(self):
         c = {"last_rx": 0.0}
@@ -733,6 +731,24 @@ class Flush(unittest.TestCase):
         self.assertNotIn("reset_t", srv.conn)
         self.assertTrue(sb.Server._ls_to_saturn(srv, sb.ls_reset()))
         self.assertEqual((srv.conn["reset_t"], out[-1]), (7.0, sb.ls_reset()))
+
+    def test_the_hosts_quiet_drop_waits_for_the_reset_it_sent(self):
+        import types
+        closed, now = [], [10.0]
+        srv = types.SimpleNamespace(conn={"n": 1, "mode": "lockstep", "last_rx": 0.0, "reset_t": 10.0},
+                                    helper=types.SimpleNamespace(launcher=None), clock=lambda: now[0],
+                                    drop_due=sb.Server.drop_due, _close=closed.append)
+        sb.Server._drop_line(srv, "reset")              # the host's quiet: the RESET went out just now
+        self.assertEqual(closed, [])
+        now[0] = 10.0 + sb.LS_QUIET_S + 0.1
+        sb.Server._drop_line(srv, "reset")
+        self.assertEqual(closed, ["reset"])
+
+    def test_the_wait_for_the_reset_is_in_the_step_timeout(self):
+        c = {"last_rx": 0.0, "reset_t": 10.0}
+        self.assertEqual(sb.Server.quiet_from(c), 10.0)
+        self.assertEqual(sb.Server.quiet_from({"last_rx": 12.0, "reset_t": 10.0}), 12.0)
+        self.assertEqual(sb.Server.quiet_from({"last_rx": 3.0}), 3.0)
 
 
 def room_ready(body):

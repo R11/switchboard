@@ -958,10 +958,9 @@ class AdaptDelay(unittest.TestCase):
 
 
 class DelayTuning(unittest.TestCase):
-    """The delay's measurements (Aether's bench, 2026-12-02, two emulated Saturns and a DreamPi line): a slow line is
-    three slow round trips in a row and is fast again after five fast ones; a wait that spans a load is no round trip;
-    a console faster than the session (it stalls while another sets the pace) does not move the delay, its round trip
-    without the margin is the floor of a lowering."""
+    """The delay's measurements: a slow line is three slow round trips in a row and is fast again after five fast
+    ones; a wait that spans a load is no round trip; a console faster than the session (it stalls while another sets
+    the pace) does not move the delay, its round trip without the margin is the floor of a lowering."""
 
     def feed(self):
         clock = Clock()
@@ -1298,16 +1297,16 @@ class LsSaturnV2(LsSaturn):
 
 class LsSaturnV3(LsSaturn):
     """The Bomberman hook since A4 (patches/bomberman/hook.c): as LsSaturnV2 until the helper sends LS_RATE, then A4
-    packets carrying LEAD, every run when the rate said 1. pause: {run: seconds} the console stops before that run."""
+    packets carrying LEAD, every run when the rate said 1. pause(run): the seconds the console stops before that run."""
 
-    pause = {}
+    pause = staticmethod(lambda r: 0)
 
     def run(self, n, pad, stall_s=0.5, secs=60):
         stalls, end = 0, time.monotonic() + secs
         lo = sb.LS_LEAD_NONE
         for _ in range(n):
             r = self.runs
-            time.sleep(self.pause.get(r, 0))
+            time.sleep(self.pause(r))
             p = pad(r)
             v3, every = self.down.rate is not None, self.down.rate == 1
 
@@ -1440,16 +1439,39 @@ class SessionV3(SessionBase):
         return out
 
     def test_every_run_goes_up_the_delay_comes_down_and_a_wait_puts_it_back_with_no_pad_lost(self):
-        self.down_and_back(500, put_back=True)          # a wait inside the window after the lowering: put back
+        self.down_and_back(sb.LS_LOWER_RUNS // 2, put_back=True)     # a wait inside the window after the lowering
 
     def test_a_lowering_that_held_a_window_is_not_put_back_a_later_wait_asks_its_own_need(self):
-        self.down_and_back(700, put_back=False)         # the lowering (~345) held LS_LOWER_RUNS runs before it
+        self.down_and_back(sb.LS_LOWER_RUNS + 20, put_back=False)    # the lowering held LS_LOWER_RUNS runs before it
 
-    def down_and_back(self, at, put_back):
+    @staticmethod
+    def stop_after_lowering(helper, after):
+        """SEAT2's pause(run): 0.4 s once, `after` runs past the last lowering the host's log has shown by then; a
+        next lowering needs LS_LOWER_RUNS + LS_QUEUE2 runs, so none comes between. stop["at"]: the run it stopped at."""
+        import re
+        stop, seen = {}, {"pos": 0, "buf": b"", "last": None}
+
+        def pause(r):
+            if "at" in stop:
+                return 0
+            with open(helper.log_path, "rb") as f:
+                f.seek(seen["pos"])
+                seen["buf"] += f.read()
+                seen["pos"] = f.tell()
+            done, _, seen["buf"] = seen["buf"].rpartition(b"\n")
+            for m in re.finditer(rb"input delay \d+ -> \d+ frames from frame (\d+) \(fewest", done):
+                seen["last"] = int(m.group(1))
+            if seen["last"] is None or r < seen["last"] + after:
+                return 0
+            stop["at"] = r
+            return 0.4
+        return pause, stop
+
+    def down_and_back(self, after, put_back):
         import re
         names = ["HOST", "SEAT2"]
         out = self.players_v3(names, 12)
-        out[1][1].pause = {at: 0.4}                      # SEAT2 stops once, after the first lowering
+        out[1][1].pause, stop = self.stop_after_lowering(out[0][0], after)
         self.start_all(out)
         pads = [lambda r, i=i: ((r // 3) * 5 + i) & 0x3F for i in range(2)]      # a new pad every third run
         n = 1000
@@ -1462,16 +1484,17 @@ class SessionV3(SessionBase):
         downs = [(int(a), int(b), int(c)) for a, b, c in
                  re.findall(r"input delay (\d+) -> (\d+) frames from frame (\d+) \(fewest", log)]
         self.assertTrue(downs, log[-3000:])
+        self.assertIn("at", stop, log[-3000:])
+        at = stop["at"]
         self.assertLess(downs[0][1], 12)
         self.assertLess(downs[0][2], at)
         last = [d for d in downs if d[2] < at][-1]
         self.assertEqual(put_back, at - last[2] < sb.LS_LOWER_RUNS)
-        back = re.findall(r"input delay %d -> (\d+) frames at frame (\d+)" % last[1], log)
-        self.assertTrue(back and int(back[0][1]) >= at, log[-3000:])
+        ups = [int(b) for b, f in re.findall(r"input delay \d+ -> (\d+) frames at frame (\d+)", log) if int(f) >= at]
         if put_back:
-            self.assertGreaterEqual(int(back[0][0]), last[0])                   # put back
-        else:
-            self.assertLess(int(back[0][0]), last[0])                           # its own need, less than before
+            self.assertTrue(ups and ups[0] >= last[0], log[-3000:])            # put back
+        else:   # its own need, less than before (no raise at all when the lowering left that much)
+            self.assertTrue(all(b < last[0] for b in ups), log[-3000:])
 
         def changes(seq):
             return [p for k, p in enumerate(seq) if k == 0 or p != seq[k - 1]]

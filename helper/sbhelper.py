@@ -4245,10 +4245,7 @@ class Lockstep:
                 if self.sid is None:
                     return
             f = self.feed
-            quiet = lambda: now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S)
-            if self.active and f.keepalive and quiet():
-                self.L.drain_saturn()           # bytes that came while this process was held up are not silence
-            if self.active and f.keepalive and quiet():
+            if self._saturn_quiet(now):
                 log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); the game ends for every seat",
                          self.sid, now - f.last_rx, f.run)      # the host's console is gone: the seats go back to the room
                 self.stop = dict(frame=None, game=LOBBY_PICK, t=now, done=None, sent=0.0)
@@ -4258,10 +4255,7 @@ class Lockstep:
                 return
         else:
             f = self.feed
-            quiet = lambda: now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S)
-            if self.active and not self.solo and f.keepalive and quiet():
-                self.L.drain_saturn()           # bytes that came while this process was held up are not silence
-            if self.active and not self.solo and f.keepalive and quiet():
+            if not self.solo and self._saturn_quiet(now):
                 log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); we leave the game", self.sid,
                          now - f.last_rx, f.run)
                 self.end("our Saturn went quiet", over=False)
@@ -4283,6 +4277,15 @@ class Lockstep:
             log.info("lockstep %08X: %.0f frames/s, Saturn link %.0f B/s up %.0f B/s down; %s", self.sid,
                      (frame - fr) / dt, (f.up_bytes - up) / dt, (f.down_bytes - down) / dt, self.summary())
             self.mark = (now, f.up_bytes, f.down_bytes, frame)
+
+    def _saturn_quiet(self, now):
+        """Our Saturn (its hook keeps alive) silent LS_QUIET_S, or LS_QUIET_WAIT_S while it waits for a bundle; what came
+        while this process was held up is read first, since it is no silence."""
+        f = self.feed
+        quiet = lambda: self.active and f.keepalive and now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S)
+        if quiet():
+            self.L.drain_saturn()
+        return quiet()
 
     def next_due(self):
         if self.sid is None:
@@ -8672,10 +8675,15 @@ class Server:
 
     def _drop_line(self, why):
         """Our Saturn was reset: a modem line (a DreamPi's) is gone with it, so end ours now and the line is free
-        for its redial. A MiSTer's daemon keeps the call across a reset (the launcher marks one)."""
-        launcher = self.helper.launcher
-        if self.conn and not (launcher and launcher.available()):
-            self._close(why)
+        for its redial. A MiSTer's daemon keeps the call across a reset (the launcher marks one). A RESET we just
+        sent holds it until drop_due: step() drops it then (the session is over)."""
+        launcher, c = self.helper.launcher, self.conn
+        if not c or (launcher and launcher.available()):
+            return
+        if not self.drop_due(c, self.clock()):
+            log.info("call %d: the line is dropped once the RESET we sent has had %.1f s", c["n"], LS_QUIET_S)
+            return
+        self._close(why)
 
     def _send(self, c, data):
         try:
@@ -8712,11 +8720,15 @@ class Server:
         return max(0.001, win[0][0] + LS_FIFO_WIN_S - self.clock()) if win else 0.0
 
     @staticmethod
+    def quiet_from(c):
+        """When our Saturn's silence counts from: its last byte, or a RESET we sent it after that."""
+        return max(c["last_rx"], c.get("reset_t", float("-inf")))
+
+    @staticmethod
     def drop_due(c, now):
-        """A call whose game is over and whose Saturn has been silent LS_QUIET_S is dropped, but never within LS_QUIET_S
-        of a RESET we sent it: the DreamPi must pass those bytes on before it hangs up (Aether's hardware test,
-        2026-12-02: a reset went out 20 ms before the hang-up)."""
-        return now - max(c["last_rx"], c.get("reset_t", float("-inf"))) >= LS_QUIET_S
+        """Our Saturn silent LS_QUIET_S, and no RESET sent it within LS_QUIET_S: the DreamPi passes those bytes on
+        before it hangs up."""
+        return now - Server.quiet_from(c) >= LS_QUIET_S
 
     def _ls_to_saturn(self, data):
         c = self.conn
@@ -8879,7 +8891,7 @@ class Server:
             due = max(0.0, c["last_rx"] + LOADING_DROP_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
         if self._after_game(c):
-            due = max(0.0, max(c["last_rx"], c.get("reset_t", 0.0)) + LS_QUIET_S - self.clock())
+            due = max(0.0, self.quiet_from(c) + LS_QUIET_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
         if self.lingering:
             due = max(0.0, min(self.lingering.values()) - self.clock())

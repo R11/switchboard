@@ -276,7 +276,8 @@ menu), 200 rooms (helper: ROOMS?, ROOM?, ROOM_DO and two more STATE trailer byte
 rooms, so an invite reaches it, and it is the lobby panel), 400 lobby disc (helper only: PICK FFFFFFFF loads the
 lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends a SAVE_PUT after WELCOME), 1000 link test (helper:
 takes LT_GO; client: the link test disc), 2000 menu return (client only: a game disc's switchboard that takes LOAD
-of FFFFFFFF, *Leaving a game* below). Row flags for a
+of FFFFFFFF, *Leaving a game* below), 4000 pings (client only: it reads each row's ping in STATE and ROOM, and
+ROOM's Ready mask; Aether's menu, title AETHER, is taken as one without it). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -526,9 +527,13 @@ flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lo
 40 in the start and not loaded yet, 80 in the start and loaded. After the first page's rows: `phase u8 (0 idle,
 1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes, next host
 idx u8 (FF none: the first member after the host in join order that is linked), delay mode u8 (0 adaptive, 1 fixed,
-2 change only at breaks)`; later pages end after seats used, and each page holds as many rows as fit one frame.
+2 change only at breaks)`. Then, when the room has a wait line or a Ready or the client has caps 4000: `n u8, n x
+place u8` (each member row's place in the wait line, 0 not waiting); then, to a caps 4000 client only: `n u8, n x
+ping u16` (ms, FFFF unknown; at most 12 rows) and `k u8, ready u16` (the first k member rows, row 0 the lowest bit).
+Later pages end after seats used, and each page holds as many rows as fit one frame.
 D_ROOM (helper to helper) carries the same after its start trailer: `news seq u8, ended stamp u32, news len+bytes,
-delay mode u8` (an older helper stops reading before the mode; a room from one reads as adaptive).
+delay mode u8` (an older helper stops reading before the mode; a room from one reads as adaptive), then, when either
+is held, the wait line and the Ready list (`n u8, n x helper id`, each).
 
 ROOM_DO ops (a, b): 1 create (a: private), 2 join (a: handle, b: 1 to watch), 3 leave, 4 invite (a: peer idx),
 5 answer an invite (a: handle, b: yes), 6 game (b: id; OK arg: members without it), 7 private (a), 8 seat (a: seat
@@ -536,11 +541,13 @@ or FF to watch, b: peer idx), 9 request (a: seat, FF to withdraw), 10 grant (a: 
 arg: players; again while it loads: the same start), 12 decide while consoles are missing (a: 1 start without
 them, 2 wait a minute more, 3 cancel; OK arg: how many were missing), 13 end the game (or cancel its start), 14
 remove a member (a: peer idx), 15 switch everyone to game b (0: restart the room's game), 16 the input delay mode
-(a: 0-2; OK arg: the mode). A resend with the same seq gets the first
+(a: 0-2; OK arg: the mode), 17 / 18 join / leave the wait line, 19 / 20 Ready / Not ready for the next game. Ready
+only shows (every member's ROOM, the page): Start never waits for it; a start or leaving the room clears it, and
+it is refused while a start loads or the game plays. A resend with the same seq gets the first
 answer again. STATE to a lobby Saturn gains three trailer bytes after games gen: rooms gen, our room's gen (re-read
 ROOMS? / ROOM? when either changes) and the seconds our room's start has left (to the host's question while
 loading, to the lapse while the host decides; while the room plays without us, until our side of a relay game
-stops waiting for its redial; FF none).
+stops waiting for its redial; FF none); to a caps 4000 client, then `n u8, n x ping u16`, the page's rows' pings.
 
 ### The browser companion (plan step C)
 
