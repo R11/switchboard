@@ -230,7 +230,7 @@ class Pings(Aether):
     def group(self, *names, **k):
         ls = super().group(*names, **k)
         for l in ls:
-            l.aether_client = True
+            l.pings_client = True
         return ls
 
     def test_info_measures_a_round_trip_to_each_linked_peer(self):
@@ -259,11 +259,24 @@ class Pings(Aether):
         self.assertIsNone(a.peers[b.hid].rtt)
         self.assertEqual(a.ping_ms(a.peers[b.hid]), 0xFFFF)
 
+    def test_a_client_asks_for_pings_with_a_caps_bit_and_aethers_title_still_gets_them(self):
+        a, b = self.group("ANNA", "BEN")
+        pf = os.path.join(self.dir, "ANNA.txt")
+        with open(pf, "w") as f:
+            f.write("ANNA\n")
+        h = sb.Helper(pf, links=a, clock=self.clock)
+        for caps, title, want in ((0x35F | sb.CAP_PINGS, b"SATIATOR MENU", True), (0x35F, b"SATIATOR MENU", False),
+                                  (0x35F, b"AETHER", True)):
+            call = h.new_call()
+            hello = bytes([5]) + struct.pack(">II", caps, 0) + bytes([len(title)]) + title
+            self.assertEqual(sb.Decoder().feed(h.handle(call, sb.T_HELLO, 1, hello))[0][0], sb.T_WELCOME)
+            self.assertEqual(a.pings_client, want, title)
+
     def test_another_program_gets_no_pings(self):
         a, b = self.group("ANNA", "BEN")
         a.rooms.create()
         self.advance(3.0)
-        a.aether_client = False
+        a.pings_client = False
         self.assertEqual(len(a.rooms.room_tail()), 2 + 2 + len(a.rooms.news_now(True)[1]) + 2)   # ends at the mode
         body = a.state_body(True, 0, sb.LOBBY_SATURN_VERSION, 0)
         self.assertEqual(len(body), 2 + 20 * body[1] + 13)
@@ -341,7 +354,7 @@ class FullRoom(Aether):
             self.assertEqual(len(l.rooms.news_now(True)[1]), sb.NEWS_MAX, l.name)
         for aether in (True, False):
             for l in (a, b):
-                l.aether_client = aether
+                l.pings_client = aether
                 first, rows, total = self.pages(l)
                 self.assertGreaterEqual(first, 1, (l.name, aether))
                 self.assertEqual((rows, total), (sb.ROOM_MEMBERS + n_inv,) * 2, (l.name, aether))
@@ -352,11 +365,11 @@ class FullRoom(Aether):
         r = a.rooms.room()
         r.invites += [bytes([0xEE, i]) * 4 for i in range(8)]  # past what MAX_PEERS links allow today
         for aether in (True, False):
-            a.aether_client = aether
+            a.pings_client = aether
             first, rows, total = self.pages(a)
             self.assertGreaterEqual(first, 1, aether)
             self.assertEqual((rows, total), (sb.ROOM_MEMBERS + n_inv + 8,) * 2, aether)
-        a.aether_client = True
+        a.pings_client = True
         tail = a.rooms.room_tail()
         self.assertEqual(tail[2 + 2 + tail[3] + 2], sb.ROOM_MEMBERS)     # places: the member rows only
         self.assertEqual(len(tail_pings(tail)), sb.ROOM_PINGS)
@@ -384,7 +397,7 @@ class PingsC(Aether):
         c = test_rooms.test_lobby.CClient(self.exe, h)
         self.addCleanup(c.close)
         self.assertEqual(c("hello 35F 4 0 AETHER")[:4], "ok " + l.name[0])    # Aether's menu (onglue.h)
-        self.assertTrue(l.aether_client)
+        self.assertTrue(l.pings_client)
         return h, c
 
     def test_the_saturn_reads_the_pings_of_the_lobby_and_of_its_room(self):
@@ -580,6 +593,248 @@ class MidGame(Aether):
             l.set_local(where=sb.W_SWITCHBOARD)
         self.assertEqual(a.rooms.start(), (0, 3))               # back in for the next game
         self.assertIn(b.hid, a.rooms.room().start["plays"])
+
+
+class HostQuiet(Aether):
+    """The lockstep host's Saturn going quiet (reset, switched off) ends the room's game for everyone, back to the
+    room as the host's own leave does: the seats would otherwise wait for bundles that never come."""
+
+    def test_the_hosts_saturn_going_quiet_sends_every_seat_back_to_the_room(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.playing(a, b, c)
+        sent = {}
+        for l in (a, b, c):
+            sent[l.name] = []
+            l.ls.deliver = sent[l.name].append
+            l.ls.from_saturn(sb.ls_up(10, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+            self.assertTrue(l.ls.feed.can_reset, l.name)
+        a.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))   # a keepalive: an old run
+        self.assertTrue(a.ls.feed.keepalive)
+        for _ in range(int(sb.LS_QUIET_S / 0.25) + 4):         # B and C go on sending; A says nothing
+            for l in (b, c):
+                l.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+            self.advance(0.25, dt=0.25)
+        self.advance(1.0)
+        self.assertEqual([sent[n].count(sb.ls_reset()) for n in "BC"], [3, 3])
+        for l in (a, b, c):
+            self.assertIsNone(l.ls.sid, l.name)
+        self.assertTrue(b.returning and c.returning)
+        r = a.rooms.room()
+        self.assertEqual((r.phase, sorted(r.members)), (sb.PH_IDLE, sorted([a.hid, b.hid, c.hid])))
+
+
+def resetting(self, *ls):
+    """Each Saturn's hook says (LEAD) it takes LS_RESET; what each helper sends its Saturn from here on."""
+    sent = {}
+    for l in ls:
+        sent[l.name] = []
+        l.ls.deliver = sent[l.name].append
+        l.ls.from_saturn(sb.ls_up(10, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+        self.assertTrue(l.ls.feed.can_reset, l.name)
+    return sent
+
+
+class Drain(Aether):
+    """Bytes our Saturn sent that this process has not read yet (it was held up) are read before its silence is
+    called: a seat's and the host's own."""
+    resetting = resetting
+
+    def test_the_server_reads_what_waits_on_the_call(self):
+        import socket
+        import time
+        import types
+        x, y = socket.socketpair()
+        self.addCleanup(x.close)
+        self.addCleanup(y.close)
+        reads = []
+        srv = types.SimpleNamespace(conn={"mode": "lockstep", "sock": x}, _read=lambda: reads.append(x.recv(64)))
+        sb.Server._drain_saturn(srv)
+        self.assertEqual(reads, [])
+        y.sendall(b"xyz")
+        time.sleep(0.05)
+        sb.Server._drain_saturn(srv)
+        self.assertEqual(reads, [b"xyz"])
+
+    def quiet_but_pending(self, l):
+        l.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))   # a keepalive: an old run
+        reads = []
+        l.drain_saturn = lambda: (reads.append(1), l.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE)))
+        return reads
+
+    def test_a_seat_reads_what_is_waiting_before_it_calls_its_saturn_quiet(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        reads = self.quiet_but_pending(b)
+        self.advance(sb.LS_QUIET_S + 0.5, dt=0.25)
+        self.assertTrue(reads)
+        self.assertIsNotNone(b.ls.sid)
+
+    def test_the_host_reads_what_is_waiting_before_it_calls_its_saturn_quiet(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        reads = self.quiet_but_pending(a)
+        for _ in range(int(sb.LS_QUIET_S / 0.25) + 2):
+            b.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))
+            self.advance(0.25, dt=0.25)
+        self.assertTrue(reads)
+        self.assertIsNotNone(a.ls.sid)
+
+class HeldUp(Aether):
+    """A helper held up (its process stopped for seconds: a loaded machine) counts no silence over that time, neither
+    its own Saturn's nor the seats' helpers'."""
+    resetting = resetting
+
+    def test_a_held_up_host_ends_nothing_and_gives_no_seat_up(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        a.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))   # a keepalive: an old run
+        self.clock.t += 8.0                                     # A's helper held up 8 s: nothing ran
+        a.ls.tick()
+        self.assertIsNotNone(a.ls.sid)
+        self.assertEqual(a.ls.relay.dead, set())
+        a.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))   # what it sent meanwhile arrives
+        b.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))
+        self.advance(0.5, dt=0.25)
+        self.assertIsNotNone(a.ls.sid)
+
+    def test_silence_after_the_hold_still_counts(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        a.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+        self.clock.t += 8.0
+        a.ls.tick()
+        for _ in range(int(sb.LS_QUIET_WAIT_S / 0.25) + 4):     # B goes on; A's Saturn says nothing
+            b.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))
+            self.advance(0.25, dt=0.25)
+        self.assertIsNone(a.ls.sid)
+
+class Flush(unittest.TestCase):
+    """The line is never dropped right after a RESET went to our Saturn: the DreamPi must pass the bytes on first."""
+
+    def test_a_reset_holds_the_drop_for_the_quiet_time(self):
+        c = {"last_rx": 0.0}
+        self.assertTrue(sb.Server.drop_due(c, sb.LS_QUIET_S + 0.1))
+        c["reset_t"] = sb.LS_QUIET_S
+        self.assertFalse(sb.Server.drop_due(c, sb.LS_QUIET_S + 0.1))
+        self.assertTrue(sb.Server.drop_due(c, 2 * sb.LS_QUIET_S + 0.1))
+
+    def test_a_reset_sent_to_our_saturn_is_stamped(self):
+        import types
+        out = []
+        srv = types.SimpleNamespace(conn={"mode": "lockstep", "last_rx": 0.0}, clock=lambda: 7.0,
+                                    _send=lambda c, d: out.append(d) or True)
+        self.assertTrue(sb.Server._ls_to_saturn(srv, sb.ls_up(1, 0)))
+        self.assertNotIn("reset_t", srv.conn)
+        self.assertTrue(sb.Server._ls_to_saturn(srv, sb.ls_reset()))
+        self.assertEqual((srv.conn["reset_t"], out[-1]), (7.0, sb.ls_reset()))
+
+    def test_the_hosts_quiet_drop_waits_for_the_reset_it_sent(self):
+        import types
+        closed, now = [], [10.0]
+        srv = types.SimpleNamespace(conn={"n": 1, "mode": "lockstep", "last_rx": 0.0, "reset_t": 10.0},
+                                    helper=types.SimpleNamespace(launcher=None), clock=lambda: now[0],
+                                    drop_due=sb.Server.drop_due, _close=closed.append)
+        sb.Server._drop_line(srv, "reset")              # the host's quiet: the RESET went out just now
+        self.assertEqual(closed, [])
+        now[0] = 10.0 + sb.LS_QUIET_S + 0.1
+        sb.Server._drop_line(srv, "reset")
+        self.assertEqual(closed, ["reset"])
+
+    def test_the_wait_for_the_reset_is_in_the_step_timeout(self):
+        c = {"last_rx": 0.0, "reset_t": 10.0}
+        self.assertEqual(sb.Server.quiet_from(c), 10.0)
+        self.assertEqual(sb.Server.quiet_from({"last_rx": 12.0, "reset_t": 10.0}), 12.0)
+        self.assertEqual(sb.Server.quiet_from({"last_rx": 3.0}), 3.0)
+
+
+def room_ready(body):
+    """{row name: ready} from a T_ROOM body's first page: the rows, then the tail's Ready mask."""
+    total, start, n = body[11:14]
+    off, names = 14, []
+    for _ in range(n):
+        k = body[off + 4]
+        names.append(body[off + 5:off + 5 + k].decode())
+        off += 5 + k
+    off += 2                                                    # phase, seats used
+    off += 1 + 1 + body[off + 1]                                # news seq, news
+    off += 2                                                    # next host, delay mode
+    off += 1 + body[off]                                        # places in the wait line
+    off += 1 + 2 * body[off]                                    # pings
+    k, mask = body[off], struct.unpack(">H", body[off + 1:off + 3])[0]
+    return dict((nm, bool(mask >> i & 1)) for i, nm in enumerate(names[:k]))
+
+
+class Ready(Aether):
+    """A member says Ready (ROOM_DO 19) or not (20); every member's Saturn reads it in its ROOM (after the pings: the
+    member rows' count and a 16-bit mask). It only shows: the host's Start does not wait for it. A start clears it;
+    so does leaving; it is refused while a start loads or the game plays."""
+
+    def helper(self, l):
+        """Aether's menu on l's helper (HELLO title AETHER): its ROOM carries the pings and the Ready mask."""
+        pf = os.path.join(self.dir, l.name + ".txt")
+        with open(pf, "w") as f:
+            f.write(l.name + "\n")
+        h = sb.Helper(pf, links=l, clock=self.clock)
+        call = h.new_call()
+        hello = bytes([5]) + struct.pack(">II", 0x35F, 0) + bytes([6]) + b"AETHER"
+        self.assertEqual(sb.Decoder().feed(h.handle(call, sb.T_HELLO, 1, hello))[0][0], sb.T_WELCOME)
+        return h, call
+
+    def room(self, h, call, seq=40):
+        t, _, body = sb.Decoder().feed(h.handle(call, sb.T_ROOM_Q, seq, b"\0"))[0]
+        self.assertEqual(t, sb.T_ROOM)
+        self.assertLessEqual(len(body), sb.MAX_LEN)
+        return room_ready(body)
+
+    def test_ready_travels_to_every_member_and_a_start_clears_it(self):
+        self.assertEqual((sb.RO_READY, sb.RO_UNREADY), (19, 20))
+        a, b, c = self.bm_room("A", "B", "C")
+        ha, ca = self.helper(a)
+        hb, cb = self.helper(b)
+        self.assertEqual(self.room(ha, ca), {"A": False, "B": False, "C": False})
+        self.assertEqual(self.do(hb, cb, sb.RO_READY), (0, 0))  # a guest: through the host
+        self.assertEqual(self.do(ha, ca, sb.RO_READY), (0, 0))  # the host itself
+        self.advance(1.0)
+        for h, call in ((ha, ca), (hb, cb)):
+            self.assertEqual(self.room(h, call), {"A": True, "B": True, "C": False})
+        self.until(lambda: sorted(c.rooms.room().ready) == sorted([a.hid, b.hid]), 5, "C's copy has it")
+        self.assertEqual(self.do(hb, cb, sb.RO_UNREADY), (0, 0))
+        self.advance(1.0)
+        self.assertEqual(self.room(ha, ca), {"A": True, "B": False, "C": False})
+        self.assertEqual(a.rooms.start()[0], 0)                 # C was not ready: the start does not wait for it
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [])
+        self.assertEqual(a.rooms.set_ready(True), (sb.E_STARTING, 0))     # refused while it starts
+        self.do(hb, cb, sb.RO_READY)                            # a guest's: the host refuses it
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [])
+        self.assertEqual(self.room(hb, cb), {"A": False, "B": False, "C": False})
+
+    def test_leaving_drops_the_mark(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertEqual(b.rooms.set_ready(True), (0, 0))
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [b.hid])
+        b.rooms.leave()
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [])
+
+    def test_the_mark_travels_between_helpers_and_an_older_reader_stops_before_it(self):
+        r = sb.Room(0x1234, b"H" * 8, 0.0)
+        r.members = [b"H" * 8, b"W" * 8]
+        r.ready = [b"W" * 8]
+        body = sb.room_pack(r, 0.0)
+        self.assertEqual((sb.room_unpack(body, 0.0).ready, sb.room_unpack(body, 0.0).line), ([b"W" * 8], []))
+        r.line = [b"H" * 8]
+        body = sb.room_pack(r, 0.0)
+        u = sb.room_unpack(body, 0.0)
+        self.assertEqual((u.ready, u.line), ([b"W" * 8], [b"H" * 8]))
+        old = sb.room_unpack(body[:-9], 0.0)                    # an older helper's body: it ends at the line
+        self.assertEqual((old.ready, old.line), ([], [b"H" * 8]))
 
 
 if __name__ == "__main__":
