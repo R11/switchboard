@@ -11,7 +11,8 @@
 
 /* Pressed edges for panel_input. */
 enum { PANEL_UP = 0x01, PANEL_DOWN = 0x02, PANEL_LEFT = 0x04, PANEL_RIGHT = 0x08,
-       PANEL_A = 0x10, PANEL_B = 0x20, PANEL_C = 0x40, PANEL_START = 0x80 };
+       PANEL_A = 0x10, PANEL_B = 0x20, PANEL_C = 0x40, PANEL_START = 0x80,
+       PANEL_QUIT = 0x200 };          /* A+B+C+Start held together: the program sees held buttons, the panel edges */
 
 /* Text colours: list ink, a greyed row, and caption text (on the title bar and the back screen). */
 enum { PANEL_INK = 0, PANEL_GREY = 1, PANEL_CAPTION = 2 };
@@ -78,7 +79,8 @@ enum { PANEL_EV_NONE = 0,
        PANEL_EV_RENAME,       /* "Change your name": the program asks for one, then panel_set_online */
        PANEL_EV_NAMED,        /* the panel's own editor: set panel_name(); then panel_set_online */
        PANEL_EV_EXIT,         /* host->exit_row */
-       PANEL_EV_OFFLINE };    /* host->offline_rows[p->offline_pick] */
+       PANEL_EV_OFFLINE,      /* host->offline_rows[p->offline_pick] */
+       PANEL_EV_RETURN };     /* panel_start_only: the start ended or was left; back to the menu that booted us */
 
 typedef struct {
     const panel_host_t* host;
@@ -111,6 +113,7 @@ typedef struct {
     char        edit[13];             /* the name editor */
     uint8_t     edit_pos;
     uint8_t     offline_pick;
+    uint8_t     start_only;           /* panel_start_only: 1 waiting, 2 the start is over (PANEL_EV_RETURN next) */
 
     int         screen, stack[4], stack_sel[4], stack_kind[4], depth;
     uint32_t    stack_arg[4];
@@ -138,6 +141,9 @@ int  panel_asking(const panel_t* p);         /* the Accept/Decline prompt is up 
 uint32_t panel_loading(const panel_t* p);    /* the disc a helper is loading here (0: none) */
 const char* panel_name(const panel_t* p);    /* the name the panel's editor finished with (PANEL_EV_NAMED) */
 void panel_rename(panel_t* p);               /* opens the panel's name editor over the current screen */
+/* A disc booted for its room's start with a menu to go back to: only a wait line, never the lobby or the room.
+ * panel_input then answers PANEL_EV_RETURN once the start is cancelled or gone, or on PANEL_QUIT. */
+void panel_start_only(panel_t* p, int on);
 const char* panel_title(panel_t* p, uint32_t id);
 
 #endif

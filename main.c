@@ -216,6 +216,8 @@ static int pn_repeat(int* held)
     return (v > 0x20 && !(v & 1)) || !(v & 3);
 }
 
+#define PAD_ABCS (PAD_A | PAD_B | PAD_C | PAD_START)
+
 /* Presses latched by tick_quiet, with the Satiator menu's d-pad repeat. */
 static unsigned pn_presses(void)
 {
@@ -235,6 +237,7 @@ static unsigned pn_presses(void)
     if (once & PAD_C) out |= PANEL_C;
     if (once & PAD_START) out |= PANEL_START;
     if (once & (PAD_X | PAD_Y | PAD_Z | PAD_L | PAD_R)) out |= 0x100;    /* a touch for the idle timer only */
+    if ((now & PAD_ABCS) == PAD_ABCS && (once & PAD_ABCS)) out |= PANEL_QUIT;
     return out;
 }
 
@@ -756,7 +759,7 @@ static void pn_start(const sb_start_t* s)
     helper_start(s);
     panel_busy(&PN, 0);
     pn_online();
-    panel_message(&PN, "Online", g_result);
+    if (!PN.start_only) panel_message(&PN, "Online", g_result);
 }
 
 /* A LOAD (a Satiator): find the game's folder on the SD card, say LOADING, mount and boot it. Returns only if the boot
@@ -802,6 +805,15 @@ static void pn_to_satiator(void)
     panel_message(&PN, "Online", sat ? "The Satiator menu did not load." : "No Satiator answered.");
 }
 
+/* The room is done with this disc (LOAD of SB_PICK_LOBBY, or its start ended): the helper hears LOADING, as for a
+ * disc it loads, then the Satiator menu. */
+static void pn_back_to_menu(void)
+{
+    panel_start_only(&PN, 0);
+    if (g_helper) (void)sbc_loading(SB_PICK_LOBBY, false);
+    pn_to_satiator();
+}
+
 /* One of the disc's own calls (offline_rows); returns only if no game started. */
 static void pn_own_call(int pick)
 {
@@ -831,6 +843,7 @@ static void __attribute__((noreturn)) panel_ui(void)
     pn_online();
     if (g_helper && sbc_pending_game == P->match_id && (sbc_helper_caps & SB_CAP_ROOMS)) {
         PN.opening = 2;                         /* a room's start: its screen says who is still loading */
+        if (g_sat > 0) panel_start_only(&PN, 1);  /* the menu that booted us shows the room, never this disc */
     } else if (g_helper && sbc_pending_game == P->match_id) {     /* both picked this game: straight to the start */
         char cap[PANEL_CAPTION_MAX];
         memcpy(pending_name, sbc_pending_name, sizeof(pending_name));
@@ -880,6 +893,11 @@ static void __attribute__((noreturn)) panel_ui(void)
             retry_at = g_frames;
         }
         if (ev == PANEL_EV_POLL) next_poll = g_frames;
+        if (ev == PANEL_EV_RETURN) {
+            pn_back_to_menu();
+            backoff = 0;
+            retry_at = g_frames;
+        }
         if (!g_helper && retry_at && !before(retry_at)) {
             say("Connecting...");
             (void)helper_call();
@@ -905,9 +923,9 @@ static void __attribute__((noreturn)) panel_ui(void)
             }
             if (r == 2 && PN.start.game == P->match_id) { pending_until = 0; pn_start(&PN.start); }
             else if (r == 2) (void)sbc_unready();
-            if (r == 3 && PN.load.game == SB_PICK_LOBBY) {          /* we left a game: back to the Satiator menu */
-                (void)sbc_loading(SB_PICK_LOBBY, false);
-                pn_to_satiator();
+            /* we left a game, or the start this disc was booted for did not happen: back to the Satiator menu */
+            if ((r == 3 && PN.load.game == SB_PICK_LOBBY) || (PN.start_only && (r == 2 || !g_helper))) {
+                pn_back_to_menu();
                 backoff = 0;
                 retry_at = g_frames;
             } else if (r == 3 && g_sat > 0) {
