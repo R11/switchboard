@@ -60,7 +60,7 @@ CAP_LOBBY_DISC = 0x400      # WELCOME only: PICK of LOBBY_PICK loads the lobby d
 CAP_SAVE = 0x800            # SAVE_PUT and SAVE? (a lockstep session's shared save); a client: it sends its SAVE_PUT
 CAP_LINKTEST = 0x1000       # LT_GO: the link test disc's stream (notes/design.md, Link test)
 CAP_MENU_RETURN = 0x2000    # HELLO only: a game disc's switchboard that takes LOAD of LOBBY_PICK (back to its menu)
-CAP_PINGS = 0x4000          # HELLO only: the client reads each row's ping in STATE and ROOM, and ROOM's Ready mask
+CAP_PINGS = 0x4000          # HELLO only: STATE and ROOM add each row's ping, ROOM the Ready mask and the start's ms
 CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE | CAP_LINKTEST
 
 SYNC = 0xA5
@@ -299,6 +299,7 @@ LS_SESSION_FILE = "sbhelper_session.json"
 STATUS_FILE = "sbhelper_status.json"   # idle / in call / in game, for the service's updater
 START_LOAD_S = 60.0         # a room's host is asked what to do about the consoles not loaded by then
 START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelled
+START_COUNT_S = 5.0         # a room's Start counts down this long before the load starts, whoever hosts
 LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends
 LS_HEALTH_S = 2.0
 LS_UNKNOWN = 0xFFFF
@@ -4339,6 +4340,8 @@ class Room:
         self.ended = 0                  # the start stamp the host ended by hand
         self.line = []                  # the wait line, longest waiting first: the next game's free seats go to it
         self.ready = []                 # members who said Ready for the next game; a start clears it
+        self.count_end = None           # the clock time the host's Start countdown ends (None: none runs)
+        self.count_n = 0                # the players that countdown's start had (Start pressed again answers it)
 
     def seat_of(self, hid):
         return next((i for i, s in enumerate(self.seats) if s and s[0] == hid), None)
@@ -4358,6 +4361,13 @@ def _secs(t, now):
     return 0xFFFF if t is None else max(0, min(0xFFFE, int(round(t - now))))
 
 
+def count_ms(r, now):
+    """ms until the room's Start countdown ends: 0 when none runs, else 1..65535 (1 once it is due)."""
+    if r.count_end is None:
+        return 0
+    return max(1, min(0xFFFF, int(math.ceil((r.count_end - now) * 1000))))
+
+
 def room_pack(r, now):
     """The trailer after the start (phase, seconds to the host's question and to the lapse, go, news, the delay mode,
     then the wait line): an older helper stops reading before it."""
@@ -4369,11 +4379,13 @@ def room_pack(r, now):
     b += bytes([len(r.invites)]) + b"".join(r.invites)
     b += bytes([len(r.requests)]) + b"".join(h + bytes([s]) for h, s in r.requests.items())
     st = r.start
+    cnt = count_ms(r, now)
     trailer = bytes([r.phase]) + struct.pack(">HH", _secs(r.deadline, now), _secs(r.expires, now)) + \
         bytes([int(bool(st and st.get("go")))]) + struct.pack(">BI", r.news[0] & 0xFF, r.ended) + \
         _pack_str(r.news[1], NEWS_MAX) + bytes([r.dmode]) + \
-        (bytes([len(r.line)]) + b"".join(r.line) if r.line or r.ready else b"") + \
-        (bytes([len(r.ready)]) + b"".join(r.ready) if r.ready else b"")
+        (bytes([len(r.line)]) + b"".join(r.line) if r.line or r.ready or cnt else b"") + \
+        (bytes([len(r.ready)]) + b"".join(r.ready) if r.ready or cnt else b"") + \
+        (struct.pack(">H", cnt) if cnt else b"")
     if not st:
         return b + struct.pack(">I", 0) + trailer
     plays = [h or NO_HID for h in st["plays"]]
@@ -4452,6 +4464,9 @@ def room_unpack(body, now):
                         if off > len(body):
                             return None
                         r.ready = ready
+                        if off + 2 <= len(body):    # then the Start countdown's ms
+                            ms = struct.unpack(">H", body[off:off + 2])[0]
+                            r.count_end = now + ms / 1000.0 if ms else None
         else:
             r.phase = PH_PLAYING if r.playing else PH_IDLE
         return r
@@ -4775,6 +4790,7 @@ class Rooms:
 
     def _cancel(self, r, why, send=True):
         r.phase, r.playing, r.deadline, r.expires = PH_IDLE, False, None, None
+        r.count_end = None
         if r.start:
             r.start["go"] = False
         if send:
@@ -4890,6 +4906,7 @@ class Rooms:
                 r.start["watchers"] = [h for h in r.start["watchers"] if h != hid]
                 self._sync_ls(r.start)
         if hid == r.host:
+            r.count_end = None          # the host's countdown goes with it: the new host starts again
             if r.members:
                 r.host = self.next_host(r) or r.members[0]
                 why += "; %s is the host now" % self.name_of(r.host, r)
@@ -5170,6 +5187,15 @@ class Rooms:
                 if r.rid not in self.rooms:
                     continue
                 r.invites = [h for h in r.invites if self._linked(h)]
+                if r.count_end is not None and now >= r.count_end:
+                    err, _ = self._start(r)             # the countdown ended: the load starts now
+                    if err:
+                        r.count_end = None
+                        if err == E_NOBODY:
+                            self._say(r, "The start stopped: nobody to play")
+                        self._changed(r, "the countdown ended but the start could not (error %d)" % err)
+                    if r.rid not in self.rooms:
+                        continue
                 before = (dict(r.mflags), r.phase)
                 self._step(r, now)
                 self._flags(r)
@@ -5205,6 +5231,7 @@ class Rooms:
                 r.members = [h for h in r.members if h != old]
                 r.seats = [s if not s or s[0] != old else None for s in r.seats]
                 r.requests.pop(old, None)
+                r.count_end = None      # the old host's countdown: the new host starts again
                 if r.phase in (PH_LOADING, PH_WAITING):
                     self._cancel(r, "the host is gone", send=False)
                 st = r.start if r.phase == PH_PLAYING else None
@@ -5322,7 +5349,7 @@ class Rooms:
             return err, 0
         if r.phase == PH_PLAYING:
             return E_PLAYING, 0
-        if r.phase != PH_IDLE:
+        if r.phase != PH_IDLE or r.count_end is not None:
             self._cancel(r, "the host picked another game", send=False)
         r.game = game
         r.title = title if title is not None else (self.title_of(game) or self.L.title_for(game) or
@@ -5433,10 +5460,18 @@ class Rooms:
         return 0, 0
 
     def start(self):
-        """Host: every seated console with the game (and, in a lockstep game, every watcher) loads it and goes in."""
+        """Host: every seated console with the game (and, in a lockstep game, every watcher) loads it and goes in.
+        It counts down START_COUNT_S first, whoever hosts (every member's STATE seconds and the page show it; a pings
+        client's ROOM the ms left); the load starts when it ends (tick), the host's cancel (DEC_CANCEL) clears it.
+        Pressed again: it stands."""
         r, err = self._host_room()
         if err:
             return err, 0
+        if r.count_end is not None:
+            return 0, r.count_n                         # pressed again: the countdown stands
+        return self._start(r, START_COUNT_S > 0)
+
+    def _start(self, r, count=False):
         if not r.game:
             return E_NO_GAME, 0
         if r.phase in (PH_LOADING, PH_WAITING):
@@ -5454,6 +5489,12 @@ class Rooms:
                     self.has_game(h, r.game)]
         if (kind == K_RELAY and len(players) != 2) or not players or len(set(players) | set(watchers)) < 2:
             return E_NOBODY, 0      # a host alone waits for someone
+        if count:
+            r.count_end, r.count_n = self.L.clock() + START_COUNT_S, len(players)
+            self._say(r, "Starting in %.0f s" % START_COUNT_S)     # a disc that shows no idle seconds reads this
+            self._changed(r, "the start counts down %.0f s" % START_COUNT_S)
+            return 0, len(players)
+        r.count_end = None
         me = self.L.hid
         r.stamp += 1
         r.start = dict(stamp=r.stamp, sid=struct.unpack(">I", os.urandom(4))[0] | 1, game=r.game, kind=kind,
@@ -5476,6 +5517,8 @@ class Rooms:
         r, err = self._host_room()
         if err:
             return err, 0
+        if r.count_end is not None and what == DEC_CANCEL:   # the countdown: it stops, nothing loads
+            return self._stop_count(r)
         if r.phase not in (PH_LOADING, PH_WAITING) or not r.start:
             return 0, 0
         missing = self.missing(r)
@@ -5506,12 +5549,21 @@ class Rooms:
         if self.cur and st and self.cur[1] == st["stamp"]:
             self._unstart(why)
 
+    def _stop_count(self, r):
+        r.count_end = None
+        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._changed(r, "the host cancelled the countdown")
+        return 0, 0
+
     def end_game(self):
-        """Host: the room's game ends for everyone (a start that is loading is cancelled); they are back in the room."""
+        """Host: the room's game ends for everyone (a start that is loading, or counting down, is cancelled); they are
+        back in the room."""
         r, err = self._host_room()
         if err:
             return err, 0
         self.switching = None
+        if r.count_end is not None and r.phase == PH_IDLE:  # an older disc's way to cancel: it has no DECIDE when idle
+            return self._stop_count(r)
         name = self.name_of(self.L.hid)
         if r.phase in (PH_LOADING, PH_WAITING):
             self._say(r, "%s cancelled the start" % name, me_too=False)
@@ -5626,12 +5678,15 @@ class Rooms:
         return self._req(r, RQ_WAIT if yes else RQ_UNWAIT), 0
 
     def countdown(self):
-        """Seconds our room's start has left (to the host's question while loading, to its lapse while the host
-        decides); while it plays without us, until our side of a relay game gives up waiting for it; or None."""
+        """Seconds our room's start has left (to the load while the host's Start counts down, to the host's question
+        while loading, to its lapse while the host decides); while it plays without us, until our side of a relay game
+        gives up waiting for it; or None."""
         r = self.room()
         pt = self.L.patch
         if r is not None and r.phase == PH_PLAYING and pt is not None and pt.held_since is not None:
             return max(0, int(pt.held_since + HELD_S - self.L.clock() + 0.999))
+        if r is not None and r.phase == PH_IDLE and r.count_end is not None:
+            return max(0, int(r.count_end - self.L.clock() + 0.999))
         if r is None or r.phase not in (PH_LOADING, PH_WAITING):
             return None
         t = r.deadline if r.phase == PH_LOADING and not (r.start and r.start.get("go")) else r.expires
@@ -5772,7 +5827,8 @@ class Rooms:
         tail += bytes([len(pings)]) + b"".join(struct.pack(">H", v) for v in pings)
         # then who is ready: the member rows' count and a 16-bit mask, row 0 the lowest bit
         mask = sum(1 << i for i, h in enumerate(rows[:16]) if h in r.ready)
-        return tail + bytes([min(len(rows), 16)]) + struct.pack(">H", mask)
+        # then ms until the host's Start countdown ends, 0: none runs (u16, big-endian)
+        return tail + bytes([min(len(rows), 16)]) + struct.pack(">HH", mask, count_ms(r, self.L.clock()))
 
     def room_body(self, start):
         """One page of rows; the whole tail on the first page only (later ones end after phase and seats used)."""
@@ -6903,6 +6959,7 @@ class Helper:
         self.loading_until = self.loading_s = None
         self.loaded_t = None            # the pending start (want_t) our Saturn last said LOADING for
         self.sat_menu = False           # a Satiator menu (HELLO game 0, caps LOADS_DISCS) launched our Saturn's disc
+        self.menu_title = ""            # the HELLO title of our Saturn's last program (game 0); a game's HELLO keeps it
         self.return_sent = False        # this return to the room's LOAD of LOBBY_PICK was taken (LOADING)
         self.away_since = self.clock()
         self.list_key, self.list_gen = None, random.randrange(256)
@@ -7379,6 +7436,7 @@ class Helper:
             self.saturn_ver, self.saturn_caps = ver, caps
             if not self.game:
                 self.sat_menu = bool(caps & CAP_LOADS_DISCS)
+                self.menu_title = self.title    # a menu or a switchboard disc: the page's theme may follow it
             if self.client_games is not None and not caps & CAP_LOADS_DISCS and self.game and \
                     self.game not in self.client_games:
                 log.info("the Saturn's game list dropped: %08X %r is not in it", self.game, self.title)
@@ -7656,6 +7714,8 @@ class Helper:
 
 WEB_PORT = 7926
 WEB_POLL_S = 0.5            # how often a parked long-poll is checked for a change
+# the page's looks: NAME.json beside this script (--page-theme NAME)
+THEMES_DIR = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "sbhelper.py"))), "themes")
 WEB_WAIT_S = 20.0
 WEB_IDLE_S = 10.0           # a connection that has not sent a whole request by then is closed
 WEB_MAX_CONNS = 16
@@ -7985,7 +8045,9 @@ class Web:
         self.next_bind = 0.0
         self.said = None
         self.next_check = 0.0
-        self.page = COMPANION_HTML.encode()
+        self.theme = None               # --page-theme NAME; None: the theme named like our Saturn's menu, if there is one
+        self.themes_dir = THEMES_DIR
+        self.theme_said = set()         # the theme problems logged (once each)
         if listen:
             self.bind()
         else:
@@ -8111,7 +8173,7 @@ class Web:
         if not web_hostname_ok(headers.get("host", "")):
             return 403, "application/json", b'{"error":"bad Host"}', None
         if method == "GET" and path in ("/", "/index.html"):
-            return 200, "text/html; charset=utf-8", self.page, None
+            return 200, "text/html; charset=utf-8", self.page_for(self.page_theme()), None
         if method == "GET" and path == "/api/state":
             q = dict(kv.partition("=")[::2] for kv in query.split("&") if kv)
             ver, data = self._state()
@@ -8133,6 +8195,31 @@ class Web:
         if path == "/favicon.ico":
             return 204, "text/plain", b"", None
         return 404, "application/json", b'{"error":"not found"}', None
+
+    @property
+    def page(self):
+        """The page in switchboard's own look."""
+        return COMPANION_HTML.encode()
+
+    def page_theme(self):
+        """The theme the page is asked for: --page-theme when given, else the one named like our Saturn's menu (its HELLO
+        title, e.g. AETHER: themes/aether.json), or None."""
+        if self.theme:
+            return self.theme
+        H = self.C.H if self.C is not None else None
+        return theme_name(H.menu_title) if H is not None and H.menu_title else None
+
+    def page_for(self, name):
+        """The page in that theme's look; switchboard's own when it is None, missing or bad (a given one is logged)."""
+        if not name:
+            return self.page
+        theme, why = load_theme(name, self.themes_dir)
+        if theme is None:
+            if self.theme and (name, why) not in self.theme_said:
+                self.theme_said.add((name, why))
+                log.warning("page theme %r: %s; the page keeps switchboard's look", name, why)
+            return self.page
+        return companion_html(theme).encode()
 
     def _state(self):
         st, live = self.C.state()
@@ -8200,18 +8287,20 @@ class Web:
                 self._drop(s)
 
 
-COMPANION_HTML = r"""<!doctype html>
+COMPANION_PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Saturn Online</title>
+<title>@@TITLE@@</title>
 <style>
-:root{--bg:#10131c;--card:#1b2030;--line:#2c3348;--fg:#e8ecf5;--dim:#8b93a8;--acc:#3d7eff;--ok:#2fb36b;--warn:#e0a526;--bad:#e0524c}
+:root{--bg:#10131c;--card:#1b2030;--line:#2c3348;--fg:#e8ecf5;--dim:#8b93a8;--acc:#3d7eff;--ok:#2fb36b;--warn:#e0a526;--bad:#e0524c;
+--hi:var(--acc);--grad:none;--pad-top:12px;--pad-right:12px;--pad-left:12px;--h1-spacing:.04em;--h1-height:1.35}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:760px;margin:0 auto;padding:12px 12px 40px}
+body{margin:0;background:var(--grad) fixed,var(--bg);color:var(--fg);font:17px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:var(--pad-top) var(--pad-right) 40px var(--pad-left)}
 header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:4px 0 12px}
 header>div:first-child{flex:1 1 0;min-width:0}.me{flex:none;max-width:45%}
-h1{font-size:22px;margin:0;letter-spacing:.04em}
+h1{font-size:22px;margin:0;letter-spacing:var(--h1-spacing);line-height:var(--h1-height)}
+h1 small{display:block;font-size:12px;letter-spacing:.32em;color:var(--hi)}
 h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 10px}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 12px}
 .me{text-align:right}.me b{font-size:19px}
@@ -8252,9 +8341,9 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 4px;t
 footer{color:var(--dim);font-size:13px;margin-top:16px}
 .off{opacity:.55}
 #notes form{display:flex;gap:8px;margin-top:10px}#notes input{flex:1;min-width:0;font:inherit;padding:0 10px;border-radius:10px;border:1px solid #3a4360;background:#10131c;color:var(--fg)}
-</style></head>
+</style>@@THEME@@</head>
 <body><main>
-<header><div><h1>SATURN ONLINE</h1><div class="where" id="where"></div></div><div class="me" id="me"></div></header>
+<header><div><h1>@@HEADER@@</h1><div class="where" id="where"></div></div><div class="me" id="me"></div></header>
 <div id="toast" class="toast" hidden></div>
 <div id="app"><section><div class="empty">Connecting to your helper...</div></section></div>
 <section id="notes"><h2>Notes</h2><div id="notelist" class="sub"></div><form id="noteform"><input id="notetext" maxlength="80" placeholder="A note to your room, or the lobby" autocomplete="off"><button>Send</button></form></section>
@@ -8361,11 +8450,15 @@ const DELAY_HELP = {
   breaks: "Like Adaptive, but it only changes in a pause: no pad changes for a second, or a loading wait."};
 
 function renderRoom(r) {
-  const me = S.me.id, host = r.i_host;
+  const me = S.me.id, host = r.i_host, counting = r.phase === "idle" && r.secs != null;
   let h = `<section><h2>Your room</h2>` + askBar();
   h += `<div class="row"><div class="main"><div class="name">${esc(r.host.name)}'s room</div><div class="sub">`;
-  h += chip(r.private ? "PRIVATE" : "PUBLIC") + (r.phase === "playing" ? chip("PLAYING", "ok") : r.playing ? chip("STARTING", "acc") : "") + (host ? chip("YOU ARE THE HOST", "acc") : "");
+  h += chip(r.private ? "PRIVATE" : "PUBLIC") + (r.phase === "playing" ? chip("PLAYING", "ok") : r.playing || counting ? chip("STARTING", "acc") : "") + (host ? chip("YOU ARE THE HOST", "acc") : "");
   h += `</div></div></div>`;
+  if (counting) {
+    h += `<div class="hint"><span>Starting <b>${esc(r.title)}</b> in ${r.secs} s.</span></div>`;
+    if (host) h += `<div class="bar">` + btn("Cancel the start", {op: "decide", what: "cancel"}, "no") + `</div>`;
+  }
   if (r.phase === "loading" || r.phase === "waiting") {
     const n = r.not_loaded.length, secs = r.secs === null ? "" : ` (${r.secs} s)`;
     h += `<div class="hint"><span>Starting <b>${esc(r.title)}</b>${n ? `: waiting for ${n} to load: ${esc(r.not_loaded.join(", "))}` : ": everyone is in"}${secs}. ${backHint()}</span></div>`;
@@ -8430,7 +8523,7 @@ function renderRoom(r) {
   }
   if (host && !r.playing) {
     h += `<div class="bar">` + btn(r.private ? "Make it public" : "Make it private", {op: "private", private: !r.private}, "fit") + `<span class="sub">${r.private ? "Private: only players you invite can join." : "Public: anyone in the lobby can join."}</span></div>`;
-    h += `<div class="bar">` + (r.title ? btn("Start " + r.title, {op: "start"}, "go") : `<button class="go" disabled>Start</button><span class="sub">Pick a game first.</span>`) + `</div>`;
+    if (!counting) h += `<div class="bar">` + (r.title ? btn("Start " + r.title, {op: "start"}, "go") : `<button class="go" disabled>Start</button><span class="sub">Pick a game first.</span>`) + `</div>`;
   }
   h += `<div class="bar">` + (host && r.seats.concat(r.watching).filter((x) => x.id).length > 1 ?
     confirmBtn("Leave the room", "Leave your room? The next player becomes the host.", {op: "leave"}, "no") : btn("Leave the room", {op: "leave"}, "no")) + `</div></section>`;
@@ -8600,6 +8693,71 @@ async function poll(now) {
 poll(true);
 </script></body></html>
 """
+
+
+THEME_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+THEME_VAR_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+THEME_VALUE_RE = re.compile(r"^[^<>{};\\\"]{1,200}$")  # one CSS value: it cannot leave its declaration or the <style>
+THEME_TEXT_MAX = 40
+
+
+def theme_name(title):
+    """The theme a program's title names: AETHER -> aether, SATIATOR MENU -> satiator-menu; None when it names none."""
+    name = re.sub(r"[^a-z0-9_-]+", "-", title.strip().lower()).strip("-")
+    return name if THEME_NAME_RE.match(name) else None
+
+
+def load_theme(name, folder=THEMES_DIR):
+    """(theme, None) from folder/NAME.json, or (None, why). A theme is only a look: {"title": the tab's title,
+    "header": [the header's line, an optional small second line], "color": the browser's theme-color, "vars": {a CSS
+    variable of the page, without its --: one value}}; every key is optional. Nothing in it can stop the helper."""
+    if not isinstance(name, str) or not THEME_NAME_RE.match(name):
+        return None, "not a theme name"
+    try:
+        with open(os.path.join(folder, name + ".json"), encoding="utf-8") as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        return None, "no %s.json in %s" % (name, folder)
+    except (OSError, ValueError) as e:
+        return None, "unreadable: %s" % e
+    if not isinstance(raw, dict):
+        return None, "not a JSON object"
+    title, header, color, cvars = raw.get("title"), raw.get("header", []), raw.get("color"), raw.get("vars", {})
+    if isinstance(header, str):
+        header = [header]
+    if not (isinstance(header, list) and len(header) <= 2 and
+            all(isinstance(x, str) and 0 < len(x) <= THEME_TEXT_MAX for x in header)):
+        return None, "header: one or two short lines"
+    if title is not None and not (isinstance(title, str) and 0 < len(title) <= THEME_TEXT_MAX):
+        return None, "title: one short line"
+    if color is not None and not (isinstance(color, str) and THEME_VALUE_RE.match(color)):
+        return None, "color: one CSS colour"
+    if not isinstance(cvars, dict):
+        return None, "vars: an object"
+    for k, v in cvars.items():
+        if not (THEME_VAR_RE.match(k) and isinstance(v, str) and THEME_VALUE_RE.match(v)):
+            return None, "vars: %r is not a variable name with one CSS value" % (k,)
+    return {"title": title, "header": header, "color": color, "vars": dict(cvars)}, None
+
+
+def _html_text(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def companion_html(theme=None):
+    """The page in a theme's look (load_theme), or switchboard's own (None)."""
+    theme = theme or {}
+    head, header = "", theme.get("header") or ["SATURN ONLINE"]
+    if theme.get("color"):
+        head += '\n<meta name="theme-color" content="%s">' % _html_text(theme["color"])
+    if theme.get("vars"):
+        head += "\n<style>:root{%s}</style>" % ";".join("--%s:%s" % kv for kv in sorted(theme["vars"].items()))
+    h1 = _html_text(header[0]) + ("<small>%s</small>" % _html_text(header[1]) if len(header) > 1 else "")
+    fill = {"TITLE": _html_text(theme.get("title") or "Saturn Online"), "THEME": head, "HEADER": h1}
+    return re.sub(r"@@(TITLE|THEME|HEADER)@@", lambda m: fill[m.group(1)], COMPANION_PAGE)    # one pass: text stays text
+
+
+COMPANION_HTML = companion_html()
 
 
 class Server:
@@ -9016,6 +9174,9 @@ def build_parser():
     ap.add_argument("--web-host", default=os.environ.get("SBHELPER_WEB_HOST", "auto"),
                     help="its address: auto (--udp-host if one is set, else this host's private LAN address), or a "
                          "private address; never 0.0.0.0 or a public address")
+    ap.add_argument("--page-theme", metavar="NAME", default=os.environ.get("SBHELPER_PAGE_THEME") or None,
+                    help="the companion page's look: themes/NAME.json beside this script (default: the theme named "
+                         "like this Saturn's menu, e.g. AETHER: aether.json, when there is one; else switchboard's)")
     ap.add_argument("--log-level", default="info")
     return ap
 
@@ -9050,6 +9211,8 @@ def main(argv=None):
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
         return 1
     srv.status_file = os.path.join(os.path.dirname(os.path.abspath(state)), STATUS_FILE)
+    if srv.web:
+        srv.web.theme = a.page_theme
     log.info("version %d listening on %s:%d pid %d; player file %s; links on UDP %d id %s room %s; lobby %s", VERSION,
              a.host, srv.addr[1], os.getpid(), a.player_file, links.port, links.hid.hex(), a.room, a.lobby)
     log.info("games from %s; %s", ", ".join(shelf.searched()) or "(no games folder)",

@@ -20,7 +20,7 @@
 #define SB_CAP_LOBBY_DISC 0x00000400u /* helper: PICK of SB_PICK_LOBBY loads the lobby disc here */
 #define SB_CAP_SAVE    0x00000800u    /* SAVE_PUT and SAVE? (a lockstep session's shared save); client: it sends one */
 #define SB_CAP_MENU_RETURN 0x00002000u /* client: a game disc that takes LOAD of SB_PICK_LOBBY (back to its menu) */
-#define SB_CAP_PINGS   0x00004000u    /* client: it reads each row's ping (STATE, ROOM) and ROOM's Ready mask */
+#define SB_CAP_PINGS   0x00004000u    /* client: STATE / ROOM add each row's ping, ROOM the Ready mask, the start's ms */
 #define SB_PICK_LOBBY  0xFFFFFFFFu
 #define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY)
 

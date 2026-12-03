@@ -59,6 +59,12 @@ static int starting(const panel_t* p)
     return my_room(p) && (p->room.phase == SB_PH_LOADING || p->room.phase == SB_PH_WAITING);
 }
 
+/* The host's Start counts down before the load (the helper's STATE seconds while the room is still idle). */
+static int counting(const panel_t* p)
+{
+    return my_room(p) && p->room.phase == SB_PH_IDLE && !(p->room.flags & SB_RF_PLAYING) && sbc_room_secs != 0xFF;
+}
+
 static const sb_room_entry_t* room_entry(const panel_t* p, uint8_t handle)
 {
     for (int i = 0; p->have_rooms && i < p->rooms.n; i++)
@@ -647,6 +653,7 @@ static void room_rows(panel_t* p)
     int alone = taken + watching < 2, used = used_seats(p), playing = room_playing(p);
     if (starting(p)) start_rows(p, host);
     else if (playing) playing_rows(p);
+    else if (counting(p)) { s = add(p, R_INFO, 0); ps(&s, "Starting in "); pnum(&s, sbc_room_secs); ps(&s, " s"); }
     else if (news_up(p)) news_rows(p);
     else {
         const sb_member_t* me = member(p, 0);
@@ -736,6 +743,7 @@ static void room_rows(panel_t* p)
     if (host) {
         if (starting(p)) start_choices(p);
         else if (playing) line(p, R_END, 0, "End the game for everyone");
+        else if (counting(p)) line(p, R_DCANCEL, 0, "Cancel the start");
         else {
             owner_offer(p);
             line(p, alone || !r->game ? R_INFO : R_START, 0, "Start the game");

@@ -1,0 +1,20 @@
+{
+  "title": "Aether Online",
+  "header": ["AETHER", "ONLINE"],
+  "color": "#0a1438",
+  "vars": {
+    "bg": "#0a1438",
+    "card": "rgba(8,12,26,.72)",
+    "line": "#24345e",
+    "fg": "#e8eef8",
+    "dim": "#93a6c8",
+    "acc": "#409cff",
+    "hi": "#78c8ff",
+    "grad": "linear-gradient(180deg,#1c3c8c 0,#0a1438 420px)",
+    "pad-top": "max(12px,env(safe-area-inset-top))",
+    "pad-right": "max(12px,env(safe-area-inset-right))",
+    "pad-left": "max(12px,env(safe-area-inset-left))",
+    "h1-spacing": ".12em",
+    "h1-height": "1.05"
+  }
+}

@@ -899,5 +899,169 @@ class AskMidGame(Page):
         self.assertIn("Give P2", render_room(self.get(wa)))
 
 
+class Countdown(Page):
+    """The Start's countdown on the page: every member sees the seconds (the room's secs); the host can cancel it."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
+        sb.START_COUNT_S = 5.0
+
+    def room3(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(wb)["rooms"][0]["id"]
+        for w in (wb, wc):
+            self.do(w, op="join", room=rid)
+        self.until(lambda: self.seat_names(wa)[:3] == ["A", "B", "C"], 5, "seated")
+        return (a, b, c), (wa, wb, wc)
+
+    def test_every_page_shows_the_seconds_and_the_hosts_cancel_stops_it(self):
+        (a, b, c), (wa, wb, wc) = self.room3()
+        self.assertIsNone(self.get(wb)["room"]["secs"])
+        self.assertEqual(self.do(wa, op="start"), (200, {"ok": True, "arg": 3}))
+        self.advance(1.5)
+        for w in (wa, wb, wc):
+            r = self.get(w)["room"]
+            self.assertEqual(r["phase"], "idle")
+            self.assertIn(r["secs"], (3, 4))
+        self.assertEqual(self.do(wb, op="decide", what="cancel")[0], 403)     # a guest cannot
+        self.assertEqual(self.do(wa, op="decide", what="cancel"), (200, {"ok": True, "arg": 0}))
+        self.advance(1.0)
+        self.assertIsNone(self.get(wb)["room"]["secs"])
+        self.advance(sb.START_COUNT_S + 1.0)
+        self.assertEqual((self.get(wb)["room"]["phase"], a.rooms.room().start), ("idle", None))
+
+    @unittest.skipUnless(NODE, "node is needed to run the page's script")
+    def test_the_page_says_starting_in_and_only_the_host_has_cancel(self):
+        (a, b, c), (wa, wb, wc) = self.room3()
+        self.assertIn("Start SATURN BOMBERMAN", render_room(self.get(wa)))
+        self.do(wa, op="start")
+        self.advance(1.5)
+        ha, hb = render_room(self.get(wa)), render_room(self.get(wb))
+        for h in (ha, hb):
+            self.assertRegex(h, r"Starting <b>SATURN BOMBERMAN</b> in [34] s")
+        self.assertIn("Cancel the start", ha)
+        self.assertNotIn("Start SATURN BOMBERMAN", ha)          # Start is Cancel while it counts
+        self.assertNotIn("Cancel the start", hb)
+
+
+class Theme(Page):
+    """The page's look: a theme file (themes/NAME.json: CSS variables and the header's text) picked by --page-theme NAME,
+    else the one named like this Saturn's menu (its HELLO title); switchboard's own when there is none or it is bad."""
+
+    def setUp(self):
+        super().setUp()
+        self.themes = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.themes)
+
+    def html(self, w):
+        status, kind, body, park = w.handle("GET", "/", "", LAN_HOST, b"", "192.168.1.30")
+        self.assertEqual((status, kind, park), (200, "text/html; charset=utf-8", None))
+        return body.decode()
+
+    def hello(self, w, title, caps, game=0):
+        h = w.C.H
+        call = h.new_call()
+        body = bytes([5]) + struct.pack(">II", caps, game) + bytes([len(title)]) + title
+        self.assertEqual(sb.Decoder().feed(h.handle(call, sb.T_HELLO, 1, body))[0][0], sb.T_WELCOME)
+
+    def theme(self, name, raw):
+        with open(os.path.join(self.themes, name + ".json"), "w", encoding="utf-8") as f:
+            f.write(raw if isinstance(raw, str) else json.dumps(raw))
+
+    def web(self):
+        (a,), (w,) = self.pages("ANNA")
+        w.themes_dir = self.themes
+        return w
+
+    def test_the_switchboard_look_by_default(self):
+        w = self.web()
+        page = self.html(w)
+        self.assertEqual(page.encode(), w.page)
+        self.assertEqual(page, sb.COMPANION_HTML)
+        self.assertIn("<title>Saturn Online</title>", page)
+        self.assertIn("<h1>SATURN ONLINE</h1>", page)
+        self.assertNotIn("@@", page)
+        self.assertNotIn("theme-color", page)
+
+    def test_the_shipped_aether_theme_mirrors_aethers_look(self):
+        theme, why = sb.load_theme("aether")                    # helper/themes/aether.json
+        self.assertIsNone(why)
+        self.assertEqual((theme["title"], theme["header"], theme["color"]), ("Aether Online", ["AETHER", "ONLINE"], "#0a1438"))
+        page = sb.companion_html(theme)
+        self.assertIn("<title>Aether Online</title>", page)
+        self.assertIn('<meta name="theme-color" content="#0a1438">', page)
+        self.assertIn("<h1>AETHER<small>ONLINE</small></h1>", page)
+        self.assertIn("--grad:linear-gradient(180deg,#1c3c8c 0,#0a1438 420px)", page)
+        self.assertIn("--bg:#0a1438", page)
+        self.assertNotIn("SATURN ONLINE", page)
+        self.assertEqual(page.split("<script>")[1], sb.COMPANION_HTML.split("<script>")[1])   # the same page otherwise
+
+    def test_every_theme_variable_is_one_the_page_uses(self):
+        theme, _ = sb.load_theme("aether")
+        for k in theme["vars"]:
+            self.assertIn("var(--%s)" % k, sb.COMPANION_PAGE, k)
+
+    def test_a_given_theme_is_served_and_wins_over_the_menu(self):
+        self.theme("pink", {"title": "Pink", "header": "PINK", "vars": {"bg": "#ff00aa"}})
+        w = self.web()
+        w.theme = "pink"
+        self.hello(w, b"AETHER", 0x435F)
+        page = self.html(w)
+        self.assertIn("<title>Pink</title>", page)
+        self.assertIn("<h1>PINK</h1>", page)
+        self.assertIn("<style>:root{--bg:#ff00aa}</style></head>", page)
+
+    def test_the_menu_names_the_theme_a_game_keeps_it_another_program_replaces_it(self):
+        self.theme("aether", {"header": ["AETHER", "ONLINE"]})
+        w = self.web()
+        self.assertIn("<h1>SATURN ONLINE</h1>", self.html(w))
+        self.hello(w, b"AETHER", 0x435F)
+        self.assertIn("<h1>AETHER<small>ONLINE</small></h1>", self.html(w))
+        self.hello(w, b"SATURN BOMBERMAN", 0x5F | sb.CAP_MENU_RETURN, BM)   # its game: the menu's theme stays
+        self.assertIn("<h1>AETHER<small>ONLINE</small></h1>", self.html(w))
+        self.hello(w, b"SWITCHBOARD", 0x5F)                       # a switchboard disc (game 0, no LOADS_DISCS)
+        self.assertIn("<h1>SATURN ONLINE</h1>", self.html(w))
+        self.hello(w, b"AETHER", 0x435F)
+        self.hello(w, b"SATIATOR MENU", 0x35F | sb.CAP_PINGS)    # another menu, pings or not: no such theme
+        self.assertIn("<h1>SATURN ONLINE</h1>", self.html(w))
+
+    def test_a_theme_file_is_named_from_the_title(self):
+        self.assertEqual([sb.theme_name(t) for t in ("AETHER", "SATIATOR MENU", " Kai 2 ", "../etc", "")],
+                         ["aether", "satiator-menu", "kai-2", "etc", None])
+
+    def test_a_missing_or_bad_theme_never_stops_the_page(self):
+        w = self.web()
+        bad = {"broken": "{not json", "list": "[1, 2]", "escape": {"vars": {"bg": "red}</style><script>x()"}},
+               "varname": {"vars": {"bg;color": "red"}}, "quote": {"color": '"><script>'},
+               "header": {"header": ["A", "B", "C"]}, "long": {"title": "x" * 200}}
+        for name, raw in bad.items():
+            self.theme(name, raw)
+        with self.assertLogs("sbhelper", "WARNING") as got:
+            for name in list(bad) + ["nosuch", "../aether"]:
+                w.theme = name
+                self.assertEqual(self.html(w), sb.COMPANION_HTML, name)
+            self.html(w)                                        # each problem is logged once
+        self.assertEqual(len(got.output), len(bad) + 2)
+        self.theme("odd", {"title": "<b>&", "header": ["<i>"]})    # text is text
+        w.theme = "odd"
+        page = self.html(w)
+        self.assertIn("<title>&lt;b&gt;&amp;</title>", page)
+        self.assertIn("<h1>&lt;i&gt;</h1>", page)
+
+    def test_a_token_in_a_themes_text_is_only_text(self):
+        page = sb.companion_html({"title": "@@THEME@@", "header": ["@@TITLE@@", "@@HEADER@@"], "vars": {"bg": "red"}})
+        self.assertIn("<title>@@THEME@@</title>", page)
+        self.assertIn("<h1>@@TITLE@@<small>@@HEADER@@</small></h1>", page)
+        self.assertIn("<style>:root{--bg:red}</style></head>", page)
+
+    def test_the_option(self):
+        self.assertIsNone(sb.build_parser().parse_args([]).page_theme)
+        self.assertEqual(sb.build_parser().parse_args(["--page-theme", "aether"]).page_theme, "aether")
+
+
 if __name__ == "__main__":
     unittest.main()

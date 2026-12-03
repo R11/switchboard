@@ -86,7 +86,8 @@ Log lines that show it working:
 - `journalctl -u dreampi -n 100` after a Saturn dials 7926: `ATA`, then `ATA: CONNECT... after N s` (the modem's own CONNECT line). A failed
   answer shows `ATA: NO CARRIER after ...` or `ATA: no CONNECT in 25 s; listening again`.
 - In a browser on your home network, `http://<pi address>:7926/` shows the lobby, the rooms and your room. It
-  listens only on private addresses, never on the internet side.
+  listens only on private addresses, never on the internet side. Its look can come from a theme file the installer
+  copies to `/home/pi/sbhelper/themes/` (`aether.json` for Aether's menu; notes/design.md, *The browser companion*).
 
 ## 5. DreamPi's auto-updater
 

@@ -731,7 +731,7 @@ static void bm_start(uint8_t phase, int hosting)
     fake.room.phase = phase;
     fake.room.used = 12;
     fake.st.want = BM;
-    sbc_room_secs = 45;
+    sbc_room_secs = phase == SB_PH_IDLE ? 0xFF : 45;      /* idle: no countdown (STATE says 0xFF) */
 }
 
 static void test_room_start_feedback(void)
@@ -773,6 +773,40 @@ static void test_room_start_feedback(void)
     draw();
     CHECK(P.screen == PANEL_S_MESSAGE && strstr(shot.text[1], "The game is starting") == shot.text[1], "'%s'",
           shot.text[1]);
+}
+
+static void test_room_start_countdown(void)
+{
+    start("rooms: the host's Start counts down on every console first; the host can cancel it");
+    bm_start(SB_PH_IDLE, 1);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    fake.room.row[1].flags = fake.room.row[2].flags = 0;
+    fake.st.want = 0;
+    sbc_room_secs = 4;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("Starting in 4 s") == 0, "the seconds from STATE");
+    CHECK(row_of("Start the game") < 0 && row_of("Cancel the start") >= 0, "Start is Cancel while it counts");
+    sbc_room_secs = 3;
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("Starting in 3 s") == 0, "it moves with STATE");
+    fake.log[0] = '\0';
+    choose("Cancel the start");
+    CHECK(strstr(fake.log, "do 12 3 0;") != 0, "DECIDE cancel: %s", fake.log);
+    sbc_room_secs = 0xFF;
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("Starting in 3 s") < 0 && row_of("Start the game") >= 0, "cancelled: Start again");
+
+    start("rooms: a member sees the countdown, without the cancel");
+    bm_start(SB_PH_IDLE, 0);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    fake.room.row[1].flags = fake.room.row[2].flags = 0;
+    fake.st.want = 0;
+    sbc_room_secs = 5;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("Starting in 5 s") == 0, "the same seconds");
+    CHECK(row_of("Cancel the start") < 0 && row_of("Leave the room") >= 0, "no cancel; leave stays");
 }
 
 static void test_room_start_without_them(void)
@@ -1929,6 +1963,7 @@ int main(void)
     test_rooms_host();
     test_room_invite_prompt();
     test_room_start_feedback();
+    test_room_start_countdown();
     test_room_start_without_them();
     test_seats_past_the_game_sit_out();
     test_owners_are_offered_the_seats();

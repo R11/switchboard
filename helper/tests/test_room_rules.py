@@ -780,6 +780,22 @@ def room_ready(body):
     return dict((nm, bool(mask >> i & 1)) for i, nm in enumerate(names[:k]))
 
 
+def room_count(body):
+    """The ms left on the host's Start countdown from a T_ROOM body's first page: the u16 after the Ready mask."""
+    total, start, n = body[11:14]
+    off = 14
+    for _ in range(n):
+        off += 5 + body[off + 4]
+    off += 2
+    off += 1 + 1 + body[off + 1]
+    off += 2
+    off += 1 + body[off]
+    off += 1 + 2 * body[off]
+    off += 1 + 2                                                # the Ready mask
+    assert off + 2 == len(body), (off, len(body))               # the last field of the tail
+    return struct.unpack(">H", body[off:off + 2])[0]
+
+
 class Ready(Aether):
     """A member says Ready (ROOM_DO 19) or not (20); every member's Saturn reads it in its ROOM (after the pings: the
     member rows' count and a 16-bit mask). It only shows: the host's Start does not wait for it. A start clears it;
@@ -818,7 +834,7 @@ class Ready(Aether):
         self.advance(1.0)
         self.assertEqual(self.room(ha, ca), {"A": True, "B": False, "C": False})
         self.assertEqual(a.rooms.start()[0], 0)                 # C was not ready: the start does not wait for it
-        self.advance(1.0)
+        self.advance(sb.START_COUNT_S + 1.0)                    # (a pings client's host: after its countdown)
         self.assertEqual(a.rooms.room().ready, [])
         self.assertEqual(a.rooms.set_ready(True), (sb.E_STARTING, 0))     # refused while it starts
         self.do(hb, cb, sb.RO_READY)                            # a guest's: the host refuses it
@@ -847,6 +863,154 @@ class Ready(Aether):
         self.assertEqual((u.ready, u.line), ([b"W" * 8], [b"H" * 8]))
         old = sb.room_unpack(body[:-9], 0.0)                    # an older helper's body: it ends at the line
         self.assertEqual((old.ready, old.line), ([], [b"H" * 8]))
+
+
+class Countdown(Aether):
+    """Every room's Start counts down START_COUNT_S (5 s) before its start (the load) begins, whoever hosts. Every
+    member's STATE seconds byte (and the page's secs) shows it; a pings client's ROOM also carries the ms left after
+    the Ready mask (u16, 0: none runs), so every menu shows the same number; the host's cancel (ROOM_DO DECIDE,
+    DEC_CANCEL) clears it and nothing loads."""
+
+    helper = Ready.helper                                       # Aether's menu: its ROOM carries the ms
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
+        sb.START_COUNT_S = 5.0                                  # the helper's own (the other suites load at once)
+
+    def count(self, h, call):
+        t, _, body = sb.Decoder().feed(h.handle(call, sb.T_ROOM_Q, 41, b"\0"))[0]
+        self.assertEqual(t, sb.T_ROOM)
+        self.assertLessEqual(len(body), sb.MAX_LEN)
+        return room_count(body)
+
+    def test_start_counts_down_on_every_console_then_loads(self):
+        self.assertEqual(sb.START_COUNT_S, 5.0)
+        a, b, c = self.bm_room("A", "B", "C")
+        ha, ca = self.helper(a)
+        hb, cb = self.helper(b)
+        self.assertEqual((self.count(ha, ca), self.count(hb, cb)), (0, 0))
+        self.assertEqual(self.do(ha, ca, sb.RO_START), (0, 3))
+        self.assertEqual(self.count(ha, ca), 5000)
+        self.assertEqual(a.rooms.room().phase, sb.PH_IDLE)      # nothing loads yet
+        self.advance(1.0)
+        na, nb = self.count(ha, ca), self.count(hb, cb)
+        self.assertTrue(3900 <= na <= 4000, na)
+        self.assertLessEqual(abs(na - nb), 250)                 # the guest's is the host's, one test tick later
+        self.assertEqual(self.do(ha, ca, sb.RO_START), (0, 3))  # pressed again: the countdown stands
+        self.assertTrue(3900 <= self.count(ha, ca) <= 4000)
+        self.assertIsNone(a.rooms.room().start)
+        self.advance(sb.START_COUNT_S - 1.0 + 0.5)
+        r = a.rooms.room()
+        self.assertEqual((r.phase, r.count_end), (sb.PH_LOADING, None))
+        self.assertIsNotNone(r.start)
+        self.advance(1.0)
+        self.assertEqual((self.count(ha, ca), self.count(hb, cb)), (0, 0))
+        self.assertEqual(b.rooms.room().phase, sb.PH_LOADING)
+
+    def test_the_hosts_cancel_clears_it_and_nothing_loads(self):
+        a, b = self.bm_room("A", "B")
+        ha, ca = self.helper(a)
+        hb, cb = self.helper(b)
+        self.assertEqual(self.do(ha, ca, sb.RO_START), (0, 2))
+        self.advance(1.0)
+        self.assertGreater(self.count(hb, cb), 0)
+        self.assertEqual(self.do(hb, cb, sb.RO_DECIDE, sb.DEC_CANCEL)[0], sb.E_NOT_HOST)    # a guest cannot
+        self.assertEqual(self.do(ha, ca, sb.RO_DECIDE, sb.DEC_CANCEL), (0, 0))
+        self.advance(1.0)
+        self.assertEqual((self.count(ha, ca), self.count(hb, cb)), (0, 0))
+        self.advance(sb.START_COUNT_S + 1.0)
+        r = a.rooms.room()
+        self.assertEqual((r.phase, r.start, r.playing), (sb.PH_IDLE, None, False))
+
+    def test_another_game_or_a_new_host_clears_it(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertEqual(a.rooms.start(), (0, 3))
+        a.rooms.set_game(DH)
+        self.assertIsNone(a.rooms.room().count_end)
+        self.assertEqual(a.rooms.start()[0], 0)
+        self.advance(1.0)
+        self.assertIsNotNone(b.rooms.room().count_end)
+        a.rooms.leave()                                         # B hosts now: A's countdown is not B's
+        self.until(lambda: b.rooms.room().host == b.hid, 10, "B hosts")
+        self.assertIsNone(b.rooms.room().count_end)
+        self.advance(sb.START_COUNT_S + 1.0)
+        self.assertEqual(b.rooms.room().phase, sb.PH_IDLE)
+
+    def test_when_nobody_is_left_at_its_end_it_just_stops(self):
+        a, b = self.bm_room("A", "B")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        b.rooms.leave()
+        self.advance(sb.START_COUNT_S + 1.0)
+        r = a.rooms.room()
+        self.assertEqual((r.phase, r.count_end, r.start), (sb.PH_IDLE, None, None))
+        self.assertEqual(a.rooms.news_now()[1], "The start stopped: nobody to play")   # said, not just gone
+
+    def test_its_start_is_news_on_every_console_for_a_disc_that_shows_no_seconds(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.advance(1.0)
+        for l in (a, b, c):
+            self.assertEqual(l.rooms.news_now()[1], "Starting in 5 s", l.name)
+
+    def test_the_hosts_end_game_cancels_it_for_a_disc_without_decide(self):
+        a, b = self.bm_room("A", "B")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        self.assertEqual(a.rooms.end_game(), (0, 0))            # ROOM_DO 13 in the idle room
+        self.assertIsNone(a.rooms.room().count_end)
+        self.advance(1.0)
+        self.assertEqual((b.rooms.room().count_end, b.rooms.news_now()[1]), (None, "A cancelled the start"))
+        self.advance(sb.START_COUNT_S + 1.0)
+        r = a.rooms.room()
+        self.assertEqual((r.phase, r.start), (sb.PH_IDLE, None))
+
+    def test_any_host_counts_down_and_every_consoles_state_shows_the_seconds(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertFalse(a.pings_client or b.pings_client)     # a switchboard host and guests: no pings
+        self.assertEqual(a.state_body(True, 0, 5, 0)[-1], 0xFF)
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.assertEqual(a.rooms.start(), (0, 3))               # pressed again: it stands, the same answer
+        self.assertEqual((a.rooms.room().phase, a.rooms.room().start), (sb.PH_IDLE, None))
+        self.assertEqual(a.rooms.countdown(), 5)
+        self.advance(1.5)                                       # (a guest's copy: one room's trip behind)
+        for l in (a, b, c):                                     # STATE's seconds byte, the panel's and the menus'
+            self.assertIn(l.rooms.countdown(), (3, 4), l.name)
+            self.assertEqual(l.state_body(True, 0, 5, 0)[-1], l.rooms.countdown())
+        self.advance(sb.START_COUNT_S)
+        self.assertEqual(a.rooms.room().phase, sb.PH_LOADING)
+        self.assertLessEqual(a.rooms.countdown(), sb.START_LOAD_S)     # on to the load's own seconds
+
+    def test_a_guest_that_takes_over_from_a_gone_host_drops_its_countdown(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        sb.START_COUNT_S = 60.0                                 # still running when B notices A is gone
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.advance(1.0)
+        self.assertIsNotNone(b.rooms.room().count_end)
+        self.net.down.add(a.sock)
+        self.until(lambda: b.rooms.room() is not None and b.rooms.room().host == b.hid,
+                   sb.LOSS_S + sb.ROOM_LOST_S + 5, "B hosts", dt=0.5)
+        self.assertIsNone(b.rooms.room().count_end)
+        self.assertIsNone(b.rooms.countdown())
+        self.until(lambda: c.rooms.room().host == b.hid and c.rooms.room().count_end is None, 5, "C hears B's room")
+        self.advance(sb.START_COUNT_S + 1.0, dt=0.5)
+        r = b.rooms.room()
+        self.assertEqual((r.phase, r.start), (sb.PH_IDLE, None))
+
+    def test_it_travels_between_helpers_and_an_older_reader_stops_before_it(self):
+        r = sb.Room(0x1234, b"H" * 8, 0.0)
+        r.members = [b"H" * 8, b"W" * 8]
+        r.count_end = 10.0
+        body = sb.room_pack(r, 7.5)
+        self.assertEqual(body[-2:], b"\x09\xc4")               # 2500 ms
+        u = sb.room_unpack(body, 100.0)
+        self.assertAlmostEqual(u.count_end, 102.5)
+        self.assertEqual((u.line, u.ready), ([], []))
+        self.assertIsNone(sb.room_unpack(body[:-2], 100.0).count_end)   # an older helper's body ends at the Ready list
+        r.count_end = None
+        self.assertIsNone(sb.room_unpack(sb.room_pack(r, 7.5), 100.0).count_end)
+        r.count_end = 7.0                                       # due, not fired yet: 1 ms, still running
+        self.assertEqual(sb.count_ms(r, 7.5), 1)
 
 
 if __name__ == "__main__":
