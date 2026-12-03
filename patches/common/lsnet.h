@@ -1,7 +1,8 @@
 /* The lockstep transport every game hook includes; the wire is helper/sbhelper.py's (ls_up, ls_down, LsDownParser).
  * The hook defines LS_SEATS (1-10), LS_PADW (bytes per pad) and as needed LS_QN, LS_TX_MASKED (its UART work also runs
  * in an interrupt), LS_KEEPALIVE, LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
- * LS_IO_INLINE, and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run. */
+ * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose
+ * low 6 bits go up every 4th run. S.local is active high, Start A C B in bits 3-0 of its first byte. */
 
 #ifndef LS_QN
 #define LS_QN 32
@@ -26,6 +27,7 @@
 #define LS_NONE     31              /* LEAD: fewest bundles held at a step since our last packet (NONE: no step) */
 #define LS_EVERY    0x20            /* LEAD: we send every run */
 #define LS_RESETS   0x40            /* LEAD: we take RESET */
+#define LS_LEAVING  0x80            /* LEAD: this pad is A+B+C+Start: our player leaves the game (the helper idles it) */
 #define LS_STALL    0x80            /* info: we wait for this run's bundle */
 #define LS_VALID    0x40            /* info: the low 6 bits are S.aux[run & 3], or the hash at run & 3 == 0 */
 #define LS_UPK      5               /* an unchanged pad goes up every LS_UPK runs (helper LS_UPK) */
@@ -37,10 +39,12 @@
 typedef unsigned short ls_pad;
 #define LS_PAD_SYNC   0xFFFF        /* helper LS_SYNC, LS_ABSENT: pads no player can send */
 #define LS_PAD_ABSENT 0xFFFE
+#define LS_LEAVE      0x0F00        /* Start A C B */
 #else
 typedef unsigned char ls_pad;
 #define LS_PAD_SYNC   0xFF
 #define LS_PAD_ABSENT 0xFE
+#define LS_LEAVE      0x0F
 #endif
 #if LS_SEATS > 8
 typedef unsigned short ls_mask;
@@ -304,7 +308,11 @@ LS_FN void ls_send(ls_pad pad, unsigned char info)
 #endif
     c = ls_out(ls_out(c, (unsigned char)pad), info);
     if (S.v3) {
-        c = ls_out(c, S.lo | (S.every ? LS_EVERY : 0) | LS_RESETS);
+        c = ls_out(c, S.lo | (S.every ? LS_EVERY : 0) | LS_RESETS | ((pad & LS_LEAVE) == LS_LEAVE
+#ifdef LS_SENDS_SYNC
+                                                                    && pad != LS_PAD_SYNC
+#endif
+                                                                    ? LS_LEAVING : 0));
         S.lo = LS_NONE;
     }
     ls_wr(c);
