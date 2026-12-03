@@ -44,6 +44,7 @@ new ones beside them. Nothing commercial is in this repository.
 | `helper/` | the helper (Python 3, stdlib only) and its DreamPi installer |
 | `patches/<game>/` | lockstep hooks and the scripts that lay out each retail disc |
 | `mkonline.py`, `mkdisc.py`, `mkdesc.py`, `mkcue.py` | the patcher |
+| `games.json`, `mkmanifest.py` | the release's list of online discs, for card menus ([patch-your-own.md](docs/patch-your-own.md#gamesjson)) |
 | `docker/Dockerfile` | the SH-2 toolchain the build runs in |
 | `rig/` | the test bench (Mac Beetle, MiSTer, bots) |
 | `notes/` | design notes; `notes/design.md` is the long form |

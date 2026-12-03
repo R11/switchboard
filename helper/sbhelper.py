@@ -5706,8 +5706,8 @@ def _iso_records(read, lba, size):
         i += n
 
 
-def read_disc(cue):
-    """(match id, disc title) from the payload mkdisc.py put in XBAND/XBAND.BIN, or None if it has none."""
+def xband_blob(cue):
+    """XBAND/XBAND.BIN's bytes from a disc's Track 01, or None."""
     bin_path = _cue_track1(cue)
     if bin_path is None:
         return None
@@ -5728,6 +5728,14 @@ def read_disc(cue):
                 return None
             blob = b"".join(read(fb[1] + k) for k in range((fb[2] + SECTOR_USER - 1) // SECTOR_USER))[:fb[2]]
     except (OSError, struct.error, IndexError):
+        return None
+    return blob
+
+
+def read_disc(cue):
+    """(match id, disc title) from the payload mkdisc.py put in XBAND/XBAND.BIN, or None if it has none."""
+    blob = xband_blob(cue)
+    if blob is None:
         return None
     for magic, extra in ((b"FDP2", 0), (b"FDP3", 4), (b"FDP4", 24)):     # FDP3: a mailbox follows the sizes; FDP4: then the save
         size = struct.calcsize(PAYLOAD_FMT)
