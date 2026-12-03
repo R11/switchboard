@@ -12,7 +12,7 @@ import time
 from modemline import ModemLine, Uart16550
 
 SYNC, SPAN, UPSYNC2, RATE, UPSYNC3, RESET = 0xA5, 0xA7, 0xA6, 0xA8, 0xA4, 0xA9
-NONE, EVERY = 31, 0x20
+NONE, EVERY, LEAVING = 31, 0x20, 0x80
 STALL, VALID = 0x80, 0x40
 QN, UPK = 32, 5
 FIELD_S = 1 / 59.94
@@ -149,7 +149,9 @@ class HookConsole:
     def send_pkt(self, run8, pad, info):
         body = bytes([run8 & 0xFF]) + (pad & ((1 << 8 * self.width) - 1)).to_bytes(self.width, "big") + bytes([info])
         if self.v3:
-            body += bytes([self.lo | (EVERY if self.every else 0)])
+            leave = 0x0F00 if self.width == 2 else 0x0F            # lsnet.h's LS_LEAVE: START A C B
+            body += bytes([self.lo | (EVERY if self.every else 0) |
+                           (LEAVING if pad & leave == leave and pad != (1 << 8 * self.width) - 1 else 0)])
             self.lo = NONE
         c = 0x5A
         for x in body:

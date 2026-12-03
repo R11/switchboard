@@ -6,7 +6,7 @@
 panel/tests/run.sh                                   # the panel's host tests
 python3 panel/tests/prove_fail.py                    # the panel tests catch broken panels
 cd helper/tests
-python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms test_lockstep test_switch
+python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms test_lockstep test_switch test_leave
 python3 -m unittest test_e2e test_web test_dial      # several helpers and a local matchmaker
 python3 prove_fail.py                                # every helper mutation must be caught (about 40 min)
 ./py37.sh                                            # the suites under Python 3.7 in Docker (the DreamPi's python3)

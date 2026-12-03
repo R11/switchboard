@@ -55,7 +55,7 @@ CTL_PORT = 7791
 LOST_S = 120                    # an intro movie on the slowest console holds every seat this long
 BOOT_S = 2.0                    # a reset: the disc's switchboard calls the helper again after this
 PAD_C = 0x02
-MODES = ("idle", "select", "play", "walk", "busy", "tank", "tankup", "heat")
+MODES = ("idle", "select", "play", "walk", "busy", "tank", "tankup", "heat", "abcs")
 LOBBY = (0, b"SATURN ONLINE")
 
 
@@ -323,12 +323,15 @@ class Bot:
         if mode in ("play", "walk") and not self.host_standin:
             p = bot_pad(self.seat or 0, r)
             return p & ~PAD_C if mode == "walk" else p
+        if mode == "abcs":                      # A+B+C+START held: the hook's leave
+            return 0x0F00 if getattr(self, "width", 1) == 2 else 0x0F
         if mode == "select" and not self.host_standin:
             t = r - self.mode_from - 6 * (self.seat or 0)
             return PAD_C if 0 <= t < 180 and t % 60 < 6 else 0
         return 0
 
     def session(self, s, seats, width):
+        self.width = width
         self.sessions += 1
         self.runs = self.stalls = 0
         self.mode_serial = -1

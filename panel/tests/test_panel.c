@@ -135,6 +135,16 @@ static void lobby_of_four(void)
 
 /* ---- tests ---- */
 
+static void test_returning_row(void)
+{
+    start("lobby rows: a player who left a game for the room says Returning");
+    fake.st.lobby = SB_LB_IN;
+    fake_peer(1, "MAC", SB_W_RETURNING, 0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of(" MAC   Returning") >= 0, "no Returning row");
+    if (row_of(" MAC   Returning") < 0) dump();
+}
+
 static void test_lobby_rows(void)
 {
     start("lobby rows: statuses and the helper's games with no partner");
@@ -1901,6 +1911,7 @@ static void test_delay_mode(void)
 int main(void)
 {
     test_lobby_rows();
+    test_returning_row();
     test_pages();
     test_partner_games();
     test_ask_prompt();

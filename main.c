@@ -563,7 +563,8 @@ static void link_close(void)
 
 static uint32_t hello_caps(void)
 {
-    return SB_CAPS | PANEL_CAPS | (g_save_addr ? SB_CAP_SAVE : 0) | (g_sat > 0 ? SB_CAP_LOADS_DISCS : 0);
+    return SB_CAPS | PANEL_CAPS | SB_CAP_MENU_RETURN | (g_save_addr ? SB_CAP_SAVE : 0) |
+           (g_sat > 0 ? SB_CAP_LOADS_DISCS : 0);
 }
 
 static bool helper_hello(void)
@@ -791,6 +792,16 @@ static void pn_load(const sb_load_t* l)
     panel_message(&PN, "Online", msg);
 }
 
+/* Returns only if the Satiator menu did not load; the panel says why and calls the helper again. */
+static void pn_to_satiator(void)
+{
+    say("Back to the Satiator menu...");
+    bool sat = to_satiator();
+    panel_busy(&PN, 0);
+    pn_online();
+    panel_message(&PN, "Online", sat ? "The Satiator menu did not load." : "No Satiator answered.");
+}
+
 /* One of the disc's own calls (offline_rows); returns only if no game started. */
 static void pn_own_call(int pick)
 {
@@ -864,11 +875,7 @@ static void __attribute__((noreturn)) panel_ui(void)
         if (ev == PANEL_EV_CALL) { backoff = 0; retry_at = g_frames; }
         if (ev == PANEL_EV_OFFLINE) pn_own_call(PN.offline_pick);
         if (ev == PANEL_EV_EXIT) {
-            say("Back to the Satiator menu...");
-            bool sat = to_satiator();
-            panel_busy(&PN, 0);
-            pn_online();
-            panel_message(&PN, "Online", sat ? "The Satiator menu did not load." : "No Satiator answered.");
+            pn_to_satiator();
             backoff = 0;
             retry_at = g_frames;
         }
@@ -898,7 +905,12 @@ static void __attribute__((noreturn)) panel_ui(void)
             }
             if (r == 2 && PN.start.game == P->match_id) { pending_until = 0; pn_start(&PN.start); }
             else if (r == 2) (void)sbc_unready();
-            if (r == 3 && g_sat > 0) {
+            if (r == 3 && PN.load.game == SB_PICK_LOBBY) {          /* we left a game: back to the Satiator menu */
+                (void)sbc_loading(SB_PICK_LOBBY, false);
+                pn_to_satiator();
+                backoff = 0;
+                retry_at = g_frames;
+            } else if (r == 3 && g_sat > 0) {
                 pn_load(&PN.load);
                 if (!g_helper) { backoff = 0; retry_at = g_frames; }
             }

@@ -7,6 +7,7 @@ HERE = Path(__file__).resolve().parent
 SRC = (HERE.parent / "panel.c").read_text()
 
 MUTANTS = [
+    ("a returning player reads Joining", '    case SB_W_RETURNING:  ps(s, "Returning"); break;\n', ""),
     ("greyed rows are not greyed", "if (p->n) p->row[p->n - 1].grey = 1;", "(void)p;"),
     ("the reasons are swapped", 'if (fl & SB_GAME_HERE) return "they don\'t have it";',
      'if (fl & SB_GAME_HERE) return "you don\'t have it";'),

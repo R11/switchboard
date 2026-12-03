@@ -20,7 +20,7 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 
 #define RNG        ((const unsigned long *)0x060BF4F4)       /* index, then 55 words */
 /* Code a session changes (row 0) and restores (row 1): waits on the clock or the CD drive would split the consoles. */
-#define NPATCH     13
+#define NPATCH     15
 static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x0600B494,     /* the movie player: rts */
     (const unsigned short *)0x0600B496,     /* mov #0,r0 */
@@ -35,10 +35,12 @@ static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x060522E6,
     (const unsigned short *)0x06052F78,     /* the title loop's edge pointer literal: hook_title_stub */
     (const unsigned short *)0x06052F7A,
+    (const unsigned short *)0x060071EE,     /* the vblank pad read's A+B+C+Start reset (literal): an rts */
+    (const unsigned short *)0x0600627C,     /* the main loop's A+B+C+Start soft reset: tst r0,r0 -> sett */
 };
 static const unsigned short patch_val[][NPATCH] = {
-    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0xE001, 0xE002, 0, 0, 0, 0 },
-    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x420B, 0x420B, 0x0605, 0x3C60, 0x2600, 0x60B0 },
+    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0xE001, 0xE002, 0, 0, 0, 0, 0x9380, 0x0018 },
+    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x420B, 0x420B, 0x0605, 0x3C60, 0x2600, 0x60B0, 0x93A4, 0x2008 },
 };
 /* The title loop reads its edges through the pointer at 0x06052F78: in a session, jsr to it instead (r4 = edges). */
 #define TITLE_READ  ((volatile unsigned short *)0x06052E9C)
@@ -58,6 +60,7 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LS_TX_MASKED
 #define LS_KEEPALIVE
 #define LS_EARLY_WAIT
+#define LS_SENDS_SYNC
 #ifdef HARNESS
 volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)

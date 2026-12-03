@@ -27,6 +27,8 @@ MUTATIONS = [
     ("no LEAD", "    if (S.v3) {\n        c = ls_out", "    if (0) {\n        c = ls_out"),
     ("unchanged pad never repeated", "S.every || !S.upk || S.local", "S.every || S.local"),
     ("changed pad not sent", "S.local != S.up_pad || S.waited", "S.waited"),
+    ("leave never said", "? LS_LEAVING : 0", "? 0 : 0"),
+    ("the sync pad taken for a leave", "                                                                    && pad != LS_PAD_SYNC\n", ""),
     ("an overrun's FIFO kept", "        while (ls_rd(LS_LSR) & 1)\n            (void)ls_rd(LS_RBR);\n        s &= ~1;", "        ;"),
 ]
 
@@ -34,7 +36,10 @@ MUTATIONS = [
 def main():
     src = open(HEADER).read()
     survived = []
+    only = os.environ.get("PROVE_ONLY")          # e.g. PROVE_ONLY="leave,LEAD" to rerun a few
     for name, old, new in MUTATIONS:
+        if only and not any(o in name for o in only.split(",")):
+            continue
         assert src.count(old) == 1, name
         tmp = tempfile.mkdtemp()
         try:

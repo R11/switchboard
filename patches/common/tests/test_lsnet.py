@@ -18,7 +18,7 @@ _spec = importlib.util.spec_from_file_location("sbhelper", os.path.join(REPO, "h
 sb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sb)
 
-# (seats the build allows, bytes per pad): the six hooks' builds
+# (seats the build allows, bytes per pad): the six hooks' builds; the 1-byte one sends LS_PAD_SYNC itself (Bomberman)
 BUILDS = ((10, 1), (2, 2), (4, 2), (6, 2), (7, 2))
 
 
@@ -31,8 +31,8 @@ class Hook:
         if key not in Hook._exe:
             exe = os.path.join(tmp, "lsnet-%d-%d" % key)
             subprocess.check_call([shutil.which("cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
-                                   "-DLS_SEATS=%d" % seats_max, "-DLS_PADW=%d" % width, "-o", exe,
-                                   os.path.join(HERE, "lsnet_host.c")])
+                                   "-DLS_SEATS=%d" % seats_max, "-DLS_PADW=%d" % width, "-o", exe] +
+                                  ["-DLS_SENDS_SYNC"] * (width == 1) + [os.path.join(HERE, "lsnet_host.c")])
             Hook._exe[key] = exe
         self.exe, self.width = Hook._exe[key], width
 
@@ -197,6 +197,17 @@ class Transport(unittest.TestCase):
         self.assertEqual(runs, [0, 5, 7, 10])                 # run 0, every LS_UPK, the change at run 7
         _, sent, _ = self.hook(2, 2).run(2, cmds[:1] + ["v 1 1 1"] + ["pad %x" % p for p in pads])
         self.assertEqual(len(sent), len(pads))                # a rate of 1: every run
+
+    def test_a_start_a_b_c_press_says_leaving_in_lead_and_nothing_else_does(self):
+        cases = {1: ((0x0F, 1), (0xCF, 1), (0x07, 0), (0x0E, 0), (0x00, 0), (0xFF, 0)),     # FF: Bomberman's sync pad
+                 2: ((0x0F00, 1), (0xCFF8, 1), (0x0700, 0), (0x0E00, 0), (0xF0F8, 0))}
+        for width, pads in cases.items():
+            for pad, leaving in pads:
+                with self.subTest(width=width, pad=hex(pad)):
+                    _, sent, _ = self.hook(10 if width == 1 else 2, width).run(2, ["v 1 1 0", "up %x 0" % pad])
+                    (got,) = sb.LsUpParser(width).feed(sent[0])
+                    self.assertEqual(got[1], pad)                       # the pad itself goes up: the helper idles it
+                    self.assertEqual(bool(got[3] & sb.LS_LEAD_LEAVE), bool(leaving))
 
 
 if __name__ == "__main__":

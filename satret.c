@@ -1,37 +1,72 @@
-/* satret.c - libsatiator's s_reset_to_satiator (public domain, James Laird-Wah) with every CD block wait bounded:
- * without a Satiator its unbounded waits spin forever with interrupts masked. */
+/* satret.c - back to the Satiator's own menu: the steps of Aether's in-game reset (menu/launcher/igrstub.c,
+ * Copyright (c) 2026 Farkus, BSD-3-Clause, docs/licences.md) on satcmd.c's bounded commands. */
 #include <stdint.h>
+#include "satcmd.h"
 #include "satret.h"
 
-#define HIRQ    (*(volatile uint16_t*)0x25890008u)
-#define CR(n)   (*(volatile uint16_t*)(0x25890018u + 4u * (n)))
-#define CMOK    0x0001
-#define EFLS    0x0200
-#define MPED    0x0800
-#define S_BOOT_NO_AUTOLOAD 0x2f9862acu
+#define SMPC_SR    (*(volatile uint8_t *)0x20100061u)
+#define SMPC_SF    (*(volatile uint8_t *)0x20100063u)
+#define SMPC_COM   (*(volatile uint8_t *)0x2010001Fu)
+#define SMPC_IREG0 (*(volatile uint8_t *)0x20100001u)
+#define SCSP_MVOL  (*(volatile uint16_t *)0x25B00400u)
+#define TVSTAT     (*(volatile uint16_t *)0x25F80004u)
+#define QUIET_SPINS 200000u
+#define GONE_FRAMES 300u
+#define SYSRES_TRIES 5u
 
-static int cmd(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t wait)
+static void smpc_idle(void)
 {
-    uint32_t i;
-    HIRQ = (uint16_t)~(CMOK | wait);
-    CR(0) = a; CR(1) = b; CR(2) = c; CR(3) = d;
-    for (i = 0; i < 3000000u && !(HIRQ & CMOK); i++) {}
-    if (!(HIRQ & CMOK)) return -1;
-    for (i = 0; wait && i < 3000000u && !(HIRQ & wait); i++) {}
-    return wait && !(HIRQ & wait) ? -1 : 0;
+    for (uint32_t i = 0; i < SATC_SPINS && (SMPC_SF & 1); i++) {}
 }
 
-static void cd_mode(void) { (void)cmd(0x9300, 0x0001, 0, 0, MPED); }
+/* The disc the Satiator presented has gone: the CD block's periodic report (no command pending) says OPEN or NODISC. */
+static int disc_gone(void)
+{
+    if (!(SATC_HIRQ & SATC_CMOK)) return 0;
+    uint8_t s = (uint8_t)(SATC_CR(0) >> 8);
+    (void)SATC_CR(1); (void)SATC_CR(2); (void)SATC_CR(3);
+    return s != 0xFF && (s & 0x2E) == 0x26;
+}
+
+/* SYSRES after V-blank-in and six lines (the SMPC manual's 300 us), a pending INTBACK broken first; retried. */
+static void sysres(void)
+{
+    for (uint32_t t = 0; t < SYSRES_TRIES; t++) {
+        smpc_idle();
+        if (SMPC_SR & 0x20) { SMPC_IREG0 = 0x40; smpc_idle(); }
+        satc_vblank();
+        for (uint32_t n = 0, k = 0, last = 0, v; n < 0x100000u && k < 6; n++) {
+            v = TVSTAT & 4u;
+            k += v && !last;
+            last = v;
+        }
+        SMPC_SF = 1;
+        SMPC_COM = 0x0D;
+        for (uint32_t f = 0; f < 60u; f++) satc_vblank();
+    }
+}
 
 int satiator_return(void)
 {
-    typedef int (*mpeg_rom_fn)(uint32_t index, uint32_t size, uint32_t addr);
-    if (cmd(0x9300, 0x0001, 0, 0, MPED)) return -1;                 /* CD-ROM mode, the Satiator's first knock */
-    if (cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS)) { cd_mode(); return -2; }   /* API mode */
-    if (cmd(0x0100, 0, 0, 0, 0) || (CR(2) & 0xFF) != 2) { cd_mode(); return -3; }   /* MPEG version 2: a Satiator */
-    (void)cmd(0x0400, 0x0001, 0x0000, 0x040F, 0);                   /* stop the emulated drive */
-    int r = (*(mpeg_rom_fn*)0x06000298u)(2, 2, 0x200000u);         /* BIOS: its menu into low work RAM */
-    if (r < 0) { cd_mode(); return -4; }
-    ((void (*)(uint32_t))0x200000u)(S_BOOT_NO_AUTOLOAD);
+    uint32_t sr, f;
+    __asm__ volatile("stc sr,%0" : "=r"(sr));
+    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0u) : "memory");
+    SCSP_MVOL = (uint16_t)(SCSP_MVOL & ~0x000Fu);
+    for (f = 0; f < 10u && !(SATC_HIRQ & SATC_CMOK); f++) satc_vblank();      /* a command left pending */
+    (void)satc_cmd(0x7500, 0, 0, 0, SATC_EFLS, QUIET_SPINS);                  /* abort file */
+    (void)satc_cmd(0x0600, 0, 0, 0, 0, QUIET_SPINS);                          /* end data transfer */
+    (void)satc_cmd(0x11FF, 0xFFFF, 0x00FF, 0xFFFF, 0, QUIET_SPINS);           /* pause */
+    (void)satc_cmd(0x48FC, 0, 0, 0, SATC_ESEL, QUIET_SPINS);                  /* reset selectors */
+    if (!satc_api()) {
+        __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
+        return -1;
+    }
+    (void)satc_cmd(0x0400, 0x0001, 0x0000, 0x040F, 0, SATC_SPINS);           /* stop the emulated drive */
+    (void)satc_str_call(0xAD, "", 0, 0);                                      /* s_emulate(""): no image */
+    for (f = 0; f < GONE_FRAMES && !disc_gone(); f++) satc_vblank();
+    (void)satc_str_call(0xAC, "/", 0, 0);
+    satc_cd_mode();
+    sysres();                                                                 /* the Satiator then boots its menu */
+    __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
     return -5;
 }

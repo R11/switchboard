@@ -72,6 +72,10 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   any console sends it). Every console therefore plays the same runs with the same pads through the wait, however long
   its own drive took (watching consoles too: the helper holds the bundle until they are ready). A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
   syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
+- The soft reset is off: the vblank pad read (0x06007150) calls 0x060293A4, which ends in SYS_EXECDMP, when the pads
+  it reads hold A+B+C and START; in a session they are every console's, so its literal 0x060071EC points at an rts
+  (0x06029380) instead. A+B+C+START on this console's own pad is the leave (notes/design.md, *Leaving a game*); the
+  CD tray's call of 0x060293A4 (0x06007264) stays.
 - The title waits for START and START goes straight to Battle: the title's countdown to the attract demo
   (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at 0x06052F54) becomes a nop, and the two menus after it return
   without asking: GAME MODE / OPTION (0x06031D9E called at 0x06053078) returns 1, NORMAL / BATTLE / MASTER (called at
