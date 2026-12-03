@@ -8562,8 +8562,17 @@ class Server:
         win = c.get("rwin")
         return max(0.001, win[0][0] + LS_FIFO_WIN_S - self.clock()) if win else 0.0
 
+    @staticmethod
+    def drop_due(c, now):
+        """A call whose game is over and whose Saturn has been silent LS_QUIET_S is dropped, but never within LS_QUIET_S
+        of a RESET we sent it: the DreamPi must pass those bytes on before it hangs up (Aether's hardware test,
+        2026-12-02: a reset went out 20 ms before the hang-up)."""
+        return now - max(c["last_rx"], c.get("reset_t", float("-inf"))) >= LS_QUIET_S
+
     def _ls_to_saturn(self, data):
         c = self.conn
+        if c and c["mode"] == "lockstep" and data == ls_reset():
+            c["reset_t"] = self.clock()
         return bool(c and c["mode"] == "lockstep" and self._send(c, data))
 
     def _lt_to_saturn(self, data):
@@ -8707,7 +8716,7 @@ class Server:
             due = max(0.0, c["last_rx"] + LOADING_DROP_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
         if self._after_game(c):
-            due = max(0.0, c["last_rx"] + LS_QUIET_S - self.clock())
+            due = max(0.0, max(c["last_rx"], c.get("reset_t", 0.0)) + LS_QUIET_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
         if self.lingering:
             due = max(0.0, min(self.lingering.values()) - self.clock())
@@ -8739,7 +8748,7 @@ class Server:
         if c and c["mode"] == "control" and c["call"].get("loading") and self.clock() - c["last_rx"] >= LOADING_DROP_S:
             self._close("our Saturn is booting the disc: its line is free for the disc's call")
         c = self.conn
-        if self._after_game(c) and self.clock() - c["last_rx"] >= LS_QUIET_S:
+        if self._after_game(c) and self.drop_due(c, self.clock()):
             self._drop_line("our Saturn, still in a game that ended, was reset: its line is free for its next call")
         c = self.conn
         self.helper.set_presence(bool(c and c["call"].get("hello") and

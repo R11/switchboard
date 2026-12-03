@@ -609,6 +609,8 @@ MUTATIONS = [
     (PY, 'room rules: host quiet: never noticed', 'the seats go back to the room\n                self.stop = ',
      'the seats go back to the room\n                return\n                self.stop = '),
     (PY, "status: not written before the first wait", "        self._write_status(self.conn)       #", "        pass       #"),
+    (PY, 'room rules: flush: the reset time ignored', 'c.get("reset_t", float("-inf"))', 'float("-inf")'),
+    (PY, 'room rules: flush: the reset time never set', '            c["reset_t"] = self.clock()\n', '            pass\n'),
     (SBC, "sbc rules: the line not read", "            for (int i = 0; i < n_places; i++) places[i] = r[at + 1 + i];", "            (void)0;"),
     (SBC, "sbc rules: STATE pings not read", "? (uint16_t)(p[at + 1 + 2 * i] << 8 | p[at + 2 + 2 * i]) : SB_PING_NONE;", "? SB_PING_NONE : SB_PING_NONE;"),
     (SBC, "sbc rules: ROOM pings not read", "for (int i = 0; i < n_pings; i++) pings[i] = (uint16_t)(r[at + 1 + 2 * i] << 8 | r[at + 2 + 2 * i]);", "for (int i = 0; i < n_pings; i++) pings[i] = 0;"),

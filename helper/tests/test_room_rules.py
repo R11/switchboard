@@ -610,5 +610,27 @@ class HostQuiet(Aether):
         self.assertEqual((r.phase, sorted(r.members)), (sb.PH_IDLE, sorted([a.hid, b.hid, c.hid])))
 
 
+class Flush(unittest.TestCase):
+    """The line is never dropped right after a RESET went to our Saturn: the DreamPi must pass the bytes on first
+    (Aether's hardware test, 2026-12-02: the reset went out 20 ms before the hang-up)."""
+
+    def test_a_reset_holds_the_drop_for_the_quiet_time(self):
+        c = {"last_rx": 0.0}
+        self.assertTrue(sb.Server.drop_due(c, sb.LS_QUIET_S + 0.1))
+        c["reset_t"] = sb.LS_QUIET_S
+        self.assertFalse(sb.Server.drop_due(c, sb.LS_QUIET_S + 0.1))
+        self.assertTrue(sb.Server.drop_due(c, 2 * sb.LS_QUIET_S + 0.1))
+
+    def test_a_reset_sent_to_our_saturn_is_stamped(self):
+        import types
+        out = []
+        srv = types.SimpleNamespace(conn={"mode": "lockstep", "last_rx": 0.0}, clock=lambda: 7.0,
+                                    _send=lambda c, d: out.append(d) or True)
+        self.assertTrue(sb.Server._ls_to_saturn(srv, sb.ls_up(1, 0)))
+        self.assertNotIn("reset_t", srv.conn)
+        self.assertTrue(sb.Server._ls_to_saturn(srv, sb.ls_reset()))
+        self.assertEqual((srv.conn["reset_t"], out[-1]), (7.0, sb.ls_reset()))
+
+
 if __name__ == "__main__":
     unittest.main()
