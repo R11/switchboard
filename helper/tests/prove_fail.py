@@ -623,6 +623,8 @@ MUTATIONS = [
     (PY, "notes: no length limit", "        if len(text) > NOTE_MAX:", "        if False:"),
     (PY, "notes: a room's note goes to the lobby", "        if r is not None:\n            return [L.peers[h]", "        if False:\n            return [L.peers[h]"),
     (PY, "notes: a type older helpers take for BYE", "D_NOTE = 24 ", "D_NOTE = 5  "),
+    (PY, "manifest: Winter Heat seats", '("WINTER HEAT 4P", 4,', '("WINTER HEAT 4P", 5,'),
+    (PY, "manifest: read_disc's blob cut short", "    return blob\n", "    return blob[:-4]\n"),
     (PY, "notes: the page skips X-Switchboard", "            if headers.get(\"x-switchboard\") != \"1\" or", "            if False and"),
 ]
 
@@ -664,6 +666,8 @@ def main():
                 mods = ["test_leave"]
             elif what.startswith("notes:"):
                 mods = ["test_notes"]
+            elif what.startswith("manifest:"):
+                mods = ["test_manifest", "test_games"]
             elif "idle" in what:
                 mods = ["test_lobby"]
             elif what.startswith("lobby return"):

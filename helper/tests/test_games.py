@@ -35,10 +35,10 @@ def _rec(name, lba, size, is_dir):
 
 
 def make_disc(folder, stem, match_id=None, title="DIE HARD ARCADE", payload=True, xband_dir=True, bad_size=False,
-              track_mode="MODE1/2352", mailbox=None):
+              track_mode="MODE1/2352", mailbox=None, image=None):
     """A Track 01 + cue shaped like mkdisc.py's output: ISO9660 with XBAND/XBAND.BIN = image + FDP2 payload."""
     os.makedirs(folder, exist_ok=True)
-    image = b"\x00" * 100 + b"FDP2" + b"\x11" * 300          # the image's own "FDP2" string, as in main.c
+    image = image or b"\x00" * 100 + b"FDP2" + b"\x11" * 300     # the image's own "FDP2" string, as in main.c
     lib, ip, fld = b"L" * 1001, b"I" * 0x200, b"F" * 77
     pad4 = lambda b: b + b"\0" * (-len(b) % 4)
     blob = pad4(image)

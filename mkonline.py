@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import namedtuple
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,55 +40,66 @@ def hook(patch, short):
     return HERE / ("bin/hook-%s.bin" % short if KIT else "patches/%s/build/hook.bin" % patch)
 
 
-# name: (source image, its Track 01 md5, patch step or None, mkdisc args, Track 01 md5 made with this kit's image)
+# name: display name (menus, folders, games.json), source image, its Track 01 md5, patch step or None, mkdisc args,
+# Track 01 md5 made with this kit's image
+Game = namedtuple("Game", "name source md5 patch args ref")
 GAMES = {
-    "SBLB": ("Last Bronx (USA), XBAND build H9 IP1", "9deca82a8b8fefdbeb17194be2aab93d", None, [],
-             "fcd3d9eade5dec44359f36994829fa4e"),
-    "SBTOUGE": ("Touge King The Spirits (Japan), XBAND build H11", "b837cfc1e395c3e536f2bf5f8fed6e15", None, [],
-                "274c3826fcea3e59608c07479ae7f60b"),
-    "SBHERC": ("Herc's Adventures (USA), XBAND build H6", "9b35764647e96c9978ccc3da715d112a", None, [],
-               "9d6c17e1ca2d2cee0c45aa80fa92828a"),
-    "SBKERIO": ("Keriotosse! (Japan), XBAND build val6 rc r2", "b64aef883ceef277aa764575357b142b", None, [],
-                "eb1be3ffebeeaa5af387bc698e344b0a"),
-    "SBVON": ("Virtual-On for SegaNet (Japan)", "9a7754533f9ff9fe8715b0e57655a04e", None, ["--dial", "#160#", "--wait", "#060#"],
-              "565b7d20a7cffb67c047264ece702071"),
-    "SBDAY": ("Daytona USA Circuit Edition (Japan)", "e6809cf3f2feb49d7ca59a2a5ee651e4", None,
-              ["--dial", "#161#", "--wait", "#061#"], "7baedf48f7307230f12a92ecf83a5696"),
-    "SBPB3": ("Puzzle Bobble 3 for SegaNet (Japan)", "bcb5eaa2fa33c83582e711bb05f67b14", None,
-              ["--dial", "#162#", "--wait", "#062#"], "387d4dd1bcd4b9f32279fd160ad8c647"),
-    "SBWWS": ("Sega Worldwide Soccer 98 (Japan)", "764ac185df0074cf9e38235f1a0d7505", None,
-              ["--dial", "#163#", "--wait", "#063#"], "5069d24f85be06f3e4f36ed6f80b57f5"),
-    "SBTUSK": ("Shadows of the Tusk (Japan)", "f474b0c3418a7516a77ad05ab7ee6ba2", None,
-               ["--dial", "#164#", "--wait", "#064#"], "e345a8e79fc8c1fff900807d6498f498"),
-    "SBRALJ": ("Sega Rally Championship Plus (Japan)", "18ef32c494da9957aea796ce04e2abf5", None,
-               ["--dial", "#165#", "--wait", "#065#"], "a234ca4303e05674c1a2334df8feebc0"),
-    "SBVFR": ("Virtua Fighter Remix for SegaNet (Japan)", "f205e50169703a8a00adc8d54717f73c", None,
-              ["--dial", "#166#", "--wait", "#066#"], "719e1ff1422f0051f4e8eba5cd19e7db"),
-    "SBDEC": ("Decathlete for SegaNet (Japan)", "1a0b6e9a5e8214b6b3b390fda106e06a", None,
-              ["--dial", "#167#", "--wait", "#067#"], "477f9feb6e63c5db1d04948da644d22f"),
-    "SBPUYO": ("Puyo Puyo Sun for SegaNet (Japan)", "9e6bf1712a802ead8d2d1d87cbe37a5d", None,
-               ["--dial", "#168#", "--wait", "#068#"], "e40f6b1ddaaa5563d407ec0fa1b9a055"),
-    "SBBOMB": ("Saturn Bomberman (USA) (1S), Redump", "b0911243c1b96bdab6ecb5a641e81b4b",
-               ("bomberman/mkbomb.py", "bomb", ["--loader", "{lib}/LOADER.BIN"]), SB,
-               "b8de9ac86991163daf07eea43262c1dd"),
-    "SBGH": ("Guardian Heroes (USA), Redump", "bfd0671f56d4580627f3a607cf1044a8",
-             ("guardian-heroes/mkgh.py", "gh", ["--lib", "{lib}"]), SB + ["--mailbox", "060033FC"],
-             "1dc88c5ed25b6b072da9f8b9679d532b"),
-    "SBMEGA": ("Fighters Megamix (USA) (RE), Redump", "ce4bfcd83a6efdba045d0ced146b9fa4",
-               ("megamix/mkfm.py", "mega", ["--lib", "{lib}"]),
-               SB + ["--mailbox", "06003FFC", "--save", "FIGHTERS_MM:06003A58:574"],
-               "f9c708683842f5dfb04b9dcd68e8ad26"),
-    "SBDHL": ("Die Hard Arcade (USA), retail", "cf92e7e4283e4b00a74855d5ec98a35f",
-              ("die-hard/mkdh.py", "dh", ["--lib", "{lib}"]), SB + ["--mailbox", "06003FFC"],
-              "b59904a89be2a0316114afa704f4ec81"),
-    "SBTANK": ("Duke Nukem 3D (USA) (Death Tank Zwei)", "653f4d65c053e2f5b44ab1bd09ceb69a",
-               ("death-tank/mkdt.py", "dt", ["--lib", "{lib}"]),
-               SB + ["--mailbox", "06003FFC", "--save", "_DEATHTANK_:060FE000:C80"],
-               "c667e8aa83e754a06e874ce24fe14ec5"),
-    "SBWH4": ("Winter Heat (USA), retail", "3a10f37b8fec880a0981868242809b28",
-              ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
-              SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
-              "a26a1f757988adc0390744990379535d"),
+    "SBLB": Game("Last Bronx (USA)", "Last Bronx (USA), XBAND build H9 IP1",
+                 "9deca82a8b8fefdbeb17194be2aab93d", None, [], "fcd3d9eade5dec44359f36994829fa4e"),
+    "SBTOUGE": Game("Touge King The Spirits (Japan)", "Touge King The Spirits (Japan), XBAND build H11",
+                    "b837cfc1e395c3e536f2bf5f8fed6e15", None, [], "274c3826fcea3e59608c07479ae7f60b"),
+    "SBHERC": Game("Herc's Adventures (USA)", "Herc's Adventures (USA), XBAND build H6",
+                   "9b35764647e96c9978ccc3da715d112a", None, [], "9d6c17e1ca2d2cee0c45aa80fa92828a"),
+    "SBKERIO": Game("Keriotosse! (Japan)", "Keriotosse! (Japan), XBAND build val6 rc r2",
+                    "b64aef883ceef277aa764575357b142b", None, [], "eb1be3ffebeeaa5af387bc698e344b0a"),
+    "SBVON": Game("Virtual-On for SegaNet (Japan)", "Virtual-On for SegaNet (Japan)",
+                  "9a7754533f9ff9fe8715b0e57655a04e", None, ["--dial", "#160#", "--wait", "#060#"],
+                  "565b7d20a7cffb67c047264ece702071"),
+    "SBDAY": Game("Daytona USA Circuit Edition (Japan)", "Daytona USA Circuit Edition (Japan)",
+                  "e6809cf3f2feb49d7ca59a2a5ee651e4", None, ["--dial", "#161#", "--wait", "#061#"],
+                  "7baedf48f7307230f12a92ecf83a5696"),
+    "SBPB3": Game("Puzzle Bobble 3 for SegaNet (Japan)", "Puzzle Bobble 3 for SegaNet (Japan)",
+                  "bcb5eaa2fa33c83582e711bb05f67b14", None, ["--dial", "#162#", "--wait", "#062#"],
+                  "387d4dd1bcd4b9f32279fd160ad8c647"),
+    "SBWWS": Game("Sega Worldwide Soccer 98 (Japan)", "Sega Worldwide Soccer 98 (Japan)",
+                  "764ac185df0074cf9e38235f1a0d7505", None, ["--dial", "#163#", "--wait", "#063#"],
+                  "5069d24f85be06f3e4f36ed6f80b57f5"),
+    "SBTUSK": Game("Shadows of the Tusk (Japan)", "Shadows of the Tusk (Japan)",
+                   "f474b0c3418a7516a77ad05ab7ee6ba2", None, ["--dial", "#164#", "--wait", "#064#"],
+                   "e345a8e79fc8c1fff900807d6498f498"),
+    "SBRALJ": Game("Sega Rally Championship Plus (Japan)", "Sega Rally Championship Plus (Japan)",
+                   "18ef32c494da9957aea796ce04e2abf5", None, ["--dial", "#165#", "--wait", "#065#"],
+                   "a234ca4303e05674c1a2334df8feebc0"),
+    "SBVFR": Game("Virtua Fighter Remix for SegaNet (Japan)", "Virtua Fighter Remix for SegaNet (Japan)",
+                  "f205e50169703a8a00adc8d54717f73c", None, ["--dial", "#166#", "--wait", "#066#"],
+                  "719e1ff1422f0051f4e8eba5cd19e7db"),
+    "SBDEC": Game("Decathlete for SegaNet (Japan)", "Decathlete for SegaNet (Japan)",
+                  "1a0b6e9a5e8214b6b3b390fda106e06a", None, ["--dial", "#167#", "--wait", "#067#"],
+                  "477f9feb6e63c5db1d04948da644d22f"),
+    "SBPUYO": Game("Puyo Puyo Sun for SegaNet (Japan)", "Puyo Puyo Sun for SegaNet (Japan)",
+                   "9e6bf1712a802ead8d2d1d87cbe37a5d", None, ["--dial", "#168#", "--wait", "#068#"],
+                   "e40f6b1ddaaa5563d407ec0fa1b9a055"),
+    "SBBOMB": Game("Saturn Bomberman (USA)", "Saturn Bomberman (USA) (1S), Redump",
+                   "b0911243c1b96bdab6ecb5a641e81b4b", ("bomberman/mkbomb.py", "bomb", ["--loader", "{lib}/LOADER.BIN"]),
+                   SB, "b8de9ac86991163daf07eea43262c1dd"),
+    "SBGH": Game("Guardian Heroes (USA)", "Guardian Heroes (USA), Redump",
+                 "bfd0671f56d4580627f3a607cf1044a8", ("guardian-heroes/mkgh.py", "gh", ["--lib", "{lib}"]),
+                 SB + ["--mailbox", "060033FC"], "1dc88c5ed25b6b072da9f8b9679d532b"),
+    "SBMEGA": Game("Fighters Megamix (USA)", "Fighters Megamix (USA) (RE), Redump",
+                   "ce4bfcd83a6efdba045d0ced146b9fa4", ("megamix/mkfm.py", "mega", ["--lib", "{lib}"]),
+                   SB + ["--mailbox", "06003FFC", "--save", "FIGHTERS_MM:06003A58:574"],
+                   "f9c708683842f5dfb04b9dcd68e8ad26"),
+    "SBDHL": Game("Die Hard Arcade 2P (USA)", "Die Hard Arcade (USA), retail",
+                  "cf92e7e4283e4b00a74855d5ec98a35f", ("die-hard/mkdh.py", "dh", ["--lib", "{lib}"]),
+                  SB + ["--mailbox", "06003FFC"], "b59904a89be2a0316114afa704f4ec81"),
+    "SBTANK": Game("Death Tank Zwei (USA)", "Duke Nukem 3D (USA) (Death Tank Zwei)",
+                   "653f4d65c053e2f5b44ab1bd09ceb69a", ("death-tank/mkdt.py", "dt", ["--lib", "{lib}"]),
+                   SB + ["--mailbox", "06003FFC", "--save", "_DEATHTANK_:060FE000:C80"],
+                   "c667e8aa83e754a06e874ce24fe14ec5"),
+    "SBWH4": Game("Winter Heat 4P (USA)", "Winter Heat (USA), retail",
+                  "3a10f37b8fec880a0981868242809b28", ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
+                  SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
+                  "a26a1f757988adc0390744990379535d"),
 }
 
 
@@ -122,7 +134,7 @@ def need(path, how):
 
 
 def make(name, cue, out, force=False):
-    title, want_in, patch, args, want_out = GAMES[name]
+    _, title, want_in, patch, args, want_out = GAMES[name]
     ref = need(IMAGE, "run ./build.sh") == REF_IMAGES["switchboard"]
     if patch:
         script, short, extra = patch
@@ -177,14 +189,14 @@ def main():
     g = a.game.upper()
     if g == "LIST" or not a.source or not a.outdir:
         for n, v in GAMES.items():
-            print("%-8s %-50s Track 01 md5 %s" % (n, v[0], v[1]))
+            print("%-8s %-50s Track 01 md5 %s" % (n, v.source, v.md5))
         return
     Path(a.outdir).mkdir(parents=True, exist_ok=True)
     if g != "ALL":
         if g not in GAMES:
             raise SystemExit("unknown game %s (mkonline.py list)" % a.game)
         sys.exit(0 if make(g, a.source, a.outdir, a.force) else 1)
-    by_md5 = {v[1]: n for n, v in GAMES.items()}
+    by_md5 = {v.md5: n for n, v in GAMES.items()}
     found = {}
     for cue in sorted(Path(a.source).rglob("*.cue")):
         try:
@@ -198,7 +210,7 @@ def main():
         if n in found:
             ok &= make(n, found[n], a.outdir)
         else:
-            print("%-8s not found (needs %s)" % (n, GAMES[n][0]))
+            print("%-8s not found (needs %s)" % (n, GAMES[n].source))
     sys.exit(0 if ok else 1)
 
 

@@ -58,7 +58,7 @@ These need no Saturn toolchain, only a C compiler and Python 3.
 
 ```sh
 panel/tests/run.sh                                   # the panel's tests (cc)
-cd helper/tests && python3 -m unittest test_sbhelper test_games test_links test_e2e test_web
+cd helper/tests && python3 -m unittest test_sbhelper test_games test_links test_e2e test_web test_manifest
 ```
 
 [testing.md](testing.md) covers the rest, including the test rig.

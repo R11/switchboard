@@ -58,8 +58,9 @@ compares with the reference:
 
 The exit status is 0 when every disc was made and nothing differs.
 
-Each disc's online identity, its match id, comes from the game's own files. A disc made here plays against the
-same disc made anywhere else, whichever switchboard build made it.
+Each disc's online identity, its match id, comes from the game's own files. A relay disc made here plays against
+the same disc made anywhere else, whichever switchboard build made it. A lockstep disc's files carry its hook, so
+its match id changes with the hook: it plays against discs made with the same hook (see games.json below).
 
 To make exactly the reference discs, build at switchboard `a3bd4e5` with `LOBBY_VERSION=261127` and saturn-libs
 `060f2d3`, using `docker/Dockerfile`. That gives `switchboard.bin` md5 `281cba7c1f5ab89228aaf2fced65f100`. The
@@ -72,6 +73,27 @@ hooks too: build them at `a3bd4e5`; later hooks share one transport (`patches/co
 - CD: burn `<DISC>.cue`.
 
 Never share the output. It contains the game.
+
+## games.json
+
+`games.json`, at the top of the repository, lists the discs a release makes: for each, its folder name, match id,
+display name, method (lockstep or relay), seats, the source image it needs (with that image's Track 01 md5) and the
+made disc's Track 01 md5. SBLOBBY and SBLINK are listed with method `none`. `switchboard` gives the version and
+commit the discs were built from.
+
+A disc's match id moves when its hook changes, so the file holds for one release only. Each release:
+
+1. builds the switchboard and hooks, and makes every disc with `mkonline.py all` into one folder, with
+   `build/SBLOBBY/` and `build/SBLINK/` copied beside them as `online/SBLOBBY/` and `online/SBLINK/`;
+2. runs `python3 mkmanifest.py OUTDIR/online --commit <switchboard commit>`, which reads the ids and version off
+   the discs and rewrites `games.json`;
+3. checks it with `SB_ONLINE_DISCS=OUTDIR/online python3 -m unittest test_manifest` in `helper/tests`, then
+   commits it with the release.
+
+A card menu such as Aether pins `games.json` at a release's tag or commit, and takes names, seats and methods from
+it by match id. A disc whose id is not in the pinned file came from a different build and does not play against
+that release's discs. The Track 01 md5s tell a player which image to supply and whether the disc they made is
+the release's.
 
 ## One disc by hand
 
