@@ -336,6 +336,21 @@
       "track01_md5": "1af1745f3a7e8f34e3a279f2597f3042"
     },
     {
+      "disc": "SBWC2",
+      "match_id": "1EFA9C56",
+      "name": "WarCraft II 2P (USA)",
+      "disc_title": "WARCRAFT II 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "WarCraft II (USA), XBAND build RC2",
+        "track01_md5": "5c03a0c3748e338d2cadc5173dd3dbe6"
+      },
+      "track01_md5": "bc16d3d51042f1078b4c62392a75ed0d"
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
