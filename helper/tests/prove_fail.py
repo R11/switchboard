@@ -612,6 +612,18 @@ MUTATIONS = [
     (SBC, "sbc rules: ROOM pings not read", "for (int i = 0; i < n_pings; i++) pings[i] = (uint16_t)(r[at + 1 + 2 * i] << 8 | r[at + 2 + 2 * i]);", "for (int i = 0; i < n_pings; i++) pings[i] = 0;"),
     (SBC, "sbc step: a resend gets a new seq", "        seq = s_pend_seq;", "        seq = ++s_seq;"),
     (SBC, "sbc step: every try in one call", "        if (sbc_step && tries && n <= PEND_MAX) {", "        if (0) {"),
+    (PY, "notes: never received", "        elif dtype == D_NOTE:\n            self.notes.on_datagram(p, body)\n", ""),
+    (PY, "notes: not in the page's state", "        st.update(L.notes.view())\n", ""),
+    (PY, "notes: copies kept", "        if seq in seen:\n            self.copies += 1\n            return\n", ""),
+    (PY, "notes: sent once", "NOTE_COPIES = 2 ", "NOTE_COPIES = 1 "),
+    (PY, "notes: no limit at the receiver", "        if not self._allow(p.hid, self.L.clock()):", "        if False:"),
+    (PY, "notes: no limit on the page", "        if not self._allow(L.hid, L.clock()):", "        if False:"),
+    (PY, "notes: the limit never refills", "tokens + (now - t) * NOTE_RATE", "tokens"),
+    (PY, "notes: control bytes kept", "c if \" \" <= c <= \"~\" else \"?\"", "c"),
+    (PY, "notes: no length limit", "        if len(text) > NOTE_MAX:", "        if False:"),
+    (PY, "notes: a room's note goes to the lobby", "        if r is not None:\n            return [L.peers[h]", "        if False:\n            return [L.peers[h]"),
+    (PY, "notes: a type older helpers take for BYE", "D_NOTE = 24 ", "D_NOTE = 5  "),
+    (PY, "notes: the page skips X-Switchboard", "            if headers.get(\"x-switchboard\") != \"1\" or", "            if False and"),
 ]
 
 
@@ -650,6 +662,8 @@ def main():
                 mods = ["test_status"]
             elif what.startswith("leave:"):
                 mods = ["test_leave"]
+            elif what.startswith("notes:"):
+                mods = ["test_notes"]
             elif "idle" in what:
                 mods = ["test_lobby"]
             elif what.startswith("lobby return"):
