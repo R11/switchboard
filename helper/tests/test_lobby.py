@@ -520,6 +520,24 @@ class Ask(Lobby):
         ha.handle(call, sb.T_MY_GAME, 3, struct.pack(">I", GAME_B) + bytes([3]) + b"T B")
         self.assertIsNone(a.patch)                  # a different disc does cancel it
 
+    def test_the_discs_second_hello_keeps_the_start_agreed_between(self):
+        a, b = self.pair()
+        a.ask_peer(self.idx(a, b))
+        b.ask_peer(self.idx(b, a))
+        self.advance(1.5)
+        ha = sb.Helper(os.path.join(self.dir, "a.txt"), links=a, clock=self.clock)
+        call = ha.new_call()
+        hello = lambda caps, game: bytes([5]) + struct.pack(">II", caps, game) + bytes([3]) + b"T A"
+        ha.handle(call, sb.T_HELLO, 1, hello(0x225F, GAME_A))
+        b.pick_want(GAME_A)                         # the partner's pick lands between the two HELLOs
+        self.advance(1.0)
+        self.assertTrue(a.patch)
+        ha.handle(call, sb.T_HELLO, 2, hello(0x235F, GAME_A))      # again, saying it loads discs
+        self.assertTrue(a.patch and a.start_body())
+        self.assertEqual(ha.saturn_caps, 0x235F)
+        ha.handle(call, sb.T_HELLO, 3, hello(0x225F, GAME_A))
+        self.assertIsNone(a.patch)                  # a reset's HELLO on the same disc still re-attaches
+
     def test_the_partner_load_is_asked_of_the_helper(self):
         a, b = self.pair(GAME_B)
         loads = []

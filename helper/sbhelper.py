@@ -7435,9 +7435,12 @@ class Helper:
             if ver < MIN_SATURN_VERSION:
                 log.info("HELLO from version %d refused (helper needs %d)", ver, MIN_SATURN_VERSION)
                 return self._error(seq, E_VERSION, VERSION)
+            prev = call.get("hello_game") if call["hello"] else None
             if not self._set_game(body, 5):
                 return self._error(seq, E_BAD_BODY)
-            call.update(hello=True, ver=ver, caps=caps)
+            # the disc's second HELLO only adds CAP_LOADS_DISCS (a Satiator found); any other repeat is a reset
+            again = prev == self.game and not call["caps"] & CAP_LOADS_DISCS and caps == call["caps"] | CAP_LOADS_DISCS
+            call.update(hello=True, ver=ver, caps=caps, hello_game=self.game)
             self.saturn_ver, self.saturn_caps = ver, caps
             if not self.game:
                 self.sat_menu = bool(caps & CAP_LOADS_DISCS)
@@ -7461,10 +7464,11 @@ class Helper:
                 L.touch_counts = ver >= LOBBY_SATURN_VERSION
                 L.touch()
                 L.loading = L.want_launch = L.reset_needed = False
-                L.end_patch("re-attach")
-                if L.ls and L.ls.active:
-                    L.ls.end("our Saturn re-attached")
-                L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
+                if not again:
+                    L.end_patch("re-attach")
+                    if L.ls and L.ls.active:
+                        L.ls.end("our Saturn re-attached")
+                    L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
                 L.my_save, L.save_due = None, bool(caps & CAP_SAVE)
                 L.set_local(name=name, where=W_SWITCHBOARD, partner=NO_HID)
                 L.set_present(True)
