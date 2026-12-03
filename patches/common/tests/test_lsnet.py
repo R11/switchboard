@@ -236,5 +236,69 @@ class Transport(unittest.TestCase):
                 self.assertEqual((st["resets"], st["seats"], len(rows) - 1), want)
 
 
+
+class TransportSlot(unittest.TestCase):
+    """LS_PADW LS_TRANSPORT (WarCraft II's library): a 12-byte slot of the game's own bytes per seat, never a pad. The
+    helper never sends a seat its own slot (it stays as it was), so a 2-seat bundle is one FIFO window; a watcher gets
+    both. The leave is the hook's LS_LEAVE_OF, no hash goes up, and up packets (17 bytes) queue for the FIFO."""
+    W = 12
+    setUpClass, tearDownClass, hook = (Transport.__dict__[k] for k in ("setUpClass", "tearDownClass", "hook"))
+
+    def slot(self, k, seat=0):
+        return bytes([0x0F | (k << 4 & 0xF0), 0xFF, 0xF0 | seat, k & 0xFF, 0x0F, 0xE0 | k & 0x1F, 0x41, 1, 2, 3,
+                      k & 0xFF, 0xFF ^ seat])
+
+    def test_bundles_come_out_as_sent_for_a_seat_and_a_watcher(self):
+        rng = random.Random(7)
+        for own in (0, 1, None):
+            with self.subTest(own=own):
+                rows = random_rows(rng, 2, self.W, 200)
+                if own is not None:
+                    rows = [r[:own * self.W] + bytes(self.W) + r[(own + 1) * self.W:] for r in rows]
+                data = stream(rows, self.W)
+                got, _, st = self.hook(2, self.W).run(2, rx(data))
+                self.assertEqual((got, st["rx_bad"]), (list(enumerate(rows)), 0))
+                self.assertEqual([r for _, r in got], [r for _, r in sb.LsDownParser(2, self.W).feed(data)])
+                if own is not None:
+                    self.assertLessEqual(max(len(sb.ls_down(f, a, b, self.W)) for f, (a, b) in
+                                             enumerate(zip([bytes(24)] + rows, rows))), 16)
+
+    def test_a_slot_cut_by_an_overrun_does_not_shift_the_next_bundle(self):
+        """Half a slot read, then an overrun: the next bundle's slots start at their first byte."""
+        row = self.slot(3) + self.slot(4, 1)
+        data = sb.ls_down(0, bytes(24), row, self.W)
+        got, _, st = self.hook(2, self.W).run(2, ["rx " + data[:9].hex(), "ov 00", "rx 00", "rx " + data.hex(), "take"])
+        self.assertEqual((got, st["rx_bad"]), ([(0, row)], 1))
+
+    def test_up_packets_read_back_and_the_17th_byte_waits_for_the_next_window(self):
+        for v2, v3 in ((0, 0), (1, 0), (1, 1)):
+            with self.subTest(v=(v2, v3)):
+                slot = self.slot(9)
+                _, sent, _ = self.hook(2, self.W).run(2, ["v %d %d 0" % (v2, v3), "up %s c0" % slot.hex(), "tx"])
+                pkt = b"".join(sent)
+                self.assertEqual(len(pkt), 17 if v3 else 16)
+                self.assertEqual(len(sent[0]), 16)              # one FIFO window, then the rest
+                (got,) = sb.LsUpParser(self.W).feed(pkt)
+                self.assertEqual(got, (0, int.from_bytes(slot, "big"), 0xC0,
+                                       (sb.LS_LEAD_NONE | sb.LS_LEAD_RESET) if v3 else None))
+
+    def test_the_leave_is_the_hooks_own_and_never_the_slots_bytes(self):
+        for leave in (0, 1):
+            with self.subTest(leave=leave):
+                _, sent, _ = self.hook(2, self.W).run(2, ["v 1 1 0", "leave %d" % leave,
+                                                          "up %s 0" % (bytes([0x0F, 0x0F]) * 6).hex(), "tx"])
+                (got,) = sb.LsUpParser(self.W).feed(b"".join(sent))
+                self.assertEqual(bool(got[3] & sb.LS_LEAD_LEAVE), bool(leave))
+
+    def test_no_hash_goes_up_and_an_unchanged_slot_only_every_upk_runs(self):
+        a, b = self.slot(1), self.slot(1)[:10] + bytes([0x77, 0x01])     # b differs from a in its last word
+        cmds = ["rx " + (sb.ls_down(0, bytes(24), bytes(24), self.W) + sb.ls_span(1, 30)).hex(), "v 1 0 0"]
+        _, sent, _ = self.hook(2, self.W).run(2, cmds + ["pad %s" % s.hex() for s in [a] * 7 + [b] * 7])
+        pkts = sb.LsUpParser(self.W).feed(b"".join(sent))
+        self.assertEqual([p[0] for p in pkts], [0, 5, 7, 10])
+        self.assertEqual([p[2] & sb.LS_VALID for p in pkts], [0, sb.LS_VALID, sb.LS_VALID, sb.LS_VALID])
+        self.assertEqual([p[1] for p in pkts], [int.from_bytes(x, "big") for x in (a, a, b, b)])
+
+
 if __name__ == "__main__":
     unittest.main()

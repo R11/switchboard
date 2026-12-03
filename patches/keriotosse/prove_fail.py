@@ -20,7 +20,7 @@ MUTATIONS = [
     ("leave", "ker4_logic.h", "if ((pad & K4_LEAVE) == K4_LEAVE)", "if (((acc | pad) & K4_LEAVE) == K4_LEAVE)"),
     ("leave", "ker4_logic.h", "if ((pad & K4_LEAVE) == K4_LEAVE)", "if (pad & K4_LEAVE)"),
     ("leave", "ker4_logic.h", "return acc | pad;", "return pad;"),
-    ("leave", "lsnet.h", "? LS_LEAVING : 0", "? 0 : 0"),
+    ("leave", "lsnet.h", "? LS_LEAVING : 0));", "? 0 : 0));"),
     ("leave", "lsnet.h", "#define LS_LEAVE      0x0F00", "#define LS_LEAVE      0x0700"),
     ("keepalive", "host_test.c", "#define LS_DROP_RESETS", "#define LS_DROP_RESETS\n#define LS_KEEPALIVE_INFO LS_STALL"),
     ("keepalive", "lsnet.h", "++S.quiet >= (S.v2 ? 30 : 8)", "++S.quiet >= 8"),
