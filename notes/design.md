@@ -562,6 +562,13 @@ this helper's player: its actions call the same `Rooms` methods as ROOM_DO, so t
 room rules for page and Saturn alike, and the page refuses a non-host's host actions before they reach `Rooms`.
 There is no login: identity is the helper the page came from.
 
+- **Look.** Switchboard's own, unless a theme file names another: `themes/NAME.json` beside sbhelper.py, picked by
+  `--page-theme NAME` (SBHELPER_PAGE_THEME), else the one named like our Saturn's last program's HELLO title (game
+  0: a menu or a switchboard disc; a game's HELLO keeps it): AETHER reads `aether.json`. A theme is only `title`,
+  `header` (one or two lines), `color` (the browser's theme-color) and `vars` (the page's CSS variables: bg, card,
+  line, fg, dim, acc, hi, ok, warn, bad, grad, pad-top, pad-right, pad-left, h1-spacing, h1-height); it is read on
+  each page load, and a missing or bad one serves switchboard's look (a given one says why in the log once).
+
 - **Address.** `--web-host auto` (the default) serves on `--udp-host` when that names an address, else on the
   address this host's default route leaves by, and only when that is a home-network address (10/8, 172.16/12,
   192.168/16, loopback, link-local). Never 0.0.0.0, never a public or CGNAT address: a host with none serves no

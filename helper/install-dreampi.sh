@@ -24,6 +24,7 @@ if [ -n "$HOST" ]; then
     [ $RESTART = 0 ] && flags+=(--no-restart)
     ssh "$HOST" 'rm -rf /tmp/sbhelper-install && mkdir /tmp/sbhelper-install'
     scp -q "$HERE/install-dreampi.sh" "$HERE/sbhelper.py" "$HERE/dreampi_answer.py" "$HOST:/tmp/sbhelper-install/"
+    [ -d "$HERE/themes" ] && scp -qr "$HERE/themes" "$HOST:/tmp/sbhelper-install/"
     exec ssh "$HOST" "sudo bash /tmp/sbhelper-install/install-dreampi.sh ${flags[*]-}; rc=\$?; rm -rf /tmp/sbhelper-install; exit \$rc"
 fi
 
@@ -171,6 +172,18 @@ if ! cmp -s "$HERE/dreampi_answer.py" "$DEST/dreampi_answer.py"; then
     backup "$DEST/dreampi_answer.py"
     install -m 644 -o "$SB_USER" -g "$(id -gn "$SB_USER")" "$HERE/dreampi_answer.py" "$DEST/dreampi_answer.py"
     say "installed $DEST/dreampi_answer.py"
+fi
+
+# the companion page's looks (sbhelper.py --page-theme NAME, or the theme named like the Saturn's menu): read per page
+# load, so a theme added or changed needs no restart; files dropped into $DEST/themes by hand are kept
+if [ -d "$HERE/themes" ]; then
+    install -d -o "$SB_USER" -g "$(id -gn "$SB_USER")" "$DEST/themes"
+    for t in "$HERE"/themes/*.json; do
+        [ -f "$t" ] || continue
+        cmp -s "$t" "$DEST/themes/$(basename "$t")" && continue
+        install -m 644 -o "$SB_USER" -g "$(id -gn "$SB_USER")" "$t" "$DEST/themes/$(basename "$t")"
+        say "installed $DEST/themes/$(basename "$t")"
+    done
 fi
 
 unit="[Unit]

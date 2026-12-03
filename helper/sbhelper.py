@@ -6950,6 +6950,7 @@ class Helper:
         self.loading_until = self.loading_s = None
         self.loaded_t = None            # the pending start (want_t) our Saturn last said LOADING for
         self.sat_menu = False           # a Satiator menu (HELLO game 0, caps LOADS_DISCS) launched our Saturn's disc
+        self.menu_title = ""            # the HELLO title of our Saturn's last program (game 0); a game's HELLO keeps it
         self.return_sent = False        # this return to the room's LOAD of LOBBY_PICK was taken (LOADING)
         self.away_since = self.clock()
         self.list_key, self.list_gen = None, random.randrange(256)
@@ -7426,6 +7427,8 @@ class Helper:
             self.saturn_ver, self.saturn_caps = ver, caps
             if not self.game:
                 self.sat_menu = bool(caps & CAP_LOADS_DISCS)
+            if not self.game:
+                self.menu_title = self.title    # a menu or a switchboard disc: the page's theme may follow it
             if self.client_games is not None and not caps & CAP_LOADS_DISCS and self.game and \
                     self.game not in self.client_games:
                 log.info("the Saturn's game list dropped: %08X %r is not in it", self.game, self.title)
@@ -7703,6 +7706,8 @@ class Helper:
 
 WEB_PORT = 7926
 WEB_POLL_S = 0.5            # how often a parked long-poll is checked for a change
+# the page's looks: NAME.json beside this script (--page-theme NAME)
+THEMES_DIR = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "sbhelper.py"))), "themes")
 WEB_WAIT_S = 20.0
 WEB_IDLE_S = 10.0           # a connection that has not sent a whole request by then is closed
 WEB_MAX_CONNS = 16
@@ -8032,7 +8037,9 @@ class Web:
         self.next_bind = 0.0
         self.said = None
         self.next_check = 0.0
-        self.page = COMPANION_HTML.encode()
+        self.theme = None               # --page-theme NAME; None: the theme named like our Saturn's menu, if there is one
+        self.themes_dir = THEMES_DIR
+        self.theme_said = set()         # the theme problems logged (once each)
         if listen:
             self.bind()
         else:
@@ -8158,7 +8165,7 @@ class Web:
         if not web_hostname_ok(headers.get("host", "")):
             return 403, "application/json", b'{"error":"bad Host"}', None
         if method == "GET" and path in ("/", "/index.html"):
-            return 200, "text/html; charset=utf-8", self.page, None
+            return 200, "text/html; charset=utf-8", self.page_for(self.page_theme()), None
         if method == "GET" and path == "/api/state":
             q = dict(kv.partition("=")[::2] for kv in query.split("&") if kv)
             ver, data = self._state()
@@ -8180,6 +8187,31 @@ class Web:
         if path == "/favicon.ico":
             return 204, "text/plain", b"", None
         return 404, "application/json", b'{"error":"not found"}', None
+
+    @property
+    def page(self):
+        """The page in switchboard's own look."""
+        return COMPANION_HTML.encode()
+
+    def page_theme(self):
+        """The theme the page is asked for: --page-theme when given, else the one named like our Saturn's menu (its HELLO
+        title, e.g. AETHER: themes/aether.json), or None."""
+        if self.theme:
+            return self.theme
+        H = self.C.H if self.C is not None else None
+        return theme_name(H.menu_title) if H is not None and H.menu_title else None
+
+    def page_for(self, name):
+        """The page in that theme's look; switchboard's own when it is None, missing or bad (a given one is logged)."""
+        if not name:
+            return self.page
+        theme, why = load_theme(name, self.themes_dir)
+        if theme is None:
+            if self.theme and (name, why) not in self.theme_said:
+                self.theme_said.add((name, why))
+                log.warning("page theme %r: %s; the page keeps switchboard's look", name, why)
+            return self.page
+        return companion_html(theme).encode()
 
     def _state(self):
         st, live = self.C.state()
@@ -8247,18 +8279,20 @@ class Web:
                 self._drop(s)
 
 
-COMPANION_HTML = r"""<!doctype html>
+COMPANION_PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Saturn Online</title>
+<title>@@TITLE@@</title>
 <style>
-:root{--bg:#10131c;--card:#1b2030;--line:#2c3348;--fg:#e8ecf5;--dim:#8b93a8;--acc:#3d7eff;--ok:#2fb36b;--warn:#e0a526;--bad:#e0524c}
+:root{--bg:#10131c;--card:#1b2030;--line:#2c3348;--fg:#e8ecf5;--dim:#8b93a8;--acc:#3d7eff;--ok:#2fb36b;--warn:#e0a526;--bad:#e0524c;
+--hi:var(--acc);--grad:none;--pad-top:12px;--pad-right:12px;--pad-left:12px;--h1-spacing:.04em;--h1-height:1.35}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:760px;margin:0 auto;padding:12px 12px 40px}
+body{margin:0;background:var(--grad) fixed,var(--bg);color:var(--fg);font:17px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:var(--pad-top) var(--pad-right) 40px var(--pad-left)}
 header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:4px 0 12px}
 header>div:first-child{flex:1 1 0;min-width:0}.me{flex:none;max-width:45%}
-h1{font-size:22px;margin:0;letter-spacing:.04em}
+h1{font-size:22px;margin:0;letter-spacing:var(--h1-spacing);line-height:var(--h1-height)}
+h1 small{display:block;font-size:12px;letter-spacing:.32em;color:var(--hi)}
 h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 10px}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 12px}
 .me{text-align:right}.me b{font-size:19px}
@@ -8299,9 +8333,9 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 4px;t
 footer{color:var(--dim);font-size:13px;margin-top:16px}
 .off{opacity:.55}
 #notes form{display:flex;gap:8px;margin-top:10px}#notes input{flex:1;min-width:0;font:inherit;padding:0 10px;border-radius:10px;border:1px solid #3a4360;background:#10131c;color:var(--fg)}
-</style></head>
+</style>@@THEME@@</head>
 <body><main>
-<header><div><h1>SATURN ONLINE</h1><div class="where" id="where"></div></div><div class="me" id="me"></div></header>
+<header><div><h1>@@HEADER@@</h1><div class="where" id="where"></div></div><div class="me" id="me"></div></header>
 <div id="toast" class="toast" hidden></div>
 <div id="app"><section><div class="empty">Connecting to your helper...</div></section></div>
 <section id="notes"><h2>Notes</h2><div id="notelist" class="sub"></div><form id="noteform"><input id="notetext" maxlength="80" placeholder="A note to your room, or the lobby" autocomplete="off"><button>Send</button></form></section>
@@ -8651,6 +8685,71 @@ async function poll(now) {
 poll(true);
 </script></body></html>
 """
+
+
+THEME_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+THEME_VAR_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+THEME_VALUE_RE = re.compile(r"^[^<>{};\\\"]{1,200}$")  # one CSS value: it cannot leave its declaration or the <style>
+THEME_TEXT_MAX = 40
+
+
+def theme_name(title):
+    """The theme a program's title names: AETHER -> aether, SATIATOR MENU -> satiator-menu; None when it names none."""
+    name = re.sub(r"[^a-z0-9_-]+", "-", title.strip().lower()).strip("-")
+    return name if THEME_NAME_RE.match(name) else None
+
+
+def load_theme(name, folder=THEMES_DIR):
+    """(theme, None) from folder/NAME.json, or (None, why). A theme is only a look: {"title": the tab's title,
+    "header": [the header's line, an optional small second line], "color": the browser's theme-color, "vars": {a CSS
+    variable of the page, without its --: one value}}; every key is optional. Nothing in it can stop the helper."""
+    if not isinstance(name, str) or not THEME_NAME_RE.match(name):
+        return None, "not a theme name"
+    try:
+        with open(os.path.join(folder, name + ".json"), encoding="utf-8") as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        return None, "no %s.json in %s" % (name, folder)
+    except (OSError, ValueError) as e:
+        return None, "unreadable: %s" % e
+    if not isinstance(raw, dict):
+        return None, "not a JSON object"
+    title, header, color, cvars = raw.get("title"), raw.get("header", []), raw.get("color"), raw.get("vars", {})
+    if isinstance(header, str):
+        header = [header]
+    if not (isinstance(header, list) and len(header) <= 2 and
+            all(isinstance(x, str) and 0 < len(x) <= THEME_TEXT_MAX for x in header)):
+        return None, "header: one or two short lines"
+    if title is not None and not (isinstance(title, str) and 0 < len(title) <= THEME_TEXT_MAX):
+        return None, "title: one short line"
+    if color is not None and not (isinstance(color, str) and THEME_VALUE_RE.match(color)):
+        return None, "color: one CSS colour"
+    if not isinstance(cvars, dict):
+        return None, "vars: an object"
+    for k, v in cvars.items():
+        if not (THEME_VAR_RE.match(k) and isinstance(v, str) and THEME_VALUE_RE.match(v)):
+            return None, "vars: %r is not a variable name with one CSS value" % (k,)
+    return {"title": title, "header": header, "color": color, "vars": dict(cvars)}, None
+
+
+def _html_text(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def companion_html(theme=None):
+    """The page in a theme's look (load_theme), or switchboard's own (None)."""
+    theme = theme or {}
+    head, header = "", theme.get("header") or ["SATURN ONLINE"]
+    if theme.get("color"):
+        head += '\n<meta name="theme-color" content="%s">' % _html_text(theme["color"])
+    if theme.get("vars"):
+        head += "\n<style>:root{%s}</style>" % ";".join("--%s:%s" % kv for kv in sorted(theme["vars"].items()))
+    h1 = _html_text(header[0]) + ("<small>%s</small>" % _html_text(header[1]) if len(header) > 1 else "")
+    return (COMPANION_PAGE.replace("@@TITLE@@", _html_text(theme.get("title") or "Saturn Online"), 1)
+            .replace("@@THEME@@", head, 1).replace("@@HEADER@@", h1, 1))
+
+
+COMPANION_HTML = companion_html()
 
 
 class Server:
@@ -9067,6 +9166,9 @@ def build_parser():
     ap.add_argument("--web-host", default=os.environ.get("SBHELPER_WEB_HOST", "auto"),
                     help="its address: auto (--udp-host if one is set, else this host's private LAN address), or a "
                          "private address; never 0.0.0.0 or a public address")
+    ap.add_argument("--page-theme", metavar="NAME", default=os.environ.get("SBHELPER_PAGE_THEME") or None,
+                    help="the companion page's look: themes/NAME.json beside this script (default: the theme named "
+                         "like this Saturn's menu, e.g. AETHER: aether.json, when there is one; else switchboard's)")
     ap.add_argument("--log-level", default="info")
     return ap
 
@@ -9101,6 +9203,8 @@ def main(argv=None):
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
         return 1
     srv.status_file = os.path.join(os.path.dirname(os.path.abspath(state)), STATUS_FILE)
+    if srv.web:
+        srv.web.theme = a.page_theme
     log.info("version %d listening on %s:%d pid %d; player file %s; links on UDP %d id %s room %s; lobby %s", VERSION,
              a.host, srv.addr[1], os.getpid(), a.player_file, links.port, links.hid.hex(), a.room, a.lobby)
     log.info("games from %s; %s", ", ".join(shelf.searched()) or "(no games folder)",
