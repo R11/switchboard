@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 H2H="${H2H_LIB:-$HERE/lib}"     # Sega's XBAND H2H library files
 OUT="$1"
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
-mkdir -p "$OUT"/{bin,lib,patches/bomberman,patches/guardian-heroes,patches/megamix,patches/die-hard,patches/death-tank,patches/winter-heat,patches/gungriffon-ii}
+mkdir -p "$OUT"/{bin,lib,patches/bomberman,patches/guardian-heroes,patches/megamix,patches/die-hard,patches/death-tank,patches/winter-heat,patches/gungriffon-ii,patches/three-dirty-dwarves}
 cp "$HERE/mkonline.py" "$HERE/mkdisc.py" "$HERE/mkdesc.py" "$HERE/mkcue.py" "$OUT/"
 cp "$HERE/rig/patchkit-README.txt" "$OUT/README.txt"
 cp "$HERE/patches/bomberman/mkbomb.py" "$OUT/patches/bomberman/"
@@ -16,8 +16,9 @@ cp "$HERE/patches/die-hard/mkdh.py" "$OUT/patches/die-hard/"
 cp "$HERE/patches/death-tank/mkdt.py" "$OUT/patches/death-tank/"
 cp "$HERE/patches/winter-heat/mkwh.py" "$OUT/patches/winter-heat/"
 cp "$HERE/patches/gungriffon-ii/mkg5.py" "$OUT/patches/gungriffon-ii/"
+cp "$HERE/patches/three-dirty-dwarves/mk3dd.py" "$OUT/patches/three-dirty-dwarves/"
 cp "$HERE/build/switchboard.bin" "$OUT/bin/"
-for p in bomberman:bomb guardian-heroes:gh megamix:mega die-hard:dh death-tank:dt winter-heat:wh gungriffon-ii:gg2; do
+for p in bomberman:bomb guardian-heroes:gh megamix:mega die-hard:dh death-tank:dt winter-heat:wh gungriffon-ii:gg2 three-dirty-dwarves:tdd3; do
     cp "$HERE/patches/${p%%:*}/build/hook.bin" "$OUT/bin/hook-${p##*:}.bin"
     cp "$HERE/patches/${p%%:*}/build/hook.sym" "$OUT/bin/hook-${p##*:}.sym"
 done

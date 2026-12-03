@@ -603,6 +603,7 @@ MUTATIONS = [
     (PY, "room rules: WarCraft II 2P on two-byte pads", '("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT,', '("WARCRAFT II 2P", 2, K_LOCKSTEP, 2,'),
     (PY, "room rules: no places on the Saturn's ROOM", "        if not r.line and not r.ready and not self.L.pings_client:\n            return tail", "        if 1:\n            return tail"),
     (PY, "room rules: Gungriffon II 2P on one-byte pads", '("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2,', '("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 1,'),
+    (PY, "room rules: Three Dirty Dwarves 3P is no room game", '("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP', '("THREE DIRTY DWARVES 3X", 3, K_LOCKSTEP'),
     (PY, "room rules: pings: no round trip measured", "                if echo and x < 60000:", "                if False:"),
     (PY, "room rules: pings: every program gets them", "self.links.pings_client = bool(caps & CAP_PINGS) or self.title == AETHER_TITLE", "self.links.pings_client = True"),
     (PY, "room rules: pings: none on STATE", "        if lobby and self.pings_client:", "        if False:"),
