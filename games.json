@@ -2,7 +2,7 @@
   "schema": 1,
   "switchboard": {
     "version": "261203",
-    "commit": "becbe1f"
+    "commit": "a8453d3"
   },
   "discs": [
     {
@@ -18,7 +18,7 @@
         "image": "Last Bronx (USA), XBAND build H9 IP1",
         "track01_md5": "9deca82a8b8fefdbeb17194be2aab93d"
       },
-      "track01_md5": "16bd1274589d91d5b9d036280a43687a"
+      "track01_md5": "2b1b99c285407593d1d31062dd25b238"
     },
     {
       "disc": "SBTOUGE",
@@ -33,7 +33,7 @@
         "image": "Touge King The Spirits (Japan), XBAND build H11",
         "track01_md5": "b837cfc1e395c3e536f2bf5f8fed6e15"
       },
-      "track01_md5": "4f0c9d7bf80c3ee47ad1c2391e72e8f7"
+      "track01_md5": "a4603bc2a5b81b11e48f44e0ee59f045"
     },
     {
       "disc": "SBHERC",
@@ -48,7 +48,7 @@
         "image": "Herc's Adventures (USA), XBAND build H6",
         "track01_md5": "9b35764647e96c9978ccc3da715d112a"
       },
-      "track01_md5": "2eae95de0cbc721f777f894ce3a7a92a"
+      "track01_md5": "1b9d01e61f46c3a5df0d4976ddb2af3b"
     },
     {
       "disc": "SBKERIO",
@@ -63,7 +63,7 @@
         "image": "Keriotosse! (Japan), XBAND build val6 rc r2",
         "track01_md5": "b64aef883ceef277aa764575357b142b"
       },
-      "track01_md5": "4809fab5cbe703872b4b54a74046e851"
+      "track01_md5": "20999c0f8a22eb618637c72292af07a2"
     },
     {
       "disc": "SBVON",
@@ -78,7 +78,7 @@
         "image": "Virtual-On for SegaNet (Japan)",
         "track01_md5": "9a7754533f9ff9fe8715b0e57655a04e"
       },
-      "track01_md5": "2919c8784e859f2a4652f8b6901866f7"
+      "track01_md5": "2afff863a3b8ce18f63439e560fac213"
     },
     {
       "disc": "SBDAY",
@@ -93,7 +93,7 @@
         "image": "Daytona USA Circuit Edition (Japan)",
         "track01_md5": "e6809cf3f2feb49d7ca59a2a5ee651e4"
       },
-      "track01_md5": "1b5806de9ed3018a4315904f8621f2ee"
+      "track01_md5": "11061be60f92ac4c980dab7ba48e0c6c"
     },
     {
       "disc": "SBPB3",
@@ -108,7 +108,7 @@
         "image": "Puzzle Bobble 3 for SegaNet (Japan)",
         "track01_md5": "bcb5eaa2fa33c83582e711bb05f67b14"
       },
-      "track01_md5": "d98651ae06f1221fd4c5dfb9434ec6f4"
+      "track01_md5": "0e31c7f7f4e3d065634b70c4a07553db"
     },
     {
       "disc": "SBWWS",
@@ -123,7 +123,7 @@
         "image": "Sega Worldwide Soccer 98 (Japan)",
         "track01_md5": "764ac185df0074cf9e38235f1a0d7505"
       },
-      "track01_md5": "1c91389e9ecc9e4622211dd266519656"
+      "track01_md5": "ebed500e51ac830653e8fd6db91e3c14"
     },
     {
       "disc": "SBTUSK",
@@ -138,7 +138,7 @@
         "image": "Shadows of the Tusk (Japan)",
         "track01_md5": "f474b0c3418a7516a77ad05ab7ee6ba2"
       },
-      "track01_md5": "a8a230d8af6a998d504928bedaf87a9b"
+      "track01_md5": "01ce8d1d19128d3b4795a5179979dd03"
     },
     {
       "disc": "SBRALJ",
@@ -153,7 +153,7 @@
         "image": "Sega Rally Championship Plus (Japan)",
         "track01_md5": "18ef32c494da9957aea796ce04e2abf5"
       },
-      "track01_md5": "710b355111e35386f4359afe98f960f1"
+      "track01_md5": "a2b27d7f8ee6fe76f88ab9f7fea4636b"
     },
     {
       "disc": "SBVFR",
@@ -168,7 +168,7 @@
         "image": "Virtua Fighter Remix for SegaNet (Japan)",
         "track01_md5": "f205e50169703a8a00adc8d54717f73c"
       },
-      "track01_md5": "79efc3f4bfbb6b18225e3df9ad362034"
+      "track01_md5": "2ac6106a3fa6bf5050034a299696501f"
     },
     {
       "disc": "SBDEC",
@@ -183,7 +183,7 @@
         "image": "Decathlete for SegaNet (Japan)",
         "track01_md5": "1a0b6e9a5e8214b6b3b390fda106e06a"
       },
-      "track01_md5": "5275a230b26055bbc7cc95f5f7012dc6"
+      "track01_md5": "2b92a77c87b23b4b188c3a1a9ed15a1c"
     },
     {
       "disc": "SBPUYO",
@@ -198,11 +198,11 @@
         "image": "Puyo Puyo Sun for SegaNet (Japan)",
         "track01_md5": "9e6bf1712a802ead8d2d1d87cbe37a5d"
       },
-      "track01_md5": "fdcfa968269d019a60bcc99b4855ce18"
+      "track01_md5": "80f31711e10390ea5a9f775e74df6194"
     },
     {
       "disc": "SBBOMB",
-      "match_id": "F12F3976",
+      "match_id": "885D2558",
       "name": "Saturn Bomberman (USA)",
       "disc_title": "SATURN BOMBERMAN",
       "method": "lockstep",
@@ -213,7 +213,7 @@
         "image": "Saturn Bomberman (USA) (1S), Redump",
         "track01_md5": "b0911243c1b96bdab6ecb5a641e81b4b"
       },
-      "track01_md5": "be0eca8778be4ff96b9b89c92f42224a"
+      "track01_md5": "fd048903d4226c8cab6deea26ac5c51b"
     },
     {
       "disc": "SBGH",
@@ -228,7 +228,7 @@
         "image": "Guardian Heroes (USA), Redump",
         "track01_md5": "bfd0671f56d4580627f3a607cf1044a8"
       },
-      "track01_md5": "0805603e7e12dd3109bffa6fbffb0f76"
+      "track01_md5": "896ad249afc4d9c6caad76001ed5cb5a"
     },
     {
       "disc": "SBMEGA",
@@ -243,7 +243,7 @@
         "image": "Fighters Megamix (USA) (RE), Redump",
         "track01_md5": "ce4bfcd83a6efdba045d0ced146b9fa4"
       },
-      "track01_md5": "f27227f1273057353e4171f07cbc76c3"
+      "track01_md5": "e3a68dd444730b8974a08f8993688567"
     },
     {
       "disc": "SBDHL",
@@ -258,7 +258,7 @@
         "image": "Die Hard Arcade (USA), retail",
         "track01_md5": "cf92e7e4283e4b00a74855d5ec98a35f"
       },
-      "track01_md5": "364a196fdbc817d81a7adee18f71a416"
+      "track01_md5": "2fbdd81a8c502d664b18965b49408984"
     },
     {
       "disc": "SBTANK",
@@ -273,7 +273,7 @@
         "image": "Duke Nukem 3D (USA) (Death Tank Zwei)",
         "track01_md5": "653f4d65c053e2f5b44ab1bd09ceb69a"
       },
-      "track01_md5": "11d3f40876a3950942191e5b822e5716"
+      "track01_md5": "9e44689bb8407225e4d46d6963158317"
     },
     {
       "disc": "SBWH4",
@@ -288,7 +288,7 @@
         "image": "Winter Heat (USA), retail",
         "track01_md5": "3a10f37b8fec880a0981868242809b28"
       },
-      "track01_md5": "6f044061a62815497a149f4c309a0c71"
+      "track01_md5": "bb16cab98cbbfc0bb480532f93b80d41"
     },
     {
       "disc": "SBGG2",
@@ -360,7 +360,7 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "51c1dd6592a5e51ec000fab05733cbbe"
+      "track01_md5": "3bb7ec55945e45b8bb5b2b12383bdf9f"
     },
     {
       "disc": "SBLINK",
