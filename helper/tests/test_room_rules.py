@@ -865,11 +865,13 @@ class Ready(Aether):
         self.assertEqual((old.ready, old.line), ([], [b"H" * 8]))
 
 
-class Countdown(Ready):
+class Countdown(Aether):
     """Every room's Start counts down START_COUNT_S (5 s) before its start (the load) begins, whoever hosts. Every
     member's STATE seconds byte (and the page's secs) shows it; a pings client's ROOM also carries the ms left after
     the Ready mask (u16, 0: none runs), so every menu shows the same number; the host's cancel (ROOM_DO DECIDE,
     DEC_CANCEL) clears it and nothing loads."""
+
+    helper = Ready.helper                                       # Aether's menu: its ROOM carries the ms
 
     def setUp(self):
         super().setUp()
@@ -942,6 +944,26 @@ class Countdown(Ready):
         self.advance(sb.START_COUNT_S + 1.0)
         r = a.rooms.room()
         self.assertEqual((r.phase, r.count_end, r.start), (sb.PH_IDLE, None, None))
+        self.assertEqual(a.rooms.news_now()[1], "The start stopped: nobody to play")   # said, not just gone
+
+    def test_its_start_is_news_on_every_console_for_a_disc_that_shows_no_seconds(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.advance(1.0)
+        for l in (a, b, c):
+            self.assertEqual(l.rooms.news_now()[1], "Starting in 5 s", l.name)
+
+    def test_the_hosts_end_game_cancels_it_for_a_disc_without_decide(self):
+        a, b = self.bm_room("A", "B")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        self.assertEqual(a.rooms.end_game(), (0, 0))            # ROOM_DO 13 in the idle room
+        self.assertIsNone(a.rooms.room().count_end)
+        self.advance(1.0)
+        self.assertEqual((b.rooms.room().count_end, b.rooms.news_now()[1]), (None, "A cancelled the start"))
+        self.advance(sb.START_COUNT_S + 1.0)
+        r = a.rooms.room()
+        self.assertEqual((r.phase, r.start), (sb.PH_IDLE, None))
 
     def test_any_host_counts_down_and_every_consoles_state_shows_the_seconds(self):
         a, b, c = self.bm_room("A", "B", "C")

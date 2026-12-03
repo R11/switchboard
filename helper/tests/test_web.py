@@ -1052,6 +1052,12 @@ class Theme(Page):
         self.assertIn("<title>&lt;b&gt;&amp;</title>", page)
         self.assertIn("<h1>&lt;i&gt;</h1>", page)
 
+    def test_a_token_in_a_themes_text_is_only_text(self):
+        page = sb.companion_html({"title": "@@THEME@@", "header": ["@@TITLE@@", "@@HEADER@@"], "vars": {"bg": "red"}})
+        self.assertIn("<title>@@THEME@@</title>", page)
+        self.assertIn("<h1>@@TITLE@@<small>@@HEADER@@</small></h1>", page)
+        self.assertIn("<style>:root{--bg:red}</style></head>", page)
+
     def test_the_option(self):
         self.assertIsNone(sb.build_parser().parse_args([]).page_theme)
         self.assertEqual(sb.build_parser().parse_args(["--page-theme", "aether"]).page_theme, "aether")

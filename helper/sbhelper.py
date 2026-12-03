@@ -5191,6 +5191,8 @@ class Rooms:
                     err, _ = self._start(r)             # the countdown ended: the load starts now
                     if err:
                         r.count_end = None
+                        if err == E_NOBODY:
+                            self._say(r, "The start stopped: nobody to play")
                         self._changed(r, "the countdown ended but the start could not (error %d)" % err)
                     if r.rid not in self.rooms:
                         continue
@@ -5489,6 +5491,7 @@ class Rooms:
             return E_NOBODY, 0      # a host alone waits for someone
         if count:
             r.count_end, r.count_n = self.L.clock() + START_COUNT_S, len(players)
+            self._say(r, "Starting in %.0f s" % START_COUNT_S)     # a disc that shows no idle seconds reads this
             self._changed(r, "the start counts down %.0f s" % START_COUNT_S)
             return 0, len(players)
         r.count_end = None
@@ -5515,10 +5518,7 @@ class Rooms:
         if err:
             return err, 0
         if r.count_end is not None and what == DEC_CANCEL:   # the countdown: it stops, nothing loads
-            r.count_end = None
-            self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
-            self._changed(r, "the host cancelled the countdown")
-            return 0, 0
+            return self._stop_count(r)
         if r.phase not in (PH_LOADING, PH_WAITING) or not r.start:
             return 0, 0
         missing = self.missing(r)
@@ -5549,12 +5549,21 @@ class Rooms:
         if self.cur and st and self.cur[1] == st["stamp"]:
             self._unstart(why)
 
+    def _stop_count(self, r):
+        r.count_end = None
+        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._changed(r, "the host cancelled the countdown")
+        return 0, 0
+
     def end_game(self):
-        """Host: the room's game ends for everyone (a start that is loading is cancelled); they are back in the room."""
+        """Host: the room's game ends for everyone (a start that is loading, or counting down, is cancelled); they are
+        back in the room."""
         r, err = self._host_room()
         if err:
             return err, 0
         self.switching = None
+        if r.count_end is not None and r.phase == PH_IDLE:  # an older disc's way to cancel: it has no DECIDE when idle
+            return self._stop_count(r)
         name = self.name_of(self.L.hid)
         if r.phase in (PH_LOADING, PH_WAITING):
             self._say(r, "%s cancelled the start" % name, me_too=False)
@@ -7427,7 +7436,6 @@ class Helper:
             self.saturn_ver, self.saturn_caps = ver, caps
             if not self.game:
                 self.sat_menu = bool(caps & CAP_LOADS_DISCS)
-            if not self.game:
                 self.menu_title = self.title    # a menu or a switchboard disc: the page's theme may follow it
             if self.client_games is not None and not caps & CAP_LOADS_DISCS and self.game and \
                     self.game not in self.client_games:
@@ -8745,8 +8753,8 @@ def companion_html(theme=None):
     if theme.get("vars"):
         head += "\n<style>:root{%s}</style>" % ";".join("--%s:%s" % kv for kv in sorted(theme["vars"].items()))
     h1 = _html_text(header[0]) + ("<small>%s</small>" % _html_text(header[1]) if len(header) > 1 else "")
-    return (COMPANION_PAGE.replace("@@TITLE@@", _html_text(theme.get("title") or "Saturn Online"), 1)
-            .replace("@@THEME@@", head, 1).replace("@@HEADER@@", h1, 1))
+    fill = {"TITLE": _html_text(theme.get("title") or "Saturn Online"), "THEME": head, "HEADER": h1}
+    return re.sub(r"@@(TITLE|THEME|HEADER)@@", lambda m: fill[m.group(1)], COMPANION_PAGE)    # one pass: text stays text
 
 
 COMPANION_HTML = companion_html()
