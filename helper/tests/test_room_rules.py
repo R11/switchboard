@@ -230,7 +230,7 @@ class Pings(Aether):
     def group(self, *names, **k):
         ls = super().group(*names, **k)
         for l in ls:
-            l.aether_client = True
+            l.pings_client = True
         return ls
 
     def test_info_measures_a_round_trip_to_each_linked_peer(self):
@@ -259,11 +259,24 @@ class Pings(Aether):
         self.assertIsNone(a.peers[b.hid].rtt)
         self.assertEqual(a.ping_ms(a.peers[b.hid]), 0xFFFF)
 
+    def test_a_client_asks_for_pings_with_a_caps_bit_and_aethers_title_still_gets_them(self):
+        a, b = self.group("ANNA", "BEN")
+        pf = os.path.join(self.dir, "ANNA.txt")
+        with open(pf, "w") as f:
+            f.write("ANNA\n")
+        h = sb.Helper(pf, links=a, clock=self.clock)
+        for caps, title, want in ((0x35F | sb.CAP_PINGS, b"SATIATOR MENU", True), (0x35F, b"SATIATOR MENU", False),
+                                  (0x35F, b"AETHER", True)):
+            call = h.new_call()
+            hello = bytes([5]) + struct.pack(">II", caps, 0) + bytes([len(title)]) + title
+            self.assertEqual(sb.Decoder().feed(h.handle(call, sb.T_HELLO, 1, hello))[0][0], sb.T_WELCOME)
+            self.assertEqual(a.pings_client, want, title)
+
     def test_another_program_gets_no_pings(self):
         a, b = self.group("ANNA", "BEN")
         a.rooms.create()
         self.advance(3.0)
-        a.aether_client = False
+        a.pings_client = False
         self.assertEqual(len(a.rooms.room_tail()), 2 + 2 + len(a.rooms.news_now(True)[1]) + 2)   # ends at the mode
         body = a.state_body(True, 0, sb.LOBBY_SATURN_VERSION, 0)
         self.assertEqual(len(body), 2 + 20 * body[1] + 13)
@@ -341,7 +354,7 @@ class FullRoom(Aether):
             self.assertEqual(len(l.rooms.news_now(True)[1]), sb.NEWS_MAX, l.name)
         for aether in (True, False):
             for l in (a, b):
-                l.aether_client = aether
+                l.pings_client = aether
                 first, rows, total = self.pages(l)
                 self.assertGreaterEqual(first, 1, (l.name, aether))
                 self.assertEqual((rows, total), (sb.ROOM_MEMBERS + n_inv,) * 2, (l.name, aether))
@@ -352,11 +365,11 @@ class FullRoom(Aether):
         r = a.rooms.room()
         r.invites += [bytes([0xEE, i]) * 4 for i in range(8)]  # past what MAX_PEERS links allow today
         for aether in (True, False):
-            a.aether_client = aether
+            a.pings_client = aether
             first, rows, total = self.pages(a)
             self.assertGreaterEqual(first, 1, aether)
             self.assertEqual((rows, total), (sb.ROOM_MEMBERS + n_inv + 8,) * 2, aether)
-        a.aether_client = True
+        a.pings_client = True
         tail = a.rooms.room_tail()
         self.assertEqual(tail[2 + 2 + tail[3] + 2], sb.ROOM_MEMBERS)     # places: the member rows only
         self.assertEqual(len(tail_pings(tail)), sb.ROOM_PINGS)
@@ -384,7 +397,7 @@ class PingsC(Aether):
         c = test_rooms.test_lobby.CClient(self.exe, h)
         self.addCleanup(c.close)
         self.assertEqual(c("hello 35F 4 0 AETHER")[:4], "ok " + l.name[0])    # Aether's menu (onglue.h)
-        self.assertTrue(l.aether_client)
+        self.assertTrue(l.pings_client)
         return h, c
 
     def test_the_saturn_reads_the_pings_of_the_lobby_and_of_its_room(self):

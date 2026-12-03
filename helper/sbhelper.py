@@ -60,6 +60,7 @@ CAP_LOBBY_DISC = 0x400      # WELCOME only: PICK of LOBBY_PICK loads the lobby d
 CAP_SAVE = 0x800            # SAVE_PUT and SAVE? (a lockstep session's shared save); a client: it sends its SAVE_PUT
 CAP_LINKTEST = 0x1000       # LT_GO: the link test disc's stream (notes/design.md, Link test)
 CAP_MENU_RETURN = 0x2000    # HELLO only: a game disc's switchboard that takes LOAD of LOBBY_PICK (back to its menu)
+CAP_PINGS = 0x4000          # HELLO only: the client reads each row's ping in STATE and ROOM, and ROOM's Ready mask
 CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE | CAP_LINKTEST
 
 SYNC = 0xA5
@@ -313,7 +314,7 @@ ROOM_NOTE_S = 10.0
 NEWS_S = 15.0               # what just happened in our room ("R11 left - BOT6 is host now") shows this long
 NEWS_MAX = 40
 ROOM_PAGE = 6               # ROOM rows per frame
-AETHER_TITLE = "AETHER"     # the HELLO title of Aether's menu: its STATE and ROOM carry each row's ping
+AETHER_TITLE = "AETHER"     # the HELLO title of Aether's menu, which reads the pings before it says CAP_PINGS
 ROOM_PINGS = 12             # members whose ping the first ROOM page carries: room left there for a row
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
@@ -795,7 +796,7 @@ class Links:
         self.my_save_game = 0
         self.save_due = False           # our Saturn said it sends one (HELLO cap) and has not yet
         self.rooms_client = False       # our Saturn's program shows rooms
-        self.aether_client = False      # it is Aether's menu (HELLO title AETHER): STATE / ROOM carry pings
+        self.pings_client = False       # our Saturn says CAP_PINGS (or is Aether's menu): STATE / ROOM carry pings
         self.rooms = Rooms(self)
 
     # -- identity and recent peers, kept across restarts --
@@ -1042,7 +1043,7 @@ class Links:
             body += bytes(self.rooms.gens())    # rooms gen, our room's gen (a client re-reads ROOMS?/ROOM?)
             secs = self.rooms.countdown()
             body += bytes([0xFF if secs is None else min(secs, 0xFE)])
-        if lobby and self.aether_client:
+        if lobby and self.pings_client:
             # then this page's rows' pings (ms, 0xFFFF unknown): five fill the 126-byte body exactly
             body += bytes([len(shown)]) + b"".join(struct.pack(">H", self.ping_ms(p)) for p in shown)
         return body
@@ -5736,13 +5737,13 @@ class Rooms:
         nxt = self._idx(nxt) if nxt is not None else None
         tail = (bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news +
                 bytes([0xFF if nxt is None else nxt, r.dmode]))
-        if not r.line and not r.ready and not self.L.aether_client:
+        if not r.line and not r.ready and not self.L.pings_client:
             return tail
         # then each member row's place in the wait line, 0: not waiting, in the rows' order (an older client stops
         # before it); the invited rows after them carry none, so the first page always has room for a row
         rows = ([s[0] for s in r.seats if s] + [h for h in r.members if r.seat_of(h) is None])[:ROOM_MEMBERS]
         tail += bytes([len(rows)] + [r.line.index(h) + 1 if h in r.line else 0 for h in rows])
-        if not self.L.aether_client:
+        if not self.L.pings_client:
             return tail
         # then, for Aether's menu, each member's ping (ms, 0xFFFF unknown, ours too): at most ROOM_PINGS
         held = rows[:ROOM_PINGS]
@@ -7363,7 +7364,7 @@ class Helper:
                 self.client_games, self.client_part = None, {}
             if self.links:
                 self.links.rooms_client = bool(caps & CAP_ROOMS)
-                self.links.aether_client = self.title == AETHER_TITLE
+                self.links.pings_client = bool(caps & CAP_PINGS) or self.title == AETHER_TITLE
             was = call.pop("relay_game", 0)
             name = self.player.load()
             returning = self.launch_lobby if self.launch_at is not None else 0
