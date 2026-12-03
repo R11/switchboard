@@ -26,13 +26,14 @@ class Hook:
     """One host build of lsnet.h; run() feeds it commands (see lsnet_host.c)."""
     _exe = {}
 
-    def __init__(self, tmp, seats_max, width):
-        key = (seats_max, width)
+    def __init__(self, tmp, seats_max, width, drop=False):
+        key = (seats_max, width, int(drop))
         if key not in Hook._exe:
-            exe = os.path.join(tmp, "lsnet-%d-%d" % key)
+            exe = os.path.join(tmp, "lsnet-%d-%d-%d" % key)
             subprocess.check_call([shutil.which("cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
                                    "-DLS_SEATS=%d" % seats_max, "-DLS_PADW=%d" % width, "-o", exe] +
-                                  ["-DLS_SENDS_SYNC"] * (width == 1) + [os.path.join(HERE, "lsnet_host.c")])
+                                  ["-DLS_SENDS_SYNC"] * (width == 1) + ["-DLS_DROP_RESETS"] * drop +
+                                  [os.path.join(HERE, "lsnet_host.c")])
             Hook._exe[key] = exe
         self.exe, self.width = Hook._exe[key], width
 
@@ -42,7 +43,7 @@ class Hook:
         rows = [(int(l.split()[1]), bytes.fromhex(l.split()[2])) for l in out if l.startswith("B ")]
         sent = [bytes.fromhex(l.split()[1]) for l in out if l.startswith("T ")]
         end = [int(x) for x in next(l for l in out if l.startswith("E ")).split()[1:]]
-        return rows, sent, dict(zip(("rx_bad", "resets", "v2", "v3", "every"), end))
+        return rows, sent, dict(zip(("rx_bad", "resets", "v2", "v3", "every", "seats"), end))
 
 
 def rx(data, chunk=16):
@@ -81,8 +82,8 @@ class Transport(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def hook(self, seats_max, width):
-        return Hook(self.tmp, seats_max, width)
+    def hook(self, seats_max, width, drop=False):
+        return Hook(self.tmp, seats_max, width, drop)
 
     def test_bundles_for_2_4_6_7_and_10_seats_come_out_as_sent(self):
         rng = random.Random(1)
@@ -208,6 +209,18 @@ class Transport(unittest.TestCase):
                     (got,) = sb.LsUpParser(width).feed(sent[0])
                     self.assertEqual(got[1], pad)                       # the pad itself goes up: the helper idles it
                     self.assertEqual(bool(got[3] & sb.LS_LEAD_LEAVE), bool(leaving))
+
+    def test_a_call_lost_in_a_wait_ends_the_session_and_with_ls_drop_resets_resets_the_console(self):
+        """The carrier lost while the hook waits for a bundle: S.seats 0 (the hook plays on as the stock disc); with
+        LS_DROP_RESETS (Bomberman's build) SMPC SYSRES first, as on the helper's RESET. A bundle already in is taken
+        before the carrier is looked at."""
+        first = "rx " + sb.ls_down(0, bytes(10), bytes(10), 1).hex()
+        for drop, resets in ((False, 0), (True, 1)):
+            with self.subTest(drop=drop):
+                _, _, st = self.hook(10, 1, drop).run(10, [first, "take", "dcd 0", "wait"])
+                self.assertEqual((st["resets"], st["seats"]), (resets, 0))
+                _, _, st = self.hook(10, 1, drop).run(10, [first, "dcd 0", "wait"])
+                self.assertEqual((st["resets"], st["seats"]), (0, 10))
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LS_KEEPALIVE
 #define LS_EARLY_WAIT
 #define LS_SENDS_SYNC
+#define LS_DROP_RESETS              /* the call lost in a wait: SMPC SYSRES, not a game nobody else plays */
 #ifdef HARNESS
 volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
@@ -149,7 +150,7 @@ static void start(void)
 static void wait_bundle(void)
 {
     ls_wait();
-    if (!S.seats)                           /* the call is gone: play on as the stock disc */
+    if (!S.seats)                           /* the call is gone, built without LS_DROP_RESETS: the stock disc */
         patch(1);
 }
 

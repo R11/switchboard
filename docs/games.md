@@ -53,7 +53,7 @@ the Mac Beetle rig, which models a modem line, and the MiSTer.
 |---|---|---|
 | Satiator menu Online play, lobby, rooms | yes | room game switches on 2026-12-01; 2 of 4 lost the call, fixed in the helper (`364d389`) but not yet run again |
 | SBLINK | yes | 2026-11-25; its numbers led to the AT/ATZ dial fix |
-| SBBOMB | yes | a 5-player battle on 2026-11-25 with one real Saturn; the lockstep pacing changes made after it have not been run on hardware |
+| SBBOMB | yes | a 5-player battle on 2026-11-25 with one real Saturn; the lockstep pacing changes made after it, and the reset on a lost call, have not been run on hardware |
 | Satiator: a disc loading the next disc itself | **being fixed** | real-Satiator probes are pending; see [troubleshooting.md](troubleshooting.md) |
 | Every other disc | not yet | rig and/or MiSTer only; each `patches/*/NOTES.md` and its commit say what ran where |
 
