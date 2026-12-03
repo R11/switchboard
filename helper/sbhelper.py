@@ -7803,6 +7803,7 @@ class Companion:
                "used": game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX,
                "not_loaded": [R.name_of(h, r) for h in (R.missing(r) if r.phase in (PH_LOADING, PH_WAITING) else [])],
                "live": bool(live and host), "in_game": sorted(h.hex() for h in live[3]) if live else [],
+               "can_ask": not host and (r.phase == PH_IDLE or bool(live)),   # a guest asks for a seat mid-game too
                "switching": bool(host and R.switching and R.switching[0] == r.rid)}
         if host:
             for g, fl, t in self.H.room_rows():
@@ -8307,6 +8308,10 @@ function seatRow(r, s, host) {
   h += `</div><div class="btns">`;
   if (target) h += `<button class="pri"${attrs}>Here</button>`;
   else if (r.live && host && filled && !sel) h += `<button data-sel="${esc(s.id)}">Move</button>`;
+  else if (r.can_ask && r.phase !== "idle" && !mine) {
+    if (r.my_request === s.seat) h += btn("Withdraw ask", {op: "request", seat: null}, "no");
+    else if (s.port !== "off" && !out) h += btn("Ask for P" + s.seat, {op: "request", seat: s.seat});
+  }
   else if (r.phase === "idle" && !(sel && host)) {
     if (host && filled) h += `<button data-sel="${esc(s.id)}">Move</button>`;
     else if (host) h += "";
@@ -8370,7 +8375,7 @@ function renderRoom(r) {
   const expand = showOpen || (host && sel);
   let open = 0;
   for (const s of r.seats) {
-    if (s.id || expand) h += seatRow(r, s, host);
+    if (s.id || expand || (r.can_ask && r.phase !== "idle" && s.port === "now")) h += seatRow(r, s, host);
     else if (s.seat <= r.used) open++;
   }
   if (!expand && open) h += `<div class="bar"><button data-ui="open">+ ${open} open seat${open === 1 ? "" : "s"}</button></div>`;

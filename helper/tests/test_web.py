@@ -5,8 +5,11 @@ game's health report.  /usr/bin/python3 -m unittest -v test_web"""
 
 import json
 import os
+import shutil
 import socket
 import struct
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -22,6 +25,7 @@ DH, BM = test_rooms.DH, test_rooms.BM
 BM_DELAY = test_rooms.BM_DELAY
 LAN_HOST = {"host": "192.168.1.20:7926"}
 POST = dict(LAN_HOST, **{"x-switchboard": "1", "content-type": "application/json"})
+NODE = shutil.which("node")    # the page's own script runs in node when there is one
 
 
 class Page(test_rooms.Rooms):
@@ -840,6 +844,59 @@ class Live(test_e2e.LobbyE2E):
             self.assertGreater(late["SLOW"], max(late["HOST"], late["QUICK"]), (tag, rep))
         self.assertTrue(seen["h0"][0]["you_host"])
         self.assertEqual(seen["h2"][0]["you"]["seat"], 3)
+
+
+def render_room(state):
+    """The page's own renderRoom() run by node on a state the helper served: the room's HTML."""
+    page = sb.COMPANION_HTML
+    js = page[page.index("<script>") + 8:page.rindex("</script>")]
+    stub = ("const document = {getElementById: () => ({}), addEventListener() {}};" + chr(10) +
+            "const window = {scrollTo() {}}; const fetch = () => new Promise(() => {});" + chr(10))
+    run = chr(10) + "S = %s; process.stdout.write(renderRoom(S.room));" % json.dumps(state) + chr(10)
+    d = tempfile.mkdtemp()
+    try:
+        f = os.path.join(d, "page.js")
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(stub + js + run)
+        return subprocess.check_output([NODE, f], timeout=30).decode("utf-8")
+    finally:
+        shutil.rmtree(d)
+
+
+class AskMidGame(Page):
+    """A guest asks for a seat from the page while the lockstep game plays, as between games: the ports in play are
+    listed with Ask for Pn (Withdraw ask once asked); the host's Give takes the port live."""
+
+    playing = LiveSwaps.playing
+    runs = LiveSwaps.runs
+
+    def test_a_guest_may_ask_mid_game_and_the_host_may_not(self):
+        (a, b, c, d), (wa, wb, wc, wd) = self.playing(("A", "B", "C", "D"))
+        self.runs(10)
+        self.assertFalse(self.get(wa)["room"]["can_ask"])      # the host moves; it does not ask
+        self.assertTrue(self.get(wb)["room"]["can_ask"])
+        self.assertEqual(self.do(wa, op="seat", player=b.hid.hex(), seat=None)[0], 200)     # B to watching
+        self.runs(10)
+        self.assertEqual(self.do(wb, op="request", seat=2)[0], 200)
+        self.advance(1.0)
+        self.assertEqual(self.do(wa, op="grant", player=b.hid.hex(), yes=True)[0], 200)
+        self.runs(10)
+        self.assertEqual(self.seat_names(wa)[:4], ["A", "B", "C", "D"])
+        self.assertEqual(a.ls.relay.ports[1], 1)
+
+    @unittest.skipUnless(NODE, "node is needed to run the page's script")
+    def test_the_page_shows_ask_and_withdraw_mid_game(self):
+        (a, b, c, d), (wa, wb, wc, wd) = self.playing(("A", "B", "C", "D"))
+        self.runs(10)
+        self.assertEqual(self.do(wa, op="seat", player=b.hid.hex(), seat=None)[0], 200)
+        self.runs(10)
+        hb = render_room(self.get(wb))
+        self.assertIn("Ask for P2", hb)                         # B asks mid-game for the seat it left
+        self.assertNotIn("Ask for", render_room(self.get(wa)))
+        self.assertEqual(self.do(wb, op="request", seat=2)[0], 200)
+        self.advance(1.0)
+        self.assertIn("Withdraw ask", render_room(self.get(wb)))
+        self.assertIn("Give P2", render_room(self.get(wa)))
 
 
 if __name__ == "__main__":
