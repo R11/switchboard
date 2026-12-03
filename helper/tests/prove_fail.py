@@ -629,6 +629,8 @@ MUTATIONS = [
     (PY, 'room rules: drain: the server reads nothing', '            if not ready:\n                return\n            self._read()', '            if not ready:\n                return\n            return'),
     (PY, "room rules: pings: the caps bit ignored", "self.links.pings_client = bool(caps & CAP_PINGS) or self.title == AETHER_TITLE", "self.links.pings_client = self.title == AETHER_TITLE"),
     (PY, "web: a guest cannot ask mid-game", "\"can_ask\": not host and (r.phase == PH_IDLE or bool(live)),", "\"can_ask\": not host and r.phase == PH_IDLE,"),
+    (PY, "room rules: held up: our Saturn's silence counted over it", '                self.feed.last_rx = max(self.feed.last_rx, now)\n', '                pass\n'),
+    (PY, "room rules: held up: the seats' silence counted over it", '                self.relay.heard = [max(t, now) for t in self.relay.heard]\n', '                pass\n'),
     (SBC, "sbc rules: the line not read", "            for (int i = 0; i < n_places; i++) places[i] = r[at + 1 + i];", "            (void)0;"),
     (SBC, "sbc rules: STATE pings not read", "? (uint16_t)(p[at + 1 + 2 * i] << 8 | p[at + 2 + 2 * i]) : SB_PING_NONE;", "? SB_PING_NONE : SB_PING_NONE;"),
     (SBC, "sbc rules: ROOM pings not read", "for (int i = 0; i < n_pings; i++) pings[i] = (uint16_t)(r[at + 1 + 2 * i] << 8 | r[at + 2 + 2 * i]);", "for (int i = 0; i < n_pings; i++) pings[i] = 0;"),

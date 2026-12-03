@@ -681,6 +681,38 @@ class Drain(Aether):
         self.assertTrue(reads)
         self.assertIsNotNone(a.ls.sid)
 
+class HeldUp(Aether):
+    """A helper held up (its process stopped for seconds: a loaded machine) counts no silence over that time, neither
+    its own Saturn's nor the seats' helpers' (Aether's bench, 2026-12-03: a 7 s stall of the PC ended a game it
+    should not have, and gave a seat up)."""
+    resetting = resetting
+
+    def test_a_held_up_host_ends_nothing_and_gives_no_seat_up(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        a.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))   # a keepalive: an old run
+        self.clock.t += 8.0                                     # A's helper held up 8 s: nothing ran
+        a.ls.tick()
+        self.assertIsNotNone(a.ls.sid)
+        self.assertEqual(a.ls.relay.dead, set())
+        a.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))   # what it sent meanwhile arrives
+        b.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))
+        self.advance(0.5, dt=0.25)
+        self.assertIsNotNone(a.ls.sid)
+
+    def test_silence_after_the_hold_still_counts(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        a.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+        self.clock.t += 8.0
+        a.ls.tick()
+        for _ in range(int(sb.LS_QUIET_WAIT_S / 0.25) + 4):     # B goes on; A's Saturn says nothing
+            b.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))
+            self.advance(0.25, dt=0.25)
+        self.assertIsNone(a.ls.sid)
+
 class Flush(unittest.TestCase):
     """The line is never dropped right after a RESET went to our Saturn: the DreamPi must pass the bytes on first
     (Aether's hardware test, 2026-12-02: the reset went out 20 ms before the hang-up)."""

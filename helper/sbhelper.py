@@ -260,6 +260,8 @@ LS_FIFO = 16                # an A6/A4 hook reads its 16-byte FIFO once a field 
 LS_FIFO_WIN_S = 1.5 / 60    # field: never more than LS_FIFO bytes in any window this long (a field and send jitter)
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
 LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few fields, silent this long: it was reset
+LS_HELD_UP_S = 1.0          # a tick this long after the last: this process was held up (a loaded machine), and no
+                            # silence is counted over that time (our Saturn's, the seats' helpers')
 LS_QUIET_WAIT_S = 6.0       # ... unless its last packet said it waits for a bundle (it repeats that only every ~2 s)
 LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
 TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE 2P", "DEATH TANK ZWEI",   # title waits for START
@@ -3280,6 +3282,7 @@ class Lockstep:
         self.path = path
         self.cfg, self.mtime, self.next_check = None, None, 0.0
         self.rcfg = None                # a room's start: it replaces the session file while it stands
+        self.last_tick = None           # when tick last ran (LS_HELD_UP_S)
         self.deliver = lambda data: False
         self._reset()
         self.reload()
@@ -4200,6 +4203,14 @@ class Lockstep:
 
     def tick(self):
         now = self.L.clock()
+        if self.last_tick is not None and now - self.last_tick >= LS_HELD_UP_S and self.sid is not None:
+            log.info("lockstep %08X: this helper was held up %.1f s: no silence is counted over it", self.sid,
+                     now - self.last_tick)
+            if self.feed is not None:
+                self.feed.last_rx = max(self.feed.last_rx, now)
+            if self.relay is not None:
+                self.relay.heard = [max(t, now) for t in self.relay.heard]
+        self.last_tick = now
         if now >= self.next_check:
             self.next_check = now + 2.0
             self.reload()
