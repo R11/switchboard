@@ -16,7 +16,8 @@ It never changes your images. The patcher is pure Python 3 (3.7 or newer) and ne
 - **For the six lockstep discs only (SBBOMB, SBGH, SBMEGA, SBDHL, SBTANK, SBWH4)**: Sega's XBAND library files,
   from Sega's NetLink/XBAND "H2H" developer library. They are Sega's, so they are not in this repo. Put them in
   `lib/`, which git ignores, or pass `--lib DIR` or set `SB_XBAND_LIB`. Copying them off an XBAND game disc does
-  not work: most of them differ from disc to disc. The tested files are:
+  not work: most of them differ from disc to disc. The lockstep discs made from an XBAND build need none: that
+  build already carries them. The tested files are:
 
   | File | md5 |
   |---|---|

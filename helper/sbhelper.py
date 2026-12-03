@@ -325,8 +325,9 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
               ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE 2P", 2, K_LOCKSTEP, 2, 6),
               ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6),
               ("KERIOTOSSE 4P", 4, K_LOCKSTEP, 2, 6),  # Aether's 4-seat lockstep disc; plain KERIOTOSSE is the relay one
-              ("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT, 6))   # Aether's: a transport slot, not a pad (the relay
+              ("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT, 6),   # Aether's: a transport slot, not a pad (the relay
                                                                     # disc WARCRAFT II XBAND takes the default)
+              ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6))  # Aether's; G5's own title is the relay disc
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20

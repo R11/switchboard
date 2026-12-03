@@ -35,7 +35,7 @@ for what is used.
 
 ```sh
 ./build.sh                                     # switchboard, lobby disc, link test disc
-for b in patches/*/build.sh; do "$b"; done     # the six lockstep hooks
+for b in patches/*/build.sh; do "$b"; done     # the lockstep hooks
 ```
 
 Outputs:

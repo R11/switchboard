@@ -8,7 +8,8 @@ Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched 
 SOURCE and OUTDIR share a drive, else copies), and out.desc: the Satiator's description of the image, which a disc's
 switchboard mounts to start another game (the Satiator menu writes the same bytes when it boots one). Never writes to SOURCE. Runs mkdisc.py and patches/*/mk*.py.
 The switchboard and hooks come from bin/ (the PATCH-YOUR-OWN kit) or build/ and patches/*/build/ (a checkout, after
-./build.sh and patches/*/build.sh). The six lockstep discs also need Sega's XBAND files in lib/ (--lib, SB_XBAND_LIB).
+./build.sh and patches/*/build.sh). The lockstep discs made from a retail image also need Sega's XBAND files in lib/
+(--lib, SB_XBAND_LIB); those made from an XBAND build (no {lib} in their patch step's arguments) take them from it.
 """
 
 import argparse
@@ -100,6 +101,10 @@ GAMES = {
                   "3a10f37b8fec880a0981868242809b28", ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
                   "a26a1f757988adc0390744990379535d"),
+    # Aether's ports, made from an XBAND build (no lib/); no reference build yet
+    "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
+                  "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
+                  SB + ["--mailbox", "06005FFC"], None),
 }
 
 
@@ -139,8 +144,8 @@ def make(name, cue, out, force=False):
     if patch:
         script, short, extra = patch
         h = hook(script.split("/")[0], short)
-        ref &= need(h, "run patches/%s/build.sh" % script.split("/")[0]) == REF_IMAGES[short]
-        for f in H2H_FILES:
+        ref &= need(h, "run patches/%s/build.sh" % script.split("/")[0]) == REF_IMAGES.get(short)
+        for f in H2H_FILES if any("{lib}" in e for e in extra) else ():   # an XBAND build carries its own
             need(H2H_LIB / f, "Sega's XBAND files go in %s (or --lib DIR); see docs/patch-your-own.md" % H2H_LIB)
     t1 = first_file(cue)
     got = md5(t1)

@@ -291,6 +291,21 @@
       "track01_md5": "6f044061a62815497a149f4c309a0c71"
     },
     {
+      "disc": "SBGG2",
+      "match_id": "EA46156B",
+      "name": "Gungriffon II 2P (Japan)",
+      "disc_title": "GUNGRIFFON II 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
+        "track01_md5": "3525980b0686cd79bc37107a49f887ed"
+      },
+      "track01_md5": "83885340c74eb77d6e51031159cd50e0"
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
