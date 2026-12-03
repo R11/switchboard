@@ -83,6 +83,10 @@ are sent; measured 240-285 B/s down.
   `[R L D U St A C B][R X Y Z L ...]`, active low. SBL's per-get only writes its record pointers on the calls where
   it read the ports (0x0601568A returns 0 without them otherwise).
 - Key config 0x0601DB2C (8 bytes per player, identity by default; validated 0..7 at load, 0x06005058).
+- Soft reset: A+B+C+START on any seat's pad makes the running overlay return -1; 0KRNL then calls 0x06004A5A (from
+  0x06004A46 or 0x06004830), which goes back to the title when 0x0601D7C8 or 0x0601D6C4 is set and else jumps through
+  SYS_EXECDMP (Beetle, rig/lsharness.py --trap: PR 0x06004A4A at the title). It is not patched out: the overlays' own
+  checks were not found. A session never carries it from a hook with LEAD bit 80 (its helper idles a leaving pad).
 - Vblank handlers: loads 0x060041A6/0x060041E4, play 0x060042DA/0x0600432E. In play the vblank-in runs 0x06005F30
   (VDP1 frame change), the pad step and 0x060095D8 (DMA) only when the main loop waits (bit 1 of 0x0601D6B4);
   otherwise it sets bit 7 (a drop). The vblank-out runs the frame's work (incl. GFS_NwExecServer 0x06012E7A and a

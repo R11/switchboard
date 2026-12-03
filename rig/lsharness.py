@@ -230,7 +230,7 @@ class Harness:
                 return st
         self.armed = True
         log = self.s.peek(MB + 0xD0, 128)
-        for r in range(self.last_run, st["run"] + 1):
+        for r in range(max(self.last_run, st["run"] - 63), st["run"] + 1):     # the log holds 64 runs
             k = (r & 63) * 2
             self.taken[r] = int.from_bytes(log[k:k + 2], "big")
         self.last_run = max(self.last_run, st["run"] - 1)
@@ -360,10 +360,18 @@ def main():
     ap.add_argument("--cache", default="full", help="Beetle's CPU cache emulation (full, data_only, fast): CPU timing")
     ap.add_argument("--reset-at", type=int, help="at this run the helper sends LS_RESET: the console must boot again")
     ap.add_argument("--seats", type=int, default=2, help="the session's seats (Death Tank: 2-7)")
+    ap.add_argument("--abcs-at", type=int, help="seat 2 holds START A C B for 240 frames from this one (a soft reset)")
+    ap.add_argument("--abcs-pad", type=lambda v: int(v, 16), default=0x0F00, help="... or this pad (hex) instead")
+    ap.add_argument("--local-abcs-at", type=int, help="seat 1 (this console) holds START A B C for 30 runs from this run")
+    ap.add_argument("--trap", action="store_true", help="with --abcs-at: SYS_EXECDMP becomes a stub that stores PR at "
+                    "0x06002A10 and spins (which call sends the console to the BIOS)")
     ap.add_argument("--hold-at", type=int, action="append", default=[], help="hash the game's state held at this run "
                     "only (HARNESS hooks that hold), in the summary's held")
     a = ap.parse_args()
     h = Harness(a.game, a.cue, a.out, a.delay, a.jitter, a.window, a.rare, a.seed, a.cache, a.seats)
+    if a.abcs_at is not None:
+        bot = h.bot
+        h.bot = lambda f, seat=1: a.abcs_pad if seat == 1 and a.abcs_at <= f < a.abcs_at + 240 else bot(f, seat)
     if a.scripted:
         h.local = lambda r: dh_pad(SCRIPTS[a.game][0](r))
     h.dump_at = set(a.dump_at)
@@ -387,9 +395,20 @@ def main():
     print("armed at field %d" % armed_at, flush=True)
     while h.state()["run"] < (a.reset_at or a.runs):
         st = h.state()
+        if a.trap and st["run"] >= a.abcs_at - 20 and not getattr(h, "trapped", False):
+            h.s.poke(0x06002A00, bytes.fromhex("012ad0022012affe00090009") + (0x06002A10).to_bytes(4, "big") + bytes(4))
+            h.s.poke(0x0600026C, (0x06002A00).to_bytes(4, "big"))
+            h.trapped = True
+        watch = a.abcs_at if a.abcs_at is not None else a.local_abcs_at
+        if watch is not None and not 0 <= st["run"] - h.last_run < 1000:     # S was reset or reloaded
+            print("the run went from %d to %d: the console restarted" % (h.last_run, st["run"]), flush=True)
+            h.s.shot("restarted.png")
+            break
         if a.game in SCRIPTS:
             btn = SCRIPTS[a.game][0](st["run"])
             h.field({0: btn} if btn else None)
+        elif a.local_abcs_at is not None and a.local_abcs_at <= st["run"] < a.local_abcs_at + 30:
+            h.field({0: ["start", "a", "b", "c"]})
         else:
             d = DIRS[(st["run"] // 16) % len(DIRS)] if st["run"] % 400 < 300 else None     # then 100 runs idle
             h.field({0: [d]} if d else None)
@@ -398,6 +417,12 @@ def main():
             h.s.shot("run%06d.png" % st["run"])
         if h.fields - armed_at > a.runs * 8:
             break
+        if watch is not None and st["run"] > watch:              # the held pad stopped the steps: say so, stop
+            if st["run"] != getattr(h, "last_seen", None):
+                h.last_seen, h.seen_at = st["run"], h.fields
+            elif h.fields - h.seen_at > 600:
+                print("no step for 600 fields from run %d" % st["run"], flush=True)
+                break
     reset = None
     if a.reset_at:
         at = h.state()["run"]
@@ -417,13 +442,15 @@ def main():
         print(json.dumps(dict(reset=reset)), flush=True)
         return
     st = h.state()
+    h.s.shot("end.png")
     runs = [r for r in sorted(h.rebuilt) if r in h.taken and r < st["run"] - 2]
     bad = [r for r in runs if h.rebuilt[r] != h.taken[r]]
     f = h.feed
     out = dict(st, fields=h.fields - armed_at, packets=f.packets, up_bad=f.parser.bad, v2=f.v2, v3=f.v3,
                every=f.every, spare=f.spare(), rtt=f.rtt, waits=f.waits, queue=f.queue, aux=f.aux, naks=f.naks,
                bundles=f.have, wait_ends=h.wait_ends, pads_checked=len(runs), pad_bad=len(bad), first_bad=bad[:3],
-               changed=sum(1 for r in runs if r and h.taken.get(r - 1) is not None and h.taken[r] != h.taken[r - 1]))
+               changed=sum(1 for r in runs if r and h.taken.get(r - 1) is not None and h.taken[r] != h.taken[r - 1]),
+               leaving=getattr(f, "leaving", None))
     if h.logic is not None:
         out.update(logic=h.logic, logic_runs=len(h.logic))
     if h.held:
