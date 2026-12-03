@@ -17,6 +17,7 @@ SUT = os.environ.get("SBHELPER_UNDER_TEST") or os.path.join(REPO, "helper", "sbh
 _spec = importlib.util.spec_from_file_location("sbhelper", SUT)
 sb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sb)
+sb.START_COUNT_S = 0          # a room's Start loads at once here; test_room_rules.Countdown runs the countdown
 
 DIE_HARD, LAST_BRONX, OTHER = 0xA007FED9, 0x299ABC16, 0x12345678
 PAYLOAD_FMT = ">4sIIHBB32s24s24s96s12sIII"      # mkdisc.py's own, kept here so a drift in the helper's shows

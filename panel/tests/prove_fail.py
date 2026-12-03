@@ -193,6 +193,9 @@ MUTANTS = [
     ("busy: a long caption runs past the box", "        if (*rest) d->text(d->user, 52, 102, PANEL_INK, rest);",
      "        (void)rest; d->text(d->user, 46, 92, PANEL_CAPTION, p->caption);"),
     ("busy: the caption breaks mid-word", "        while (cut > 0 && cap[cut] != ' ') cut--;", ""),
+    ("countdown: not shown", "    else if (counting(p)) { s = add(p, R_INFO, 0);", "    else if (0) { s = add(p, R_INFO, 0);"),
+    ("countdown: no cancel for the host", '        else if (counting(p)) line(p, R_DCANCEL, 0, "Cancel the start");\n', ""),
+    ("countdown: shown in any idle room", " && sbc_room_secs != 0xFF;\n}", ";\n}"),
 ]
 
 

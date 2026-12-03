@@ -899,5 +899,54 @@ class AskMidGame(Page):
         self.assertIn("Give P2", render_room(self.get(wa)))
 
 
+class Countdown(Page):
+    """The Start's countdown on the page: every member sees the seconds (the room's secs); the host can cancel it."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
+        sb.START_COUNT_S = 5.0
+
+    def room3(self):
+        (a, b, c), (wa, wb, wc) = self.pages("A", "B", "C")
+        self.do(wa, op="create")
+        self.do(wa, op="game", game="%08x" % BM)
+        self.advance(2.5)
+        rid = self.get(wb)["rooms"][0]["id"]
+        for w in (wb, wc):
+            self.do(w, op="join", room=rid)
+        self.until(lambda: self.seat_names(wa)[:3] == ["A", "B", "C"], 5, "seated")
+        return (a, b, c), (wa, wb, wc)
+
+    def test_every_page_shows_the_seconds_and_the_hosts_cancel_stops_it(self):
+        (a, b, c), (wa, wb, wc) = self.room3()
+        self.assertIsNone(self.get(wb)["room"]["secs"])
+        self.assertEqual(self.do(wa, op="start"), (200, {"ok": True, "arg": 3}))
+        self.advance(1.5)
+        for w in (wa, wb, wc):
+            r = self.get(w)["room"]
+            self.assertEqual(r["phase"], "idle")
+            self.assertIn(r["secs"], (3, 4))
+        self.assertEqual(self.do(wb, op="decide", what="cancel")[0], 403)     # a guest cannot
+        self.assertEqual(self.do(wa, op="decide", what="cancel"), (200, {"ok": True, "arg": 0}))
+        self.advance(1.0)
+        self.assertIsNone(self.get(wb)["room"]["secs"])
+        self.advance(sb.START_COUNT_S + 1.0)
+        self.assertEqual((self.get(wb)["room"]["phase"], a.rooms.room().start), ("idle", None))
+
+    @unittest.skipUnless(NODE, "node is needed to run the page's script")
+    def test_the_page_says_starting_in_and_only_the_host_has_cancel(self):
+        (a, b, c), (wa, wb, wc) = self.room3()
+        self.assertIn("Start SATURN BOMBERMAN", render_room(self.get(wa)))
+        self.do(wa, op="start")
+        self.advance(1.5)
+        ha, hb = render_room(self.get(wa)), render_room(self.get(wb))
+        for h in (ha, hb):
+            self.assertRegex(h, r"Starting <b>SATURN BOMBERMAN</b> in [34] s")
+        self.assertIn("Cancel the start", ha)
+        self.assertNotIn("Start SATURN BOMBERMAN", ha)          # Start is Cancel while it counts
+        self.assertNotIn("Cancel the start", hb)
+
+
 if __name__ == "__main__":
     unittest.main()

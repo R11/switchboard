@@ -21,6 +21,7 @@ SUT = os.environ.get("SBHELPER_UNDER_TEST") or os.path.join(REPO, "helper", "sbh
 _spec = importlib.util.spec_from_file_location("sbhelper", SUT)
 sb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sb)
+sb.START_COUNT_S = 0          # a room's Start loads at once here; test_room_rules.Countdown runs the countdown
 import test_e2e  # noqa: E402
 
 GAME_A, GAME_B = 0xA007FED9, 0x299ABC16
