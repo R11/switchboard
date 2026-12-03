@@ -512,6 +512,7 @@ class Rig:
             self.say("DCD %s" % ("on" if ev else "off"))
         if inc and self.line and self.online() and not self.fifo_hold:
             # the Saturn's modem: one byte a character time at the UART's own rate, whether or not the FIFO has room
+            char, t = self.char_ticks(), max(self.clock, self.next_due)
             req["incoming"] = [[t + i * char, b] for i, b in enumerate(inc)]
             self.next_due = t + len(inc) * char
             self.say("to game %d B: %s |%s|" % (len(inc), bytes(inc).hex(" "), printable(inc)))
