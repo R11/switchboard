@@ -27,6 +27,7 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | `panel/`, `lobby/screen.c` | the layout, wording and window box follow our Online panel in satiator-menu |
 | `xos_launch.c` | rebuilds the state that XBAND OS leaves behind, worked out from the XBAND.BIN of the H7 disc |
 | `patches/*/hook.c`, `patches/*/mk*.py` | ours; they patch each game's code at fixed addresses in your image |
+| `patches/gungriffon-ii/` | Aether's Online patch (BSD-3-Clause, Aether's notice) of eaudunord's Gungriffon II XBAND build G5; G5 itself is an md5-checked input (`mkg5.py`), never in this repository |
 
 ## Never in this repository
 

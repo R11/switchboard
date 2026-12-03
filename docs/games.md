@@ -34,8 +34,10 @@ or Japan.
 | SBDHL | Die Hard Arcade (co-op) | 2 | Die Hard Arcade (USA), retail |
 | SBTANK | Death Tank Zwei | 2-7 | Duke Nukem 3D (USA) |
 | SBWH4 | Winter Heat | 2-4 | Winter Heat (USA), retail |
+| SBGG2 | Gungriffon II | 2 | Gungriffon II XBAND build G5 (Japan), eaudunord's |
 
-These six also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)).
+The six made from a retail image also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)).
+The ones made from an XBAND build are Aether's ports of that build (BSD-3-Clause); each NOTES.md says what it patches.
 
 ## No game
 
@@ -55,6 +57,7 @@ the Mac Beetle rig, which models a modem line, and the MiSTer.
 | SBLINK | yes | 2026-11-25; its numbers led to the AT/ATZ dial fix |
 | SBBOMB | yes | a 5-player battle on 2026-11-25 with one real Saturn; the lockstep pacing changes made after it, and the reset on a lost call, have not been run on hardware |
 | Satiator: a disc loading the next disc itself | **being fixed** | real-Satiator probes are pending; see [troubleshooting.md](troubleshooting.md) |
+| SBGG2 | not yet | Aether's two-console Beetle rig, before the move onto lsnet.h (`patches/gungriffon-ii/NOTES.md`) |
 | Every other disc | not yet | rig and/or MiSTer only; each `patches/*/NOTES.md` and its commit say what ran where |
 
 The original XBAND Die Hard Arcade and Last Bronx discs have been played online on real Saturns. That evidence
