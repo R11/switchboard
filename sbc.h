@@ -19,6 +19,7 @@
 #define SB_CAP_ROOMS   0x00000200u    /* helper: ROOMS?, ROOM?, ROOM_DO; client: it shows rooms (never in SB_CAPS) */
 #define SB_CAP_LOBBY_DISC 0x00000400u /* helper: PICK of SB_PICK_LOBBY loads the lobby disc here */
 #define SB_CAP_SAVE    0x00000800u    /* SAVE_PUT and SAVE? (a lockstep session's shared save); client: it sends one */
+#define SB_CAP_MENU_RETURN 0x00002000u /* client: a game disc that takes LOAD of SB_PICK_LOBBY (back to its menu) */
 #define SB_PICK_LOBBY  0xFFFFFFFFu
 #define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY)
 
@@ -44,7 +45,7 @@ enum { SB_F_FINDING = 0x01, SB_F_FIND_NONE = 0x04, SB_F_FIND_ERROR = 0x08, SB_F_
 
 /* Where a peer is; SWITCHING: it picked `game` and is changing discs. */
 enum { SB_W_CONNECTING = 0, SB_W_MENU = 1, SB_W_WITH_ME = 2, SB_W_WITH_OTHER = 3, SB_W_AWAY = 4, SB_W_LOST = 5,
-       SB_W_GONE = 6, SB_W_SWITCHING = 7, SB_W_LOADING = 8, SB_W_IDLE = 9 };
+       SB_W_GONE = 6, SB_W_SWITCHING = 7, SB_W_LOADING = 8, SB_W_IDLE = 9, SB_W_RETURNING = 10 };
 
 /* Row flags: ours toward a peer (i_ready), and theirs toward us (they_ready). */
 enum { SB_R_ASKED = 0x01, SB_R_PARTNER = 0x02, SB_R_READY = 0x04 };
@@ -162,7 +163,8 @@ typedef struct {
     sb_member_t row[SB_ROOM_ROWS];    /* seated in seat order, then watching, then invited */
 } sb_room_t;
 
-/* LOAD (menu clients): mount `game` now; why 1: our own pick, 2: the partner's. */
+/* LOAD (menu clients): mount `game` now; why 1: our own pick, 2: the partner's; game SB_PICK_LOBBY: we left a game,
+ * back to the menu that launched this disc (a client with SB_CAP_MENU_RETURN). */
 typedef struct {
     uint32_t game;
     uint8_t  why;

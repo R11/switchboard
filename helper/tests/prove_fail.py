@@ -29,6 +29,28 @@ MUTATIONS = [
      "        if False:"),
     (PY, "switch: no switch op on the page", "\"decide\", \"end\", \"kick\", \"lt_set\", \"switch\", \"restart\")",
      "\"decide\", \"end\", \"kick\", \"lt_set\")"),
+    (PY, "leave: LEAD's leave bit ignored", "        if lead & LS_LEAD_LEAVE and not self.leaving:", "        if False:"),
+    (PY, "leave: the leave pad passed on", "            if self.leaving:\n                pad = 0\n", ""),
+    (PY, "leave: the host leaves alone", "        if self.host and self.relay is not None:\n            log.info(\"lockstep %08X: our player, the host",
+     "        if False:\n            log.info(\"lockstep %08X: our player, the host"),
+    (PY, "leave: a MiSTer is reset, not reloaded", "        if self.L.leave_to_room() if back else", "        if False if back else"),
+    (PY, "leave: not held as returning", "        if back:\n            self.L.set_returning(True)\n", ""),
+    (PY, "leave: returning held 120 s", "(LOAD_HOLD_S if self.loading or self.returning else GONE_LEAVE_S)",
+     "(LOAD_HOLD_S if self.loading else GONE_LEAVE_S)"),
+    (PY, "leave: returning never lapses", "        if self.returning and now >= self.returning_until:\n            self.set_returning(False)\n", ""),
+    (PY, "leave: returning not told", "+ bytes([X_RETURNING if self.returning else 0])", "+ bytes([0])"),
+    (PY, "leave: an older INFO keeps returning", "p.xflags = body[at + 10] if at + 11 <= len(body) else 0",
+     "p.xflags = body[at + 10] if at + 11 <= len(body) else p.xflags"),
+    (PY, "leave: returning shown as loading", "            return W_RETURNING, 0", "            pass"),
+    (PY, "leave: no LOAD back to the menu", "                self.load = (LOBBY_PICK, LOAD_RETURN)", "                pass"),
+    (PY, "leave: LOAD back to an older switchboard", "caps & CAP_MENU_RETURN and not self.return_sent", "not self.return_sent"),
+    (PY, "leave: LOAD back sent round again", "and not self.return_sent and", "and"),
+    (PY, "leave: the menu's launch forgotten", "                self.sat_menu = bool(caps & CAP_LOADS_DISCS)", "                pass"),
+    (PY, "leave: returning never ends", "                self.links.set_returning(False)\n            start =", "                pass\n            start ="),
+    (PY, "leave: LOADING the menu is a pick", "\"it cannot\" if status == LD_FAILED else \"returning\")\n            return self._ok(seq)",
+     "\"it cannot\" if status == LD_FAILED else \"returning\")"),
+    (PY, "leave: a MiSTer serving a menu loads the lobby", "        if not (self.client_games is None and self.lobby_disc_here()):",
+     "        if not self.lobby_disc_here():"),
     (PY, "crc init", "def crc16(data, crc=0xFFFF):", "def crc16(data, crc=0x0000):"),
     (PY, "CRC not checked", "if crc16(raw[:-2]) != (raw[-2] << 8 | raw[-1]):", "if False:"),
     (PY, "2B not stuffed", "STUFFED = (SYNC, ESC, PLUS)", "STUFFED = (SYNC, ESC)"),
@@ -554,11 +576,11 @@ MUTATIONS = [
     (PY, "rooms: delay mode: not on the Saturn's ROOM", "bytes([0xFF if nxt is None else nxt, r.dmode]))", "bytes([0xFF if nxt is None else nxt]))"),
     (PY, "rooms: delay mode: no ROOM_DO", "            err, arg = R.set_delay_mode(a)", "            return self._error(seq, E_BAD_BODY)"),
     (PY, "rooms: hold: the lobby is left at two minutes while loading",
-     "(LOAD_HOLD_S if self.loading else GONE_LEAVE_S)", "GONE_LEAVE_S"),
+     "(LOAD_HOLD_S if self.loading or self.returning else GONE_LEAVE_S)", "GONE_LEAVE_S"),
     (PY, "rooms: hold: LOADING lapses at two minutes", "self.clock() + LOAD_HOLD_S, LOAD_HOLD_S",
      "self.clock() + PICK_S, PICK_S"),
-    (PY, "rooms: hold: never left while loading", "now - self.absent_since >= (LOAD_HOLD_S if self.loading else",
-     "now - self.absent_since >= (1e9 if self.loading else"),
+    (PY, "rooms: hold: never left while loading", "now - self.absent_since >= (LOAD_HOLD_S if self.loading or",
+     "now - self.absent_since >= (1e9 if self.loading or"),
     (PY, "rooms: hold: the room is not told who is still loading", "                if slow:\n",
      "                if False:\n"),
     (PY, "rooms: delay mode: any mode number taken", "        if not 0 <= mode < len(DELAY_MODES):\n            return E_BAD_BODY, 0", "        if 0:\n            return E_BAD_BODY, 0"),
@@ -626,6 +648,8 @@ def main():
                 mods = ["test_room_rules"]
             elif what.startswith("status:"):
                 mods = ["test_status"]
+            elif what.startswith("leave:"):
+                mods = ["test_leave"]
             elif "idle" in what:
                 mods = ["test_lobby"]
             elif what.startswith("lobby return"):

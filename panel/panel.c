@@ -148,6 +148,7 @@ static void where_text(panel_t* p, pb_t* s, const sb_peer_t* q)
     case SB_W_SWITCHING:  ps(s, "Picked "); ps(s, panel_title(p, q->game)); break;
     case SB_W_LOADING:    ps(s, "Loading "); if (q->game) ps(s, panel_title(p, q->game)); break;
     case SB_W_IDLE:       ps(s, "Idle"); break;
+    case SB_W_RETURNING:  ps(s, "Returning"); break;
     case SB_W_LOST:       ps(s, "Lost"); break;
     default:              ps(s, "Joining"); break;
     }

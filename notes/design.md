@@ -275,7 +275,8 @@ Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobb
 menu), 200 rooms (helper: ROOMS?, ROOM?, ROOM_DO and two more STATE trailer bytes; client: its screen shows
 rooms, so an invite reaches it, and it is the lobby panel), 400 lobby disc (helper only: PICK FFFFFFFF loads the
 lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends a SAVE_PUT after WELCOME), 1000 link test (helper:
-takes LT_GO; client: the link test disc). Row flags for a
+takes LT_GO; client: the link test disc), 2000 menu return (client only: a game disc's switchboard that takes LOAD
+of FFFFFFFF, *Leaving a game* below). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -284,7 +285,8 @@ by choice, 5 full (20 links), 6 left because the Saturn was away.
 `where` takes these values: 0 connecting, 1 in the switchboard on `game`, 2 playing `game` with
 me, 3 playing `game` with someone else, 4 away, shown OFF (no local call, or a switchboard silent
 for 4 s: reset, disc swap), 7 picked `game` and changing discs (version 4 or later), 8 loading
-`game` (its helper sent load_core) and 9 idle (no button for 2 minutes), both version 5 only. The helper knows
+`game` (its helper sent load_core), 9 idle (no button for 2 minutes) and 10 returning (it left a game for the room;
+an older panel shows it as joining), version 5 only. The helper knows
 each of these directly, unlike AT*NL state 1, which could not tell agreeing, playing and rebooting
 apart.
 
@@ -327,8 +329,11 @@ answers, so the request would time out.
 **LOAD (38, H->S).** The helper's "load game X now", part of the pending start:
 
 ```
- game u32 BE | why u8 (1 our own PICK, 2 the partner's pick) | len u8 | title | len u8 | partner name (0: none)
+ game u32 BE | why u8 (1 our own PICK, 2 the partner's pick, 3 back to the menu) | len u8 | title | len u8 | partner name (0: none)
 ```
+
+- Why 3, game FFFFFFFF: the console left a game for the room and the menu that launched it is a Satiator's; only to a
+  client with caps 2000, once per leave (*Leaving a game*). LOADING FFFFFFFF answers it.
 
 - It answers POLL in place of STATE, on every POLL, until the client sends LOADING for that game, a
   HELLO, or the pick it came from ends (it expires, the partner cancels, or another pick replaces it).
@@ -577,7 +582,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | Datagram | Body |
 |---|---|
 | HELLO | ver, flags (reply, first contact, LAN announce), LAN target port, my external port, my nonce, your nonce (echo), DH share if first contact, 16-byte HMAC under the token |
-| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32; then (version 6) lobby flags u8 (in the lobby, Saturn present, idle, loading, plain Saturn, full; version 7: 40 its screen shows rooms, 80 it left the lobby), seconds away u16 (FFFF never present), STUN ip 4, asked helper id 8, picked game u32, pick stamp u32, games gen u8, n u8, n x linked helper id 8. Older helpers ignore the tail |
+| INFO | seq, where, game, epoch, name, title, ready_for (helper ids, at most one), partner helper id, pick u32; then (version 6) lobby flags u8 (in the lobby, Saturn present, idle, loading, plain Saturn, full; version 7: 40 its screen shows rooms, 80 it left the lobby), seconds away u16 (FFFF never present), STUN ip 4, asked helper id 8, picked game u32, pick stamp u32, games gen u8, n u8, n x linked helper id 8, then its stamp u32, our echoed stamp u32, hold u16 and flags u8 (01: its Saturn left a game for the room and is returning; it says loading too). Older helpers ignore the tail |
 | INTRO | salt, token (encrypted), ip, port, name of a helper to link to; from any lobby (version 6) helper, or as before from a played-with peer or the helper a find just reached |
 | DECLINE | (empty): we declined your ask |
 | GAMES? | gen u8: send me your online folder's list |
@@ -589,13 +594,13 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
 | LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32) and the delay its round trip asks for u8: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
-| LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to) |
+| LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to; FFFFFFFF: back to the room) |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
 | ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
 | LS_MAP (19) | session u32, from frame u32, n u8, n x source u8 (FF: an idle pad): the lockstep host's ports, to every console on a change (three times) and every 2 s |
 | LS_SEAT (20) | session u32, n u8, n x helper id 8 (zero: nobody): the room's host asks the lockstep host to seat these from its next frame |
-| LS_STOP (23) | session u32, frame u32, next game u32: the lockstep host bundles nothing from this frame; every 0.5 s until the session ends |
+| LS_STOP (23) | session u32, frame u32, next game u32 (FFFFFFFF: back to the room): the lockstep host bundles nothing from this frame; every 0.5 s until the session ends |
 | LS_SAVE (21) | session u32, total u16, off u16, piece (at most 512): the lockstep host's shared save, beside each LS_START until the seat answers |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
 
@@ -626,7 +631,7 @@ with no session record (the library goes in as on the disc) and leaves both word
  helper -> Saturn, send a run every k runs (1, or 5 as v2):    A8 | g & FF | k | chk     (g: the next bundle's frame)
    and from then on its packets start A4 and carry LEAD before chk: A4 | n & FF | pad | info | lead | chk
    lead: bits 0-4 the fewest bundles it held at a step since its last packet (31: no step), 20 it sends every run,
-   40 it takes the reset below
+   40 it takes the reset below, 80 this packet's pad is A+B+C+Start (*Leaving a game*)
  helper -> Saturn, reset the console (a switch or restart):       A9 | 52 | 53 | chk     (the hook issues SMPC SYSRES)
 ```
 
@@ -674,6 +679,25 @@ A session file takes `"mode": "adaptive" | "fixed" | "breaks"`.
 A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.
+
+**Leaving a game.** Every console sees every pad, so no hook lets the game's own A+B+C+Start soft reset run in a
+session (one player's press would reset everyone). Instead A+B+C+Start on this console's own pad is the leave:
+- The hook sets LEAD bit 80 on a packet whose pad holds Start, A, B and C (Bomberman's sync pad FF excepted). Its
+  helper takes the run's pad as idle from then on, so the press never reaches a bundle.
+- The lockstep host's player (the room's host whenever it plays): the session stops every console at one frame, as a
+  switch does, with next game FFFFFFFF. The room goes back to idle with no next start.
+- Anyone else: its helper ends its side (LS_END, a seat leaves) and the others play on with an idle pad in its port.
+- Each console that leaves then takes its last step, chosen by what its helper knows (it never probes the CD block):
+  - a MiSTer whose helper has the lobby disc loads it;
+  - any other console whose hook takes LS_RESET is reset and its disc's switchboard comes back on the call;
+  - if a Satiator menu launched it (a HELLO with game 0 and caps 100: Aether, title AETHER, or the satiator-menu), or
+    the switchboard found its Satiator (caps 100), a switchboard with caps 2000 is sent LOAD FFFFFFFF (why 3). It says
+    LOADING FFFFFFFF, BYE, and runs `satret.c`: Aether's in-game reset (stop the CD block, knock, `s_emulate("")`,
+    wait for the disc to go, `s_chdir("/")`, 9300, SMPC SYSRES). The Satiator then boots its menu, which autoboots Aether;
+  - a CD console's switchboard shows the room: back with no more steps.
+- Until its Saturn is back on the call (a POLL that is not the return to the menu) the helper holds its room, seat and
+  lobby place LOAD_HOLD_S (240 s) instead of the 120 s away rule, and peers show it as returning (INFO flags 01, STATE
+  where 10).
 
 A disc whose payload names a save (mkdisc.py --save NAME:ADDR:MAX, payload FDP4) shares the host's: its switchboard
 reads NAME from the internal backup RAM block by block (bupraw.c, never writing it) and sends it with SAVE_PUT after
