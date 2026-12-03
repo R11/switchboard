@@ -19,6 +19,7 @@ sb = test_lobby.sb
 DH = 0xA007FED9
 BM = 0xAEE297A9
 LB = 0x299ABC16
+DHL = 0xAC673CD7     # the 2P lockstep disc
 BM_DELAY = sb.game_seats("SATURN BOMBERMAN")[3]
 
 
@@ -460,6 +461,25 @@ class Start(Rooms):
         b.rooms.join(self.room_of(b, a).rid, watch=True)
         self.until(lambda: len(a.rooms.room().members) == 2, 5, "B watches")
         self.assertEqual(a.rooms.start(), (0, 1))               # someone's in: A plays, B watches
+
+    def started_kind(self, game, title):
+        a, b = self.group("A", "B", games={game: title})
+        for l in (a, b):
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        a.rooms.create()
+        a.rooms.set_game(game, title)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        return a.rooms.room().start["kind"]
+
+    def test_aethers_display_title_starts_the_lockstep_disc_by_its_match_id(self):
+        self.assertEqual(self.started_kind(DHL, "DIE HARD ARCADE"), sb.K_LOCKSTEP)
+
+    def test_the_same_title_on_the_xband_disc_still_relays(self):
+        self.assertEqual(self.started_kind(DH, "DIE HARD ARCADE"), sb.K_RELAY)
 
 
 class StartFlow(Rooms):

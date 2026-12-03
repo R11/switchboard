@@ -601,6 +601,7 @@ MUTATIONS = [
     (PY, "room rules: the places count the invited rows", "if r.seat_of(h) is None])[:ROOM_MEMBERS]", "if r.seat_of(h) is None] + list(r.invites))"),
     (PY, "room rules: Keriotosse's relay disc gets four seats", "(\"KERIOTOSSE 4P\", 4, K_LOCKSTEP", "(\"KERIOTOSSE\", 4, K_LOCKSTEP"),
     (PY, "room rules: WarCraft II 2P on two-byte pads", '("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT,', '("WARCRAFT II 2P", 2, K_LOCKSTEP, 2,'),
+    (PY, "rooms: the game kind by title alone", "    t = ROOM_GAME_IDS.get(game) or (title or \"\").upper()", "    t = (title or \"\").upper()"),
     (PY, "room rules: no places on the Saturn's ROOM", "        if not r.line and not r.ready and not self.L.pings_client:\n            return tail", "        if 1:\n            return tail"),
     (PY, "room rules: Gungriffon II 2P on one-byte pads", '("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2,', '("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 1,'),
     (PY, "room rules: Three Dirty Dwarves 3P is no room game", '("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP', '("THREE DIRTY DWARVES 3X", 3, K_LOCKSTEP'),
