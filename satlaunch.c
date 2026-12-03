@@ -2,94 +2,24 @@
  * with every CD block wait bounded, a scan of /online for a match id, and the mount; satboot.c does the boot. */
 #include <stdint.h>
 #include <string.h>
+#include "satcmd.h"
 #include "satlaunch.h"
 
-#define HIRQ    (*(volatile uint16_t *)0x25890008u)
-#define CR(n)   (*(volatile uint16_t *)(0x25890018u + 4u * (n)))
-#define DATA    (*(volatile uint32_t *)0x25818000u)
-#define CMOK 0x0001
-#define DRDY 0x0002
-#define EHST 0x0080
-#define EFLS 0x0200
-#define MPED 0x0800
-#define SPINS 3000000u
 #define KNOCK_SPINS 600000u
-#define E_TIMEOUT (-100)
 #define AM_DIR 0x10
 
 extern uint8_t __low_start[], __low_end[], __low_load[];
 
-static int wait_bits(uint16_t bits, uint32_t spins)
-{
-    for (uint32_t i = 0; i < spins; i++)
-        if (HIRQ & bits) return 0;
-    return -1;
-}
-
-static int cmd(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t wait, uint32_t spins)
-{
-    HIRQ = (uint16_t)~(CMOK | wait);
-    CR(0) = a; CR(1) = b; CR(2) = c; CR(3) = d;
-    if (wait_bits(CMOK, SPINS)) return -1;
-    return wait ? wait_bits(wait, spins) : 0;
-}
-
-static void cd_mode(void) { (void)cmd(0x9300, 0x0001, 0, 0, MPED, SPINS); }
-
-/* The Satiator's result of the last call: 0 ok, -FRESULT, or E_TIMEOUT. *len: its length word. */
-static int status(uint32_t* len)
-{
-    if (cmd(0x9000, 0, 0, 0, 0, SPINS)) return E_TIMEOUT;
-    if (len) *len = ((uint32_t)CR(2) << 16) | CR(3);
-    return -(int)(CR(0) >> 8);
-}
-
-static int call(uint8_t op, uint8_t fd, uint16_t flags, uint32_t len, uint32_t* out)
-{
-    if (cmd((uint16_t)((op << 8) | fd), flags, (uint16_t)(len >> 16), (uint16_t)len, MPED, SPINS)) return E_TIMEOUT;
-    return status(out);
-}
-
-static int buf_write(const char* s, int len)
-{
-    uint32_t w, n = ((uint32_t)len + 3u) / 4u;
-    if (cmd(0x9100, 0, 0, (uint16_t)len, EHST, SPINS) || CR(0) || wait_bits(DRDY, SPINS)) return E_TIMEOUT;
-    for (uint32_t i = 0; i < n; i++) {
-        w = 0;
-        for (int k = 0; k < 4; k++) w = (w << 8) | (i * 4u + (uint32_t)k < (uint32_t)len ? (uint8_t)s[i * 4 + k] : 0);
-        DATA = w;
-    }
-    DATA = 0; DATA = 0;
-    return 0;
-}
-
-static int buf_read(void* out, uint32_t len)
-{
-    uint32_t* p = out;
-    if (cmd(0x9200, 0, 0, (uint16_t)len, EHST, SPINS) || CR(0) || wait_bits(DRDY, SPINS)) return E_TIMEOUT;
-    for (uint32_t n = (len + 3u) / 4u; n; n--) *p++ = DATA;
-    return 0;
-}
-
-static int str_call(uint8_t op, const char* s, uint16_t flags, uint32_t* out)
-{
-    int len = (int)strlen(s);
-    if (buf_write(s, len)) return E_TIMEOUT;
-    return call(op, 0, flags, (uint32_t)len, out);
-}
-
 static int api(void)
 {
-    if (cmd(0x9300, 0x0001, 0, 0, MPED, KNOCK_SPINS)) return 0;
-    if (cmd(0xE000, 0x0000, 0x00C1, 0x05E7, EFLS, SPINS)) { cd_mode(); return 0; }
-    if (cmd(0x0100, 0, 0, 0, 0, SPINS) || (CR(2) & 0xFF) != 2) { cd_mode(); return 0; }
-    return 1;
+    if (satc_cmd(0x9300, 0x0001, 0, 0, SATC_MPED, KNOCK_SPINS)) return 0;
+    return satc_api();
 }
 
 int sat_present(void)
 {
     int ok = api();
-    if (ok) cd_mode();
+    if (ok) satc_cd_mode();
     return ok;
 }
 
@@ -102,30 +32,30 @@ static uint32_t g_sec_lba = 0xFFFFFFFFu;
 static int s_open(const char* path)
 {
     uint32_t h;
-    int r = str_call(0xA0, path, 0x01, &h);
+    int r = satc_str_call(0xA0, path, 0x01, &h);
     return r ? r : (int)(h & 0xFF);
 }
 
-static void s_close(int fd) { (void)call(0xA1, (uint8_t)fd, 0, 0, 0); if (fd == g_sec_fd) g_sec_fd = -1; }
+static void s_close(int fd) { (void)satc_call(0xA1, (uint8_t)fd, 0, 0, 0); if (fd == g_sec_fd) g_sec_fd = -1; }
 
 static int s_read(int fd, uint32_t off, void* buf, uint32_t n)
 {
     uint32_t got;
-    int r = call(0xA2, (uint8_t)fd, 0, off, 0);
+    int r = satc_call(0xA2, (uint8_t)fd, 0, off, 0);
     if (r) return r;
-    if ((r = call(0xA3, (uint8_t)fd, 0, n, &got))) return r;
+    if ((r = satc_call(0xA3, (uint8_t)fd, 0, n, &got))) return r;
     if (got > n) got = n;
-    return buf_read(buf, got) ? E_TIMEOUT : (int)got;
+    return satc_buf_read(buf, got) ? SATC_TIMEOUT : (int)got;
 }
 
 /* readdir: the next name (NUL-terminated, cut to `max`) and whether it is a directory; 0 at the end. */
 static int s_next(char* name, int max, int* is_dir)
 {
     uint32_t st[(9 + 64 + 3) / 4], len;
-    int r = call(0xAB, 0, 0, 0, &len);
+    int r = satc_call(0xAB, 0, 0, 0, &len);
     if (r || len <= 9) return 0;
     if (len > sizeof(st)) len = sizeof(st);
-    if (buf_read(st, len)) return 0;
+    if (satc_buf_read(st, len)) return 0;
     const uint8_t* b = (const uint8_t*)st;
     int n = (int)len - 9;
     if (n >= max) n = max - 1;
@@ -264,7 +194,7 @@ static uint32_t folder_match(const char* dir)
     char name[64], cue[SAT_DIR_MAX + 64], bin[64], path[SAT_DIR_MAX + 64];
     int is_dir, found = 0;
     uint32_t secsize, rl, rs, xl, xs, fl, fs, match = 0;
-    if (str_call(0xAA, dir, 0, 0)) return 0;
+    if (satc_str_call(0xAA, dir, 0, 0)) return 0;
     while (s_next(name, sizeof(name), &is_dir))
         if (!is_dir && ends_ci(name, ".cue")) { found = 1; break; }
     if (!found) return 0;
@@ -293,7 +223,7 @@ int sat_find(uint32_t game, char dir[SAT_DIR_MAX], uint32_t own_game, char own[S
     int n = 0, is_dir, found = 0;
     dir[0] = own[0] = '\0';
     if (!api()) return -1;
-    if (str_call(0xAA, "/online", 0, 0)) { cd_mode(); return 0; }
+    if (satc_str_call(0xAA, "/online", 0, 0)) { satc_cd_mode(); return 0; }
     while (n < MAX_DIRS && s_next(name, sizeof(name), &is_dir))
         if (is_dir && name[0] != '.' && strlen(name) < sizeof(names[0])) strcpy(names[n++], name);
     for (int i = 0; i < n && !(found && (own[0] || !own_game)); i++) {
@@ -302,14 +232,14 @@ int sat_find(uint32_t game, char dir[SAT_DIR_MAX], uint32_t own_game, char own[S
         if (m && m == game && !found) { strcpy(dir, path); found = 1; }
         if (m && m == own_game && !own[0]) strcpy(own, path);
     }
-    cd_mode();
+    satc_cd_mode();
     return found;
 }
 
 static int present_disc(void)
 {
-    if (cmd(0x0000, 0, 0, 0, 0, SPINS)) return 0;
-    uint8_t st = (uint8_t)((CR(0) >> 8) & 0x0F);
+    if (satc_cmd(0x0000, 0, 0, 0, 0, SATC_SPINS)) return 0;
+    uint8_t st = (uint8_t)((SATC_CR(0) >> 8) & 0x0F);
     return st != 0x00 && st != 0x06 && st != 0x07;
 }
 
@@ -318,13 +248,13 @@ int sat_mount(const char* dir)
     uint32_t i;
     int r;
     if (!api()) return -1;
-    (void)cmd(0x0400, 0x0001, 0x0000, 0x040F, 0, SPINS);          /* stop the emulated drive */
-    if ((r = str_call(0xAC, dir, 0, 0))) { cd_mode(); return -2; }
-    if ((r = str_call(0xAD, "out.desc", 0, 0))) { cd_mode(); return -3; }
+    (void)satc_cmd(0x0400, 0x0001, 0x0000, 0x040F, 0, SATC_SPINS);          /* stop the emulated drive */
+    if ((r = satc_str_call(0xAC, dir, 0, 0))) { satc_cd_mode(); return -2; }
+    if ((r = satc_str_call(0xAD, "out.desc", 0, 0))) { satc_cd_mode(); return -3; }
     for (i = 0; i < 100000u && present_disc(); i++) {}          /* the emulated lid opens ... */
     for (i = 0; i < 100000u && !present_disc(); i++) {}         /* ... and shuts on the new image */
-    if (!present_disc()) { cd_mode(); return -4; }
-    if (cmd(0x9300, 0x0001, 0, 0, MPED, SPINS)) return -5;
+    if (!present_disc()) { satc_cd_mode(); return -4; }
+    if (satc_cmd(0x9300, 0x0001, 0, 0, SATC_MPED, SATC_SPINS)) return -5;
     return 0;
 }
 
@@ -340,10 +270,10 @@ int sat_mount(const char* dir)
 static void smpc_quiet(void)
 {
     uint32_t i;
-    for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
+    for (i = 0; i < SATC_SPINS && (SMPC_SF & 1); i++) {}
     if (SMPC_SR & 0x20) {
         SMPC_IREG(0) = 0x40;
-        for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
+        for (i = 0; i < SATC_SPINS && (SMPC_SF & 1); i++) {}
     }
     SCU_IST = ~0x80u;
 }
@@ -355,7 +285,7 @@ static uint8_t area_code(void)
     SMPC_IREG(0) = 0x01; SMPC_IREG(1) = 0x00; SMPC_IREG(2) = 0xF0;
     SMPC_SF = 1;
     SMPC_COM = 0x10;                                                    /* INTBACK, status only */
-    for (i = 0; i < SPINS && (SMPC_SF & 1); i++) {}
+    for (i = 0; i < SATC_SPINS && (SMPC_SF & 1); i++) {}
     uint8_t a = SMPC_OREG(9);
     smpc_quiet();
     return a;

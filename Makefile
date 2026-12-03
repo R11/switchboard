@@ -28,17 +28,18 @@ VDP1_OBJS = $(addprefix $(BUILDDIR)/vdp1/,saturn_vdp1_core.o saturn_vdp1_hw.o sa
        font.o font_builtin_8x8.o)
 
 OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
-       $(BUILDDIR)/xos_launch.o $(BUILDDIR)/bupraw.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/satret.o \
+       $(BUILDDIR)/xos_launch.o $(BUILDDIR)/bupraw.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/satret.o $(BUILDDIR)/satcmd.o \
        $(BUILDDIR)/satlaunch.o $(BUILDDIR)/satboot.o $(BUILDDIR)/net.o \
        $(BUILDDIR)/panel.o $(BUILDDIR)/lobby/screen.o $(VDP1_OBJS)
 
 # The lobby disc's program (lobby/): the helper call and the shared panel, drawn with saturn-vdp1 text.
 LOBBY_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/lobby/,main.o screen.o) $(BUILDDIR)/panel.o $(BUILDDIR)/satret.o \
-       $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o $(VDP1_OBJS)
+       $(BUILDDIR)/satcmd.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
+       $(VDP1_OBJS)
 
 # The link test disc's program (linktest/): the helper call as a measured link, on VDP2 text.
 LINKTEST_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/linktest/,main.o lt.o screen.o) $(BUILDDIR)/satret.o \
-       $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
+       $(BUILDDIR)/satcmd.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
        $(BUILDDIR)/font_8x8.o
 
 .PHONY: all clean
@@ -49,7 +50,7 @@ $(BUILDDIR):
 
 $(BUILDDIR)/crt0.o: crt0.S | $(BUILDDIR)
 	$(CC) -m2 -c $< -o $@
-$(BUILDDIR)/%.o: %.c xos_launch.h bupraw.h nlc.h sbc.h sbframe.h smpcpad.h satret.h satlaunch.h panel/panel.h lobby/screen.h | $(BUILDDIR)
+$(BUILDDIR)/%.o: %.c xos_launch.h bupraw.h nlc.h sbc.h sbframe.h smpcpad.h satret.h satcmd.h satlaunch.h panel/panel.h lobby/screen.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
 # satboot.o runs from low RAM alone (switchboard.ld .low): no calls out, so no library memset for its loops.
 $(BUILDDIR)/satboot.o: satboot.c satlaunch.h | $(BUILDDIR)

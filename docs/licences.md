@@ -13,13 +13,15 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | satiator-menu (upstream satiator/satiator-menu, our fork R11/satiator-menu) | MPL-2.0 | file-level copyleft: a copied or modified MPL file stays MPL, and its source goes with the binary |
 | libsatiator (inside satiator-menu) | public domain | the Satiator's command set |
 | iapetus (inside satiator-menu) | GPL-2.0-or-later | the stock menu links it, so a menu binary built with it is GPL as a whole |
+| Aether `menu/` (likeagfeld/Aether) | BSD-3-Clause | adapted code keeps Aether's notice (below) |
 | DreamPi's netlink.py (eaudunord/Netlink) | none published | `helper/dreampi_answer.py` runs DreamPi's own files unchanged and copies nothing from them |
 
 ## Files here with outside origins
 
 | File | Origin |
 |---|---|
-| `satret.c`, `satlaunch.c` | libsatiator's commands (public domain, James Laird-Wah), rewritten with bounded waits |
+| `satcmd.c`, `satlaunch.c` | libsatiator's commands (public domain, James Laird-Wah), rewritten with bounded waits |
+| `satret.c` | the steps of Aether's in-game reset, `menu/launcher/igrstub.c` (BSD-3-Clause, notice below), on `satcmd.c` |
 | `satboot.c` | marked MIT; its CD block steps follow `ownhw/cdb.c` in R11/satiator-menu |
 | `mkdesc.py` | the `.desc` format from libsatiator's `satiator.h` (public domain), not from the menu's MPL `cue2desc.c` |
 | `panel/`, `lobby/screen.c` | the layout, wording and window box follow our Online panel in satiator-menu |
@@ -32,3 +34,28 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 - Sega's XBAND/H2H library files (`lib/`, gitignored).
 - The PATCH-YOUR-OWN kit as packed by `rig/patchkit.sh`, because its `lib/` holds Sega's files. Share the
   scripts and the built `bin/` only.
+
+## Aether's notice
+
+Aether's files carry no copyright line of their own; its credits name its authors as Farkus
+(https://github.com/likeagfeld/Aether).
+
+Copyright (c) 2026 Farkus.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
+   products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

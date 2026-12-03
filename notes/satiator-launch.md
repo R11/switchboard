@@ -225,5 +225,7 @@ game's hook resets it. Rig-tested only; the real-hardware questions above stand.
   - no state needs to survive the boot.
 - **Region**: patch from the SMPC area code, as jhloader does, so out-of-region images boot as
   they do from the menu.
-- **Getting out**: Reset re-boots the last game started. "Back to the Satiator menu" (`satret.c`)
-  stays the way to the stock menu.
+- **Getting out**: Reset re-boots the last game started. "Back to the Satiator menu" and a leave from a game
+  (notes/design.md, *Leaving a game*) run `satret.c`: Aether's in-game reset (stop the CD block, knock with E000,
+  `s_emulate("")`, wait for the disc to go, `s_chdir("/")`, 9300, SMPC SYSRES). The BIOS `get_mpeg_rom` load it used
+  before fails (-67) on firmware 158 and later (Aether's HWF-58).
