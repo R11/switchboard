@@ -1,6 +1,7 @@
 /* The lockstep transport every game hook includes; the wire is helper/sbhelper.py's (ls_up, ls_down, LsDownParser).
  * The hook defines LS_SEATS (1-10), LS_PADW (bytes per pad) and as needed LS_QN, LS_TX_MASKED (its UART work also runs
- * in an interrupt), LS_KEEPALIVE, LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
+ * in an interrupt), LS_KEEPALIVE (LS_KEEPALIVE_INFO LS_STALL: the helper then allows a load's masked VBL a while),
+ * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
  * and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run. S.local is active high,
  * Start A C B in bits 3-0 of its first byte. */
@@ -478,12 +479,15 @@ LS_FN void ls_arm(void)
 }
 
 #ifdef LS_KEEPALIVE
+#ifndef LS_KEEPALIVE_INFO
+#define LS_KEEPALIVE_INFO 0
+#endif
 /* Every field while nothing else went up: an old run the helper ignores, so it can tell a reset console. */
 LS_FN void ls_keepalive(void)
 {
     if (++S.quiet >= (S.v2 ? 30 : 8) && S.run >= 2) {
         S.run -= 2;                         /* in the vblank interrupt: no step sees it */
-        ls_send(0, 0);
+        ls_send(0, LS_KEEPALIVE_INFO);
         S.run += 2;
     }
 }
