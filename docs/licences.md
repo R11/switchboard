@@ -27,6 +27,10 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | `panel/`, `lobby/screen.c` | the layout, wording and window box follow our Online panel in satiator-menu |
 | `xos_launch.c` | rebuilds the state that XBAND OS leaves behind, worked out from the XBAND.BIN of the H7 disc |
 | `patches/*/hook.c`, `patches/*/mk*.py` | ours; they patch each game's code at fixed addresses in your image |
+| `patches/keriotosse/ker_logic.h`, `ker_cdda.h`, `ker_abi.h` | xbandpatcher's Keriotosse port (`glue/ports/keriotosse/`, the same names); BSD-3-Clause, Aether's notice |
+| `patches/keriotosse/keriotosse.h` | xbandpatcher's `glue/ports/keriotosse/keriotosse.h`, trimmed; BSD-3-Clause, Aether's notice |
+| `patches/keriotosse/ker_patches.h`, `ker_asm.S` | xbandpatcher's `glue/ports/keriotosse/` files of those names with K10a's atan2 fix and K11's GAME5 fix; BSD-3-Clause, Aether's notice |
+| `patches/keriotosse/` (the rest) | Aether's port of the XBAND build K10a (BSD-3-Clause, Aether's notice); K10a is an md5-checked input, never in this repository |
 | `patches/three-dirty-dwarves/tdd_logic.h` | xbandpatcher's Three Dirty Dwarves port (`glue/ports/three_dirty_dwarves/tdd_logic.h`), the functions the hook calls, unchanged; BSD-3-Clause, Aether's notice |
 | `patches/three-dirty-dwarves/hook.c`, `mk3dd.py` | Aether's port of the XBAND build val12 (BSD-3-Clause, Aether's notice); its hook sites, thunks and game addresses follow xbandpatcher's val12 port; val12 is an md5-checked input, never in this repository |
 | `patches/three-dirty-dwarves/` (the rest) | Aether's, BSD-3-Clause, Aether's notice |

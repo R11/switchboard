@@ -36,6 +36,7 @@ or Japan.
 | SBWH4 | Winter Heat | 2-4 | Winter Heat (USA), retail |
 | SBGG2 | Gungriffon II | 2 | Gungriffon II XBAND build G5 (Japan), eaudunord's |
 | SBTDD3 | Three Dirty Dwarves | 2-3 | Three Dirty Dwarves XBAND build val12 (USA) |
+| SBKER4 | Keriotosse! | 2-4 | Keriotosse XBAND build K10a (Japan) |
 
 The six made from a retail image also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)).
 The ones made from an XBAND build are Aether's ports of that build (BSD-3-Clause); each NOTES.md says what it patches.
@@ -60,6 +61,7 @@ the Mac Beetle rig, which models a modem line, and the MiSTer.
 | Satiator: a disc loading the next disc itself | **being fixed** | real-Satiator probes are pending; see [troubleshooting.md](troubleshooting.md) |
 | SBGG2 | not yet | Aether's two-console Beetle rig, before the move onto lsnet.h (`patches/gungriffon-ii/NOTES.md`) |
 | SBTDD3 | not yet | Aether's three-console Beetle rig, before the move onto lsnet.h (`patches/three-dirty-dwarves/NOTES.md`) |
+| SBKER4 | not yet | Aether's four-console Beetle rig, before the move onto lsnet.h (`patches/keriotosse/NOTES.md`) |
 | Every other disc | not yet | rig and/or MiSTer only; each `patches/*/NOTES.md` and its commit say what ran where |
 
 The original XBAND Die Hard Arcade and Last Bronx discs have been played online on real Saturns. That evidence

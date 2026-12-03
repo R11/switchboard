@@ -108,6 +108,9 @@ GAMES = {
     "SBTDD3": Game("Three Dirty Dwarves 3P (USA)", "Three Dirty Dwarves (USA), XBAND build val12",
                    "d90aadb743651196713b5780a5bb7639", ("three-dirty-dwarves/mk3dd.py", "tdd3", []),
                    SB + ["--mailbox", "060FC0FC"], None),
+    "SBKER4": Game("Keriotosse! 4P (Japan)", "Keriotosse! (Japan), XBAND build K10a",
+                   "d0fc4bbcf3741c69739ef2a160dfa4fd", ("keriotosse/mkker4.py", "ker4", []),
+                   SB + ["--mailbox", "060F3BFC"], None),
 }
 
 

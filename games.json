@@ -321,6 +321,21 @@
       "track01_md5": "81f9ec40d0b6a5655da3da8f30dda53f"
     },
     {
+      "disc": "SBKER4",
+      "match_id": "154E45FB",
+      "name": "Keriotosse! 4P (Japan)",
+      "disc_title": "KERIOTOSSE 4P",
+      "method": "lockstep",
+      "seats": 4,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Keriotosse! (Japan), XBAND build K10a",
+        "track01_md5": "d0fc4bbcf3741c69739ef2a160dfa4fd"
+      },
+      "track01_md5": "1af1745f3a7e8f34e3a279f2597f3042"
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
