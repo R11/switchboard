@@ -6,7 +6,7 @@
 panel/tests/run.sh                                   # the panel's host tests
 python3 panel/tests/prove_fail.py                    # the panel tests catch broken panels
 cd helper/tests
-python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms test_lockstep test_switch test_leave
+python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms test_lockstep test_switch test_leave test_notes
 python3 -m unittest test_e2e test_web test_dial      # several helpers and a local matchmaker
 python3 prove_fail.py                                # every helper mutation must be caught (about 40 min)
 ./py37.sh                                            # the suites under Python 3.7 in Docker (the DreamPi's python3)
@@ -16,6 +16,29 @@ Each hook's `patches/<game>/test_hook.py` runs the game in Beetle. It needs the 
 the hook, and your image of the game (its header says how).
 
 On macOS, run anything that talks to the LAN with `/usr/bin/python3`, which has the Local Network permission.
+
+## Live joint testing
+
+Two people (or agents), each with their own helper, can talk over the helpers' own link while they test: a note goes
+to your room, or to the lobby when you are not in one (notes/design.md, *Notes*). ADDRESS is your helper's companion
+page address (its log says `companion page on http://...`); run these from your home network.
+
+```sh
+# send (at most 80 printable ASCII characters; 5 at once, then one a second)
+curl -s http://ADDRESS:7926/api/do -H 'Content-Type: application/json' -H 'X-Switchboard: 1' \
+     -d '{"op": "note", "text": "B: seated P2, ready"}'
+# -> {"ok": true, "arg": 1}      arg: how many helpers it went to
+
+# read the last 20 notes (yours too: "me": true); "n" counts up, so keep the highest one you have seen
+curl -s http://ADDRESS:7926/api/state | /usr/bin/python3 -c \
+  'import json,sys; s=json.load(sys.stdin)["state"]; [print(n["n"], n["from"], n["text"]) for n in s["notes"]]'
+
+# wait for a change instead of polling: pass back the "v" of the last answer (returns within 20 s)
+curl -s "http://ADDRESS:7926/api/state?v=V"
+```
+
+The rest of the state (lobby, rooms, seats, pings, the game's health) is in the same answer, so one poll loop
+follows both the notes and what the other side's helper is doing.
 
 ## The rig
 

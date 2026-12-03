@@ -115,6 +115,7 @@ D_LS_MAP, D_LS_SEAT = 19, 20    # the host's ports now; the room's host asks the
 D_LS_SAVE = 21              # the lockstep host's shared save, in pieces, beside each LS_START
 D_LT = 22                   # the link test: a Saturn's test packet, its reflection, or its offsets report
 D_LS_STOP = 23              # the lockstep host: every console leaves the game at this frame (a switch or restart)
+D_NOTE = 24                 # a short text from a player's page to its room or the lobby (older helpers ignore it)
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
@@ -725,6 +726,7 @@ class Links:
         self.wake_r, self.wake_w = socket.socketpair()
         self.wake_r.setblocking(False)
         self.stun_wait = {}
+        self.notes = Notes(self)
         self.stats = dict(tx=0, rx=0, info_tx=0, info_rx=0, hello_tx=0, bye_tx=0, ignored=0, go_tx=0, data_tx=0,
                           data_rx=0, relinks=0, refused=0, bad_tag=0, replayed=0, intro_tx=0, intro_rx=0, mm=0)
         # the lobby
@@ -1472,6 +1474,8 @@ class Links:
             self.rooms._on_req(p, body)
         elif dtype == D_ROOM_NO:
             self.rooms._on_no(p, body)
+        elif dtype == D_NOTE:
+            self.notes.on_datagram(p, body)
         if p.intro_due and dtype == D_INFO:
             p.intro_due = False         # its first INFO: it holds the session too, and we know its name
             self._introduce(p)
@@ -6611,6 +6615,97 @@ class LinkTest:
         return 200, {"ok": True}
 
 
+# ---- notes: a line of text from a player's page to its room, or to the lobby (notes/design.md, Notes) ----
+
+NOTE_MAX = 80
+NOTE_KEEP = 20
+NOTE_BURST, NOTE_RATE = 5, 1.0      # per sender: a burst of 5, then one a second; the rest are dropped and counted
+NOTE_COPIES = 2                     # each note goes twice (the link does not resend); the receiver drops the copy
+NOTE_SEEN = 64
+
+
+def note_text(s):
+    return "".join(c if " " <= c <= "~" else "?" for c in s).strip()
+
+
+class Notes:
+    def __init__(self, links):
+        self.L = links
+        self.seq = struct.unpack(">I", os.urandom(4))[0]    # a restarted helper's notes are not taken for copies
+        self.ring = collections.deque(maxlen=NOTE_KEEP)
+        self.n = 0
+        self.buckets = {}               # helper id -> (tokens, when)
+        self.seen = {}                  # helper id -> its last NOTE_SEEN sequence numbers
+        self.dropped = self.copies = 0
+
+    def _allow(self, hid, now):
+        tokens, t = self.buckets.get(hid, (NOTE_BURST, now))
+        tokens = min(NOTE_BURST, tokens + (now - t) * NOTE_RATE)
+        ok = tokens >= 1
+        self.buckets[hid] = (tokens - 1 if ok else tokens, now)
+        return ok
+
+    def _keep(self, hid, text, room):
+        self.n += 1
+        self.ring.append({"n": self.n, "t": int(self.L.wall()), "id": hid.hex(), "from": self.L.rooms.name_of(hid),
+                          "me": hid == self.L.hid, "room": room, "text": text})
+
+    def recipients(self):
+        """(peers, room): our room's other members when we are in one, else every linked peer the lobby shows."""
+        L, R = self.L, self.L.rooms
+        r = R.room()
+        if r is not None:
+            return [L.peers[h] for h in r.members if h != L.hid and h in L.peers and R._linked(h)], True
+        return [p for p in L.shown() if p.state == "linked" and p.sess is not None], False
+
+    def from_page(self, req):
+        text = req.get("text")
+        if not isinstance(text, str) or not note_text(text):
+            return 400, {"ok": False, "error": "Write a note first."}
+        text = note_text(text)
+        if len(text) > NOTE_MAX:
+            return 400, {"ok": False, "error": "A note is at most %d characters." % NOTE_MAX}
+        L = self.L
+        L.touch()
+        to, room = self.recipients()
+        if not to:
+            return 409, {"ok": False, "error": "Nobody to send it to."}
+        if not self._allow(L.hid, L.clock()):
+            return 409, {"ok": False, "error": "Too many notes: wait a second."}
+        self.seq = (self.seq + 1) & 0xFFFFFFFF
+        body = struct.pack(">IB", self.seq, 1 if room else 0) + _pack_str(text, NOTE_MAX)
+        for _ in range(NOTE_COPIES):
+            for p in to:
+                L._send(D_NOTE, body, p)
+        self._keep(L.hid, text, room)
+        log.info("note to %s: %s", ", ".join(p.name or p.label() for p in to), text)
+        return 200, {"ok": True, "arg": len(to)}
+
+    def on_datagram(self, p, body):
+        if len(body) < 6:
+            return
+        seq, scope = struct.unpack(">IB", body[:5])
+        raw, _ = _lenstr(body, 5, NOTE_MAX)
+        if raw is None:
+            return
+        seen = self.seen.setdefault(p.hid, collections.deque(maxlen=NOTE_SEEN))
+        if seq in seen:
+            self.copies += 1
+            return
+        seen.append(seq)
+        if not self._allow(p.hid, self.L.clock()):
+            self.dropped += 1
+            log.debug("note from %s dropped: too many", p.label())
+            return
+        text = note_text(_ascii(raw))
+        if text:
+            self._keep(p.hid, text, bool(scope & 1))
+            log.info("note from %s: %s", self.L.rooms.name_of(p.hid), text)
+
+    def view(self):
+        return {"notes": list(self.ring), "notes_dropped": self.dropped}
+
+
 class Helper:
     """Control-mode answers; one instance outlives every local call."""
 
@@ -7651,6 +7746,7 @@ class Companion:
               "todo": self.H.manual_step(),
               "linktest": self.H.lt.view(),
               "note": WEB_ERRORS.get(code, "Refused (error %d)." % code) if code and L.clock() < until else None}
+        st.update(L.notes.view())
         self.cost_s += time.perf_counter() - t0
         self.builds += 1
         return st, {"age": None if age is None else round(age, 1),
@@ -7660,6 +7756,8 @@ class Companion:
         """(HTTP status, reply) for one action from the page."""
         L, R, me = self.L, self.L.rooms, self.L.hid
         op = req.get("op") if isinstance(req, dict) else None
+        if op == "note":
+            return self.L.notes.from_page(req)
         if op not in self.OPS:
             return 400, {"ok": False, "error": "Unknown action."}
         if op == "lt_set":
@@ -7983,11 +8081,13 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 4px;t
 .meter{height:8px;background:#252c40;border-radius:4px;overflow:hidden;min-width:60px}.meter i{display:block;height:100%;background:var(--warn)}
 footer{color:var(--dim);font-size:13px;margin-top:16px}
 .off{opacity:.55}
+#notes form{display:flex;gap:8px;margin-top:10px}#notes input{flex:1;min-width:0;font:inherit;padding:0 10px;border-radius:10px;border:1px solid #3a4360;background:#10131c;color:var(--fg)}
 </style></head>
 <body><main>
 <header><div><h1>SATURN ONLINE</h1><div class="where" id="where"></div></div><div class="me" id="me"></div></header>
 <div id="toast" class="toast" hidden></div>
 <div id="app"><section><div class="empty">Connecting to your helper...</div></section></div>
+<section id="notes"><h2>Notes</h2><div id="notelist" class="sub"></div><form id="noteform"><input id="notetext" maxlength="80" placeholder="A note to your room, or the lobby" autocomplete="off"><button>Send</button></form></section>
 <footer>This page comes from your own Saturn's helper and acts as you. Anyone on your home network can open it; it is not reachable from the internet.</footer>
 </main>
 <script>
@@ -8237,6 +8337,7 @@ function renderLinkTest(x) {
 
 function render(live) {
   const st = S;
+  renderNotes(st);
   $("me").innerHTML = `<b>${esc(st.me.name || "PLAYER")}</b><br>${statusChip(st.me.status)}`;
   $("where").textContent = st.where || "";
   let h = "";
@@ -8282,6 +8383,22 @@ document.addEventListener("click", (e) => {
   if (b.dataset.sel) { sel = b.dataset.sel; picking = false; render(lastLive); return; }
   if (b.dataset.ui === "cancel") { sel = null; render(lastLive); }
   if (b.dataset.ui === "pick") { picking = !picking; render(lastLive); }
+});
+
+function renderNotes(st) {
+  const n = st.notes || [];
+  $("notelist").innerHTML = n.length ? n.slice().reverse().map((x) => `<div><b>${esc(x.me ? "You" : x.from)}</b>${x.room ? "" : " (lobby)"}: ${esc(x.text)}</div>`).join("") : `<div class="empty">No notes yet.</div>`;
+}
+$("noteform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const t = $("notetext"), text = t.value.trim();
+  if (!text) return;
+  try {
+    const r = await fetch("/api/do", {method: "POST", headers: {"Content-Type": "application/json", "X-Switchboard": "1"}, body: JSON.stringify({op: "note", text: text})});
+    const j = await r.json();
+    if (j.ok) t.value = ""; else toast(j.error || "Refused.");
+  } catch (err) { toast("Your helper did not answer."); }
+  poll(true);
 });
 
 let lastLive = {}, polling = 0, ctl = null;

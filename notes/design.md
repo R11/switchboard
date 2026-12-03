@@ -564,7 +564,8 @@ There is no login: identity is the helper the page came from.
   `{v, live, state}`; with the current v it waits up to 20 s for a change (long-poll, checked every 0.5 s in the
   helper's own select loop). `POST /api/do` `{op, ...}`: create (private), join (room, watch), leave, answer
   (room, yes), invite (player), game (game), private (private), seat (player, seat 1-8 or null: watch), request
-  (seat or null), grant (player, yes), start. 403 for a host action from a non-host, 409 for a refused one.
+  (seat or null), grant (player, yes), start, note (text: see Notes below). 403 for a host action from a non-host, 409
+  for a refused one.
 - **Health.** Lockstep: delay, frames/s, and per port "waited on" (frames the host held at the head for that
   port's pad, which came in last) and "late" (mean ms after the first pad of the same frame, on the host's clock),
   over the last 2 s, with each Saturn's own stall count. The lockstep host computes it and sends LS_HEALTH; the
@@ -603,6 +604,27 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | LS_STOP (23) | session u32, frame u32, next game u32 (FFFFFFFF: back to the room): the lockstep host bundles nothing from this frame; every 0.5 s until the session ends |
 | LS_SAVE (21) | session u32, total u16, off u16, piece (at most 512): the lockstep host's shared save, beside each LS_START until the seat answers |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
+| NOTE (24) | seq u32, scope u8 (1: to the sender's room, 0: to the lobby), text len+bytes (at most 80, printable ASCII): sent twice; see Notes |
+
+### Notes
+
+A note is one line of text (at most 80 printable ASCII characters) from a player's companion page. It goes to the
+other members of the sender's room when the sender is in one, else to every linked peer the lobby shows (not one that
+left the lobby). There is no Saturn-side part: the page and the log show notes.
+
+- **Wire.** NOTE (24) on each recipient's link, sent twice back to back because the link does not resend; the
+  receiver drops a sequence number it has seen from that helper (the last 64). The first sequence number is random,
+  so a restarted helper's notes are not taken for copies. An older helper's datagram switch has no case for 24 and
+  ignores it like any unknown type (the counter and tag are still checked, so its link is unaffected); no
+  capability gates sending, and a note to an older helper is simply not shown there.
+- **Limits.** Per sender, at the page and again at each receiver: a burst of 5, then one a second. The page answers
+  409 past it; a receiver drops the excess and counts it (`notes_dropped`). Anything outside 20-7E becomes `?`, on
+  the page and on receipt.
+- **Shown.** The receiver logs `note from NAME: text` and keeps the last 20 notes, its own included, in
+  `/api/state`: `state.notes` = `[{n, t, id, from, me, room, text}]` (n counts up on this helper; t is its wall
+  clock, unix seconds) and `state.notes_dropped`. A new note changes the state version, so a long-poll wakes.
+- `POST /api/do {"op": "note", "text": ...}` answers `{"ok": true, "arg": recipients}`; 400 for an empty or too long
+  text, 409 for nobody to send to or too many notes.
 
 ### Lockstep sessions (patches/bomberman, patches/guardian-heroes, patches/megamix)
 
