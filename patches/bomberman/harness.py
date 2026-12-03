@@ -6,7 +6,7 @@ place of the UART. Seat 1 is this console (Beetle pad 1, scripted); the other se
   RIG=<kit> $RIG/.venv/bin/python harness.py STOCK.cue OUT [--seats 10] [--delay 4] [--prog "..."] [--absent 3,4]
 
 --prog: words run in order: p:BTN (seat 1 presses, + for chords), w:N (fields), s:NAME (screenshot), m:MODE (every bot:
-idle, select, play), m:MODE@SEAT, run:N (fields until the hook's run reaches N), peek:ADDR:N. The default program
+idle, select, play, abcs: holds A+B+C+START), m:MODE@SEAT, run:N (fields until the hook's run reaches N), peek:ADDR:N. The default program
 plays from the title to a Wide-stage battle and prints a JSON summary line last.
 """
 
@@ -29,7 +29,7 @@ SEED = 0x06005FFC
 TICKS = 0x06006038
 COUNT, TYPES = 0x0600606E, 0x06006062
 DIRS = (0x80, 0x20, 0x40, 0x10)     # R D L U in the game's high byte
-PAD_C, PAD_A = 0x02, 0x04
+PAD_B, PAD_C, PAD_A, START_BIT = 0x01, 0x02, 0x04, 0x08
 
 # From the title (the hook's title waits for START; START goes to Battle) to a Wide-stage battle with every pad.
 PROG = ("w:600 s:title p:start w:700 s:stadium p:a w:150 p:a w:120 p:a w:90 p:right w:30 s:players peek:060C1235:1 p:a w:60 p:a w:60 "
@@ -40,6 +40,8 @@ PROG = ("w:600 s:title p:start w:700 s:stadium p:a w:150 p:a w:120 p:a w:90 p:ri
 def bot(mode, seat, run):
     if mode == "select":                # C now and then: picks a character, confirms
         return PAD_C if run % 40 < 3 else 0
+    if mode == "abcs":
+        return START_BIT | PAD_A | PAD_C | PAD_B
     if mode == "play":
         b = DIRS[((run >> 6) + seat) & 3]
         return b | PAD_C if ((run + seat * 16) & 127) < 4 else b
@@ -208,7 +210,8 @@ def main():
     st.update(fields=h.fields, count=h.s.peek(COUNT, 1)[0], types=h.s.peek(TYPES, 12).hex(),
               bundles=h.feed.have, digest=h.feed.digest.hexdigest()[:16], up_bad=h.feed.parser.bad,
               ready_stalls=h.ready_stalls, ready_bad=h.ready_bad, hashes=h.hashes, hash_split=h.hash_split,
-              v3=h.feed.v3, every=h.feed.every, spare=h.feed.spare(), rtt=h.feed.rtt, packets=h.feed.packets)
+              v3=h.feed.v3, every=h.feed.every, spare=h.feed.spare(), rtt=h.feed.rtt, packets=h.feed.packets,
+              leaving=h.feed.leaving, hooked=h.u32(GETPER_LIT) == HOOK_BASE)
     print(json.dumps(st), flush=True)
 
 
