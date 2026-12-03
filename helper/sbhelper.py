@@ -301,6 +301,8 @@ START_LOAD_S = 60.0         # a room's host is asked what to do about the consol
 START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelled
 START_COUNT_S = 5.0         # a room's Start counts down this long before the load starts, whoever hosts
 LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends
+LS_BOOT_RETRY_S = 30.0      # our Saturn said GO and its game sent no run in this long: load its disc again, once
+LS_NO_SHOW_S = 90.0         # host: a seat with no pad for its first run this long into the session plays as an idle pad
 LS_HEALTH_S = 2.0
 LS_UNKNOWN = 0xFFFF
 SAVE_MAX = 4096             # a disc's shared save (SBL BupDir, 36 bytes, then the data)
@@ -799,6 +801,7 @@ class Links:
         self.on_game_over = lambda game, why: None      # a game our Saturn was playing ended
         self.hook_reset = lambda game: False            # a switch to game: our Saturn's hook resets it (no launcher)
         self.leave_to_room = lambda: False              # our Saturn leaves its game: True when we load the lobby disc
+        self.retry_boot = lambda game: None             # our Saturn's game never ran: how its disc loads again, or None
         self.reset_needed = False                       # a switch left our Saturn in the old game: its player resets
         self.drop_line = lambda why: None               # end the local call (the Server's)
         self.drain_saturn = lambda: None                # read what our Saturn sent that is still unread (the Server's)
@@ -2828,6 +2831,7 @@ class LsRelay:
         self.first_t = {}               # frame -> when its first pad came in
         self.late_sum, self.late_n, self.last_mark = [0.0] * self.nsrc, [0] * self.nsrc, [0] * self.nsrc
         self.lined_up = False           # every seat has reached its first run: bundle 0 goes out
+        self.t_start = clock()
 
     def remap(self, ports):
         """Ports play these sources from the next frame bundled on (absent ports stay unplugged). Returns that frame,
@@ -2975,7 +2979,22 @@ class LsRelay:
         self.dead.update(gone)
         return gone
 
+    def check_no_show(self, own):
+        """Sources newly given up on before bundle 0: no pad for their first run LS_NO_SHOW_S into the session while
+        another seat's is in (a game that never booted). Never once bundle 0 is out, and never our own."""
+        if self.lined_up or self.clock() - self.t_start < LS_NO_SHOW_S:
+            return []
+        gone = self.missing()
+        if len(gone) == len(self._played()):
+            return []
+        # with no source played, emit() would bundle without end
+        gone = [s for s in gone if s != own]
+        self.dead.update(gone)
+        return gone
+
     def put_hash(self, src, frame, h):
+        if src in self.dead:
+            return
         if isinstance(src, int):
             self.consoles.add(src)
         if frame < self.next - LS_KEEP:
@@ -3313,7 +3332,11 @@ class Lockstep:
         self.relay = None
         self.feed = None
         self.pending = None             # START body for our Saturn's next POLL
+        self.start_body = None          # ... as first made: given again after the boot retry (reattach)
         self.active = False             # our Saturn said GO: its bytes are game frames
+        self.go_t = None
+        self.boot_retry = None          # when its disc was loaded again (LS_BOOT_RETRY_S)
+        self.reload_sent = False        # ... a Satiator's switchboard was sent its LOAD (once)
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
         self.host_hid = None
         self.recv = {}                  # helper id -> its seat, or None for a watcher (host)
@@ -3507,6 +3530,7 @@ class Lockstep:
         # after the name: the session seed, the same on every seat (a switchboard that predates it ignores it)
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
             bytes(12 - len(nm)) + struct.pack(">I", ls_session_seed(sid))
+        self.start_body = self.pending
         self.t0 = self.L.clock()
         log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
                  "POLL", sid, "seat %d" % (src + 1) if src < seats else "watching", seats, delay, game, width,
@@ -3516,7 +3540,8 @@ class Lockstep:
         if not self.pending or game != self.game:
             return False
         self.pending, self.active = None, True
-        self.mark = (self.L.clock(), 0, 0, 0)
+        self.go_t = self.L.clock()
+        self.mark = (self.go_t, 0, 0, 0)
         L = self.L
         if self.rcfg and L.want == game:
             L.want_done_t = max(L.want_t, L.want_done_t)
@@ -3524,6 +3549,30 @@ class Lockstep:
         log.info("lockstep %08X: our Saturn said GO", self.sid)
         self.L.set_local(where=W_PLAYING, partner=self.host_hid if not self.host else self.L.hid)
         return True
+
+    def _boot_check(self, now):
+        """Our Saturn said GO LS_BOOT_RETRY_S ago and its game has sent no run: load its disc again, once."""
+        if not self.active or self.feed.run >= 0 or self.boot_retry is not None or now - self.go_t < LS_BOOT_RETRY_S:
+            return
+        self.boot_retry = now
+        how = self.L.retry_boot(self.game)
+        log.info("lockstep %08X: our Saturn's game sent no run in %.0f s after GO; %s", self.sid, LS_BOOT_RETRY_S,
+                 "its disc loads again (%s)" % how if how else "nothing here can load its disc again")
+
+    def reattach(self):
+        """Our Saturn is back on the call (HELLO, or its call ended) after the boot retry, its game never having run:
+        a seat's session waits for it with START again. False otherwise (the caller ends the session as before)."""
+        if self.sid is None or self.host or self.boot_retry is None or self.feed.run >= 0 or self.solo or \
+                self.stop is not None:
+            return False
+        if self.active:
+            log.info("lockstep %08X: our Saturn is back before its game ran: START again on its next POLL", self.sid)
+        self.pending, self.active, self.t0 = self.start_body, False, self.L.clock()
+        return True
+
+    def reloading(self):
+        """The game our Saturn must boot again after the boot retry (a LOAD for a Satiator), else 0."""
+        return self.game if self.sid is not None and self.boot_retry is not None and self.pending else 0
 
     def end(self, why, tell=True, over=True):
         if self.sid is None:
@@ -3657,7 +3706,7 @@ class Lockstep:
             return "Press START on your Saturn to begin"
         return "Waiting for %s to press START" % name
 
-    def seat_left(self, src, why):
+    def seat_left(self, src, why, news=("%s left - playing on as an idle pad", "%s left: an idle pad now")):
         """Host: a console left the game; the rest play on with an idle pad in its port, if it plays one."""
         name = self._src_name(src)
         port = self.relay.ports.index(src) if src in self.relay.ports else None
@@ -3666,7 +3715,7 @@ class Lockstep:
             return
         log.info("lockstep %08X: seat %d (%s): %s at frame %d; it plays on as an idle pad", self.sid, port + 1, name, why,
                  self.relay.next)
-        self.L.rooms.game_news("%s left - playing on as an idle pad" % name, "%s left: an idle pad now" % name)
+        self.L.rooms.game_news(news[0] % name, news[1] % name)
 
     def seat_gone(self, seat):
         """Whether a seat of our session has been given up on (it plays as an idle pad): the host's own count, else its
@@ -4234,6 +4283,7 @@ class Lockstep:
         if self.pending and now - self.t0 >= LS_PENDING_S:
             self.end("our Saturn did not take the START in %.0f s" % LS_PENDING_S)
             return
+        self._boot_check(now)
         if self.host:
             if now >= self.next_start:
                 self.next_start = now + LS_START_S
@@ -4249,6 +4299,9 @@ class Lockstep:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
+            for src in self.relay.check_no_show(self.src):
+                self.seat_left(src, "no pad for its first run in %.0f s" % LS_NO_SHOW_S,
+                               ("%s didn't load - playing on without them", "%s didn't load: playing on"))
             self._adapt_delay()
             self._emit()
             if now >= self.next_health:
@@ -6979,6 +7032,7 @@ class Helper:
             links.on_game_over = self._game_over
             links.hook_reset = self._hook_resets
             links.leave_to_room = self._leave_to_room
+            links.retry_boot = self._retry_boot
             links.games_source = self.games_source
             links.set_local(name=self.player.load())
 
@@ -7023,19 +7077,33 @@ class Helper:
             log.info("%s %08X: our Saturn is told to load it", what, game)
             return
         g = self.shelf.find(game) if self.client_games is None else None
-        if g and self.launcher and self.launcher.available():
-            try:
-                self.launcher.write_mgl(self.shelf.mgl_path(g["cue"]))
-            except OSError as e:
-                log.warning("partner's pick %08X: cannot write %s: %s", game, self.launcher.mgl, e)
-                return
-            self.launch_lobby = 0
-            self.launch_at = self.clock() + LAUNCH_DELAY_S
-            self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
+        if self._load_here(g, game, what):
             self.links.want_launch = True
-            log.info("%s %08X %s: loading %s", what, game, g["title"], self.shelf.mgl_path(g["cue"]))
-        else:
+        elif not (g and self.launcher and self.launcher.available()):
             log.info("%s %08X: %s", what, game, "not in our online folder" if not g else "the player swaps the disc")
+
+    def _load_here(self, g, game, what):
+        """A MiSTer with game's disc (g, its shelf entry) loads it: load_core shortly. False: it cannot."""
+        if not (g and self.launcher and self.launcher.available()):
+            return False
+        try:
+            self.launcher.write_mgl(self.shelf.mgl_path(g["cue"]))
+        except OSError as e:
+            log.warning("%s %08X: cannot write %s: %s", what, game, self.launcher.mgl, e)
+            return False
+        self.launch_lobby = 0
+        self.launch_at = self.clock() + LAUNCH_DELAY_S
+        self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
+        log.info("%s %08X %s: loading %s", what, game, g["title"], self.shelf.mgl_path(g["cue"]))
+        return True
+
+    def _retry_boot(self, game):
+        """Our Saturn's game never ran after GO: load its disc again. Returns how, or None (nothing here can)."""
+        if self._load_here(self.shelf.find(game) if self.client_games is None else None, game, "boot retry"):
+            return "load_core"
+        if self.saturn_caps & CAP_LOADS_DISCS or self.sat_menu:
+            return "LOAD once its switchboard calls back"
+        return None
 
     def _unstart(self, game):
         """The room's start for game ended before it began here: a load not sent yet stays unsent."""
@@ -7283,7 +7351,7 @@ class Helper:
         self.lt.end("local call ended")
         if call.get("hello"):
             self.saturn_caps, self.load = 0, None
-        if self.links and self.links.ls and self.links.ls.active:
+        if self.links and self.links.ls and not self.links.ls.reattach() and self.links.ls.active:
             self.links.ls.end("local call ended")
         pt = self.links.patch if self.links else None
         if pt and pt.active and (call.get("hello") or call.get("resumed")):
@@ -7303,7 +7371,9 @@ class Helper:
             return struct.pack(">IB", game, why) + _pack_str("", TITLE_MAX) + _pack_str("", 12)
         L = self.links
         p = L.partner_peer() if L else None
-        if not ((L is not None and L.want == game) if p is not None or why == LOAD_PARTNER else self.pick == game):
+        again = L is not None and L.ls is not None and L.ls.reloading() == game
+        if not again and not ((L is not None and L.want == game) if p is not None or why == LOAD_PARTNER else
+                              self.pick == game):
             self.load = None
             return None
         title = (self.client_games or {}).get(game) or (L.title_for(game) if L else "") or SHORT_TITLES.get(game, "")
@@ -7466,7 +7536,7 @@ class Helper:
                 L.loading = L.want_launch = L.reset_needed = False
                 if not again:
                     L.end_patch("re-attach")
-                    if L.ls and L.ls.active:
+                    if L.ls and not L.ls.reattach() and L.ls.active:
                         L.ls.end("our Saturn re-attached")
                     L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
                 L.my_save, L.save_due = None, bool(caps & CAP_SAVE)
@@ -7483,6 +7553,10 @@ class Helper:
                 else:
                     self.load = (L.want, LOAD_PARTNER)
                     log.info("pending start %08X: our Saturn loads it (LOAD on its next POLL)", L.want)
+            reboot = L.ls.reloading() if L and L.ls else 0
+            if caps & CAP_LOADS_DISCS and reboot and reboot != self.game and not L.ls.reload_sent:
+                self.load, L.ls.reload_sent = (reboot, LOAD_PARTNER), True
+                log.info("boot retry %08X: our Saturn loads it again (LOAD on its next POLL)", reboot)
             if L and L.returning and self.game and caps & CAP_MENU_RETURN and not self.return_sent and \
                     (self.sat_menu or caps & CAP_LOADS_DISCS):
                 self.load = (LOBBY_PICK, LOAD_RETURN)
@@ -7542,8 +7616,9 @@ class Helper:
                     not (self.load and self.load[0] == LOBBY_PICK):
                 self.links.set_returning(False)
             start = self.links.start_body() if self.links else None
-            if self.links and self.links.ls and self.links.ls.pending and not self.links.ls.save_wait:
-                start = self.links.ls.pending
+            ls = self.links.ls if self.links else None
+            if ls and ls.pending and not ls.save_wait and ls.game == self.game:
+                start = ls.pending
             if start:
                 return encode(T_START, seq, start)
             load = self._load_body()

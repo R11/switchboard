@@ -718,6 +718,10 @@ and the wire are as above whatever the mode (an older lockstep host plays adapti
   the consoles wait as in fixed. The host's report (LS_HEALTH) gives the delay in play, not one waiting for a break.
 A session file takes `"mode": "adaptive" | "fixed" | "breaks"`.
 
+A game that sends no run 30 s after its Saturn's GO is loaded again, once, where the helper can (a MiSTer's
+load_core; a Satiator's LOAD when its switchboard calls back), and the seat's session gives that disc's switchboard
+START again. A seat (never the host's own) with no pad for its first run 90 s into the session (the countdown is not counted), while another seat's is
+in, plays on as an idle pad for the rest of it ("R11 didn't load"), even if its game boots later.
 A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.
