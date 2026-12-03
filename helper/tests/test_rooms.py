@@ -862,6 +862,44 @@ class SlowCallBack(Rooms):
         self.assertFalse(a.loading)
         self.assertEqual((a.rooms.room().start["sid"], a.rooms._ready(a.hid, a.rooms.room().start)), (sid, True))
 
+    def test_the_discs_two_hellos_after_the_countdown_keep_the_room_start(self):
+        self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
+        sb.START_COUNT_S = 5.0
+        a, b = self.group("A", "B", games={DHL: "DIE HARD ARCADE 2P"})
+        hs = [self.satiator(a), self.satiator(b)]
+        def run(secs):
+            for _ in range(int(secs / 0.5)):
+                self.step(0.5)
+                for h in hs:
+                    h.tick()
+        a.rooms.create()
+        a.rooms.set_game(DHL)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start()[0], 0)
+        run(2.0)
+        self.assertIsNone(a.rooms.room().start)                 # still counting down
+        run(sb.START_COUNT_S)
+        sid = a.rooms.room().start["sid"]
+        for h, l in zip(hs, (a, b)):
+            t, _, body = sb.Decoder().feed(h.handle(h.call, sb.T_POLL, 2, b"\0\0"))[0]
+            self.assertEqual((t, body[:4]), (sb.T_LOAD, struct.pack(">I", DHL)))
+            h.handle(h.call, sb.T_LOADING, 3, struct.pack(">IB", DHL, 0))
+            h.call_ended(h.call)
+            h.call = h.new_call()
+        hello = lambda caps: bytes([5]) + struct.pack(">II", caps, DHL) + b"\x12DIE HARD ARCADE 2P"
+        for h in hs:
+            h.handle(h.call, sb.T_HELLO, 1, hello(0x225F))
+        run(1.0)
+        for h in hs:
+            h.handle(h.call, sb.T_HELLO, 2, hello(0x235F))      # the Satiator probe found one
+        run(2.0)
+        for l in (a, b):
+            r = l.rooms.room()
+            self.assertEqual((r.start["sid"], l.ls.sid, l.want), (sid, sid, DHL), l.name)
+            self.assertTrue(r.phase in (sb.PH_LOADING, sb.PH_WAITING) and l.rooms._ready(l.hid, r.start), l.name)
+
     def test_a_saturn_that_never_calls_back_still_leaves_in_the_end(self):
         a, b, ha = self.started_and_away()
         self.run_for(ha, sb.LOAD_HOLD_S - 10)
