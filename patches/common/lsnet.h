@@ -406,12 +406,15 @@ LS_FN void ls_offer(void)
         S.upk = 0;
 }
 
-/* Until this run's bundle is in, or the call is gone (then S.seats is 0: play on as the stock disc; with
- * LS_DROP_RESETS, SMPC SYSRES as on the helper's RESET: on a Satiator, back to the menu that launched the disc). */
+/* Until this run's bundle is in, or the call is gone: S.seats 0 (play on as the stock disc), or with LS_DROP_RESETS
+ * SMPC SYSRES once the carrier reads low twice in a row. */
 LS_FN void ls_wait(void)
 {
     unsigned short spins = 0;
     unsigned char reps = 0;
+#ifdef LS_DROP_RESETS
+    unsigned char low = 0;
+#endif
 #ifdef DIAG
     unsigned char held = 0;
 #endif
@@ -429,13 +432,20 @@ LS_FN void ls_wait(void)
                 ls_send(S.up_pad, 0);   /* the bundle came: the helper times its round trip */
             return;
         }
-        if (!(ls_rd(LS_MSR) & 0x80)) {
 #ifdef LS_DROP_RESETS
+        if (ls_rd(LS_MSR) & 0x80) {
+            low = 0;
+        } else if (++low == 2) {            /* low on two reads in a row: a one-read glitch is not a lost call */
             ls_sysres();
-#endif
             S.seats = 0;
             return;
         }
+#else
+        if (!(ls_rd(LS_MSR) & 0x80)) {
+            S.seats = 0;
+            return;
+        }
+#endif
         if (++spins == 0x2000) {            /* about 30 ms of A-bus polls */
             spins = 0;
             if (!S.v2 || !(++reps & 15))    /* v2: every ~0.5 s, as every packet queues on a modem line */

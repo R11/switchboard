@@ -222,6 +222,19 @@ class Transport(unittest.TestCase):
                 _, _, st = self.hook(10, 1, drop).run(10, [first, "dcd 0", "wait"])
                 self.assertEqual((st["resets"], st["seats"]), (0, 10))
 
+    def test_with_ls_drop_resets_the_carrier_must_read_low_twice_in_a_row_before_the_reset(self):
+        """A carrier low on one read, then the bundle: Bomberman's build plays on (no reset, every seat kept), also
+        with two lows that are not in a row; low on two reads in a row: the reset. Without LS_DROP_RESETS the one low
+        read ends the session as before."""
+        first = "rx " + sb.ls_down(0, bytes(10), bytes(10), 1).hex()
+        second = sb.ls_down(1, bytes(10), bytes(10), 1).hex()
+        for drop, dcd, want in ((True, "0", (0, 10, 1)), (True, "010", (0, 10, 1)), (True, "00", (1, 0, 0)),
+                                (True, "1100", (1, 0, 0)), (False, "0", (0, 0, 0))):
+            with self.subTest(drop=drop, dcd=dcd):
+                rows, _, st = self.hook(10, 1, drop).run(10, [first, "take", "dcdseq %s %s" % (dcd, second),
+                                                              "wait", "take"])
+                self.assertEqual((st["resets"], st["seats"], len(rows) - 1), want)
+
 
 if __name__ == "__main__":
     unittest.main()

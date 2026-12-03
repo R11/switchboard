@@ -29,7 +29,9 @@ MUTATIONS = [
     ("changed pad not sent", "S.local != S.up_pad || S.waited", "S.waited"),
     ("leave never said", "? LS_LEAVING : 0", "? 0 : 0"),
     ("the sync pad taken for a leave", "                                                                    && pad != LS_PAD_SYNC\n", ""),
-    ("a lost call never resets", "#ifdef LS_DROP_RESETS\n            ls_sysres();\n#endif\n", ""),
+    ("a lost call never resets", "            ls_sysres();\n            S.seats = 0;", "            S.seats = 0;"),
+    ("one low read resets", "} else if (++low == 2) {", "} else if (++low) {"),
+    ("the low count never cleared", "            low = 0;\n", "            ;\n"),
     ("an overrun's FIFO kept", "        while (ls_rd(LS_LSR) & 1)\n            (void)ls_rd(LS_RBR);\n        s &= ~1;", "        ;"),
 ]
 

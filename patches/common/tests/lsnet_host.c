@@ -7,6 +7,8 @@
  *   pad HEX        a step: S.local, ls_offer(), and the run is played if its bundle is in
  *   up HEX INFO    ls_send() of that pad and info at the current run
  *   dcd N          the modem's carrier (MSR bit 7) from now on: 1 up (the default), 0 lost
+ *   dcdseq BITS HEX the carrier on the next MSR reads, one per character (0 low, 1 up), then dcd's again; HEX
+ *                  in the FIFO with the last of them
  *   wait           ls_wait() for the current run's bundle: only with the bundle in or the carrier lost (else it spins)
  * stdout: "B run pads" per bundle consumed, "T bytes" per command that sent, then
  * "E rx_bad resets v2 v3 every seats". -DLS_DROP_RESETS builds it as a hook that resets on a lost call. */
@@ -17,8 +19,11 @@
 #define LS_HOST
 static unsigned char fifo[4096];
 static int fifo_head, fifo_tail, resets, overrun, dcd = 1;
+static char seq[64], later[8192], *seq_at = "";
 static unsigned char tx[4096];
 static int ntx;
+
+static void hex_in(const char *h);
 
 static unsigned char ls_rd(int r)
 {
@@ -27,8 +32,14 @@ static unsigned char ls_rd(int r)
         overrun = 0;
         return 0x60 | (fifo_head != fifo_tail) | (r ? 2 : 0);
     }
-    if (r == 24)
-        return dcd ? 0x80 : 0;
+    if (r == 24) {
+        if (!*seq_at)
+            return dcd ? 0x80 : 0;
+        r = *seq_at++ == '1' ? 0x80 : 0;
+        if (!*seq_at)
+            hex_in(later);
+        return (unsigned char)r;
+    }
     return fifo_head != fifo_tail ? fifo[fifo_tail++] : 0;
 }
 
@@ -116,6 +127,8 @@ int main(void)
             consume(S.run + 1);
         } else if (sscanf(line, "up %x %x", &a, &b) == 2) {
             ls_send((ls_pad)a, (unsigned char)b);
+        } else if (sscanf(line, "dcdseq %63s %8191s", seq, later) == 2) {
+            seq_at = seq;
         } else if (sscanf(line, "dcd %u", &a) == 1) {
             dcd = (int)a;
         } else if (!strncmp(line, "wait", 4)) {

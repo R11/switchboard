@@ -43,9 +43,9 @@ file names it.
   interrupt masked: the console's game is frozen, interrupt work included, so a stall costs no game time.
 - Without a seed at 0x06005FFC (the switchboard's lockstep START leaves `4C53 <seats> 01` there) the hook passes
   the stock per-get through and plays exactly as the stock disc. It clears the seed when it takes it.
-- If the call drops while it waits, it resets the console (SMPC SYSRES, as on the helper's RESET; lsnet.h
-  LS_DROP_RESETS): on a Satiator, back to the menu that launched the disc, so the player is not left in a game
-  nobody else plays. (Before, it played on as the stock disc and put back the code below.)
+- If the call drops while it waits (the carrier low on two reads in a row; one low read is taken for a glitch), it
+  resets the console (SMPC SYSRES, as on the helper's RESET; lsnet.h LS_DROP_RESETS): on a Satiator, back to the
+  menu that launched the disc, so the player is not left in a game nobody else plays.
 - H2HLIBUS.BIN's init (dispatch entry 1, 0x0600343C, which the game's boot calls at 0x06028FCC) power-cycles the
   NetLink (SMPC NETLINKOFF, NETLINKON: 0x060038C4) and re-initialises the UART at 28800 bps (DLL 4: 0x06004880), and
   entry 9 re-initialises it again. On a real NetLink either one ends the session's call (the switchboard's call runs
