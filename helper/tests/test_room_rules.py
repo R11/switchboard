@@ -632,5 +632,91 @@ class Flush(unittest.TestCase):
         self.assertEqual((srv.conn["reset_t"], out[-1]), (7.0, sb.ls_reset()))
 
 
+def room_ready(body):
+    """{row name: ready} from a T_ROOM body's first page: the rows, then the tail's Ready mask."""
+    total, start, n = body[11:14]
+    off, names = 14, []
+    for _ in range(n):
+        k = body[off + 4]
+        names.append(body[off + 5:off + 5 + k].decode())
+        off += 5 + k
+    off += 2                                                    # phase, seats used
+    off += 1 + 1 + body[off + 1]                                # news seq, news
+    off += 2                                                    # next host, delay mode
+    off += 1 + body[off]                                        # places in the wait line
+    off += 1 + 2 * body[off]                                    # pings
+    k, mask = body[off], struct.unpack(">H", body[off + 1:off + 3])[0]
+    return dict((nm, bool(mask >> i & 1)) for i, nm in enumerate(names[:k]))
+
+
+class Ready(Aether):
+    """A member says Ready (ROOM_DO 19) or not (20); every member's Saturn reads it in its ROOM (after the pings: the
+    member rows' count and a 16-bit mask). It only shows: the host's Start does not wait for it. A start clears it;
+    so does leaving; it is refused while a start loads or the game plays."""
+
+    def helper(self, l):
+        """Aether's menu on l's helper (HELLO title AETHER): its ROOM carries the pings and the Ready mask."""
+        pf = os.path.join(self.dir, l.name + ".txt")
+        with open(pf, "w") as f:
+            f.write(l.name + "\n")
+        h = sb.Helper(pf, links=l, clock=self.clock)
+        call = h.new_call()
+        hello = bytes([5]) + struct.pack(">II", 0x35F, 0) + bytes([6]) + b"AETHER"
+        self.assertEqual(sb.Decoder().feed(h.handle(call, sb.T_HELLO, 1, hello))[0][0], sb.T_WELCOME)
+        return h, call
+
+    def room(self, h, call, seq=40):
+        t, _, body = sb.Decoder().feed(h.handle(call, sb.T_ROOM_Q, seq, b"\0"))[0]
+        self.assertEqual(t, sb.T_ROOM)
+        self.assertLessEqual(len(body), sb.MAX_LEN)
+        return room_ready(body)
+
+    def test_ready_travels_to_every_member_and_a_start_clears_it(self):
+        self.assertEqual((sb.RO_READY, sb.RO_UNREADY), (19, 20))
+        a, b, c = self.bm_room("A", "B", "C")
+        ha, ca = self.helper(a)
+        hb, cb = self.helper(b)
+        self.assertEqual(self.room(ha, ca), {"A": False, "B": False, "C": False})
+        self.assertEqual(self.do(hb, cb, sb.RO_READY), (0, 0))  # a guest: through the host
+        self.assertEqual(self.do(ha, ca, sb.RO_READY), (0, 0))  # the host itself
+        self.advance(1.0)
+        for h, call in ((ha, ca), (hb, cb)):
+            self.assertEqual(self.room(h, call), {"A": True, "B": True, "C": False})
+        self.until(lambda: sorted(c.rooms.room().ready) == sorted([a.hid, b.hid]), 5, "C's copy has it")
+        self.assertEqual(self.do(hb, cb, sb.RO_UNREADY), (0, 0))
+        self.advance(1.0)
+        self.assertEqual(self.room(ha, ca), {"A": True, "B": False, "C": False})
+        self.assertEqual(a.rooms.start()[0], 0)                 # C was not ready: the start does not wait for it
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [])
+        self.assertEqual(a.rooms.set_ready(True), (sb.E_STARTING, 0))     # refused while it starts
+        self.do(hb, cb, sb.RO_READY)                            # a guest's: the host refuses it
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [])
+        self.assertEqual(self.room(hb, cb), {"A": False, "B": False, "C": False})
+
+    def test_leaving_drops_the_mark(self):
+        a, b, c = self.bm_room("A", "B", "C")
+        self.assertEqual(b.rooms.set_ready(True), (0, 0))
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [b.hid])
+        b.rooms.leave()
+        self.advance(1.0)
+        self.assertEqual(a.rooms.room().ready, [])
+
+    def test_the_mark_travels_between_helpers_and_an_older_reader_stops_before_it(self):
+        r = sb.Room(0x1234, b"H" * 8, 0.0)
+        r.members = [b"H" * 8, b"W" * 8]
+        r.ready = [b"W" * 8]
+        body = sb.room_pack(r, 0.0)
+        self.assertEqual((sb.room_unpack(body, 0.0).ready, sb.room_unpack(body, 0.0).line), ([b"W" * 8], []))
+        r.line = [b"H" * 8]
+        body = sb.room_pack(r, 0.0)
+        u = sb.room_unpack(body, 0.0)
+        self.assertEqual((u.ready, u.line), ([b"W" * 8], [b"H" * 8]))
+        old = sb.room_unpack(body[:-9], 0.0)                    # an older helper's body: it ends at the line
+        self.assertEqual((old.ready, old.line), ([], [b"H" * 8]))
+
+
 if __name__ == "__main__":
     unittest.main()

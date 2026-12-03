@@ -326,10 +326,12 @@ RO_END, RO_KICK = 13, 14
 RO_SWITCH = 15              # b: the game everyone switches to (0: restart the room's game)
 RO_DELAY = 16               # a: the input delay mode (DM_*)
 RO_WAIT, RO_UNWAIT = 17, 18  # a member not in a game seat joins / leaves the wait line
+RO_READY, RO_UNREADY = 19, 20   # a member says it is ready (or not) for the next game; it only shows
 DEC_GO, DEC_WAIT, DEC_CANCEL = 1, 2, 3     # RO_DECIDE: consoles that did not load
 PH_IDLE, PH_LOADING, PH_WAITING, PH_PLAYING = 0, 1, 2, 3   # a room's start: none, loading, the host decides, playing
 RQ_JOIN, RQ_LEAVE, RQ_TAKE, RQ_DETACH, RQ_REQUEST, RQ_DECLINE = 1, 2, 3, 4, 5, 6
 RQ_WAIT, RQ_UNWAIT = 7, 8
+RQ_READY, RQ_UNREADY = 9, 10
 # Short titles by match id (the switchboard's k_titles holds the first six).
 SHORT_TITLES = {0xA007FED9: "DIE HARD ARCADE", 0x299ABC16: "LAST BRONX", 0xACDC7656: "TOUGE KING",
                 0xF9E58058: "HERC'S ADVENTURES", 0x3FF25F22: "WINTER HEAT", 0x15899F14: "KERIOTOSSE",
@@ -4228,6 +4230,7 @@ class Room:
         self.news = (0, "")             # (seq, text): what the host last told the room happened
         self.ended = 0                  # the start stamp the host ended by hand
         self.line = []                  # the wait line, longest waiting first: the next game's free seats go to it
+        self.ready = []                 # members who said Ready for the next game; a start clears it
 
     def seat_of(self, hid):
         return next((i for i, s in enumerate(self.seats) if s and s[0] == hid), None)
@@ -4260,7 +4263,9 @@ def room_pack(r, now):
     st = r.start
     trailer = bytes([r.phase]) + struct.pack(">HH", _secs(r.deadline, now), _secs(r.expires, now)) + \
         bytes([int(bool(st and st.get("go")))]) + struct.pack(">BI", r.news[0] & 0xFF, r.ended) + \
-        _pack_str(r.news[1], NEWS_MAX) + bytes([r.dmode]) + (bytes([len(r.line)]) + b"".join(r.line) if r.line else b"")
+        _pack_str(r.news[1], NEWS_MAX) + bytes([r.dmode]) + \
+        (bytes([len(r.line)]) + b"".join(r.line) if r.line or r.ready else b"") + \
+        (bytes([len(r.ready)]) + b"".join(r.ready) if r.ready else b"")
     if not st:
         return b + struct.pack(">I", 0) + trailer
     plays = [h or NO_HID for h in st["plays"]]
@@ -4334,6 +4339,11 @@ def room_unpack(body, now):
                     if off > len(body):
                         return None
                     r.line = line
+                    if off < len(body):         # then who is ready; an older helper's body ends before it
+                        ready, off = _hids(body, off + 1, body[off])
+                        if off > len(body):
+                            return None
+                        r.ready = ready
         else:
             r.phase = PH_PLAYING if r.playing else PH_IDLE
         return r
@@ -4759,6 +4769,8 @@ class Rooms:
             return
         gone = self.name_of(hid, r)
         r.members.remove(hid)
+        if hid in r.ready:
+            r.ready.remove(hid)
         r.seats = [s if not s or s[0] != hid else None for s in r.seats]
         r.requests.pop(hid, None)
         r.mflags.pop(hid, None)
@@ -4900,6 +4912,10 @@ class Rooms:
             self._remove(r, p.hid, "%s left" % p.label())
         elif op in (RQ_WAIT, RQ_UNWAIT):
             err = self._wait(r, p.hid, op == RQ_WAIT)
+            if err:
+                self._no(p, rid, op, err)
+        elif op in (RQ_READY, RQ_UNREADY):
+            err = self._mark_ready(r, p.hid, op == RQ_READY)
             if err:
                 self._no(p, rid, op, err)
         elif r.playing and op in (RQ_TAKE, RQ_DETACH):
@@ -5337,6 +5353,7 @@ class Rooms:
                        plays=plays, watchers=watchers, go=False)
         now = self.L.clock()
         r.phase, r.playing, r.start_t, r.over_since = PH_LOADING, True, now, None
+        r.ready = []                    # said for this game: the next one is asked afresh
         r.deadline, r.expires = now + START_LOAD_S, now + START_EXPIRE_S
         left = [h for h in r.members if h not in plays and h not in watchers]
         self._changed(r, "start %08X %s: %d playing, %d watching%s" % (
@@ -5468,6 +5485,28 @@ class Rooms:
         self._remove(r, hid, "the host removed %s" % name, news="%s removed %s from the room" % (
             self.name_of(self.L.hid), name))
         return 0, 0
+
+    def set_ready(self, yes=True):
+        """Say we are ready (or not) for the room's next game: every member sees it; Start does not wait for it."""
+        r = self.room()
+        if r is None:
+            return E_NO_ROOM, 0
+        if r.host == self.L.hid:
+            return self._mark_ready(r, self.L.hid, yes), 0
+        return self._req(r, RQ_READY if yes else RQ_UNREADY), 0
+
+    def _mark_ready(self, r, hid, yes):
+        """Host: hid is ready (or not); refused while a start loads or the game plays."""
+        if self._busy(r):
+            return self._busy(r)
+        if yes == (hid in r.ready):
+            return 0
+        if yes:
+            r.ready.append(hid)
+        else:
+            r.ready.remove(hid)
+        self._changed(r, "%s %s" % (self.name_of(hid, r), "is ready" if yes else "is not ready"))
+        return 0
 
     def wait(self, yes=True):
         """Join (or leave) the room's wait line: the next game's free seats go to it."""
@@ -5611,7 +5650,7 @@ class Rooms:
         nxt = self._idx(nxt) if nxt is not None else None
         tail = (bytes([r.phase, self.used(r) if r.game else ROOM_SEATS_MAX]) + news +
                 bytes([0xFF if nxt is None else nxt, r.dmode]))
-        if not r.line and not self.L.aether_client:
+        if not r.line and not r.ready and not self.L.aether_client:
             return tail
         # then each member row's place in the wait line, 0: not waiting, in the rows' order (an older client stops
         # before it); the invited rows after them carry none, so the first page always has room for a row
@@ -5622,7 +5661,10 @@ class Rooms:
         # then, for Aether's menu, each member's ping (ms, 0xFFFF unknown, ours too): at most ROOM_PINGS
         held = rows[:ROOM_PINGS]
         pings = [0xFFFF if h == self.L.hid else self.L.ping_ms(self.L.peers.get(h)) for h in held]
-        return tail + bytes([len(pings)]) + b"".join(struct.pack(">H", v) for v in pings)
+        tail += bytes([len(pings)]) + b"".join(struct.pack(">H", v) for v in pings)
+        # then who is ready: the member rows' count and a 16-bit mask, row 0 the lowest bit
+        mask = sum(1 << i for i, h in enumerate(rows[:16]) if h in r.ready)
+        return tail + bytes([min(len(rows), 16)]) + struct.pack(">H", mask)
 
     def room_body(self, start):
         """One page of rows; the whole tail on the first page only (later ones end after phase and seats used)."""
@@ -7478,6 +7520,8 @@ class Helper:
             err, arg = R.set_delay_mode(a)
         elif op in (RO_WAIT, RO_UNWAIT):
             err, arg = R.wait(op == RO_WAIT)
+        elif op in (RO_READY, RO_UNREADY):
+            err, arg = R.set_ready(op == RO_READY)
         else:
             return self._error(seq, E_BAD_BODY)
         log.info("ROOM_DO %d %d %08X -> %s", op, a, b, "error %d" % err if err else "OK %d" % arg)
