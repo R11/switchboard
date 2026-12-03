@@ -1,8 +1,9 @@
 /* The lockstep transport every game hook includes; the wire is helper/sbhelper.py's (ls_up, ls_down, LsDownParser).
  * The hook defines LS_SEATS (1-10), LS_PADW (bytes per pad) and as needed LS_QN, LS_TX_MASKED (its UART work also runs
  * in an interrupt), LS_KEEPALIVE, LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
- * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose
- * low 6 bits go up every 4th run. S.local is active high, Start A C B in bits 3-0 of its first byte. */
+ * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
+ * and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run. S.local is active high,
+ * Start A C B in bits 3-0 of its first byte. */
 
 #ifndef LS_QN
 #define LS_QN 32
@@ -405,11 +406,15 @@ LS_FN void ls_offer(void)
         S.upk = 0;
 }
 
-/* Until this run's bundle is in, or the call is gone (then S.seats is 0: play on as the stock disc). */
+/* Until this run's bundle is in, or the call is gone: S.seats 0 (play on as the stock disc), or with LS_DROP_RESETS
+ * SMPC SYSRES once the carrier reads low twice in a row. */
 LS_FN void ls_wait(void)
 {
     unsigned short spins = 0;
     unsigned char reps = 0;
+#ifdef LS_DROP_RESETS
+    unsigned char low = 0;
+#endif
 #ifdef DIAG
     unsigned char held = 0;
 #endif
@@ -427,10 +432,20 @@ LS_FN void ls_wait(void)
                 ls_send(S.up_pad, 0);   /* the bundle came: the helper times its round trip */
             return;
         }
+#ifdef LS_DROP_RESETS
+        if (ls_rd(LS_MSR) & 0x80) {
+            low = 0;
+        } else if (++low == 2) {            /* low on two reads in a row: a one-read glitch is not a lost call */
+            ls_sysres();
+            S.seats = 0;
+            return;
+        }
+#else
         if (!(ls_rd(LS_MSR) & 0x80)) {
             S.seats = 0;
             return;
         }
+#endif
         if (++spins == 0x2000) {            /* about 30 ms of A-bus polls */
             spins = 0;
             if (!S.v2 || !(++reps & 15))    /* v2: every ~0.5 s, as every packet queues on a modem line */

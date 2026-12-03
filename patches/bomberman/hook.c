@@ -61,6 +61,7 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LS_KEEPALIVE
 #define LS_EARLY_WAIT
 #define LS_SENDS_SYNC
+#define LS_DROP_RESETS              /* the call lost in a wait: SMPC SYSRES, not a game nobody else plays */
 #ifdef HARNESS
 volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
@@ -145,14 +146,6 @@ static void start(void)
     ls_arm();
 }
 
-/* Only with every interrupt masked: the whole game, its interrupt work included, is frozen while this waits. */
-static void wait_bundle(void)
-{
-    ls_wait();
-    if (!S.seats)                           /* the call is gone: play on as the stock disc */
-        patch(1);
-}
-
 /* A tick only while the input task sleeps and the scheduler has counted the last one: the game's clocks then count
  * input steps, not fields a console spent still working. */
 static int tick_wanted(void)
@@ -211,7 +204,7 @@ int hook_getper(per_rec **r, unsigned char **p)
     if (!ls_have()) {                       /* before this field is counted: a stall costs no game time */
         unsigned long sr = ls_mask_irq();
         S.local = G.ready ? LS_PAD_SYNC : G.local;     /* this run's pad, before its step */
-        wait_bundle();
+        ls_wait();                          /* only masked: the game, interrupt work included, is frozen */
         ls_unmask_irq(sr);
     }
     ls_keepalive();                         /* alive while it loads */
@@ -242,7 +235,7 @@ void hook_step(void)
     ls_offer();                             /* the helper plays a run we skip with the pad of the run before it */
     G.local = G.now;
     if (!ls_have())
-        wait_bundle();
+        ls_wait();                          /* a lost call resets the console there (LS_DROP_RESETS) */
     ls_unmask_irq(sr);
     if (!S.seats)
         return;
