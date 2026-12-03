@@ -55,6 +55,10 @@ class Games(unittest.TestCase):
         self.assertEqual(sb.game_seats("KERIOTOSSE 4P"), (4, sb.K_LOCKSTEP, 2, 6))
         self.assertEqual(sb.game_seats("KERIOTOSSE")[:2], (2, sb.K_RELAY))     # the two-seat relay disc's title
 
+    def test_warcraft_ii_2p_takes_a_transport_slot_and_the_relay_disc_keeps_the_default(self):
+        self.assertEqual(sb.game_seats("WARCRAFT II 2P"), (2, sb.K_LOCKSTEP, sb.LS_TRANSPORT, 6))
+        self.assertEqual(sb.game_seats("WARCRAFT II XBAND")[:2], (2, sb.K_RELAY))
+
 
 class Pack(unittest.TestCase):
     def test_the_line_travels_at_the_end_of_the_room_and_an_older_body_has_none(self):

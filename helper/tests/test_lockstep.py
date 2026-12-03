@@ -1195,6 +1195,108 @@ class RelayBreaks(RelayLower):
         self.play(r, pads, 59, 80)
         self.assertEqual((r.repeat, r.changed), (0, 62))  # both repeats right after the sync bundle, 60
 
+
+class Transport(unittest.TestCase):
+    """A transport game (Aether's WarCraft II port): its 'pad' is LS_TRANSPORT bytes of the game's own protocol, one slot per
+    run, never a pad. The width is also the wire version in START's seed, so a hook that sends 1 or 2 never sees it."""
+    W = 12
+
+    def slot(self, k, seat=0):
+        """A slot whose first byte holds St A C B (0x0F) and whose high nibbles are all set: every pad rule would bite."""
+        return bytes([0x0F | (k << 4 & 0xF0), 0xFF, 0xF0 | seat, k & 0xFF, 0x0F, 0xE0 | k & 0x1F, 0x41, 1, 2, 3,
+                      k & 0xFF, 0xFF ^ seat])
+
+    def test_the_transport_width_is_a_wire_version_of_its_own(self):
+        self.assertEqual(sb.LS_TRANSPORT, self.W)
+        self.assertIn(self.W, sb.LS_WIDTHS)
+        for w in (3, 8, 11, 13):
+            self.assertNotIn(w, sb.LS_WIDTHS)
+        self.assertEqual(sb.ls_start_seed(2, self.W), 0x4C53020C)
+        self.assertEqual(sb.game_seats("WARCRAFT II 2P"), (2, sb.K_LOCKSTEP, self.W, 6))
+        self.assertEqual(sb.game_seats("WARCRAFT II XBAND"), (2, sb.K_RELAY, 1, 0))     # the relay disc
+
+    def test_twelve_byte_up_packets_survive_garbage_and_a_cut(self):
+        p = sb.LsUpParser(self.W)
+        a, b = sb.ls_up(7, int.from_bytes(self.slot(7), "big"), 0, self.W, v2=True, lead=0x60), \
+            sb.ls_up(8, int.from_bytes(self.slot(8), "big"), sb.LS_STALL, self.W, v2=True, lead=0x5F)
+        self.assertEqual(len(a), 17)
+        stream = b"\x13\xA4" + a + b[:9] + b
+        got = p.feed(stream[:11]) + p.feed(stream[11:])
+        self.assertEqual(got, [(7, int.from_bytes(self.slot(7), "big"), 0, 0x60),
+                               (8, int.from_bytes(self.slot(8), "big"), sb.LS_STALL, 0x5F)])
+
+    def test_a_slot_is_never_taken_for_a_pad_mark_or_a_start(self):
+        f = sb.LsFeed(0, 2, 6, Clock(), width=self.W)
+        out = []
+        for r in range(30):
+            out += f.feed(sb.ls_up(r, int.from_bytes(self.slot(r), "big"), 0, self.W, v2=True, lead=0x60))
+        self.assertEqual(out, [(r + 6, int.from_bytes(self.slot(r), "big")) for r in range(30)])
+        self.assertFalse(f.leaving)                             # LEAD 0x60: no leave bit
+        for fr in range(40):
+            f.add(fr, self.slot(fr) + self.slot(fr, 1))
+        self.assertIsNone(f.p1_start)
+        r = sb.LsRelay(2, 2, Clock(), width=self.W)
+        for fr in range(2, 30):
+            r.put(0, fr, int.from_bytes(self.slot(fr), "big"))
+            r.put(1, fr, int.from_bytes(self.slot(fr, 1), "big"))
+        r.emit()
+        for fr in range(2, 30):
+            self.assertEqual(r.bundles[fr], self.slot(fr) + self.slot(fr, 1), "frame %d" % fr)
+
+    def run_feed(self, seat, seats=2, frames=200, paced=False):
+        """paced: the console plays a run only once its bundle is in (as a hook does), so every bundle comes."""
+        clock = Clock()
+        f = sb.LsFeed(seat, seats, 6, clock, width=self.W)
+        rows = [b"".join(self.slot(fr * 3 + s, s) for s in range(seats)) for fr in range(frames)]
+        for fr, row in enumerate(rows):
+            f.add(fr, row)
+        hook, chunks = sb.LsDownParser(seats, self.W), []
+        got = []
+        for run in range(frames * 3 if paced else frames):
+            if paced:
+                run = len(got)
+                if run == frames:
+                    break
+            f.feed(sb.ls_up(run, 0, 0, self.W, v2=True, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+            for _ in range(30):
+                clock.t += 0.001
+                data = f.out()
+                if data:
+                    chunks.append((data, f.tail))
+                    got += hook.feed(data)
+        return rows, got, chunks, hook
+
+    def test_a_seat_never_gets_its_own_slot_back_so_every_bundle_is_one_fifo_window(self):
+        rows, got, chunks, hook = self.run_feed(0)
+        self.assertEqual(len(got), 200)
+        self.assertEqual(hook.bad, 0)
+        for fr, row in got:
+            self.assertEqual(row[:self.W], bytes(self.W), "frame %d: our own slot came back" % fr)
+            self.assertEqual(row[self.W:], rows[fr][self.W:], "frame %d" % fr)
+        # whole bundles only; the one cut is R11's 00 after a bundle ending in A9 (ls_pad_reset), 1 byte a window later
+        self.assertEqual([(c[-1], tail) for c, tail in chunks if tail and (c[-1], tail) != (sb.LS_RESET, b"\0")], [])
+        self.assertLessEqual(max(len(c) for c, _ in chunks), sb.LS_FIFO)
+        rows, got, chunks, _ = self.run_feed(1)
+        self.assertEqual([row[self.W:] for _, row in got], [bytes(self.W)] * 200)
+        self.assertEqual([row[:self.W] for _, row in got], [r[:self.W] for r in rows])
+
+    def test_a_watcher_gets_every_slot(self):
+        rows, got, chunks, _ = self.run_feed(2, paced=True)
+        self.assertEqual([row for _, row in got], rows)
+        self.assertTrue([c for c, tail in chunks if tail])      # two whole slots: 28 bytes, over two FIFO windows
+
+    def test_a_session_file_takes_the_transport_width_and_nothing_between(self):
+        import tempfile
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            for pad, ok in ((self.W, True), (2, True), (3, False), (13, False)):
+                path = os.path.join(d, "s%d.json" % pad)
+                with open(path, "w") as f:
+                    json.dump({"game": "%08X" % BOMBERMAN, "seats": ["A", "B"], "pad": pad}, f)
+                ls = sb.Lockstep(types.SimpleNamespace(), path)
+                self.assertEqual(ls.cfg["pad"] if ls.cfg else None, pad if ok else None, "pad %d" % pad)
+
+
 def session_file(d, seats, delay=3, game=BOMBERMAN, pad=None):
     path = os.path.join(d, "session.json")
     with open(path, "w") as f:
