@@ -610,6 +610,64 @@ class HostQuiet(Aether):
         self.assertEqual((r.phase, sorted(r.members)), (sb.PH_IDLE, sorted([a.hid, b.hid, c.hid])))
 
 
+def resetting(self, *ls):
+    """Each Saturn's hook says (LEAD) it takes LS_RESET; what each helper sends its Saturn from here on."""
+    sent = {}
+    for l in ls:
+        sent[l.name] = []
+        l.ls.deliver = sent[l.name].append
+        l.ls.from_saturn(sb.ls_up(10, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))
+        self.assertTrue(l.ls.feed.can_reset, l.name)
+    return sent
+
+
+class Drain(Aether):
+    """Bytes our Saturn sent that this process has not read yet (it was held up) are read before its silence is
+    called (Aether's bench, 2026-12-02): a seat's and the host's own."""
+    resetting = resetting
+
+    def test_the_server_reads_what_waits_on_the_call(self):
+        import socket
+        import time
+        import types
+        x, y = socket.socketpair()
+        self.addCleanup(x.close)
+        self.addCleanup(y.close)
+        reads = []
+        srv = types.SimpleNamespace(conn={"mode": "lockstep", "sock": x}, _read=lambda: reads.append(x.recv(64)))
+        sb.Server._drain_saturn(srv)
+        self.assertEqual(reads, [])
+        y.sendall(b"xyz")
+        time.sleep(0.05)
+        sb.Server._drain_saturn(srv)
+        self.assertEqual(reads, [b"xyz"])
+
+    def quiet_but_pending(self, l):
+        l.ls.from_saturn(sb.ls_up(5, 0, lead=sb.LS_LEAD_RESET | sb.LS_LEAD_NONE))   # a keepalive: an old run
+        reads = []
+        l.drain_saturn = lambda: (reads.append(1), l.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE)))
+        return reads
+
+    def test_a_seat_reads_what_is_waiting_before_it_calls_its_saturn_quiet(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        reads = self.quiet_but_pending(b)
+        self.advance(sb.LS_QUIET_S + 0.5, dt=0.25)
+        self.assertTrue(reads)
+        self.assertIsNotNone(b.ls.sid)
+
+    def test_the_host_reads_what_is_waiting_before_it_calls_its_saturn_quiet(self):
+        a, b = self.bm_room("A", "B")
+        self.playing(a, b)
+        self.resetting(a, b)
+        reads = self.quiet_but_pending(a)
+        for _ in range(int(sb.LS_QUIET_S / 0.25) + 2):
+            b.ls.from_saturn(sb.ls_up(11, 0, lead=sb.LS_LEAD_NONE))
+            self.advance(0.25, dt=0.25)
+        self.assertTrue(reads)
+        self.assertIsNotNone(a.ls.sid)
+
 class Flush(unittest.TestCase):
     """The line is never dropped right after a RESET went to our Saturn: the DreamPi must pass the bytes on first
     (Aether's hardware test, 2026-12-02: the reset went out 20 ms before the hang-up)."""

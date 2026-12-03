@@ -29,6 +29,7 @@ import os
 import queue
 import random
 import re
+import select
 import selectors
 import signal
 import socket
@@ -272,6 +273,11 @@ LS_DELAY_MIN = 2
 LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches before it lowers the delay
 LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
 LS_LOWER_BACKOFF_S = (10.0, 80.0)  # no lowering this long after one was put back; doubles, and resets once one held
+LS_PACE_STALLS = 0.02       # a console that stalled on at most this share of the last LS_LOWER_RUNS runs sets the pace;
+                            # one that stalls more while another sets the pace is faster than the session (a rate
+                            # mismatch: more delay cannot help it), so its LEAD does not hold the lowering back
+LS_SLOW_SAMPLES = 3         # round trips in a row past LS_SLOW_RTT before a line counts as slow (one is a host stall)
+LS_FAST_SAMPLES = 5         # ... and in a row under LS_FAST_RTT before it counts as fast again
 DM_ADAPTIVE, DM_FIXED, DM_BREAKS = 0, 1, 2   # the room's input delay mode, which only the lockstep host acts on
 DELAY_MODES = ("adaptive", "fixed", "breaks")
 LS_FIX_MIN_S, LS_FIX_MAX_S = 10.0, 60.0     # fixed: measured at least / at most this long from bundle 0, then frozen
@@ -781,6 +787,7 @@ class Links:
         self.leave_to_room = lambda: False              # our Saturn leaves its game: True when we load the lobby disc
         self.reset_needed = False                       # a switch left our Saturn in the old game: its player resets
         self.drop_line = lambda why: None               # end the local call (the Server's)
+        self.drain_saturn = lambda: None                # read what our Saturn sent that is still unread (the Server's)
         self.games_source = lambda: (0, [], True)   # (gen, [(id, title)], plain)
         self.ls = None                  # Lockstep, when a session file is given (or a room starts one)
         self.lt = None                  # the Helper's LinkTest
@@ -3014,7 +3021,9 @@ class LsFeed:
         self.can_reset = False          # its hook takes LS_RESET
         self.leaving = False            # its player pressed A+B+C+Start: its pad is idle from that run on
         self.fast = False               # its round trip was short once: every run from then on, unless ...
-        self.slow_line = False          # ... sending every run filled its line: rare for the rest of the session
+        self.slow_line = False          # ... sending every run filled its line: rare until it is fast again
+        self.slow_n = self.fast_n = 0   # round trips in a row past LS_SLOW_RTT / under LS_FAST_RTT
+        self.load_t = None              # when our Saturn last showed it was loading: a go-back or an old-run keepalive
         self.rate_t, self.rate_tries = None, 0
         self.held = collections.deque()     # (run, fewest bundles its hook held at a step up to that run)
         self.held_from = None           # the first run LEAD covers
@@ -3053,6 +3062,7 @@ class LsFeed:
                 pad = 0
             if r < self.run:
                 self.keepalive = True
+                self.load_t = now               # an old run: the hook keeps the line alive through a load
             if info & LS_STALL and r >= self.run and self.waiting is None:
                 self.waiting = r
             if r <= self.run:
@@ -3064,6 +3074,7 @@ class LsFeed:
                     self.naks += 1
                     self.resent += self.sent - r
                     self.sent = r
+                    self.load_t = now           # a go-back: the bundles in flight measure nothing
                     self.nak_bad = self.aux["rx_bad"]
                 continue
             if self.waiting is not None and r > self.waiting:
@@ -3152,6 +3163,12 @@ class LsFeed:
     def _waited(self, now):
         """Our Saturn's wait for a bundle ended: a round trip from when we sent it (an A5 hook says so only with its next
         run, so the game's own time is in it)."""
+        sent = self.sent_at.get(self.waiting)
+        if sent is not None and self.load_t is not None and sent <= self.load_t:
+            log.info("lockstep: a wait on run %d spans a load (%.0f ms): not a round trip", self.waiting,
+                     (now - sent) * 1000)
+            self.waiting = None
+            return
         if self.waiting in self.sent_at:
             x = now - self.sent_at[self.waiting]
             if self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
@@ -3163,10 +3180,16 @@ class LsFeed:
             self.need = int(math.ceil(self.rtt * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * rare
             self.waits += 1
             self.wait_run = self.waiting
-            if self.every and not self.slow_line and self.rtt > LS_SLOW_RTT:
+            self.slow_n = self.slow_n + 1 if x > LS_SLOW_RTT else 0
+            self.fast_n = self.fast_n + 1 if x <= LS_FAST_RTT else 0
+            if self.every and not self.slow_line and self.slow_n >= LS_SLOW_SAMPLES:
                 self.slow_line = True
-                log.info("lockstep: round trip %.0f ms sending every run: back to every %d runs for the session",
-                         self.rtt * 1000, LS_UPK)
+                log.info("lockstep: round trip %.0f ms sending every run (%d in a row): back to every %d runs",
+                         self.rtt * 1000, self.slow_n, LS_UPK)
+            elif self.slow_line and self.fast_n >= LS_FAST_SAMPLES:
+                self.slow_line = False
+                log.info("lockstep: round trip %.0f ms, %d in a row under %.0f ms: every run again", self.rtt * 1000,
+                         self.fast_n, LS_FAST_RTT * 1000)
         self.waiting = None
 
     def nak_after(self):
@@ -3283,6 +3306,9 @@ class Lockstep:
         self.asked = {}                 # source -> its waits count when its ask was last taken (host)
         self.lowered = None             # (frame, frames) of the last lowering not yet put back (host)
         self.lower_after, self.backoff = 0.0, LS_LOWER_BACKOFF_S[0]
+        self.stall_hist = {}            # source -> deque of (frame, its hook's stalls) over the last window (host)
+        self.paced = None               # the sources the last lowering judged by (host; logged when it changes)
+        self.need_hist = {}             # source -> deque of (frame, its ask) over the last window (host)
         self.dmode = DM_ADAPTIVE        # the delay mode acted on (host)
         self.fixed = None               # fixed: the delay it froze at (host)
         self.t_first = None             # when bundle 0 went out (host)
@@ -3894,6 +3920,28 @@ class Lockstep:
                 else:
                     self._go_solo("the host ended the session")
 
+    def _stalls_of(self, s):
+        """Its hook's stall count (16-bit, as reported), or None: ours from the feed, a seat's from its last D_LS_IN."""
+        if s == self.src and self.feed is not None:
+            return self.feed.aux["stalls"]
+        st = self.stats.get(s)
+        return None if st is None else st["stalls"]
+
+    def _stall_share(self, s, frame):
+        """Share of the last LS_LOWER_RUNS frames on which this console's hook stalled, or None (not yet known)."""
+        n = self._stalls_of(s)
+        if n is None:
+            return None
+        h = self.stall_hist.setdefault(s, collections.deque())
+        if not h or h[-1][0] != frame:
+            h.append((frame, n))
+        while len(h) > 1 and h[1][0] <= frame - LS_LOWER_RUNS:
+            h.popleft()
+        f0, n0 = h[0]
+        if frame - f0 < LS_LOWER_RUNS * 0.9:
+            return None
+        return ((n - n0) & 0xFFFF) / float(frame - f0)
+
     def _adapt_delay(self):
         """Host: the input delay every console needs. Raised to the largest new ask (a console waited: its round trip
         in frames and a margin), within what every console's hook holds; put back after a lowering that a console
@@ -3927,8 +3975,41 @@ class Lockstep:
         for s in fresh:
             self.asked[s] = links[s]["waits"]
         have = r.delay_now()
-        want = min(max([links[s]["need"] for s in fresh] or [0]), cap)
+        # A: the consoles that set the pace (stalled on at most LS_PACE_STALLS of the last window) while another stalls
+        # more: that one is faster than the session; more delay cannot help it, so its waits and LEAD do not move
+        # the delay. When every console stalls (the line is late for all) every one counts, as before.
+        share = {s: self._stall_share(s, r.next) for s in consoles}
+        pace = [s for s in consoles if share[s] is not None and share[s] <= LS_PACE_STALLS]
+        fast = [s for s in consoles if share[s] is not None and share[s] > LS_PACE_STALLS]
+        judged = [s for s in consoles if s not in fast] if pace and fast else consoles
+        if judged != self.paced:
+            self.paced = judged
+            if fast and pace:
+                log.info("lockstep %08X: the pace is set by %s; %s stalled on %s of the last %d runs (faster than the "
+                         "session): its waits and LEAD do not move the delay", self.sid,
+                         ", ".join(self._src_name(s) for s in pace), ", ".join(self._src_name(s) for s in fast),
+                         ", ".join("%.0f%%" % (100 * share[s]) for s in fast), LS_LOWER_RUNS)
+        # a faster console's waits are mostly the rate's; its round trip still delays its pads, so it asks for that
+        # without the margin (its need less LS_DELAY_MARGIN), and that is also the floor of any lowering
+        quick = [s for s in fresh if s not in judged]
+        fresh = [s for s in fresh if s in judged]
+        for s in consoles:              # each console's highest ask over the last window: the floor does not
+            h = self.need_hist.setdefault(s, collections.deque())     # follow a round trip that wobbles by one
+            h.append((r.next, links[s]["need"]))
+            while h and h[0][0] < r.next - LS_LOWER_RUNS:
+                h.popleft()
+        floor = max([LS_DELAY_MIN] + [max(n for _, n in self.need_hist[s]) - LS_DELAY_MARGIN for s in consoles
+                                     if s not in judged and links[s]["need"]])
+        # B is in LsFeed._waited: a wait that spans a load is no round trip, so it asks for nothing (a session-rate
+        # gate here would also block the raise that a session slowed by too little delay needs)
+        asking = fresh
+        want = min(max([links[s]["need"] for s in asking] +
+                       [links[s]["need"] - LS_DELAY_MARGIN for s in quick if asking is fresh] or [0]), cap)
         asks = lambda: ", ".join("%s %d" % (self._src_name(s), links[s]["need"]) for s in consoles)
+        if self.lowered and r.next - self.lowered[0] >= LS_LOWER_RUNS and not any(
+                links[s]["waits"] is not None and links[s]["wait_run"] >= self.lowered[0] for s in fresh):
+            self.lowered = None         # a whole window with no wait after it: the lowering held (a later wait asks
+            self.backoff = LS_LOWER_BACKOFF_S[0]    # for its own need, not this lowering back)
         if self.lowered and any(links[s]["waits"] is not None and links[s]["wait_run"] >= self.lowered[0]
                                 for s in fresh):
             want = max(want, min(have + self.lowered[1], cap))
@@ -3941,10 +4022,10 @@ class Lockstep:
             return
         if r.repeat or r.lower or now < self.lower_after:
             return
-        held = [links[s]["held"] for s in consoles]
-        if any(h is None for h in held) or any(links[s]["held_from"] < r.changed + LS_QUEUE2 for s in consoles):
+        held = [links[s]["held"] for s in judged]
+        if any(h is None for h in held) or any(links[s]["held_from"] < r.changed + LS_QUEUE2 for s in judged):
             return
-        k = min(min(held) - 1 - LS_LOWER_SPARE, have - LS_DELAY_MIN)
+        k = min(min(held) - 1 - LS_LOWER_SPARE, have - floor)
         if k <= 0 and mode == DM_FIXED and now - self.t_first >= LS_FIX_MIN_S:
             self._fix(now)              # a whole window since the last change left nothing to take
         elif k > 0:
@@ -3955,7 +4036,7 @@ class Lockstep:
             r.changed = r.next
             log.info("lockstep %08X: input delay %d -> %d frames from frame %d (fewest bundles held over %d runs: %s)",
                      self.sid, have, have - k, r.next, LS_LOWER_RUNS,
-                     ", ".join("%s %d" % (self._src_name(s), links[s]["held"]) for s in consoles))
+                     ", ".join("%s %s" % (self._src_name(s), links[s]["held"]) for s in judged))
 
     def _fix(self, now):
         self.fixed = self.relay.delay_now()
@@ -4152,7 +4233,10 @@ class Lockstep:
                 if self.sid is None:
                     return
             f = self.feed
-            if self.active and f.keepalive and now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S):
+            quiet = lambda: now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S)
+            if self.active and f.keepalive and quiet():
+                self.L.drain_saturn()           # bytes that came while this process was held up are not silence
+            if self.active and f.keepalive and quiet():
                 log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); the game ends for every seat",
                          self.sid, now - f.last_rx, f.run)      # the host's console is gone: the seats go back to the room
                 self.stop = dict(frame=None, game=LOBBY_PICK, t=now, done=None, sent=0.0)
@@ -4162,8 +4246,10 @@ class Lockstep:
                 return
         else:
             f = self.feed
-            if self.active and not self.solo and f.keepalive and \
-                    now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S):
+            quiet = lambda: now - f.last_rx >= (LS_QUIET_WAIT_S if f.stalled else LS_QUIET_S)
+            if self.active and not self.solo and f.keepalive and quiet():
+                self.L.drain_saturn()           # bytes that came while this process was held up are not silence
+            if self.active and not self.solo and f.keepalive and quiet():
                 log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); we leave the game", self.sid,
                          now - f.last_rx, f.run)
                 self.end("our Saturn went quiet", over=False)
@@ -8502,6 +8588,8 @@ class Server:
         self.lsock.setblocking(False)
         self.sel.register(self.lsock, selectors.EVENT_READ)
         self.links = helper.links
+        if self.links is not None:
+            self.links.drain_saturn = self._drain_saturn
         self.clock = clock or (self.links.clock if self.links else time.monotonic)
         if self.links:
             self.sel.register(self.links.udp, selectors.EVENT_READ)
@@ -8710,6 +8798,20 @@ class Server:
             self._control_in(c, held)
         elif len(c["hold"]) > HOLD_MAX:
             self._release(c)
+
+    def _drain_saturn(self):
+        """Read what our Saturn sent that this process has not read yet (it was held up), before calling it quiet."""
+        for _ in range(16):
+            c = self.conn
+            if not c or c["mode"] != "lockstep":
+                return
+            try:
+                ready = select.select([c["sock"]], [], [], 0)[0]
+            except (OSError, ValueError):
+                return
+            if not ready:
+                return
+            self._read()
 
     def _lockstep_in(self, c, data):
         """Game frames for the session; a switchboard's HELLO (reset, disc swap) re-attaches."""
