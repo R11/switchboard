@@ -67,6 +67,12 @@ class Schema(unittest.TestCase):
             self.assertEqual((d["seats"], d["method"]), (seats, "lockstep" if kind == sb.K_LOCKSTEP else "relay"),
                              d["disc"])
 
+    def test_the_helpers_lockstep_ids_are_the_manifests(self):
+        ids = {int(d["match_id"], 16): d["disc_title"] for d in committed()["discs"] if d["method"] == "lockstep"}
+        self.assertEqual(sorted(sb.ROOM_GAME_IDS), sorted(ids))
+        for game, title in ids.items():
+            self.assertEqual(sb.game_seats("", game), sb.game_seats(title), title)
+
 
 class Generator(unittest.TestCase):
     """mkmanifest.py on discs shaped like the committed ones (no retail image needed)."""

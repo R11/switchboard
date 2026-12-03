@@ -19,6 +19,7 @@ sb = test_lobby.sb
 DH = 0xA007FED9
 BM = 0xAEE297A9
 LB = 0x299ABC16
+DHL = 0xAC673CD7     # the 2P lockstep disc
 BM_DELAY = sb.game_seats("SATURN BOMBERMAN")[3]
 
 
@@ -461,6 +462,25 @@ class Start(Rooms):
         self.until(lambda: len(a.rooms.room().members) == 2, 5, "B watches")
         self.assertEqual(a.rooms.start(), (0, 1))               # someone's in: A plays, B watches
 
+    def started_kind(self, game, title):
+        a, b = self.group("A", "B", games={game: title})
+        for l in (a, b):
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        a.rooms.create()
+        a.rooms.set_game(game, title)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        return a.rooms.room().start["kind"]
+
+    def test_aethers_display_title_starts_the_lockstep_disc_by_its_match_id(self):
+        self.assertEqual(self.started_kind(DHL, "DIE HARD ARCADE"), sb.K_LOCKSTEP)
+
+    def test_the_same_title_on_the_xband_disc_still_relays(self):
+        self.assertEqual(self.started_kind(DH, "DIE HARD ARCADE"), sb.K_RELAY)
+
 
 class StartFlow(Rooms):
     """A lockstep room's start: who has loaded, what the host decides, and nothing left over to fire later."""
@@ -841,6 +861,44 @@ class SlowCallBack(Rooms):
         self.run_for(ha, 2.0)
         self.assertFalse(a.loading)
         self.assertEqual((a.rooms.room().start["sid"], a.rooms._ready(a.hid, a.rooms.room().start)), (sid, True))
+
+    def test_the_discs_two_hellos_after_the_countdown_keep_the_room_start(self):
+        self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
+        sb.START_COUNT_S = 5.0
+        a, b = self.group("A", "B", games={DHL: "DIE HARD ARCADE 2P"})
+        hs = [self.satiator(a), self.satiator(b)]
+        def run(secs):
+            for _ in range(int(secs / 0.5)):
+                self.step(0.5)
+                for h in hs:
+                    h.tick()
+        a.rooms.create()
+        a.rooms.set_game(DHL)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start()[0], 0)
+        run(2.0)
+        self.assertIsNone(a.rooms.room().start)                 # still counting down
+        run(sb.START_COUNT_S)
+        sid = a.rooms.room().start["sid"]
+        for h, l in zip(hs, (a, b)):
+            t, _, body = sb.Decoder().feed(h.handle(h.call, sb.T_POLL, 2, b"\0\0"))[0]
+            self.assertEqual((t, body[:4]), (sb.T_LOAD, struct.pack(">I", DHL)))
+            h.handle(h.call, sb.T_LOADING, 3, struct.pack(">IB", DHL, 0))
+            h.call_ended(h.call)
+            h.call = h.new_call()
+        hello = lambda caps: bytes([5]) + struct.pack(">II", caps, DHL) + b"\x12DIE HARD ARCADE 2P"
+        for h in hs:
+            h.handle(h.call, sb.T_HELLO, 1, hello(0x225F))
+        run(1.0)
+        for h in hs:
+            h.handle(h.call, sb.T_HELLO, 2, hello(0x235F))      # the Satiator probe found one
+        run(2.0)
+        for l in (a, b):
+            r = l.rooms.room()
+            self.assertEqual((r.start["sid"], l.ls.sid, l.want), (sid, sid, DHL), l.name)
+            self.assertTrue(r.phase in (sb.PH_LOADING, sb.PH_WAITING) and l.rooms._ready(l.hid, r.start), l.name)
 
     def test_a_saturn_that_never_calls_back_still_leaves_in_the_end(self):
         a, b, ha = self.started_and_away()

@@ -330,6 +330,11 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
                                                                     # disc WARCRAFT II XBAND takes the default)
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
+# the lockstep discs by match id (games.json; test_manifest keeps them equal): titles from Aether are display names
+ROOM_GAME_IDS = {0x885D2558: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
+                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0xAF77040D: "WINTER HEAT 4P",
+                 0xEA46156B: "GUNGRIFFON II 2P", 0x30B82B15: "THREE DIRTY DWARVES 3P", 0x154E45FB: "KERIOTOSSE 4P",
+                 0x1EFA9C56: "WARCRAFT II 2P"}
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -4306,9 +4311,9 @@ class Lockstep:
 
 # -- rooms: a host, a game picked in the room, and seats; the host's helper holds the room (notes/design.md) --
 
-def game_seats(title):
-    """(seats, kind, bytes per pad, lockstep delay) for a game, by its title."""
-    t = (title or "").upper()
+def game_seats(title, game=0):
+    """(seats, kind, bytes per pad, lockstep delay) for a game, by its match id, else by its title."""
+    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
     for key, seats, kind, pad, delay in ROOM_GAMES:
         if key in t:
             return seats, kind, pad, delay
@@ -4574,7 +4579,7 @@ class Rooms:
         return ROOM_SEATS_MAX
 
     def used(self, r):
-        return min(len(r.seats), game_seats(r.title)[0]) if r.game else len(r.seats)
+        return min(len(r.seats), game_seats(r.title, r.game)[0]) if r.game else len(r.seats)
 
     def _fill(self, r):
         """Members waiting for a seat (not watching by choice) take the open ones, in join order: a member with the
@@ -5478,7 +5483,7 @@ class Rooms:
             return 0, sum(1 for h in r.start["plays"] if h)     # pressed again: the start already stands
         if r.playing:
             return E_PLAYING, 0
-        used, kind, pad, delay = game_seats(r.title)
+        used, kind, pad, delay = game_seats(r.title, r.game)
         plays = [s[0] if s and self._linked(s[0]) and self.has_game(s[0], r.game) else None for s in r.seats[:used]]
         while kind == K_LOCKSTEP and len(plays) > 1 and plays[-1] is None:
             plays.pop()                 # the pads past the last seated player are not plugged in
@@ -5734,7 +5739,7 @@ class Rooms:
                 "waiting": [who(h, r) for h in r.line],
                 "requests": [dict(who(h, r), seat=s) for h, s in r.requests.items()],
                 "phase": ("idle", "loading", "waiting", "playing")[r.phase], "secs": self.countdown(),
-                "used": game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX,
+                "used": game_seats(r.title, r.game)[0] if r.game else ROOM_SEATS_MAX,
                 "not_loaded": [who(h, r) for h in (self.missing(r) if r.phase in (PH_LOADING, PH_WAITING) else [])],
                 "can": (["game", "private", "delay", "seat", "grant", "invite", "start", "wait", "leave"] if host else
                         ["take", "detach", "request", "wait", "leave"])}
@@ -7430,9 +7435,12 @@ class Helper:
             if ver < MIN_SATURN_VERSION:
                 log.info("HELLO from version %d refused (helper needs %d)", ver, MIN_SATURN_VERSION)
                 return self._error(seq, E_VERSION, VERSION)
+            prev = call.get("hello_game") if call["hello"] else None
             if not self._set_game(body, 5):
                 return self._error(seq, E_BAD_BODY)
-            call.update(hello=True, ver=ver, caps=caps)
+            # the disc's second HELLO only adds CAP_LOADS_DISCS (a Satiator found); any other repeat is a reset
+            again = prev == self.game and not call["caps"] & CAP_LOADS_DISCS and caps == call["caps"] | CAP_LOADS_DISCS
+            call.update(hello=True, ver=ver, caps=caps, hello_game=self.game)
             self.saturn_ver, self.saturn_caps = ver, caps
             if not self.game:
                 self.sat_menu = bool(caps & CAP_LOADS_DISCS)
@@ -7456,10 +7464,11 @@ class Helper:
                 L.touch_counts = ver >= LOBBY_SATURN_VERSION
                 L.touch()
                 L.loading = L.want_launch = L.reset_needed = False
-                L.end_patch("re-attach")
-                if L.ls and L.ls.active:
-                    L.ls.end("our Saturn re-attached")
-                L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
+                if not again:
+                    L.end_patch("re-attach")
+                    if L.ls and L.ls.active:
+                        L.ls.end("our Saturn re-attached")
+                    L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
                 L.my_save, L.save_due = None, bool(caps & CAP_SAVE)
                 L.set_local(name=name, where=W_SWITCHBOARD, partner=NO_HID)
                 L.set_present(True)
@@ -7881,7 +7890,7 @@ class Companion:
                "my_seat": None if r.seat_of(me) is None else r.seat_of(me) + 1,
                "my_request": r.requests[me] + 1 if me in r.requests else None, "games": [],
                "phase": ("idle", "loading", "waiting", "playing")[r.phase], "secs": R.countdown(),
-               "used": game_seats(r.title)[0] if r.game else ROOM_SEATS_MAX,
+               "used": game_seats(r.title, r.game)[0] if r.game else ROOM_SEATS_MAX,
                "not_loaded": [R.name_of(h, r) for h in (R.missing(r) if r.phase in (PH_LOADING, PH_WAITING) else [])],
                "live": bool(live and host), "in_game": sorted(h.hex() for h in live[3]) if live else [],
                "can_ask": not host and (r.phase == PH_IDLE or bool(live)),   # a guest asks for a seat mid-game too
