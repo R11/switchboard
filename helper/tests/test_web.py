@@ -850,7 +850,7 @@ def render_room(state):
     """The page's own renderRoom() run by node on a state the helper served: the room's HTML."""
     page = sb.COMPANION_HTML
     js = page[page.index("<script>") + 8:page.rindex("</script>")]
-    stub = ("const document = {getElementById: () => ({}), addEventListener() {}};" + chr(10) +
+    stub = ("const document = {getElementById: () => ({addEventListener() {}}), addEventListener() {}};" + chr(10) +
             "const window = {scrollTo() {}}; const fetch = () => new Promise(() => {});" + chr(10))
     run = chr(10) + "S = %s; process.stdout.write(renderRoom(S.room));" % json.dumps(state) + chr(10)
     d = tempfile.mkdtemp()
