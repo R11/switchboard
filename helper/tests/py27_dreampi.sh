@@ -1,5 +1,6 @@
 #!/bin/sh
-# dreampi_answer.py under Python 2.7 (DreamPi's dreampi.py runs on it), against a copy of DreamPi's own netlink.py:
+# dreampi_answer.py and dreampi_lab.py under Python 2.7 (DreamPi's dreampi.py runs on it), against a copy of DreamPi's
+# own netlink.py:
 #   helper/tests/py27_dreampi.sh NETLINK_PY      e.g. after: scp pi@dreampi:/home/pi/dreampi/netlink.py /tmp/nl/
 set -eu
 NL=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -50,6 +51,9 @@ class Modem(object):
 
 
 sys.path.insert(0, "/dp")
+lab = imp.load_source("dreampi_lab", "/src/dreampi_lab.py")
+why = lab.check(imp.load_source("netlink_unpatched", "/dp/netlink.py"))
+assert why is None, "the lab wrapper refuses DreamPi's netlink.py: %s" % why
 import __builtin__
 __builtin__.__import__ = shim._hook
 import netlink
@@ -74,5 +78,17 @@ results = [call("7926", Ser("\r\nCONNECT\r\n", 13)), call("7926", Ser("\r\nNO CA
 print("python %d.%d: 7926 connect %s, no carrier %s, silent %s; 199410 (DreamPi's own) %s" % (
     sys.version_info[0], sys.version_info[1], results[0], results[1], results[2], results[3]))
 assert results == [(True, 13.0), (False, 24.8), (False, 26.0), (False, 60.0)], results
+
+import json, os, tempfile
+d = tempfile.mkdtemp()
+ctl, out = os.path.join(d, "ctl.json"), os.path.join(d, "out.jsonl")
+assert lab.patch_lab(netlink, ctl, out, c, c.sleep), "the lab wrapper did not patch DreamPi's netlink.py"
+with open(ctl, "w") as f:
+    json.dump(dict(setup="ec_off", answer_at=["AT\\N0"], stats_at=[], deadline=c.t + 600), f)
+ser = Ser("\r\nOK\r\n\r\nCONNECT\r\n", 0)
+r = call("7926", ser)
+print("python %d.%d: lab 7926 %s, sent %r" % (sys.version_info[0], sys.version_info[1], r, ser.tx))
+assert r[0] is True and ser.tx == "AT\\N0\r\nATA\r\n", (r, ser.tx)
+assert [json.loads(l)["result"] for l in open(out)] == ["OK"]
 print("OK")
 EOF

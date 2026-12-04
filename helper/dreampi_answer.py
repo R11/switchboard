@@ -90,23 +90,42 @@ def patch(mod):
 _import = builtins.__import__
 
 
+def _answer_patch(m):
+    try:
+        return patch(m)
+    except Exception:
+        log.exception("sbhelper: patching netlink failed; DreamPi answers as before")
+        return False
+
+
+def _hooked(mark, patcher):
+    """An __import__ that applies patcher(netlink) once, its result in netlink.<mark>."""
+    def hook(name, *args, **kwargs):
+        m = _import(name, *args, **kwargs)
+        if name == "netlink" and getattr(m, mark, None) is None:
+            setattr(m, mark, patcher(m))
+        return m
+    return hook
+
+
 def _hook(name, *args, **kwargs):
-    m = _import(name, *args, **kwargs)
-    if name == "netlink" and getattr(m, "_sb_answer", None) is None:
-        try:
-            m._sb_answer = patch(m)
-        except Exception:
-            m._sb_answer = False
-            log.exception("sbhelper: patching netlink failed; DreamPi answers as before")
-    return m
+    return _hooked("_sb_answer", _answer_patch)(name, *args, **kwargs)
+
+
+def run(argv, mark, patcher, here=None):
+    """DreamPi's own dreampi.py, unchanged, with patcher(netlink) applied once when it imports netlink; its result goes
+    in netlink.<mark>. here: a folder to keep importable (a wrapper beside this one), after DreamPi's own."""
+    import runpy
+    builtins.__import__ = _hooked(mark, patcher)
+    sys.argv = [DREAMPI] + list(argv)
+    if here:
+        sys.path.insert(1, here)
+    sys.path[0] = os.path.dirname(os.path.realpath(DREAMPI))     # dreampi's own modules, never this folder's
+    runpy.run_path(DREAMPI, run_name="__main__")
 
 
 def main(argv):
-    import runpy
-    builtins.__import__ = _hook
-    sys.argv = [DREAMPI] + list(argv)
-    sys.path[0] = os.path.dirname(os.path.realpath(DREAMPI))     # dreampi's own modules, never this folder's
-    runpy.run_path(DREAMPI, run_name="__main__")
+    run(argv, "_sb_answer", _answer_patch)
 
 
 if __name__ == "__main__":
