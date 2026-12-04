@@ -31,11 +31,27 @@ class Leave(test_rooms.Rooms):
             l.leave_to_room = (lambda l: lambda: l.name in launcher and not self.lobby_loads.append(l.name))(l)
         return ls
 
-    def press(self, l, lead=LEAVE):
-        """l's player presses A+B+C+Start: the hook's packet for its next run (Bomberman's pad: St A C B low)."""
+    def send(self, l, pad, lead, stall=0):
+        """l's hook's packet for its next run."""
         r = self.runs[l.name]
-        l.ls.from_saturn(sb.ls_up(r, 0x0F, 0, v2=True, lead=lead))
+        l.ls.from_saturn(sb.ls_up(r, pad, stall, v2=True, lead=lead))
         self.runs[l.name] = r + 1
+
+    def press(self, l, lead=LEAVE):
+        """l's player presses A+B+C+Start and lets go: its next two runs (Bomberman's pad: St A C B low)."""
+        self.send(l, 0x0F, lead)
+        self.send(l, 0, LEAD)
+
+    def hold(self, ls, held, secs, upto=None):
+        """secs of play, each field one run on every console, held's pad A+B+C+Start (upto: as Switch.play)."""
+        for _ in range(int(secs * 20)):
+            for i, l in enumerate(ls):
+                r = self.runs[l.name]
+                if upto is not None and r > upto:
+                    continue
+                stall = sb.LS_STALL if upto is not None and r == upto else 0
+                self.send(l, *((0x0F, LEAVE) if l is held else (pad_of(i)(r), LEAD)), stall=stall)
+            self.advance(0.05, dt=0.05)
 
     def test_the_hosts_leave_stops_every_console_at_one_frame_and_all_go_back_to_the_room(self):
         a, b, c = ls = self.room3(launcher=("A",))
@@ -86,6 +102,81 @@ class Leave(test_rooms.Rooms):
         self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
         self.assertIn("B left", c.rooms.news_now()[1])
         self.assertNotIn(sb.ls_reset(), bytes(self.out["A"]) + bytes(self.out["C"]))
+
+    def test_a_held_leave_resets_the_console_only_once_released(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 40)
+        self.hold(ls, b, 2.0)                                           # a reset now: the BIOS CD player
+        self.assertIsNotNone(b.ls.sid)
+        self.assertNotIn(sb.ls_reset(), bytes(self.out["B"]))
+        self.assertEqual({row[1] for row in self.bundles("A")[-20:]}, {0})     # its pad idle meanwhile
+        self.send(b, 0, LEAD)
+        self.assertIsNone(b.ls.sid)
+        self.assertTrue(self.out["B"].endswith(sb.ls_reset()))
+
+    def test_the_hosts_held_leave_stops_the_game_once_released(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 40)
+        self.hold(ls, a, 2.0)
+        self.assertEqual((a.ls.sid is not None, a.ls.stop), (True, None))
+        self.assertFalse(any(sb.ls_reset() in bytes(v) for v in self.out.values()))
+        self.send(a, 0, LEAD)
+        stop = a.ls.stop["frame"]
+        self.play(ls, 80, upto=stop)
+        self.until(lambda: a.ls.sid is None, 3, "the host ends the session once every console is at the frame")
+        self.assertTrue(all(self.out[n].endswith(sb.ls_reset()) for n in "ABC"))
+
+    def test_a_leave_never_released_acts_after_ls_leave_hold_s(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 40)
+        t0 = self.clock()
+        self.hold(ls, b, sb.LS_LEAVE_HOLD_S - 0.5)                      # a console in a wait resends one run's pad
+        self.assertIsNotNone(b.ls.sid)
+        self.until(lambda: b.ls.sid is None, 1.0, "the leave acts at the cap")
+        self.assertGreaterEqual(self.clock() - t0, sb.LS_LEAVE_HOLD_S)
+        self.assertTrue(self.out["B"].endswith(sb.ls_reset()))
+
+    def test_the_hosts_end_waits_for_a_seat_still_holding_its_leave(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 40)
+        t0 = self.clock()
+        self.send(b, 0x0F, LEAVE)
+        self.press(a)                                                   # the host ends the game while B holds
+        stop = a.ls.stop["frame"]
+        self.until(lambda: b.ls.stop is not None and c.ls.stop is not None, 3, "every console hears the stop")
+        self.hold(ls, b, 1.5, upto=stop)
+        self.until(lambda: c.ls.sid is None, 3, "the host's end reaches C")
+        self.assertIsNotNone(b.ls.sid)
+        self.assertNotIn(sb.ls_reset(), bytes(self.out["B"]))
+        self.until(lambda: b.ls.sid is None, sb.LS_LEAVE_HOLD_S, "B ends at the cap")
+        self.assertGreaterEqual(self.clock() - t0, sb.LS_LEAVE_HOLD_S)
+        self.assertTrue(self.out["B"].endswith(sb.ls_reset()))
+
+    def test_a_switch_waits_for_the_hosts_own_held_leave(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 40)
+        t0 = self.clock()
+        self.send(a, 0x0F, LEAVE)
+        self.assertEqual(a.rooms.switch(GH), (0, 0))                    # the panel switches while A's player holds
+        stop = a.ls.stop["frame"]
+        self.until(lambda: b.ls.stop is not None and c.ls.stop is not None, 3, "every console hears the stop")
+        self.hold(ls, a, 2.0, upto=stop)
+        self.assertIsNotNone(a.ls.sid)
+        self.assertFalse(any(sb.ls_reset() in bytes(v) for v in self.out.values()))
+        self.until(lambda: a.ls.sid is None, sb.LS_LEAVE_HOLD_S, "the switch goes on at the cap")
+        self.assertGreaterEqual(self.clock() - t0, sb.LS_LEAVE_HOLD_S)
+        self.assertTrue(self.out["A"].endswith(sb.ls_reset()))
+
+    def test_the_hosts_end_of_the_game_waits_for_a_held_leave(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 40)
+        self.send(b, 0x0F, LEAVE)
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.hold(ls, b, 1.0)
+        self.assertEqual((a.ls.sid, c.ls.sid), (None, None))
+        self.assertIsNotNone(b.ls.sid)                                  # its MiSTer's lobby reload waits too
+        self.send(b, 0, LEAD)
+        self.assertIsNone(b.ls.sid)
 
     def test_without_the_leave_bit_nothing_leaves(self):
         a, b, c = ls = self.room3()
@@ -568,6 +659,21 @@ class Feed(unittest.TestCase):
         self.assertEqual(got, [(r + 4, pad_of(0)(r)) for r in range(3)])
         got = f.feed(sb.ls_up(3, 0x0F, 0, v2=True, lead=LEAVE) + sb.ls_up(5, 0x3B, 0, v2=True, lead=LEAD))
         self.assertEqual(got, [(7, 0), (8, 0), (9, 0)])
+        self.assertTrue(f.leaving)
+
+    def test_only_a_current_runs_packet_releases_the_leave(self):
+        t = [0.0]
+        f = sb.LsFeed(0, 2, 4, clock=lambda: t[0])
+        f.feed(sb.ls_up(0, 0, 0, v2=True, lead=LEAD) + sb.ls_up(1, 0x0F, 0, v2=True, lead=LEAVE))
+        self.assertTrue(f.leave_held(t[0]))
+        f.feed(sb.ls_up(0, 0, 0, v2=True, lead=LEAD))                  # a keepalive's old run: pad 0
+        self.assertTrue(f.leave_held(t[0]))
+        f.feed(sb.ls_up(2, 0x0F, sb.LS_STALL, v2=True, lead=LEAVE))
+        t[0] = sb.LS_LEAVE_HOLD_S
+        self.assertFalse(f.leave_held(t[0]))
+        t[0] = 0.0
+        f.feed(sb.ls_up(3, 0, 0, v2=True, lead=LEAD))
+        self.assertFalse(f.leave_held(t[0]))
         self.assertTrue(f.leaving)
 
 

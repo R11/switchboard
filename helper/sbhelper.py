@@ -243,6 +243,7 @@ LS_RATE = 0xA8              # how often the hook sends: A8, frame low byte, runs
 LS_RESET = 0xA9             # the hook resets the console (SMPC SYSRES): A9, 52, 53, check; only to a hook whose LEAD has 40
 LS_LEAD_RESET = 0x40        # LEAD: the hook takes LS_RESET
 LS_LEAD_LEAVE = 0x80        # LEAD: this packet's pad is A+B+C+Start: our player leaves the game (we idle the pad)
+LS_LEAVE_HOLD_S = 8.0       # a leave acts on its release, or this long after the press (a console in a wait shows none)
 LS_END_SWITCH = 2           # LS_END reason: the host switches the room's game; every console leaves at the stop frame
 LS_STOP_S = 8.0             # the host waits this long for every console to reach the stop frame, then ends anyway
 LS_RATE_S = 0.5             # ... sent this often until the hook's LEAD says it took it
@@ -3053,6 +3054,8 @@ class LsFeed:
         self.every = False              # its hook says it sends every run
         self.can_reset = False          # its hook takes LS_RESET
         self.leaving = False            # its player pressed A+B+C+Start: its pad is idle from that run on
+        self.leave_t = None             # when it was pressed
+        self.leave_down = False         # LEAD's leave bit in its latest packet for a current run
         self.fast = False               # its round trip was short once: every run from then on, unless ...
         self.slow_line = False          # ... sending every run filled its line: rare until it is fast again
         self.slow_n = self.fast_n = 0   # round trips in a row past LS_SLOW_RTT / under LS_FAST_RTT
@@ -3090,7 +3093,7 @@ class LsFeed:
                 self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
             if lead is not None:
-                self._lead(max(r, self.run), lead)
+                self._lead(max(r, self.run), lead, now, r >= self.run)
             if self.leaving:
                 pad = 0
             if r < self.run:
@@ -3150,14 +3153,16 @@ class LsFeed:
         for f in [f for f in self.bundles if f < self.sent - LS_KEEP]:
             del self.bundles[f]
 
-    def _lead(self, run, lead):
+    def _lead(self, run, lead, now, current):
         if not self.v3:
             log.info("lockstep: our Saturn's hook takes LS_RATE (A4)")
         self.v3, self.every = True, bool(lead & LS_LEAD_EVERY)
         self.can_reset = bool(lead & LS_LEAD_RESET)
         if lead & LS_LEAD_LEAVE and not self.leaving:
-            self.leaving = True
+            self.leaving, self.leave_t = True, now
             log.info("lockstep: our player pressed A+B+C+Start at run %d: leaving the game", run)
+        if current:                     # a keepalive's old run carries pad 0, not a release
+            self.leave_down = bool(lead & LS_LEAD_LEAVE)
         if lead & LS_LEAD_NONE == LS_LEAD_NONE:
             return
         if self.held_from is None:
@@ -3165,6 +3170,10 @@ class LsFeed:
         self.held.append((run, lead & LS_LEAD_NONE))
         while self.held and self.held[0][0] < run - LS_LOWER_RUNS:
             self.held.popleft()
+
+    def leave_held(self, now):
+        """Its player still holds A+B+C+Start, at most LS_LEAVE_HOLD_S from the press."""
+        return self.leave_down and self.leave_t is not None and now - self.leave_t < LS_LEAVE_HOLD_S
 
     def spare(self):
         """(fewest bundles its hook held at a step, the first run that covers) over the last LS_LOWER_RUNS runs, or
@@ -3364,6 +3373,7 @@ class Lockstep:
         self.shared = None              # the session's shared save (b"": the host has none); None: no shared save
         self.stop = None                # every console leaves at this frame: dict(frame, game, t, done callback)
         self.left = False               # our player's A+B+C+Start was acted on
+        self.end_after = None           # (why, tell): the game ended; we end once our player's A+B+C+Start is up
         self.runs = {}                  # source -> its Saturn's latest run, from its LS_IN (host)
         self.save_buf = None            # a seat: the host's save as it arrives
         self.save_got, self.save_crc = set(), 0
@@ -3620,6 +3630,19 @@ class Lockstep:
             log.info("lockstep %08X: our Saturn leaves at run %d (stop frame %s); its hook cannot reset it", self.sid,
                      f.run, stop["frame"])
 
+    def on_release(self, why=None, tell=True):
+        """Our player's leave, and an end of the game (why), act once A+B+C+Start is up: a console reset with it held
+        boots to the BIOS CD player."""
+        if why:
+            self.end_after = (why, tell)
+        f = self.feed
+        if f is not None and f.leave_held(self.L.clock()):
+            return
+        if self.end_after:
+            self.end(*self.end_after)
+        elif f is not None and f.leaving and not self.left:
+            self.our_player_left()
+
     def our_player_left(self):
         """Our player pressed A+B+C+Start (the hook's LEAD): the host (the room's host whenever it plays) ends the game
         for everyone at one frame, back to the room; anyone else leaves alone and its port plays on as an idle pad."""
@@ -3674,7 +3697,7 @@ class Lockstep:
                 if p and p.sess:
                     self.L._send(D_LS_STOP, body, p)
         late = self._stopped()
-        if late and now - st["t"] < LS_STOP_S:
+        if late and now - st["t"] < LS_STOP_S or self.feed is not None and self.feed.leave_held(now):
             return
         if late:
             log.info("lockstep %08X: %s did not reach frame %d in %.0f s; the switch goes on", self.sid,
@@ -3758,10 +3781,9 @@ class Lockstep:
             return
         new = f.feed(data)
         self.stats[self.src] = dict(f.aux)
-        if f.leaving and not self.left:
-            self.our_player_left()
-            if self.feed is None:
-                return
+        self.on_release()
+        if self.feed is None:
+            return
         if self.host:
             for frame, pad in new:
                 self.relay.put(self.src, frame, pad)
@@ -3981,9 +4003,9 @@ class Lockstep:
                     self._emit()
             elif p.hid == self.host_hid and not self.solo:
                 if self.stop is not None:
-                    self.end("the host switches the game", tell=False)
+                    self.on_release("the host switches the game", tell=False)
                 elif self.rcfg is not None and self.rcfg["sid"] == self.sid:
-                    self.end("the host ended the room's game", tell=False)     # everyone goes back to the room
+                    self.on_release("the host ended the room's game", tell=False)     # back to the room
                 else:
                     self._go_solo("the host ended the session")
 
@@ -4284,6 +4306,9 @@ class Lockstep:
         since, limit = (self.t0, LS_PENDING_S) if self.boot_retry is None else (self.boot_retry, LS_NO_SHOW_S)
         if self.pending and now - since >= limit:
             self.end("our Saturn did not take the START in %.0f s" % limit)
+            return
+        self.on_release()
+        if self.sid is None:
             return
         self._boot_check(now)
         if self.host:
@@ -4895,7 +4920,7 @@ class Rooms:
             if L.ls.rcfg is not None and L.ls.rcfg["sid"] == sid:
                 L.ls.rcfg = None
             if L.ls.sid == sid:
-                L.ls.end(why)
+                L.ls.on_release(why)
         if L.patch is not None and not L.patch.active and L.patch.game == game:
             L.end_patch(why)
         if L.want == game:
@@ -5611,7 +5636,7 @@ class Rooms:
         L = self.L
         if st:
             if L.ls is not None and L.ls.sid is not None and L.ls.sid == st["sid"]:
-                L.ls.end(why)
+                L.ls.on_release(why)
             elif st["kind"] != K_LOCKSTEP and L.patch is not None and L.patch.game == st["game"]:
                 L.end_patch(why)
         if self.cur and st and self.cur[1] == st["stamp"]:
