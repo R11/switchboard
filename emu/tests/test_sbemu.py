@@ -274,7 +274,8 @@ class Running(Base):
         for pid in {int(p) for p in left if p} - {os.getpid()}:
             try:
                 os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-                os.waitpid(pid, os.WNOHANG)
+                if os.name == "posix":
+                    os.waitpid(pid, os.WNOHANG)
             except (OSError, ChildProcessError):
                 pass
         os.environ.pop("FAKE_DLINK_DEAF", None)
@@ -368,7 +369,7 @@ class Running(Base):
     def test_a_console_without_its_supervisor_is_seen_and_ended_by_force(self):
         self.start()
         pids = self.kids()
-        os.kill(pids["sbemu"], signal.SIGKILL)          # as taskkill /F: no cleanup
+        os.kill(pids["sbemu"], getattr(signal, "SIGKILL", signal.SIGTERM))   # as taskkill /F: no cleanup
         self.assertTrue(self.wait_dead(pids["sbemu"], secs=5))
         rc, out = cli("--config", str(self.kit.ini), "status")
         self.assertEqual(rc, 1, out)
