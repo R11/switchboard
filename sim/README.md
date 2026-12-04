@@ -51,11 +51,11 @@ until the helper sees its Saturn silent for 1.5 s. The constants are checked aga
 Left out: the pace-setter rule (`LS_PACE_STALLS`), the floor from quick consoles' asks, every-5th-run hooks, and the
 fixed and breaks delay modes. Asks reach the host in one batch per bundle.
 
-`host+loop` (not in the default matrix: `--variants host,host+loop`) is today's model with the ask timed over the
-whole loop, as in switchboard's `aether-delay-ask`: from a console's pad for the run a bundle plays reaching its
-helper to the end of its wait on that bundle, `ceil(max(loop, rtt) x fps) + 3`, each loop less the console's lead
-on the last player's pad in for that run at the host (it waited there for the others; no delay covers that). A loop that began before a load counts only
-the modem's round trip. In host+loop a watcher never moves the delay: neither its asks nor its LEAD count.
+`host+loop` (not in the default matrix: `--variants host,host+loop`) is today's model with the ask over the whole
+loop, as in switchboard's `aether-delay-ask`: `ceil((q + rtt) x fps) + 3`, where q is the 95th percentile of the
+console's last 600 bundles' times from its pad reaching its helper to the bundle that plays it coming back (less its
+lead on the last player's pad in at the host; a pad in before a load counts no loop). A watcher never moves the
+delay: neither its asks nor its LEAD count. `--delay-cap N` stops today's delay at N frames.
 
 **Edge-decided** (`edge_model.py`, #20 as agreed at 14:44Z):
 - each seat's helper fixes its seat's input at the frame's deadline: the next change its Saturn sent in time, else

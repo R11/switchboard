@@ -12,7 +12,8 @@ from .session import Config
 
 def _cfg(a):
     kw = dict(seats=a.seats, watchers=a.watchers, minutes=a.minutes, width=a.width, reads_per_field=a.reads,
-              edge_q=a.edge_q, edge_k=a.edge_k, edge_wire=a.edge_wire, pause_ms=a.pause_ms, hold_every_s=a.hold_every)
+              edge_q=a.edge_q, edge_k=a.edge_k, edge_wire=a.edge_wire, pause_ms=a.pause_ms, hold_every_s=a.hold_every,
+              host_delay_cap=a.delay_cap)
     if a.pads:
         kw["pads_file"] = a.pads
     return dataclasses.replace(Config(), **kw)
@@ -30,6 +31,7 @@ def _common(p):
                    help="edge down stream: the change coding, or today's bundles")
     p.add_argument("--hold-every", type=float, default=Config.hold_every_s, help="pacing: at most a hold this often")
     p.add_argument("--pause-ms", type=float, default=Config.pause_ms)
+    p.add_argument("--delay-cap", type=int, default=0, help="today's model: the delay never rises past this (0: the hooks' limit)")
     p.add_argument("--pads", help="a recorded pad stream (simpads 1)")
 
 

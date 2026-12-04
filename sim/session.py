@@ -43,6 +43,7 @@ class Config:
     watcher_skip_waits: bool = True     # a late watcher skips a sync point's wait frames (LS_FREEZE proof pending)
     # today's host model
     host_delay0: int = 4                # LS_DELAY
+    host_delay_cap: int = 0             # 0: what every hook holds (LS_QUEUE2 - 2); else today's delay stops here
 
 
 class Session:
