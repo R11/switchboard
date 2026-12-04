@@ -118,3 +118,37 @@ def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep
 
     cls.reset = reset
     return True
+
+
+try:
+    import __builtin__ as builtins
+except ImportError:
+    import builtins
+
+_import = builtins.__import__
+
+
+def _hook(name, *args, **kwargs):
+    m = _import(name, *args, **kwargs)
+    if name == "netlink" and getattr(m, "_sb_lab", None) is None:
+        why = check(m)
+        if why:
+            sys.stderr.write("lab: %s; the lab does not run (DreamPi is unchanged)\n" % why)
+            sys.stderr.flush()
+            os._exit(3)
+        m._sb_answer = dreampi_answer.patch(m)
+        m._sb_lab = patch_lab(m)
+    return m
+
+
+def main(argv):
+    import runpy
+    builtins.__import__ = _hook
+    sys.argv = [dreampi_answer.DREAMPI] + list(argv)
+    sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))        # dreampi_answer stays importable ...
+    sys.path[0] = os.path.dirname(os.path.realpath(dreampi_answer.DREAMPI))   # ... and DreamPi's own modules come first
+    runpy.run_path(dreampi_answer.DREAMPI, run_name="__main__")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

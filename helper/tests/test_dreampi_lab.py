@@ -173,6 +173,53 @@ class Core(unittest.TestCase):
         self.assertIn("Netlink", lab.check(types.ModuleType("netlink")))
         self.assertIsNone(lab.check(upstream()))
 
+    def test_dreampi_reset_runs_even_if_the_lab_half_fails(self):
+        self.write_ctl()
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        n = m.Netlink(port, "7926")
+        n.modem_answer()
+
+        def broken(b):
+            raise IOError("port gone")
+        port.write = broken
+        with self.assertLogs("dreampi", "ERROR"):
+            n.reset()
+        self.assertEqual(n.resets, 1)
+
+
+class Entry(unittest.TestCase):
+    def run_lab(self, netlink_src):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "netlink.py"), "w") as f:
+            f.write(netlink_src)
+        with open(os.path.join(d, "dreampi.py"), "w") as f:
+            f.write("import sys, netlink\nprint('%s %s' % ('WRAPPED' if getattr(netlink, '_sb_lab', False) else 'PLAIN',"
+                    " ' '.join(sys.argv[1:])))\n")
+        env = dict(os.environ, SB_DREAMPI=os.path.join(d, "dreampi.py"), SB_LAB_CTL=os.path.join(d, "c"),
+                   SB_LAB_OUT=os.path.join(d, "o"), PYTHONDONTWRITEBYTECODE="1")
+        import subprocess
+        p = subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "dreampi_lab.py"), "--no-daemon"],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           timeout=30)
+        return p.returncode, p.stdout, p.stderr
+
+    def test_wraps_a_matching_netlink(self):
+        rc, out, _ = self.run_lab(textwrap.dedent('''
+            class Netlink(object):
+                def modem_answer(self): return True
+                def reset(self): pass
+        '''))
+        self.assertEqual((rc, out.strip()), (0, "WRAPPED --no-daemon"))
+
+    def test_refuses_a_changed_netlink(self):
+        rc, out, err = self.run_lab("class Netlink(object):\n    def modem_answer(self, x): return True\n")
+        self.assertEqual(rc, 3)
+        self.assertIn("lab:", err)
+        self.assertNotIn("PLAIN", out)
+
 
 if __name__ == "__main__":
     unittest.main()
