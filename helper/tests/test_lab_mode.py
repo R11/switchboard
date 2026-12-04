@@ -1192,6 +1192,25 @@ class Bundle(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_member_names_use_slashes_on_any_os(self):
+        """Rehearsal 1, N13: on Windows a member's prefix was joined with a backslash (lab-...Z, backslash,
+        session/check.jsonl)."""
+        import ntpath
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        try:
+            b = lab_bundle.Bundle("lab-host-S0123ABC-20261204T000000Z")
+            b.add_bytes("session/check.jsonl", b"{}")
+            out = os.path.join(d, "b.tar.gz")
+            with mock.patch.object(lab_bundle.os.path, "join", ntpath.join):      # as on Windows
+                b.write(out)
+            with tarfile.open(os.path.join(d, "b.tar.gz")) as t:
+                names = t.getnames()
+            self.assertIn("lab-host-S0123ABC-20261204T000000Z/session/check.jsonl", names)
+            self.assertFalse(any(chr(92) in n for n in names), names)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_s5s_traces_are_logged_with_their_sha256_and_bundled(self):
         """Review of #27 (low): S5's virtual seats must be reproducible from the bundle."""
         tmp = tempfile.mkdtemp()

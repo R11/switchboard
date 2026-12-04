@@ -101,7 +101,7 @@ class Bundle:
         tmp = out + ".tmp"
         with tarfile.open(tmp, "w:gz") as t:
             for p, d in self.files + [("MANIFEST.json", man_b), ("SHA256SUMS", sums)]:
-                info = tarfile.TarInfo(os.path.join(self.prefix, p))
+                info = tarfile.TarInfo(self.prefix + "/" + p)        # a tar's names use "/" on any OS (N13)
                 info.size, info.mtime, info.mode = len(d), int(time.time()), 0o644
                 t.addfile(info, io.BytesIO(d))
         os.replace(tmp, out)
