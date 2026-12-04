@@ -17,21 +17,46 @@ import time
 import dreampi_answer
 
 log = logging.getLogger("dreampi")
-CTL = os.environ.get("SB_LAB_CTL", "/tmp/sb_lab_ctl.json")
-OUT = os.environ.get("SB_LAB_OUT", "/tmp/sb_lab_out.jsonl")
+CTL = os.environ.get("SB_LAB_CTL", "/run/sb-lab/ctl.json")
+OUT = os.environ.get("SB_LAB_OUT", "/run/sb-lab/out.jsonl")
+CTL_UID = os.environ.get("SB_LAB_UID")      # besides root, the only owner a control file may have (dreampi_lab.sh sets it)
 
 
-def read_control(path, now):
-    """The control file as a dict, or None if it is absent, unreadable or past its deadline."""
+def trusted(path, uid=None):
+    """True if only root (or uid) can have written path: owned by one of them, and no group or other write bit."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not hasattr(os, "getuid"):               # no owners to check (the Windows test host)
+        return True
+    owners = (0, int(uid)) if uid not in (None, "") else (0,)
+    return st.st_uid in owners and not (st.st_mode & 0o022)
+
+
+def refused(cmd):
+    """Never AT&W: a control file that asks for it (any case, anywhere in the line) is refused whole."""
+    return "&w" in cmd.lower()
+
+
+def read_control(path, now, uid=None):
+    """The control file as a dict, or None if it is absent, unreadable, past its deadline, writable by anyone but
+    root (or uid), or asks for AT&W."""
+    if not trusted(path, CTL_UID if uid is None else uid):
+        return None
     try:
         with io.open(path, "r", encoding="utf-8") as f:
             c = json.load(f)
         if not isinstance(c, dict) or float(c.get("deadline", 0)) <= now:
             return None
-        return dict(setup=str(c.get("setup", "")), answer_at=[str(x) for x in c.get("answer_at", [])],
-                    stats_at=[str(x) for x in c.get("stats_at", [])], deadline=float(c["deadline"]))
+        c = dict(setup=str(c.get("setup", "")), answer_at=[str(x) for x in c.get("answer_at", [])],
+                 stats_at=[str(x) for x in c.get("stats_at", [])], deadline=float(c["deadline"]))
     except (IOError, OSError, ValueError, TypeError):
         return None
+    if any(refused(x) for x in c["answer_at"] + c["stats_at"]):
+        log.warning("lab: %s asks for AT&W; the whole control file is refused", path)
+        return None
+    return c
 
 
 def record(path, event, now):
@@ -81,7 +106,7 @@ def check(mod):
     return None
 
 
-def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep):
+def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep, uid=None):
     """The lab wraps, on top of dreampi_answer's. False if netlink lacks what we wrap."""
     cls = getattr(mod, "Netlink", None)
     orig_answer = getattr(cls, "modem_answer", None)
@@ -90,7 +115,7 @@ def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep
         return False
 
     def modem_answer(self):
-        c = read_control(ctl_path, clock()) if getattr(self, "dial_string", None) in dreampi_answer.CODES else None
+        c = read_control(ctl_path, clock(), uid) if getattr(self, "dial_string", None) in dreampi_answer.CODES else None
         if c is not None:
             self._sb_lab = c                        # set first: whatever part of the setup went through, reset undoes
             try:
@@ -124,34 +149,18 @@ def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep
     return True
 
 
-try:
-    import __builtin__ as builtins
-except ImportError:
-    import builtins
-
-_import = builtins.__import__
-
-
-def _hook(name, *args, **kwargs):
-    m = _import(name, *args, **kwargs)
-    if name == "netlink" and getattr(m, "_sb_lab", None) is None:
-        why = check(m)
-        if why:
-            sys.stderr.write("lab: %s; the lab does not run (DreamPi is unchanged)\n" % why)
-            sys.stderr.flush()
-            os._exit(3)
-        m._sb_answer = dreampi_answer.patch(m)
-        m._sb_lab = patch_lab(m)
-    return m
+def _patch(m):
+    why = check(m)
+    if why:
+        sys.stderr.write("lab: %s; the lab does not run (DreamPi is unchanged)\n" % why)
+        sys.stderr.flush()
+        os._exit(3)
+    m._sb_answer = dreampi_answer.patch(m)
+    return patch_lab(m)
 
 
 def main(argv):
-    import runpy
-    builtins.__import__ = _hook
-    sys.argv = [dreampi_answer.DREAMPI] + list(argv)
-    sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))        # dreampi_answer stays importable ...
-    sys.path[0] = os.path.dirname(os.path.realpath(dreampi_answer.DREAMPI))   # ... and DreamPi's own modules come first
-    runpy.run_path(dreampi_answer.DREAMPI, run_name="__main__")
+    dreampi_answer.run(argv, "_sb_lab", _patch, here=os.path.dirname(os.path.abspath(__file__)))
 
 
 if __name__ == "__main__":

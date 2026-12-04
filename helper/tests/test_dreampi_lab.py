@@ -18,6 +18,9 @@ import dreampi_answer  # noqa: E402
 import dreampi_lab as lab  # noqa: E402
 
 
+UID = os.getuid() if hasattr(os, "getuid") else None   # the test files are ours, not root's
+
+
 class Clock(object):
     def __init__(self):
         self.t = 1000.0
@@ -87,7 +90,7 @@ class Core(unittest.TestCase):
     def wrap(self, m):
         """As dreampi_lab's hook does: dreampi_answer's patch, then the lab's on top."""
         dreampi_answer.patch(m)
-        return lab.patch_lab(m, self.ctl, self.out, self.clock, self.clock.sleep)
+        return lab.patch_lab(m, self.ctl, self.out, self.clock, self.clock.sleep, UID)
 
     def write_ctl(self, **kw):
         c = dict(setup="ec_off", answer_at=["AT\\N0", "AT%C0"], stats_at=["AT&V1"], deadline=self.clock.t + 600)
@@ -209,6 +212,40 @@ class Core(unittest.TestCase):
         self.assertEqual(n.resets, 1)
 
 
+class Guards(unittest.TestCase):
+    """The control file is trusted only from root (or the lab user) and never asks for AT&W."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.ctl = os.path.join(self.d, "ctl.json")
+
+    def write(self, answer_at, stats_at=()):
+        with open(self.ctl, "w") as f:
+            json.dump(dict(setup="s", answer_at=list(answer_at), stats_at=list(stats_at), deadline=2e9), f)
+        os.chmod(self.ctl, 0o600)
+
+    def test_at_w_anywhere_refuses_the_whole_file(self):
+        for bad in (["AT&W"], ["AT\\N0&w0"], ["at&W1"]):
+            self.write(bad)
+            self.assertIsNone(lab.read_control(self.ctl, 1000.0, UID), bad)
+        self.write(["AT\\N0"], ["at&w"])
+        self.assertIsNone(lab.read_control(self.ctl, 1000.0, UID))
+        self.write(["AT\\N0", "AT%C0"], ["AT&V1"])
+        self.assertIsNotNone(lab.read_control(self.ctl, 1000.0, UID))
+
+    @unittest.skipUnless(hasattr(os, "getuid"), "owners and modes are POSIX")
+    def test_a_group_or_world_writable_file_is_refused(self):
+        self.write(["AT\\N0"])
+        os.chmod(self.ctl, 0o666)
+        self.assertIsNone(lab.read_control(self.ctl, 1000.0, UID))
+
+    @unittest.skipUnless(hasattr(os, "getuid") and os.getuid() != 0, "needs a non-root owner")
+    def test_a_file_from_another_user_is_refused(self):
+        self.write(["AT\\N0"])
+        self.assertIsNone(lab.read_control(self.ctl, 1000.0, None))     # only root trusted without the lab uid
+
+
 class Entry(unittest.TestCase):
     def run_lab(self, netlink_src):
         d = tempfile.mkdtemp()
@@ -242,23 +279,46 @@ class Entry(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
-    """lab/dreampi_lab.sh with systemctl and systemd-run stubbed on PATH."""
+    """lab/dreampi_lab.sh with systemctl, systemd-run, chown and id stubbed on PATH. systemctl answers is-active with
+    `active` (exit 0 when active=1, else 3) and `show -p Environment` with env; every call is logged except those
+    two queries."""
 
-    def run_sh(self, *args, **fail):
+    def run_sh(self, *args, **opt):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         log = os.path.join(d, "calls").replace(os.sep, "/")
-        for tool in ("systemctl", "systemd-run"):
+        open(log, "w").close()
+        stubs = {
+            "systemctl": ('case "$1" in is-active) exit %d ;; show) echo "%s"; exit 0 ;; esac\n'
+                          'echo "systemctl $*" >> "%s"\n' % (0 if opt.get("active") else 3, opt.get("env", ""), log)),
+            "systemd-run": 'echo "systemd-run $*" >> "%s"\nexit %d\n' % (log, opt.get("systemd_run", 0)),
+            "chown": 'echo "chown $*" >> "%s"\n' % log,
+            "id": 'echo 1000\n',
+        }
+        for tool, body in stubs.items():
             p = os.path.join(d, tool)
             with open(p, "wb") as f:
-                f.write(('#!/bin/sh\necho "%s $*" >> \'%s\'\nexit %d\n'
-                         % (tool, log, fail.get(tool.replace("-", "_"), 0))).encode("ascii"))
+                f.write(("#!/bin/sh\n" + body).encode("ascii"))
             os.chmod(p, 0o755)
         import subprocess
         sh = os.path.join(os.path.dirname(HERE), "lab", "dreampi_lab.sh")
-        rc = subprocess.call(["sh", sh] + list(args), env=dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"]))
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], SB_LAB_DIR=os.path.join(d, "lab").replace(os.sep, "/"))
+        rc = subprocess.call(["sh", sh] + list(args), env=env)
         with open(log) as f:
-            return rc, f.read().splitlines()
+            return rc, [c for c in f.read().splitlines() if not c.startswith("chown ")]
+
+    def test_a_second_start_is_refused_while_the_lab_runs(self):
+        rc, calls = self.run_sh("start", active=1)
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls, [])                      # dreampi.service untouched, no second DreamPi on the modem
+
+    def test_dreampis_own_environment_is_passed_through(self):
+        rc, calls = self.run_sh("start", env="SB_DREAMPI=/home/pi/dreampi/dreampi.py SB_ANSWER_CODES=7926 OTHER=1")
+        self.assertEqual(rc, 0)
+        self.assertIn("--setenv=SB_ANSWER_CODES=7926", calls[1])
+        self.assertIn("--setenv=SB_DREAMPI=/home/pi/dreampi/dreampi.py", calls[1])
+        self.assertNotIn("OTHER=1", calls[1])
+        self.assertIn("--setenv=SB_LAB_UID=1000", calls[1])
 
     def test_start_stops_dreampi_and_runs_a_bounded_unit_that_restarts_it(self):
         rc, calls = self.run_sh("start", "600")
