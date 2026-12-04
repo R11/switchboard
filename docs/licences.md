@@ -26,6 +26,8 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | `mkdesc.py` | the `.desc` format from libsatiator's `satiator.h` (public domain), not from the menu's MPL `cue2desc.c` |
 | `panel/`, `lobby/screen.c` | the layout, wording and window box follow our Online panel in satiator-menu |
 | `xos_launch.c` | rebuilds the state that XBAND OS leaves behind, worked out from the XBAND.BIN of the H7 disc |
+| `aether/` | Aether's front end (`FRONT=aether`), from Aether's `online/front`: BSD-3-Clause, Aether's notice |
+| `aether/aether_mark.c` | generated; its glyphs are drawn from Montserrat and Noto Sans JP, SIL Open Font License 1.1, see [`aether/OFL.txt`](../aether/OFL.txt) |
 | `patches/*/hook.c`, `patches/*/mk*.py` | ours; they patch each game's code at fixed addresses in your image |
 | `patches/warcraft-ii/` | Aether's XBAND library for the WarCraft II XBAND build RC2 (BSD-3-Clause, Aether's notice); RC2 is an md5-checked input, never in this repository |
 | `patches/keriotosse/ker_logic.h`, `ker_cdda.h`, `ker_abi.h` | xbandpatcher's Keriotosse port (`glue/ports/keriotosse/`, the same names); BSD-3-Clause, Aether's notice |

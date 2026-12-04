@@ -1998,6 +1998,21 @@ static void draw_start_only(panel_t* p, const panel_draw_t* d)
         if (m->idx && m->seat != SB_SEAT_INVITED && (m->flags & SB_M_LOADING)) { late = m; n++; }
     }
     uint32_t game = my_room(p) ? p->room.game : p->st.want;
+#ifdef SB_FRONT_AETHER
+    if (d->card) {                          /* the same lines as the box below, on the status card */
+        pb(&s, a, sizeof(a));
+        int waiting = my_room(p) && p->room.phase == SB_PH_WAITING;
+        if (!n) ps(&s, my_room(p) ? "Everyone is in - starting" : "Joining the start...");
+        else if (!waiting) ps(&s, "Waiting for ");
+        if (n == 1) ps(&s, mname(p, late));
+        else if (n) { pnum(&s, (unsigned)n); ps(&s, " players"); }
+        if (n) ps(&s, waiting ? " did not load" : " to load");
+        panel_card_t c = { PANEL_CARD_START, game ? panel_title(p, game) : "Online", a, 0,
+                           i_host(p) ? "A+B+C+Start: cancel the start" : "A+B+C+Start: leave" };
+        d->card(d->user, &c);
+        return;
+    }
+#endif
     d->window(d->user, 24, 88, 272, 48);
     d->text(d->user, 30, 92, PANEL_CAPTION, game ? panel_title(p, game) : "Online");
     pb(&s, a, sizeof(a));
@@ -2035,6 +2050,15 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
     d->begin(d->user);
     if (p->start_only && p->screen != PANEL_S_BUSY) {
         draw_start_only(p, d);
+#ifdef SB_FRONT_AETHER
+    } else if (p->screen == PANEL_S_MESSAGE && d->card) {
+        panel_card_t c = { PANEL_CARD_MESSAGE, p->msg_title, p->msg, 0, "A: OK" };
+        d->card(d->user, &c);
+    } else if (p->screen == PANEL_S_BUSY && d->card) {
+        panel_card_t c = { PANEL_CARD_BUSY, 0, p->caption,
+                           p->loading && p->loading != SB_PICK_LOBBY && my_room(p) ? back_text() : 0, 0 };
+        d->card(d->user, &c);
+#endif
     } else if (p->screen == PANEL_S_MESSAGE) {
         draw_message(p, d);
     } else if (p->screen == PANEL_S_BUSY) {
@@ -2051,6 +2075,7 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
         if (n > PANEL_LIST_ROWS - pin) n = PANEL_LIST_ROWS - pin;
         memcpy(p->view, p->row, sizeof(p->view[0]) * (size_t)pin);
         memcpy(p->view + pin, p->row + p->top, sizeof(p->view[0]) * (size_t)n);
+#ifndef SB_FRONT_AETHER
         d->window(d->user, 8, 8, 304, 208);
         d->text(d->user, 14, 12, PANEL_CAPTION, p->caption);
         const char* h = hints(p);
@@ -2060,6 +2085,19 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
             if (room > 0) d->text(d->user, 304 - 8 * (len < room ? len : room), 216, PANEL_CAPTION,
                                   len <= room ? p->host->footer : p->host->footer + len - room);
         }
+#else   /* the window inside the title-safe area; the hints on its last row */
+        int fy = PANEL_WIN_Y + PANEL_WIN_H - 12, right = PANEL_WIN_X + PANEL_WIN_W - 8;
+        d->window(d->user, PANEL_WIN_X, PANEL_WIN_Y, PANEL_WIN_W, PANEL_WIN_H);
+        d->text(d->user, PANEL_WIN_X + 6, PANEL_WIN_Y + 4, PANEL_CAPTION, p->caption);
+        const char* h = hints(p);
+        d->text(d->user, PANEL_WIN_X + 8, fy, PANEL_GREY, h);
+        const char* ft = p->host->footer;
+        if (ft) {
+            int room = (PANEL_WIN_W - 16) / 8 - (int)strlen(h) - 2, len = (int)strlen(ft);
+            if (room > 0) d->text(d->user, right - 8 * (len < room ? len : room), fy, PANEL_GREY,
+                                  len <= room ? ft : ft + len - room);
+        }
+#endif
         d->list(d->user, PANEL_LIST_X, PANEL_LIST_Y, p->view, pin + n, selectable(p, p->sel) ? pin + p->sel - p->top : -1);
     }
     d->end(d->user);
