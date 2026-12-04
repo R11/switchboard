@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Both models on small sessions: identical conditions, determinism, and the behaviour each is meant to have.
+  python3 -m unittest -v sim.tests.test_models      (about half a minute)"""
+
+import dataclasses
+import unittest
+
+import numpy as np
+
+from sim.tests import util
+from sim import run, scenarios
+from sim.edge_model import EdgeModel
+from sim.host_model import HostModel
+from sim.session import Session, T0
+
+
+def scenario(name="custom", modem="good", access="cable", drops=None, slow_watchers=(), watcher_modem=None,
+             watcher_access=None, seats=4):
+    def m(c, rng):
+        return watcher_modem if (watcher_modem and c >= seats) else (modem(c) if callable(modem) else modem)
+
+    def a(c, rng):
+        return watcher_access if (watcher_access and c >= seats) else (access(c) if callable(access) else access)
+    return scenarios.Scenario(name, name, m, a, drops=drops, slow_watchers=slow_watchers)
+
+
+class SameConditions(unittest.TestCase):
+    def test_same_seed_same_session(self):
+        cfg = util.small()
+        a, b = Session(cfg, scenarios.by_name("one-bad"), 3), Session(cfg, scenarios.by_name("one-bad"), 3)
+        self.assertEqual(a.ppm.tolist(), b.ppm.tolist())
+        self.assertEqual(a.loads, b.loads)
+        self.assertEqual(a.rounds, b.rounds)
+        ua, _, na = a.lines()
+        ub, _, nb = b.lines()
+        self.assertEqual(ua[2].d, ub[2].d)
+        self.assertEqual(na[1][3].d, nb[1][3].d)
+        self.assertEqual(a.pads.runs[1].tolist(), b.pads.runs[1].tolist())
+
+    def test_a_players_conditions_do_not_depend_on_the_watchers(self):
+        sc = scenarios.by_name("pathological")
+        a = Session(util.small(watchers=2), sc, 5)
+        b = Session(util.small(watchers=0), sc, 5)
+        self.assertEqual(a.ppm[:4].tolist(), b.ppm[:4].tolist())
+        self.assertEqual(a.boot[:4], b.boot[:4])
+        self.assertEqual([r[:4] for r in a.loads], [r[:4] for r in b.loads])
+        la, lb = a.lines(), b.lines()
+        for c in range(4):
+            self.assertEqual(la[0][c].d, lb[0][c].d)
+            self.assertEqual(la[1][c].d, lb[1][c].d)
+            for d in range(4):
+                if c != d:
+                    self.assertEqual(la[2][c][d].d, lb[2][c][d].d)
+
+    def test_console_clocks(self):
+        s = Session(util.small(seats=10, watchers=2), scenarios.by_name("all-good"), 1)
+        for p in s.period:
+            self.assertLessEqual(abs(p * 59.94 - 1.0), 50e-6 + 1e-12)
+        self.assertGreater(len(set(round(p, 12) for p in s.period)), 5)
+
+
+class Models(unittest.TestCase):
+    def test_both_models_are_deterministic_and_never_desync(self):
+        cfg = util.small()
+        for model in ("host", "edge"):
+            a = run.run_one(scenarios.by_name("home-mix"), cfg, 2, model)
+            b = run.run_one(scenarios.by_name("home-mix"), cfg, 2, model)
+            a.pop("wall_s"), b.pop("wall_s")
+            self.assertEqual(a, b, model)
+            self.assertEqual(a["W6_desyncs"], 0)
+            self.assertEqual(a["invariant_violations"], 0)
+            self.assertGreater(a["W3_presses"], 500)
+
+    def test_edge_a_bad_modem_costs_only_its_own_player(self):
+        sc = scenario(modem=lambda c: "bad" if c == 1 else "good")
+        r = run.run_one(sc, util.small(minutes=4), 1, "edge")
+        self.assertEqual(r["pauses_from_another_players_line_per_10h"], 0)
+        h = run.run_one(sc, util.small(minutes=4), 1, "host")
+        self.assertGreater(h["pauses_from_another_players_line_per_10h"], 0)
+
+    def test_edge_internet_stalls_are_reported_by_leg(self):
+        sc = scenario(access="bloat")
+        r = run.run_one(sc, util.small(minutes=4, calib_s=10.0, edge_q=0.9), 1, "edge")
+        self.assertGreater(r["W7_stalls_per_h"]["internet"], 0)
+
+    def test_dropped_call_stalls_everyone_today_and_nobody_edge_decided(self):
+        sc = scenario(drops={2: (0.5, 30.0)})
+        cfg = util.small(minutes=3)
+        h = run.run_one(sc, cfg, 1, "host")
+        e = run.run_one(sc, cfg, 1, "edge")
+        self.assertEqual(h["dropped_consoles"], [2])
+        self.assertEqual(e["dropped_consoles"], [2])
+        self.assertGreater(h["pauses_from_another_players_line_per_10h"], 0)
+        self.assertEqual(e["pauses_from_another_players_line_per_10h"], 0)
+        self.assertEqual(e["presses_lost"], 0)
+
+    def test_today_a_slow_watcher_holds_players_at_a_sync_point(self):
+        sc = scenario(slow_watchers=(0,))
+        h = run.run_one(sc, util.small(minutes=3), 1, "host")
+        self.assertGreater(h["sync_points"], 0)
+        self.assertGreater(h["W4_watcher_delay_s_per_session_h"], 0)
+
+    def test_todays_delay_climbs_from_ls_delay_and_comes_down(self):
+        h = run.run_one(scenario(modem="home"), util.small(minutes=4), 1, "host")
+        self.assertEqual(h["delay_frames"]["min"], 4)
+        self.assertGreater(h["delay_frames"]["max"], 6)
+        self.assertGreaterEqual(h["delay_frames"]["changes"], 2)
+
+    def test_edge_fixed_delay_and_override(self):
+        cfg = util.small()
+        e = run.run_one(scenarios.by_name("all-good"), cfg, 1, "edge")
+        self.assertGreaterEqual(e["delay_frames"]["fixed"], cfg.edge_k + 2)
+        self.assertEqual(e["delay_frames"]["changes"], 0)
+        o = run.run_one(scenarios.by_name("all-good"), cfg, 1, "edge", edge_delay=e["delay_frames"]["fixed"] + 5)
+        self.assertEqual(o["delay_frames"]["fixed"], e["delay_frames"]["fixed"] + 5)
+
+    def test_up_repeats_are_what_keeps_every_press(self):
+        sc = scenario(modem="noisy")            # error control off: bursts of corrupted packets both ways
+        cfg = util.small(minutes=3)
+        on = run.run_one(sc, cfg, 1, "edge")
+        off = run.run_one(sc, dataclasses.replace(cfg, edge_up_repeat=False), 1, "edge")
+        self.assertEqual(on["presses_lost"], 0)
+        self.assertGreater(off["presses_lost"], 0)
+        self.assertGreater(off["W3_moved1_per_1000"] + off["W3_moved_more_per_1000"], 0)
+
+    def test_wide_pads_and_reading_twice(self):
+        for kw in ({"width": 2}, {"reads_per_field": 2}):
+            for model in ("host", "edge"):
+                r = run.run_one(scenarios.by_name("home-mix"), util.small(**kw), 1, model)
+                self.assertEqual(r["W6_desyncs"], 0)
+                if "reads_per_field" in kw:
+                    self.assertAlmostEqual(r["W1_down_bytes_per_field"]["budget_mean"], 2 * 16 / 1.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
