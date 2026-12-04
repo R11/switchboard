@@ -677,8 +677,12 @@ def tcpdump_capture(spec):
 def options_from_args(a, here, state):
     """Options from sbhelper's --lab-* arguments."""
     root = a.lab_dir or os.path.join(os.path.dirname(os.path.abspath(state)), "lab")
+    # the pinned games.json: beside sbhelper.py (an install), else the checkout's, at the repo root (rehearsal 1, N9)
+    games = os.path.join(here, "games.json")
+    if not os.path.exists(games) and os.path.exists(os.path.join(os.path.dirname(here), "games.json")):
+        games = os.path.join(os.path.dirname(here), "games.json")
     return Options(role=a.lab_role, dir=root, plan=a.lab_plan,
-                   games_json=a.lab_games_json or os.path.join(here, "games.json"), commit=a.lab_commit,
+                   games_json=a.lab_games_json or games, commit=a.lab_commit,
                    ctl=a.lab_ctl, wrapper_out=a.lab_wrapper_out, peer=a.lab_peer,
                    helper_file=os.path.join(here, "sbhelper.py"), traces=a.lab_traces,
                    recordings=a.lab_recordings or os.path.join(root, "recordings"),

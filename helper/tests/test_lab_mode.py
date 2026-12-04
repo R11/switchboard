@@ -1054,6 +1054,27 @@ class Pieces(unittest.TestCase):
         self.assertEqual(crc & 0xFFFFFFFF, st.meta["expect_crc"])
         self.assertEqual(len(rows), 600)
 
+    def test_the_pinned_games_json_defaults_to_the_repos(self):
+        """Rehearsal 1, N9: --lab-games-json defaulted to games.json beside sbhelper.py, where a checkout has none (it
+        is at the repo root), so a helper run from a checkout stopped with "no pinned games.json". Beside the script
+        when one is there (an install), else the checkout's."""
+        import types
+        a = types.SimpleNamespace(lab_dir=None, lab_role="A", lab_plan="full",
+                                  lab_games_json=None, lab_commit=None, lab_ctl="c", lab_wrapper_out="o",
+                                  lab_peer=None, lab_traces=None, lab_recordings=None, lab_service_cmd=None,
+                                  lab_capture=None)
+        here = os.path.join(REPO, "helper")
+        self.assertFalse(os.path.exists(os.path.join(here, "games.json")))
+        o = lab_mode.options_from_args(a, here, os.path.join(here, "state.json"))
+        self.assertEqual(os.path.abspath(o.games_json), os.path.join(REPO, "games.json"))
+        tmp = tempfile.mkdtemp()
+        try:
+            open(os.path.join(tmp, "games.json"), "w").close()            # an install: beside the script
+            o = lab_mode.options_from_args(a, tmp, os.path.join(tmp, "state.json"))
+            self.assertEqual(o.games_json, os.path.join(tmp, "games.json"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_ntp_readers(self):
         self.assertEqual(lab_stamps.parse_chronyc(
             "System time     : 0.000012345 seconds fast of NTP time\nRMS offset      : 0.000020000 seconds\n"

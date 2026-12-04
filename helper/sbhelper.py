@@ -9445,7 +9445,8 @@ def build_parser():
     ap.add_argument("--lab-plan", default=os.environ.get("SBHELPER_LAB_PLAN", "full"),
                     help="full, short, or a JSON list of step names to keep")
     ap.add_argument("--lab-games-json", default=os.environ.get("SBHELPER_LAB_GAMES_JSON"),
-                    help="the pinned games.json the S0 gate checks against (default: games.json beside this script)")
+                    help="the pinned games.json the S0 gate checks against (default: games.json beside this script, "
+                         "else the checkout's at the repo root)")
     ap.add_argument("--lab-commit", default=os.environ.get("SBHELPER_LAB_COMMIT"),
                     help="the switchboard commit this helper is pinned to (default: the games.json's)")
     ap.add_argument("--lab-ctl", default=os.environ.get("SB_LAB_CTL", "/run/sb-lab/ctl.json"),
