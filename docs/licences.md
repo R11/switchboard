@@ -35,12 +35,15 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | `patches/three-dirty-dwarves/tdd_logic.h` | xbandpatcher's Three Dirty Dwarves port (`glue/ports/three_dirty_dwarves/tdd_logic.h`), the functions the hook calls, unchanged; BSD-3-Clause, Aether's notice |
 | `patches/three-dirty-dwarves/hook.c`, `mk3dd.py` | Aether's port of the XBAND build val12 (BSD-3-Clause, Aether's notice); its hook sites, thunks and game addresses follow xbandpatcher's val12 port; val12 is an md5-checked input, never in this repository |
 | `patches/three-dirty-dwarves/` (the rest) | Aether's, BSD-3-Clause, Aether's notice |
+| `tools/flirt_parse.py` | the FLIRT `.sig` parser from NWMonster's ApplySig (LGPL-3.0), which comes from thebabush's nampa and radare2, ported to Python 3; stays LGPL-3.0. FLIRT is Hex-Rays' format |
+| `tools/` (the rest) | Aether's signature scanner and census scripts (BSD-3-Clause, Aether's notice) |
 | `patches/gungriffon-ii/` | Aether's Online patch (BSD-3-Clause, Aether's notice) of eaudunord's Gungriffon II XBAND build G5; G5 itself is an md5-checked input (`mkg5.py`), never in this repository |
 
 ## Never in this repository
 
 - Game images, BIOS files, and the discs the patcher makes, which contain the game.
 - Sega's XBAND/H2H library files (`lib/`, gitignored).
+- FLIRT signature packs such as the CWX Saturn pack that `tools/flirt_scan.py` reads; bring your own.
 - The PATCH-YOUR-OWN kit as packed by `rig/patchkit.sh`, because its `lib/` holds Sega's files. Share the
   scripts and the built `bin/` only.
 
