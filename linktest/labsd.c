@@ -9,7 +9,7 @@
 #include "nlc.h"
 #include "satcmd.h"
 
-#define REC_MAX      (256u * 1024u)
+#define REC_MAX      (255u * 1024u)
 #define FILE_MAX     (4u * 1024u * 1024u)
 #define WRITES       8               /* 2 KB writes in one window */
 #define CHUNK        2048u

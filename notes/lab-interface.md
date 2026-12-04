@@ -194,7 +194,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 
 **Write points:** after each step's RESULT is granted, before EXIT, at END, and after every 5-minute S5 profile.
 
-**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 256 KB (§7). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
+**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 255 KB (§7). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
 
 ## 6. The S0 gate: IDENT's result
 
@@ -225,7 +225,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 **The lab adds at most:**
 - 24 KB of code (lsnet.h at 10 seats, the probes, the Satiator file calls);
 - 8 KB of state;
-- the 256 KB record buffer;
+- the 255 KB record buffer;
 - 32 KB of blobs (LAB_LOAD).
 
 That ends below 0x06070000, leaving over 500 KB under the stack.
@@ -313,7 +313,7 @@ field low 16, up packet's field low 16, frt} (FFFF FFFF: no up packet that run);
 u16, then CRC32 u32 each. SDW: LAB_SDDONE's body after the session. NOTE: what u8 (1 call lost, 2 redial, 3 helper
 silent, 4 B abort, 5 result unacked, 6 BULK dropped, 7 RESET seen in S5, 8 EXIT), arg u32, S-stamp. END: END's body.
 
-**Memory (release build):** image 72,601 B at 0x06010000, RAM ends at 0x0606FFF8: the 256 KB record buffer, 32 KB of
+**Memory (release build):** image 72,601 B at 0x06010000, RAM ends at 0x0606FFF8: the 255 KB record buffer, 32 KB of
 blobs, and the lab's state fit under 0x06070000 (the Makefile refuses a build that does not). R16 and R17 fit by
 keeping 640 timing samples (1,280 B, was 768) and logging S5's runs in BULKs of 120 (was 150); the polled field wait
-(irq 0) took 32 B more: 8 B are left.
+(irq 0) took 32 B more: 8 B are left. The rehearsal fixes (#20 rehearsal 1) took the record buffer to 255 KB to make room.
