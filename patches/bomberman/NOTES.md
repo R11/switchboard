@@ -72,7 +72,9 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   2, every other task runs), and once this console's stream is ready it sends pad 0xFF; the wait ends at the first
   bundle with 0xFF in every seat (the host puts 0xFF in every seat without a console, empty or a bench player, while
   any console sends it). Every console therefore plays the same runs with the same pads through the wait, however long
-  its own drive took (watching consoles too: the helper holds the bundle until they are ready). A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
+  its own drive took. Watching consoles are never waited for: one not ready at the release would leave before its
+  stream is ready (the release is the bundle alone, not G.ready), so the host detaches it until the room's next start
+  (notes/design.md; the catch-up is switchboard#30). A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
   syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
 - The soft reset is off: the vblank pad read (0x06007150) calls 0x060293A4, which ends in SYS_EXECDMP, when the pads
   it reads hold A+B+C and START; in a session they are every console's, so its literal 0x060071EC points at an rts

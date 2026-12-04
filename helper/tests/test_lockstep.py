@@ -294,19 +294,103 @@ class LiveSeats(unittest.TestCase):
         r.emit()
         self.assertEqual(r.bundles[2], bytes([0, sb.LS_ABSENT[1], 7]))
 
-    def test_a_watching_console_reaches_a_sync_point_with_the_seats(self):
+    def test_a_watcher_not_ready_at_a_sync_point_never_holds_the_seats_and_is_detached(self):
         sync = sb.LS_SYNC[1]
         for s in range(4):
             self.r.put_hash(s, 0, 1)                            # every source is a console
-        self.frame(2, (sync, sync, sync, None))
-        self.assertEqual((self.r.emit(), self.r.missing()), ([], [3]))      # at a sync point the watcher is waited for
-        self.frame(2, (None, None, None, 0x01))                 # its drive is not ready yet
+        self.frame(2, (sync, 0x10, sync, 0x01))                 # a wait: seat 2 and the watcher still loading
+        self.frame(3, (sync, sync, sync, None))                 # the seats are ready; the watcher's pad is not in
+        self.assertEqual(self.r.emit(), [2, 3])                 # the seats never wait for a watcher
+        self.assertEqual(self.r.bundles[3], bytes([sync] * 3))              # released on the seats alone
+        self.assertEqual(self.r.detached, [(3, 3)])             # it would leave the wait not ready: no bundle 3 for it
+        self.assertIn(3, self.r.dead)
+        self.frame(4, (sync, sync, sync, sync))                 # the seats' pads sent before the release reached them
+        self.frame(5, (1, 2, 3, 0x22))
+        self.assertEqual(self.r.emit(), [4, 5])
+        self.assertEqual(self.r.detached, [(3, 3)])             # detached once
+        self.assertEqual(self.r.remap([0, 3, 2]), 6)            # put in a port, a detached watcher plays an idle pad
+        self.frame(6, (4, 5, 6, 0x23))
+        self.assertEqual(self.r.emit(), [6])
+        self.assertEqual(self.r.bundles[6], bytes([4, 0, 6]))
+        self.r.put_hash(3, 8, 9)                                # anything it says from then on is not compared
+        self.r.put_hash(0, 8, 1)
+        self.assertEqual(self.r.desync, 0)
+
+    def test_a_watcher_ready_in_time_leaves_the_sync_point_with_the_seats(self):
+        sync = sb.LS_SYNC[1]
+        for s in range(4):
+            self.r.put_hash(s, 0, 1)
+        self.frame(2, (sync, 0x10, sync, sync))                 # the watcher is ready before seat 2
+        self.frame(3, (sync, sync, sync, None))                 # its next pad is still on the way: it is ready all the same
+        self.frame(4, (sync, sync, sync, None))
+        self.frame(5, (1, 2, 3, 4))
+        self.assertEqual(self.r.emit(), [2, 3, 4, 5])
+        self.assertEqual(self.r.bundles[3], bytes([sync] * 3))
+        self.assertEqual((self.r.detached, self.r.dead), ([], set()))
+        self.frame(6, (sync, sync, sync, None))                 # the next sync point asks afresh: not ready this time
+        self.assertEqual(self.r.emit(), [6])
+        self.assertEqual(self.r.detached, [(3, 6)])
+
+    def test_a_watchers_ready_that_comes_after_its_frame_was_bundled_still_counts_until_the_release(self):
+        sync = sb.LS_SYNC[1]
+        for s in range(4):
+            self.r.put_hash(s, 0, 1)
+        self.frame(2, (sync, 0x10, sync, None))
+        self.assertEqual(self.r.emit(), [2])
+        self.frame(2, (None, None, None, sync))                 # late for frame 2, but before the release
+        self.assertEqual(self.r.late, 1)
+        self.frame(3, (sync, sync, sync, None))
+        self.assertEqual(self.r.emit(), [3])
+        self.assertEqual(self.r.detached, [])
+        self.frame(4, (1, 2, 3, 4))
+        self.r.emit()
+        self.frame(1, (None, None, None, sync))                 # from before this wait: no ready for the next
+        self.frame(5, (sync, sync, sync, None))
+        self.r.emit()
+        self.frame(5, (None, None, None, sync))                 # after the release: too late, it was detached
+        self.assertEqual(self.r.detached, [(3, 5)])
+
+    def test_a_watcher_ready_at_the_last_sync_point_is_not_taken_as_ready_at_the_next(self):
+        sync = sb.LS_SYNC[1]
+        for s in range(4):
+            self.r.put_hash(s, 0, 1)
+        self.frame(2, (sync, sync, sync, sync))
+        self.frame(3, (1, 2, 3, 4))
+        self.frame(4, (sync, 0x10, sync, 0x01))
+        self.frame(5, (sync, sync, sync, 0x01))
+        self.assertEqual(self.r.emit(), [2, 3, 4, 5])
+        self.assertEqual(self.r.detached, [(3, 5)])
+
+    def test_the_seats_still_wait_for_each_other_at_a_sync_point(self):
+        sync = sb.LS_SYNC[1]
+        for s in range(4):
+            self.r.put_hash(s, 0, 1)
+        self.frame(2, (sync, None, sync, sync))
+        self.assertEqual((self.r.emit(), self.r.missing()), ([], [1]))
+        self.frame(2, (None, 0x10, None, None))                 # seat 2 still loading: the wait goes on, nobody leaves
         self.frame(3, (sync, sync, sync, sync))
         self.assertEqual(self.r.emit(), [2, 3])
-        self.assertEqual(self.r.bundles[2], bytes([0, sync, sync]))         # not everyone is there: the wait goes on
+        self.assertEqual(self.r.bundles[2], bytes([sync, 0x10, sync]))
         self.assertEqual(self.r.bundles[3], bytes([sync] * 3))
-        self.frame(4, (1, 2, 3, None))
-        self.assertEqual(self.r.emit(), [4])                    # out of the wait, the watcher holds nothing again
+        self.assertEqual(self.r.detached, [])
+
+    def test_a_detached_watcher_is_taken_in_again_at_the_next_start_and_matches_the_seats(self):
+        sync = sb.LS_SYNC[1]
+        for s in range(4):
+            self.r.put_hash(s, 0, 1)
+        self.frame(2, (sync, sync, sync, 0x01))
+        self.r.emit()
+        self.assertEqual(self.r.detached, [(3, 2)])
+        r = sb.LsRelay(3, 2, self.clock, 1, 4)                 # the room's next start: source 3 watches again
+        r.lined_up = True
+        r.emit()
+        for f in range(2, 12):
+            for s in range(4):
+                r.put(s, f, sync if f == 6 else f)
+                r.put_hash(s, f, f * 7 & 0x3F)
+        self.assertEqual(r.emit(), list(range(2, 12)))
+        self.assertEqual((r.detached, r.dead, r.desync), ([], set(), 0))
+        self.assertEqual(r.bundles[6], bytes([sync] * 3))
 
     def test_a_given_up_console_does_not_hold_a_sync_point(self):
         sync = sb.LS_SYNC[1]

@@ -245,6 +245,7 @@ LS_LEAD_RESET = 0x40        # LEAD: the hook takes LS_RESET
 LS_LEAD_LEAVE = 0x80        # LEAD: this packet's pad is A+B+C+Start: our player leaves the game (we idle the pad)
 LS_LEAVE_HOLD_S = 8.0       # a leave acts on its release, or this long after the press (a console in a wait shows none)
 LS_END_SWITCH = 2           # LS_END reason: the host switches the room's game; every console leaves at the stop frame
+LS_END_DETACH = 3           # LS_END reason: a watcher not ready when the seats left a sync point; back to the room
 LS_STOP_S = 8.0             # the host waits this long for every console to reach the stop frame, then ends anyway
 LS_RATE_S = 0.5             # ... sent this often until the hook's LEAD says it took it
 LS_RATE_TRIES = 8           # a v2 hook that never answers with A4 may be an older one: then ask only every LS_RATE_SLOW_S
@@ -2831,6 +2832,9 @@ class LsRelay:
         self.late_sum, self.late_n, self.last_mark = [0.0] * self.nsrc, [0] * self.nsrc, [0] * self.nsrc
         self.lined_up = False           # every seat has reached its first run: bundle 0 goes out
         self.t_start = clock()
+        self.said = [{} for _ in range(self.nsrc)]  # source -> {frame: its pad was FF (ready)}, played or too late
+        self.released = False           # the last bundle was a sync point's release (every seat FF)
+        self.detached = []              # (source, bundle) newly detached at a sync point: told by the session
 
     def remap(self, ports):
         """Ports play these sources from the next frame bundled on (absent ports stay unplugged). Returns that frame,
@@ -2846,6 +2850,12 @@ class LsRelay:
         return [s for p, s in enumerate(self.ports) if s is not None and p not in self.absent and s not in self.dead]
 
     def put(self, src, frame, pad):
+        said = self.said[src]
+        if frame < self.pnext + LS_KEEP:
+            said[frame] = ls_pad(pad, self.width) == LS_SYNC[self.width]
+        if len(said) > 2 * LS_KEEP:
+            for f in [f for f in said if f < self.pnext - LS_KEEP]:
+                del said[f]
         if src in self.dead or frame < self.pnext or frame >= self.pnext + LS_KEEP:
             self.late += frame < self.pnext
             return
@@ -2862,7 +2872,7 @@ class LsRelay:
                 self.last[src] += 1
 
     def _watching(self):
-        """Consoles in the session that play no port: they must reach a sync point too, or their game splits off."""
+        """Consoles in the session that play no port: one not ready when the seats leave a sync point is detached."""
         played = set(self.ports)
         return [s for s in sorted(self.consoles) if isinstance(s, int) and s not in played and s not in self.dead]
 
@@ -2877,10 +2887,14 @@ class LsRelay:
             self.lined_up = not gone
             return gone
         row = self.pads.get(self.pnext, [None] * self.nsrc)
-        gone = [s for s in self._played() if row[s] is None]
-        if not gone and self._syncing(row):
-            gone = [s for s in self._watching() if row[s] is None]
-        return gone
+        return [s for s in self._played() if row[s] is None]
+
+    def _ready(self, s, f):
+        """A console says ready (FF) until its wait ends: it is ready at frame f when its latest pad known up to f was
+        FF, even one that came too late to be played."""
+        said = self.said[s]
+        last = max((g for g in said if g <= f), default=None)
+        return last is not None and said[last]
 
     def _syncing(self, row):
         return any(row[s] == LS_SYNC[self.width] for s in self._played() if s in self.consoles)
@@ -2936,8 +2950,19 @@ class LsRelay:
                 live = lambda p: self.ports[p] is not None and self.ports[p] in self.consoles and \
                     self.ports[p] not in self.dead and p not in self.absent
                 pads = [pads[p] if live(p) else sync for p in range(self.seats)]
-                if any(row[s] != sync for s in self._watching()) and all(x == sync for x in pads):
-                    pads[0] = 0         # a watching console is not there yet: the wait goes on (a ready pad reads 0)
+                # the seats never wait for a watcher. One that said ready by this frame leaves with them; any other
+                # would leave the wait before its own stream is ready and its game would split off: it gets no more
+                # bundles (detached until the room's next start). The release is the first bundle with FF in every
+                # seat; the seats' pads sent before it reached them are FF too.
+                release = all(x == sync for x in pads)
+                if release and not self.released:
+                    for s in self._watching():
+                        if not self._ready(s, f):
+                            self.dead.add(s)
+                            self.detached.append((s, self.next))
+                self.released = release
+            else:
+                self.released = False
             b = ls_row(pads, self.width)
             same = b == self.bundles.get(self.next - 1)
             if self.lower and self.next and f >= self.delay and same and at_break:
@@ -3373,6 +3398,7 @@ class Lockstep:
         self.left = False               # our player's A+B+C+Start was acted on
         self.end_after = None           # (why, tell): the game ended; we end once our player's A+B+C+Start is up
         self.runs = {}                  # source -> its Saturn's latest run, from its LS_IN (host)
+        self.frozen = None              # the bundle our watching Saturn was detached at: none from it on (host)
         self.save_buf = None            # a seat: the host's save as it arrives
         self.save_got, self.save_crc = set(), 0
 
@@ -3819,15 +3845,37 @@ class Lockstep:
         if r.breaks and r.shift != shift:
             log.info("lockstep %08X: input delay %d -> %d frames at frame %d (at a break)", self.sid, r.delay + shift,
                      r.delay + r.shift, r.changed)
+        for src, fr in r.detached:
+            self._detach(src, fr)
+        r.detached = []
         if not frames:
             return
         if self.t_first is None:
             self.t_first = self.L.clock()
         for fr in frames:
-            self.feed.add(fr, self.relay.bundles[fr])
+            if self.frozen is None or fr < self.frozen:
+                self.feed.add(fr, self.relay.bundles[fr])
         for hid in self.recv:
             self._send_bundles(hid, max(self.have.get(hid, 0), self.relay.next - LS_REDUNDANT))
         self.pump()
+
+    def _detach(self, src, frame):
+        """Host: a watcher was not ready when the seats left a sync point at this bundle. It would leave the wait
+        before its own stream is ready, and its game would split off, so it gets no bundle from this one on: its
+        helper takes it back to the room, and the room's next start takes it in again as a watcher."""
+        name = self._src_name(src)
+        log.info("lockstep %08X: %s, watching, was not ready at the sync point the seats left at frame %d: detached until "
+                 "the next start", self.sid, name, frame)
+        if src == self.src:
+            self.frozen = frame         # the session runs on here: our Saturn stays in the wait it is in
+            self.L.rooms._tell("Watching from the next round - you were still loading", "Watching from the next round")
+            return
+        body = struct.pack(">IB", self.sid, LS_END_DETACH)
+        for hid, s in self.recv.items():
+            p = self.L.peers.get(hid)
+            if s == src and p and p.sess:
+                for _ in range(3):
+                    self.L._send(D_LS_END, body, p)
 
     def _send_bundles(self, hid, first):
         """Bundles from first on (at most 32), or the newest one as a keepalive."""
@@ -4000,7 +4048,13 @@ class Lockstep:
                     self.seat_left(src, "left (%s)" % p.label())
                     self._emit()
             elif p.hid == self.host_hid and not self.solo:
-                if self.stop is not None:
+                if len(body) >= 5 and body[4] == LS_END_DETACH and self.stop is None:
+                    # detached at a sync point: back to the room, where the next start takes us in again
+                    self.L.rooms._tell("Watching from the next round - you were still loading",
+                                       "Watching from the next round")
+                    self.stop = dict(frame=None, game=LOBBY_PICK, t=self.L.clock(), own=True)
+                    self.end("detached at a sync point: watching from the next round", tell=False)
+                elif self.stop is not None:
                     self.on_release("the host switches the game", tell=False)
                 elif self.rcfg is not None and self.rcfg["sid"] == self.sid:
                     self.on_release("the host ended the room's game", tell=False)     # back to the room

@@ -506,7 +506,8 @@ member's disc changes.
   the next Start works on the first press.
 - **Watchers** run the game in the session: in a lockstep game every member with the game that plays no port (watching,
   or seated past the game's ports) is one. They send their pads like the seats, but the host waits for a watcher's
-  pad only once a port plays it, and at a sync point (below); otherwise a slow or stalled watcher stalls nobody.
+  pad only once a port plays it, never at a sync point; a slow or stalled watcher stalls nobody. A watcher that is not
+  ready when the seats leave a sync point (below) is detached: it watches from the room's next start.
 - **Live seating** (lockstep games). While the game plays, the host moves, swaps or benches anyone and gives a
   request, as between games; the room's seats change and so do the ports. Each console in the session is a source
   (the start's plays, then its watchers, in that order); the lockstep host's map says which source each port plays
@@ -615,7 +616,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
 | LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32) and the delay its round trip asks for u8: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
-| LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to; FFFFFFFF: back to the room) |
+| LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to; FFFFFFFF: back to the room); reason 3: the host to a watcher not ready at a sync point's release, which goes back to the room and watches from the next start |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
 | ROOM_NO (17) | rid u32, op u8, code u8: the host refused it |
@@ -681,8 +682,13 @@ The pad sampled at run n is played at run n + delay by every console: the host b
 pad for f is in (frames below the delay are idle pads, and bundle 0 waits until every seat has sent its run 0, so a
 console that boots faster does not wait for the others inside the intro movie), and every seat's helper feeds its Saturn the same bundles
 as deltas on the previous one. At a sync point (a console's pad is FF: its game waits there for the others) every
-port with no console reads FF too, and the host also waits for every watching console's pad: until each is FF, port 1
-reads 0, so no console leaves the wait before a watcher reaches it. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
+port with no console reads FF too. The seats leave on their own pads: the host never waits for a watching console.
+A watcher whose latest pad up to the release frame (the first bundle with FF in every seat) is FF leaves with them;
+any other would leave the wait before its own stream is ready, and its game would split off, so it gets no bundle from
+the release on: the host sends its helper LS_END reason 3, which takes its console back to the room ("Watching from
+the next round"), and the room's next start takes it in again as a watcher. When the lockstep host itself watches, its
+session runs on and its own Saturn is held in the wait until the game ends. A hook that also waits on its own
+readiness can later let a slow watcher catch up instead (switchboard#30). A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles past
 its run. To a v2 or v3 hook it sends never more than 16 bytes in any 1.5 fields and never more than 31 bundles past its
 run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has room, 24 in a field, and these hooks
