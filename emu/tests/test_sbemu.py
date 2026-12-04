@@ -242,13 +242,15 @@ class PadErrors(unittest.TestCase):
         pad = padserver.Pad(dl)
         threading.Thread(target=pad.run, daemon=True).start()
         srv, stop = padserver.listen(port), threading.Event()
-        threading.Thread(target=padserver.serve_ctl, args=(srv, pad, ["a/x.cue"], stop), daemon=True).start()
+        serve = threading.Thread(target=padserver.serve_ctl, args=(srv, pad, ["a/x.cue"], stop), daemon=True)
+        serve.start()
         try:
             for w in (["tap", "A"], ["hold", "A", "3"], ["disc", "0"], ["shot"], ["status"]):
                 got = padserver.ctl(port, w, timeout=30)
                 self.assertTrue(got.startswith("error"), (w, got))
         finally:
             stop.set()
+            serve.join(5)
             srv.close()
             pad.ask = lambda req: time.sleep(3600)      # park the pad thread
 
