@@ -1,0 +1,499 @@
+"""Helper lab mode for the #20 measurement session: off unless sbhelper runs with --lab (or SBHELPER_LAB=1).
+
+sbhelper's hooks (each marked "lab mode hook") call this object; outside lab mode none of them runs and none of these
+files is imported. The pieces:
+  labwire      the wire (R11's; pure)            lab_session  the S0-S8 scheduler for one console
+  lab_gate     the S0 version gate                 lab_matrix   the plan: S0-S8, the modem matrix, SB_LAB_CTL
+  lab_seats    S5's virtual seats and FIFO stream  lab_stamps   per-hop H-stamps, H1 probes, NTP, CPU
+  lab_check    the per-step completeness check     lab_bundle   one archive per DreamPi
+The wire is helper/labwire.py (R11's, with the disc-side builders the fake disc uses). Everything lands in
+--lab-dir/S<session>/ as JSON lines (events, results, stamps, probes, check, recovery, ntp, cpu, seats), gate.json and
+summary.json. Python 3.7+ (a DreamPi's python3). sbhelper hands itself in (attach), and labwire.sb is set to it, so a
+helper loaded under another name (the tests' spec loader) is the one every part uses.
+"""
+
+import hashlib
+import json
+import os
+import random
+import time
+
+import lab_check
+import lab_gate
+import lab_matrix
+import lab_seats
+import lab_session
+import lab_stamps
+import labwire as lw
+
+LTD_LAB_SYNC = 0x10         # D_LT kinds between lab helpers (an older helper ignores them)
+LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT = 0x11, 0x12, 0x13, 0x14
+PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
+
+
+class LabLog:
+    """JSON lines per stream under dir/S<session>/; buffered until the session is known."""
+
+    def __init__(self, root, clock, mono_ns, real_ns):
+        self.root, self.clock, self.mono_ns, self.real_ns = root, clock, mono_ns, real_ns
+        self.dir = None
+        self.pending = []
+        self.counts = {}
+
+    def open(self, session):
+        if not self.root:
+            return
+        self.dir = os.path.join(self.root, "S%07X" % session)
+        os.makedirs(self.dir, exist_ok=True)
+        pend, self.pending = self.pending, []
+        for stream, rec in pend:
+            self._write(stream, rec)
+
+    def write(self, stream, **rec):
+        rec = dict(rec, h=self.mono_ns(), w=self.real_ns())
+        self.counts[stream] = self.counts.get(stream, 0) + 1
+        if self.dir is None:
+            self.pending.append((stream, rec))
+            if len(self.pending) > 10000:
+                del self.pending[:1000]
+            return
+        self._write(stream, rec)
+
+    def _write(self, stream, rec):
+        if not self.root:
+            return
+        try:
+            with open(os.path.join(self.dir, stream + ".jsonl"), "a") as f:
+                f.write(json.dumps(rec, sort_keys=True, default=_default) + "\n")
+        except OSError:
+            pass
+
+    def put_json(self, name, obj):
+        if self.dir is None:
+            return None
+        path = os.path.join(self.dir, name)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(obj, f, indent=1, sort_keys=True, default=_default)
+        os.replace(tmp, path)
+        return path
+
+
+def _default(v):
+    if isinstance(v, (bytes, bytearray)):
+        return lab_session._jsonable(v)
+    if isinstance(v, set):
+        return sorted(v)
+    return str(v)
+
+
+class Options:
+    """What --lab and its options set (main() fills it from argparse; tests set it directly)."""
+
+    def __init__(self, **kw):
+        self.role = kw.get("role", "A")                 # A leads (picks the session), B follows
+        self.dir = kw.get("dir")
+        self.plan = kw.get("plan", "full")              # full, or a JSON plan file (lab_matrix.load_plan)
+        self.games_json = kw.get("games_json")
+        self.commit = kw.get("commit")
+        self.ctl = kw.get("ctl", "/run/sb-lab/ctl.json")
+        self.wrapper_out = kw.get("wrapper_out", "/run/sb-lab/out.jsonl")
+        self.peer = kw.get("peer")                      # the lab peer's player name (default: the one linked peer)
+        self.helper_file = kw.get("helper_file")
+        self.ntp = kw.get("ntp")                        # callable() -> (offset s, uncertainty s, source) or None
+        self.service_cmd = kw.get("service_cmd")        # callable(mode) for the dreampi/wrapper switch, or None
+        self.traces = kw.get("traces")                  # folder of line traces for S5 (lab_seats format)
+        self.scale = kw.get("scale", 1.0)               # tests: every step length times this
+        self.capture = kw.get("capture")                # callable(dir) -> stop callable, or None (tcpdump)
+        self.session = kw.get("session")                # a fixed session id (tests)
+
+
+class Port:
+    """lab_session's port onto the link test's call."""
+
+    def __init__(self, lab):
+        self.lab = lab
+
+    def send(self, pkt):
+        lt = self.lab.lt
+        if not (lt and lt.active and lt.deliver):
+            return False
+        ok = bool(lt.deliver(pkt))
+        if ok:
+            self.lab.tx_bytes += len(pkt)
+        return ok
+
+    def raw(self, data):
+        return self.send(data)
+
+    def now(self):
+        return self.lab.clock()
+
+    def hstamp(self):
+        return lw.hstamp(self.lab.mono_ns(), self.lab.real_ns())
+
+    def log(self, kind, **kw):
+        self.lab.log.write("events", ev=kind, **kw)
+
+
+class Lab:
+    """Lab mode on one helper: one console (ours), and at most one lab peer helper."""
+
+    def __init__(self, sb, helper, opts=None, clock=None, mono_ns=None, real_ns=None):
+        self.sb = sb
+        lw.sb = sb
+        self.helper = helper
+        self.opts = opts or Options()
+        self.clock = clock or helper.clock
+        self.mono_ns = mono_ns or (lambda: int(self.clock() * 1e9))
+        self.real_ns = real_ns or (lambda: int((self.clock() - _MONO0 + _REAL0) * 1e9))
+        self.lt = helper.lt
+        self.lt.lab = self
+        self.log = LabLog(self.opts.dir, self.clock, self.mono_ns, self.real_ns)
+        self.port = Port(self)
+        self.label = self.opts.role
+        self.session = None
+        self.sid = None
+        self.tx_bytes = 0
+        self.stopped = None
+        self.gate = lab_gate.Gate(self)
+        self.stamps = lab_stamps.Stamps(self)
+        self.seats = lab_seats.SeatRunner(self)
+        self.fifo = lab_seats.FifoRunner(self)
+        self.checker = lab_check.Checker(self)
+        self.recovery = lab_stamps.Recovery(self)
+        self.peer_hid = None
+        self.peer_state = {}        # what the lab peer said: hello, gate, at (step name), stop
+        self.at_since = {}
+        self.raw_ctl = None         # in a raw window: a parser for the RESULT that ends it
+        self.helper_md5 = _md5_file(self.opts.helper_file or getattr(sb, "__file__", None))
+        self.capture_stop = None
+        self.ltgo = None
+        self.service_mode = self.service_pending = self.pending_ctl = None
+        if self.opts.role != "B" or self.opts.session is not None:
+            self.sid = (self.opts.session if self.opts.session is not None else
+                        random.SystemRandom().randrange(1, lab_session.SESSION_MAX)) & lab_session.SESSION_MAX
+        self.log.write("events", ev="lab_on", role=self.label, helper_md5=self.helper_md5, commit=self.commit(),
+                       session=None if self.sid is None else "%07X" % self.sid)
+
+    # ---- facts ----
+
+    def commit(self):
+        """The switchboard commit this helper is pinned to: --lab-commit, else the pinned games.json's."""
+        if self.opts.commit:
+            return self.opts.commit
+        g = self.gate.games()
+        return (g or {}).get("switchboard", {}).get("commit")
+
+    def caps(self):
+        return lw.CAP_LAB
+
+    # ---- sbhelper hooks ----
+
+    def new_parser(self):
+        return lw.parser()
+
+    def on_lt_go(self, body):
+        """LinkTest.begin: a link test call started (a new call, or our GO_ACK repeated)."""
+        v = lw.parse_go(body)
+        caps = getattr(self.helper, "saturn_caps", 0)
+        self.log.write("events", ev="lt_go", ver=v["ver"], lab_ver=v["lab_ver"], caps=v["caps"], wire=v["wire"],
+                       build=v["build"], connect=v["connect"], hello_lab=bool(caps & lw.CAP_LAB))
+        self.recovery.call_up(v)
+        if not caps & lw.CAP_LAB or v["ver"] < lw.GO_VER or v["lab_ver"] < 1:
+            self._stop("console %s: linktest has no lab mode (LT_GO v%d): update the card" % (self.label, v["ver"]))
+            return
+        self.ltgo = v
+        if self.session is None:
+            self._start_session()
+        if self.session is not None:
+            self.session.call_open(v)
+
+    def _start_session(self):
+        if self.sid is None:
+            hello = self.peer_state.get("hello")
+            if not hello or hello.get("role") != "A":
+                self.log.write("events", ev="waiting_for_leader")
+                return
+            self.sid = int(hello["session"], 16)
+        self.log.open(self.sid)
+        plan = lab_matrix.plan(self, self.opts.plan, self.sid)
+        self.session = lab_session.Session(self.port, self.sid, plan, label=self.label,
+                                           runners={lw.P_SEAT: self.seats, lw.P_FIFO: self.fifo,
+                                                    lw.P_LINE: self.stamps, lw.P_DIAL: self.recovery,
+                                                    lw.P_IDENT: self.gate, lw.P_DECODE: self.seats},
+                                           checker=self.checker.check)
+        self.session.on_done = self._step_done
+        self.session.next_ok = self._next_ok
+        self.log.write("events", ev="session", session="%07X" % self.sid, plan=[s.name for s in plan])
+        if self.opts.capture:
+            try:
+                self.capture_stop = self.opts.capture(self.log.dir)
+            except Exception as e:      # noqa: BLE001 - a capture that cannot start is noted, never fatal
+                self.log.write("events", ev="capture", error=str(e))
+        if self.stopped:
+            self.session.stop(self.stopped)
+        self._peer_send(dict(op="hello", role=self.label, session="%07X" % self.sid, md5=self.helper_md5,
+                             commit=self.commit(), lab=lw.LAB_VER))
+
+    def call_closed(self, why):
+        """LinkTest.end: the local call ended (or the Saturn re-attached)."""
+        self.recovery.call_down(why)
+        lab_matrix.service_switch(self)
+        if self.session is not None:
+            self.session.call_closed(why)
+        self.raw_ctl = None
+
+    def line_down(self):
+        """Server: the far end closed the call (a DreamPi's modem hung up)."""
+        self.recovery.line_down()
+
+    def call_accepted(self):
+        self.recovery.accepted()
+
+    def holding(self):
+        s = self.session
+        return bool(s and (s.holding() or s.in_raw()))
+
+    def raw_in(self, data):
+        """LinkTest.from_saturn, before its parser: True if a raw window took the bytes."""
+        s = self.session
+        if not (s and s.in_raw()):
+            return False
+        r = s.run
+        runner = s.runners.get(r.step.probe)
+        if runner is not None and hasattr(runner, "raw_in"):
+            runner.raw_in(r, s, data)
+        if self.raw_ctl is None:
+            self.raw_ctl = self.sb.LtParser({self.sb.LT_CTRL: 4})
+        for sync, head, total in self.raw_ctl.feed(data):
+            if head and 0x28 <= head[0] <= 0x2D:
+                m = lw.parse(head[0], bytes(head[1:]))
+                if m is not None and m.get("session") == s.session:
+                    s.on_msg(m)
+        if not s.in_raw():
+            self.raw_ctl = None
+        return True
+
+    def on_packet(self, sync, head, total):
+        """LinkTest.from_saturn: True if lab mode took the packet (lab control, a stamped up)."""
+        if sync == self.sb.LT_CTRL and head and 0x28 <= head[0] <= 0x2D:
+            m = lw.parse(head[0], bytes(head[1:]))
+            if m is None:
+                self.log.write("events", ev="bad_lab_msg", type=head[0], body=bytes(head[1:]).hex())
+            elif self.session is not None:
+                self.session.on_msg(m)
+            return True
+        if sync == lw.B5:
+            self.stamps.on_up(head, total)
+            return True
+        return False
+
+    def on_datagram(self, p, body):
+        kind = body[0]
+        if self.peer_hid is None:
+            self.peer_hid = p.hid
+        if kind == LTD_LAB_SYNC:
+            try:
+                m = json.loads(body[1:].decode("utf-8"))
+            except ValueError:
+                return
+            self._on_peer(m)
+        elif kind in (LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP):
+            self.stamps.on_datagram(p, kind, body[1:])
+        elif kind == LTD_LAB_SEAT:
+            self.seats.on_datagram(p, body[1:])
+
+    def next_due(self):
+        due = []
+        if self.session is not None and not self.session.stopped:
+            d = self.session.next_due()
+            if d is not None:
+                due.append(d)
+        for part in (self.stamps, self.seats):
+            d = part.next_due()
+            if d is not None:
+                due.append(d)
+        return min(due) if due else None
+
+    def tick(self):
+        if self.session is not None:
+            self.session.tick()
+        self.stamps.tick()
+        self.seats.tick()
+
+    # ---- the lab peer ----
+
+    def peer(self):
+        L = self.helper.links
+        if not L:
+            return None
+        live = [p for p in L.peers.values() if p.state == "linked"]
+        if self.opts.peer:
+            live = [p for p in live if (p.name or "") == self.opts.peer]
+        if self.peer_hid is not None:
+            mine = [p for p in live if p.hid == self.peer_hid]
+            if mine:
+                return mine[0]
+        return live[0] if len(live) == 1 else None
+
+    def _peer_send(self, m):
+        p = self.peer()
+        if p is None:
+            return False
+        self.helper.links._send(self.sb.D_LT, bytes([LTD_LAB_SYNC]) + json.dumps(m).encode("utf-8"), p)
+        return True
+
+    def peer_send_raw(self, kind, payload):
+        p = self.peer()
+        if p is None:
+            return False
+        self.helper.links._send(self.sb.D_LT, bytes([kind]) + payload, p)
+        return True
+
+    def _on_peer(self, m):
+        op = m.get("op")
+        self.log.write("events", ev="peer", op=op, msg=m)
+        if op == "hello":
+            self.peer_state["hello"] = m
+            if self.sid is None and m.get("role") == "A":
+                self.sid = int(m["session"], 16)
+                if self.lt.active and getattr(self, "ltgo", None) is not None:
+                    self._start_session()
+                    if self.session is not None:
+                        self.session.call_open(self.ltgo)
+            if not m.get("reply"):
+                self._peer_send(dict(op="hello", role=self.label, reply=True,
+                                     session=None if self.sid is None else "%07X" % self.sid, md5=self.helper_md5,
+                                     commit=self.commit(), lab=lw.LAB_VER))
+            self.gate.peer_changed()
+        elif op == "gate":
+            self.peer_state["gate"] = m
+            self.gate.peer_changed()
+        elif op == "at":
+            self.peer_state.setdefault("at", set()).add(m.get("step"))
+        elif op == "stop":
+            self._stop("the other console's helper stopped: %s" % m.get("why"), tell=False)
+
+    def _next_ok(self, step):
+        """Steps marked sync start on both consoles together; a peer that does not come within PEER_WAIT_S is
+        logged and the step runs alone."""
+        if not step.meta.get("sync") or self.peer() is None:
+            return True
+        name = step.name
+        if name not in self.at_since:
+            self.at_since[name] = self.clock()
+            self._peer_send(dict(op="at", step=name))
+        if name in self.peer_state.get("at", set()):
+            return True
+        if self.clock() - self.at_since[name] >= PEER_WAIT_S:
+            self.log.write("events", ev="peer_not_there", step=name)
+            return True
+        return False
+
+    def _step_done(self, run):
+        self.log.write("results", step=run.step.name, sstep=run.step.sstep, probe=lw.PROBES[run.step.probe],
+                       seq=run.seq, attempt=run.attempt, outcome=run.outcome, why=run.why,
+                       params=lab_session._jsonable(run.params), result=lab_session._jsonable(run.result),
+                       common=run.whole["common"] if run.whole else None,
+                       status=run.whole["status"] if run.whole else None, helper=lab_session._jsonable(run.helper),
+                       meta=run.step.meta)
+        if run.step.probe == lw.P_END:
+            self.finish()
+
+    def _stop(self, why, tell=True):
+        if self.stopped:
+            return
+        self.stopped = why
+        self.log.write("events", ev="stop", why=why)
+        if self.session is not None:
+            self.session.stop(why)
+        if tell:
+            self._peer_send(dict(op="stop", why=why))
+        self.gate.write_report(stop=why)
+
+    def finish(self):
+        if self.capture_stop:
+            try:
+                self.capture_stop()
+            except Exception:           # noqa: BLE001
+                pass
+            self.capture_stop = None
+        self.stamps.sample_ntp("end")
+        if self.session is not None:
+            self.log.put_json("summary.json", dict(session="%07X" % self.sid, console=self.label,
+                                                   steps=self.session.summary(), stopped=self.stopped,
+                                                   counts=self.log.counts))
+
+
+_MONO0, _REAL0 = time.monotonic(), time.time()
+
+
+def _md5_file(path):
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            return hashlib.md5(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def attach(sb, helper, opts):
+    """sbhelper's entry: lab mode on this helper."""
+    lab = Lab(sb, helper, opts)
+    helper.lab = lab
+    return lab
+
+
+def service_command(template):
+    """--lab-service-cmd as a callable(mode): mode "wrapper" runs it with action start, "dreampi" with stop."""
+    if not template:
+        return None
+    import shlex
+    import subprocess
+
+    def run(mode):
+        action = "start" if mode == "wrapper" else "stop"
+        subprocess.run(shlex.split(template.replace("{action}", action)), check=True, timeout=60,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return run
+
+
+def tcpdump_capture(spec):
+    """--lab-capture: a callable(dir) that starts tcpdump on the session's folder and returns its stop, or None with
+    a note in the log when tcpdump is not there (the bundle says so)."""
+    if spec in (None, "", "off"):
+        return None
+    import shutil
+    import signal
+    import subprocess
+
+    def start(folder):
+        exe = shutil.which("tcpdump")
+        if not exe or not folder:
+            with open(os.path.join(folder or ".", "capture.note"), "w") as f:
+                f.write("no tcpdump on this machine: no packet capture\n")
+            return None
+        iface = "any" if spec == "auto" else spec
+        p = subprocess.Popen([exe, "-i", iface, "-n", "-s", "128", "-w", os.path.join(folder, "capture.pcap"),
+                              "udp or tcp port 20011"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def stop():
+            p.send_signal(signal.SIGINT)
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        return stop
+    return start
+
+
+def options_from_args(a, here, state):
+    """Options from sbhelper's --lab-* arguments."""
+    root = a.lab_dir or os.path.join(os.path.dirname(os.path.abspath(state)), "lab")
+    return Options(role=a.lab_role, dir=root, plan=a.lab_plan,
+                   games_json=a.lab_games_json or os.path.join(here, "games.json"), commit=a.lab_commit,
+                   ctl=a.lab_ctl, wrapper_out=a.lab_wrapper_out, peer=a.lab_peer,
+                   helper_file=os.path.join(here, "sbhelper.py"), traces=a.lab_traces,
+                   service_cmd=service_command(a.lab_service_cmd), capture=tcpdump_capture(a.lab_capture))

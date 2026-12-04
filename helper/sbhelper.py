@@ -6544,6 +6544,7 @@ class LinkTest:
         self.close_call = None
         self.active = False
         self.seen = False               # a link test has run since the helper started (the page keeps its numbers)
+        self.lab = None                 # lab mode hook (helper/lab_mode.py): None unless --lab
         self._reset()
 
     def _reset(self):
@@ -6591,12 +6592,17 @@ class LinkTest:
             self.line_Bps = min(int(m.group()), LT_DTE_BPS) / 10.0
         log.info("link test: begins (disc version %d); CONNECT %r; dial %r", self.sat_ver, self.connect or "unknown",
                  self.dial or "unknown")
+        if self.lab:  # lab mode hook (helper/lab_mode.py)
+            self.parser = self.lab.new_parser()
+            self.lab.on_lt_go(body)
         self._csv(dict(src="begin", connect=self.connect, peers=self.dial))
 
     def end(self, why):
         if not self.active:
             return
         self.active = False
+        if self.lab:  # lab mode hook (helper/lab_mode.py)
+            self.lab.call_closed(why)
         self.ended = self.clock()
         log.info("link test: ends (%s) after %.0f s; %s", why, self.clock() - self.since,
                  " ".join("%s %d" % kv for kv in sorted(self.tot.items())))
@@ -6621,6 +6627,9 @@ class LinkTest:
         a DreamPi's call end waits behind a backlog. False: not sent."""
         if not (self.active and self.deliver):
             return False
+        if self.lab and self.lab.holding():  # lab mode hook (helper/lab_mode.py): an SD or raw window holds every byte
+            self.win["held"] += 1
+            return False
         if not ctl:
             nb, npk = self._in_flight(self.clock())
             if nb + len(pkt) > max(LT_WIN_MIN, LT_WIN_S * self.line_Bps) or npk >= LT_WIN_PKTS:
@@ -6642,7 +6651,11 @@ class LinkTest:
     def from_saturn(self, data):
         now = self.clock()
         self.win["rx"] += len(data)
+        if self.lab and self.lab.raw_in(data):  # lab mode hook (helper/lab_mode.py): a raw window's bytes
+            return
         for sync, head, total in self.parser.feed(data):
+            if self.lab and self.lab.on_packet(sync, head, total):  # lab mode hook (helper/lab_mode.py)
+                continue
             if sync == LT_UP and len(head) >= 3:
                 self._up(head, total, now)
             elif sync == LT_CTRL and head:
@@ -6832,6 +6845,10 @@ class LinkTest:
             return
         now = self.clock()
         kind = body[0]
+        if kind >= 0x10:  # lab mode hook (helper/lab_mode.py): lab helpers' datagrams (an older helper ignores them)
+            if self.lab:
+                self.lab.on_datagram(p, body)
+            return
         if kind == LTD_DATA and len(body) >= 7:
             fl, seq = body[1], body[2]
             t, n = struct.unpack(">HH", body[3:7])
@@ -7161,6 +7178,7 @@ class Helper:
         self.list_key, self.list_gen = None, random.randrange(256)
         self.list_gens = Generations()
         self.lt = LinkTest(links, self.clock, lt_log)
+        self.lab = None  # lab mode hook (helper/lab_mode.py): lab_mode.attach sets it
         if links:
             links.lt = self.lt
             links.on_want = self._partner_pick
@@ -7360,11 +7378,16 @@ class Helper:
         lt = self.lt.next_due()
         if lt is not None:
             due.append(self.clock() + lt)
+        lab = self.lab.next_due() if self.lab else None  # lab mode hook (helper/lab_mode.py)
+        if lab is not None:
+            due.append(self.clock() + lab)
         return max(0.0, min(due) - self.clock()) if due else None
 
     def tick(self):
         now = self.clock()
         self.lt.tick()
+        if self.lab:  # lab mode hook (helper/lab_mode.py)
+            self.lab.tick()
         if self.launch_at is not None and now >= self.launch_at:
             self._launch(now)
         if self.pick_until is not None and now >= self.pick_until:
@@ -7709,6 +7732,8 @@ class Helper:
                 caps_out |= CAP_LAUNCH
             if self.lobby_disc_here():
                 caps_out |= CAP_LOBBY_DISC
+            if self.lab:  # lab mode hook (helper/lab_mode.py)
+                caps_out |= self.lab.caps()
             body_out = bytes([VERSION]) + struct.pack(">I", caps_out) + bytes([len(nb)]) + nb + struct.pack(">I", was)
             pend = self._pending()
             if ver >= LOBBY_SATURN_VERSION and pend:
@@ -9032,6 +9057,8 @@ class Server:
         else:
             sock.close()
         self.helper.call_ended(c["call"])
+        if self.helper.lab and not linger:  # lab mode hook (helper/lab_mode.py): the line is down now (L8)
+            self.helper.lab.line_down()
         log.info("call %d closed (%s): %s", c["n"], why,
                  " ".join("%s %d" % kv for kv in sorted(dec.stats.items())))
 
@@ -9051,6 +9078,8 @@ class Server:
                      "go": (None, None), "go_until": 0.0, "last_frame": now}
         self.sel.register(sock, selectors.EVENT_READ)
         log.info("call %d open from %s:%d%s", self.ncall, peer[0], peer[1], "; relay mode" if mode == "relay" else "")
+        if self.helper.lab:  # lab mode hook (helper/lab_mode.py)
+            self.helper.lab.call_accepted()
 
     def _hangup(self):
         if self.conn and self.conn["mode"] == "relay":
@@ -9134,6 +9163,8 @@ class Server:
             self._close(why, linger=True)
 
     def _linger_end(self, sock):
+        if self.helper.lab:  # lab mode hook (helper/lab_mode.py): after a BYE, the line is down when the far end closes (L8)
+            self.helper.lab.line_down()
         self.lingering.pop(sock, None)
         self.sel.unregister(sock)
         sock.close()
@@ -9402,6 +9433,32 @@ def build_parser():
                     help="the companion page's look: themes/NAME.json beside this script (default: the theme named "
                          "like this Saturn's menu, e.g. AETHER: aether.json, when there is one; else switchboard's)")
     ap.add_argument("--log-level", default="info")
+    # lab mode hook (helper/lab_mode.py): the #20 measurement session; off unless --lab or SBHELPER_LAB=1
+    ap.add_argument("--lab", action="store_true", default=os.environ.get("SBHELPER_LAB") == "1",
+                    help="lab mode: run the #20 measurement session with a lab linktest disc (off by default)")
+    ap.add_argument("--lab-role", choices=("A", "B"), default=os.environ.get("SBHELPER_LAB_ROLE", "A"),
+                    help="console A leads (picks the session), B follows")
+    ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR"),
+                    help="where the session's logs go (default: lab/ beside the state file)")
+    ap.add_argument("--lab-plan", default=os.environ.get("SBHELPER_LAB_PLAN", "full"),
+                    help="full, short, or a JSON list of step names to keep")
+    ap.add_argument("--lab-games-json", default=os.environ.get("SBHELPER_LAB_GAMES_JSON"),
+                    help="the pinned games.json the S0 gate checks against (default: games.json beside this script)")
+    ap.add_argument("--lab-commit", default=os.environ.get("SBHELPER_LAB_COMMIT"),
+                    help="the switchboard commit this helper is pinned to (default: the games.json's)")
+    ap.add_argument("--lab-ctl", default=os.environ.get("SB_LAB_CTL", "/run/sb-lab/ctl.json"),
+                    help="the answer wrapper's control file (helper/dreampi_lab.py)")
+    ap.add_argument("--lab-wrapper-out", default=os.environ.get("SB_LAB_OUT", "/run/sb-lab/out.jsonl"),
+                    help="the answer wrapper's results file")
+    ap.add_argument("--lab-peer", default=os.environ.get("SBHELPER_LAB_PEER"),
+                    help="the other console's player name (default: the one linked peer)")
+    ap.add_argument("--lab-traces", default=os.environ.get("SBHELPER_LAB_TRACES"),
+                    help="S5's line traces folder (missing traces are made there from the profiles)")
+    ap.add_argument("--lab-service-cmd", default=os.environ.get("SBHELPER_LAB_SERVICE_CMD"),
+                    help="switches DreamPi between its own service and the lab wrapper: a command with {action} "
+                         "(start or stop), e.g. 'sudo -n sh lab/dreampi_lab.sh {action}'")
+    ap.add_argument("--lab-capture", default=os.environ.get("SBHELPER_LAB_CAPTURE", "auto"),
+                    help="a packet capture for the session: auto (tcpdump if present), off, or an interface")
     return ap
 
 
@@ -9435,6 +9492,10 @@ def main(argv=None):
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
         return 1
     srv.status_file = os.path.join(os.path.dirname(os.path.abspath(state)), STATUS_FILE)
+    if a.lab:  # lab mode hook (helper/lab_mode.py)
+        sys.path.insert(0, here)
+        import lab_mode
+        lab_mode.attach(sys.modules[__name__], srv.helper, lab_mode.options_from_args(a, here, state))
     if srv.web:
         srv.web.theme = a.page_theme
     log.info("version %d listening on %s:%d pid %d; player file %s; links on UDP %d id %s room %s; lobby %s", VERSION,
