@@ -4,7 +4,7 @@ the A/A controls, and the answer wrapper's control file.
 SB_LAB_CTL (read by helper/dreampi_lab.py on branch aether-lab-answer; default /run/sb-lab/ctl.json): one JSON
 object, mode 0644, written before each DIAL step (and again once the wrapper is started) so it is live when the
 DreamPi answers the redial, and replaced as a whole:
-  {"setup": "<this step's label>", "answer_at": ["AT\\N0", ...], "stats_at": ["AT&V", "AT&V1"],
+  {"setup": "<this step's label>", "answer_at": ["AT\\N0", ...], "stats_at": ["AT&V", "AT&V1", "AT%L", "AT%Q"],
    "deadline": <epoch seconds (time.time()): the wrapper ignores the file after it>}
 answer_at goes to the answering modem one command at a time before ATA; stats_at after the call, before its ATZ.
 A step that must run on the untouched dreampi.service (S1, S8) removes the file instead.
@@ -34,9 +34,9 @@ SETUPS = {
     "v32b": ((0, 0, 3, 0), [], ["AT+MS=V32B"]),
 }
 MATRIX = ("default", "ec_off", "comp_off", "ec_comp_off", "v14", "v32b")
-STATS_AT = ["AT&V", "AT&V1"]
+STATS_AT = ["AT&V", "AT&V1", "AT%L", "AT%Q"]       # L7: settings, line level, EQM
 PROBE_CMDS = ["AT\\N0", "AT\\N1", "AT\\N2", "AT\\N3", "AT%C0", "AT%C1", "AT+MS=V32B", "AT+MS=V22B", "AT\\V1",
-              "AT&V", "AT&V1"]
+              "AT&V", "AT&V1", "AT%L", "AT%Q"]
 REPEATS = 2
 DIAL_APPLY, DIAL_QUERY = 0x01, 0x02     # a DIAL command's flags (00: probe only)
 PROFILES = ("good", "typical", "bad")

@@ -188,7 +188,7 @@ class Session(LabCase):
         self.assertIn("S2-ec_off-1", labels)
         ec = next(c for c in seen if c["setup"] == "S2-ec_off-1")
         self.assertEqual(ec["answer_at"], ["AT\\N0"])
-        self.assertEqual(ec["stats_at"], ["AT&V", "AT&V1"])
+        self.assertEqual(ec["stats_at"], ["AT&V", "AT&V1", "AT%L", "AT%Q"])
         self.assertGreater(ec["deadline"], time.time())         # epoch seconds, as the wrapper reads it
         self.assertNotIn("S1-default", labels)                  # S1 and S8: the untouched service, no file
         svc = [e["mode"] for e in b.events() if e.get("ev") == "service"]
@@ -675,6 +675,15 @@ class Pieces(unittest.TestCase):
         steps = lab_matrix.plan(None, "full", SES)
         lines = [s for s in steps if s.probe == lw.P_LINE]
         self.assertTrue(lines and all(s.meta.get("sync") for s in lines))      # both consoles' LINEs together
+        # L7: line level and EQM after each call, each probed in S0 (the firmware proposal, 17:24Z)
+        dials = [s for s in steps if s.probe == lw.P_DIAL]
+        probe = next(s for s in dials if s.name == "S0 modem probe")
+        self.assertTrue({"AT%L", "AT%Q"} <= {c for _, c in probe.params["cmds"]})
+        for d in dials:
+            if d is not probe:
+                self.assertTrue({"AT%L", "AT%Q", "AT&V"} <= {c for f, c in d.params["cmds"] if f == 2}, d)
+                self.assertTrue({"AT%L", "AT%Q"} <= set(d.meta["stats_at"]))
+            self.assertLessEqual(len(d.params["cmds"]), 16)               # the disc's DIAL_CMDS
         by = {}
         for s in steps:
             by.setdefault(s.sstep, []).append(s)
