@@ -60,7 +60,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 - ticks per field ×16 u32: the FRT's referent, calibrated against video fields;
 - longest UART service gap in ticks u16 (C4);
 - drawing ticks in the step u32 (C4);
-- overruns u16, framing u16, bad packets u16.
+- overruns u16, framing u16, bad packets u16 (a counter a new call reset, as a DIAL's, counts from that call).
 
 ### Probes
 

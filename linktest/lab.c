@@ -194,6 +194,9 @@ static void step_start(void)
     R.rx_field = lab_fields;
 }
 
+/* A counter since the step's start; one a new call reset (reset_test, a DIAL) counts from that call (N11). */
+static uint32_t since(uint32_t now, uint32_t was) { return now >= was ? now - was : now; }
+
 static void step_finish(int status, int len)
 {
     lt_counts_t c;
@@ -209,9 +212,9 @@ static void step_finish(int status, int len)
     lw_put32(T.common, &o, labclk_tpf16(0));
     lw_put16(T.common, &o, c.gap_max > lab_probe_gap ? c.gap_max : lab_probe_gap);
     lw_put32(T.common, &o, c.draw_ticks - T.c0.draw_ticks);
-    lw_put16(T.common, &o, c.oe - T.c0.oe + lab_probe_ovr);
-    lw_put16(T.common, &o, c.fe - T.c0.fe);
-    lw_put16(T.common, &o, c.bad - T.c0.bad);
+    lw_put16(T.common, &o, since(c.oe, T.c0.oe) + lab_probe_ovr);
+    lw_put16(T.common, &o, since(c.fe, T.c0.fe));
+    lw_put16(T.common, &o, since(c.bad, T.c0.bad));
     T.status = (uint8_t)status;
     T.len = len;
     T.parts = (uint8_t)(len ? (len + LAB_PART_MAX - 1) / LAB_PART_MAX : 1);

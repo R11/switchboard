@@ -556,6 +556,20 @@ class Steps(unittest.TestCase):
             self.assertEqual((w["result"]["atd_fields"], w["result"]["dial_missed"]), (want, 15), atd)
             self.assertEqual(w["common"]["missed"], 15)
 
+    def test_a_dials_error_counts_start_again_with_its_new_call(self):
+        """Rehearsal 1, N11: a new call zeroes the link test's counters (reset_test), so a DIAL's common block read
+        end less start below zero: 65533 overruns and bad packets. A counter the new call reset counts from that
+        call."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.do("errors 5 4 6 2 0 1")
+        d.ctrl(step(2, lw.P_DIAL, lw.dial_params(7, 0, 0, 0, 0, [])))
+        d.do("poll 3")
+        d.run()
+        c = [w for w in d.results() if w["probe"] == lw.P_DIAL][0]["common"]
+        self.assertEqual((c["overruns"], c["framing"], c["bad"]), (2, 0, 1))
+
     def test_dial_refuses_a_command_that_changes_a_modem_for_good(self):
         bad = ["AT&W", "at&w0", "ATZ&Y1", "AT&Z0=5551212", "AT**", "AT%!0102FF", "ATI3%!1", "at%!zz",
                "AT& W", "AT* *", "AT%!0A 1234", "AT&\tW"]      # a modem ignores spaces (V.250); a tab is no better
