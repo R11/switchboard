@@ -108,6 +108,25 @@ class Bundle:
         return man
 
 
+def trace_paths(ses):
+    """The line trace files S5 used, from the seats log's start records."""
+    out = []
+    try:
+        with open(os.path.join(ses, "seats.jsonl")) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if rec.get("ev") == "start":
+                    for t in (rec.get("traces") or {}).values():
+                        if t.get("path") and t["path"] not in out:
+                            out.append(t["path"])
+    except OSError:
+        pass
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR") or os.path.join(HERE, "lab"))
@@ -135,6 +154,11 @@ def main(argv=None):
         for n in sorted(files):
             src = os.path.join(root, n)
             b.add_file(os.path.join("session", os.path.relpath(src, ses)).replace(os.sep, "/"), src)
+    for path in trace_paths(ses):           # S5's line traces: its virtual seats replay from the bundle alone
+        if os.path.exists(path):
+            b.add_file("traces/" + os.path.basename(path), path)
+        else:
+            b.notes.append("S5 trace %s: gone" % path)
     if not os.path.exists(os.path.join(ses, "capture.pcap")):
         b.notes.append("capture: no capture.pcap (tcpdump absent or --lab-capture off)%s" % (
             "; see session/capture.note" if os.path.exists(os.path.join(ses, "capture.note")) else ""))

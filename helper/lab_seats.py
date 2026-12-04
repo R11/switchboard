@@ -117,6 +117,18 @@ def trace_for(folder, profile, seat, n, seed):
     return make_trace(profile, seat, n, seed), None
 
 
+def _sha256(path):
+    """The trace file's sha256 (in the seats log, so the bundle's copy can be checked), or None."""
+    if not path:
+        return None
+    import hashlib
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
 def pad_script(seed, seat, runs):
     """A seat's recorded input: a press of one button every 20-90 runs, held 3-12 runs. [(run, pad)] changes."""
     rng = random.Random("pads/%d/%d" % (seed, seat))
@@ -250,7 +262,7 @@ class SeatRunner:
             if kind in ("virtual", "watcher"):
                 tp = "watcher_slow" if kind == "watcher" else prof
                 rows, path = trace_for(self.lab.opts.traces, tp, s, fields + 64, sid)
-                traces[s] = dict(profile=tp, path=path, packets=len(rows))
+                traces[s] = dict(profile=tp, path=path, packets=len(rows), sha256=_sha256(path))
             else:
                 rows = None
             seats.append(dict(kind=kind, rows=rows, floor=min(x[0] for x in rows) if rows else 0.0,

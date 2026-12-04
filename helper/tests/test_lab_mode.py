@@ -899,6 +899,36 @@ class Bundle(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_s5s_traces_are_logged_with_their_sha256_and_bundled(self):
+        """Review of #27 (low): S5's virtual seats must be reproducible from the bundle."""
+        tmp = tempfile.mkdtemp()
+        try:
+            clock = Clock()
+            traces = os.path.join(tmp, "traces")
+            lab_seats.write_trace(os.path.join(traces + "-old.trace"), [(1.0, 2.0, "-")], "x")
+            case = LabCase("run_until")
+            case.tmp, case.clock, case.benches = tmp, clock, []
+            seat = lab_seats.seat_step(None, SES, "good", 600)
+            b = case.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], traces=traces)
+            self.assertTrue(case.run_until(ended(b), 200), b.outcomes())
+            start = [e for e in b.events("seats") if e.get("ev") == "start"][0]
+            import hashlib
+            for s, t in start["traces"].items():
+                with open(t["path"], "rb") as f:
+                    self.assertEqual(t["sha256"], hashlib.sha256(f.read()).hexdigest())
+            out = os.path.join(tmp, "bundle.tar.gz")
+            self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(b.dir, "lab"), "--session", "latest",
+                                              "--out", out, "--no-journal", "--no-system"]), 0)
+            with tarfile.open(out) as t:
+                names = t.getnames()
+            names = [n.replace("\\", "/") for n in names]
+            got = sorted(n.split("/traces/")[1] for n in names if "/traces/" in n)
+            self.assertEqual(got, sorted(os.path.basename(t["path"]) for t in start["traces"].values()))
+            for x in case.benches:
+                x.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()
