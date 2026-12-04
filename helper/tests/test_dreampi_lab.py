@@ -235,7 +235,7 @@ class Guards(unittest.TestCase):
         self.assertIsNotNone(lab.read_control(self.ctl, 1000.0, UID))
 
     def test_no_command_that_changes_the_modem_for_good(self):
-        for bad in ("AT&Y0", "at&z0=123", "AT**", "AT%!0AFF01", "ATS0=1%!0a0f"):
+        for bad in ("AT&Y0", "at&z0=123", "AT**", "AT%!0AFF01", "ATS0=1%!0a0f", "AT& W", "AT* *", "AT%!0A 1234", "AT	&	w"):
             self.assertTrue(lab.refused(bad), bad)
         for ok in ("AT%!0A", "AT%L", "AT%Q", "AT&V1", "AT%C0", "ATZ"):
             self.assertFalse(lab.refused(ok), ok)

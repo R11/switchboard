@@ -42,7 +42,7 @@ def refused(cmd):
     """Never anything that changes a modem for good (#20): &W (store a profile), &Y (power-up profile), &Z (stored
     numbers), ** (load code) or a %! write (%!aammvv; only the %!aa peek is allowed). Any case, anywhere in the
     line; a control file that asks for one is refused whole."""
-    c = cmd.lower()
+    c = "".join(cmd.split()).lower()            # modems ignore spaces in a command line (V.250): AT& W is AT&W
     if "&w" in c or "&y" in c or "&z" in c or "**" in c:
         return True
     i = c.find("%!")
