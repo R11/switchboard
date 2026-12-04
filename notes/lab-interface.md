@@ -313,7 +313,8 @@ field low 16, up packet's field low 16, frt} (FFFF FFFF: no up packet that run);
 u16, then CRC32 u32 each. SDW: LAB_SDDONE's body after the session. NOTE: what u8 (1 call lost, 2 redial, 3 helper
 silent, 4 B abort, 5 result unacked, 6 BULK dropped, 7 RESET seen in S5, 8 EXIT), arg u32, S-stamp. END: END's body.
 
-**Memory (release build):** image 72,601 B at 0x06010000, RAM ends at 0x0606FFF8: the 255 KB record buffer, 32 KB of
+**Memory (release build):** image 73,105 B at 0x06010000, RAM ends at 0x0606FDF4: the 255 KB record buffer, 32 KB of
 blobs, and the lab's state fit under 0x06070000 (the Makefile refuses a build that does not). R16 and R17 fit by
 keeping 640 timing samples (1,280 B, was 768) and logging S5's runs in BULKs of 120 (was 150); the polled field wait
-(irq 0) took 32 B more: 8 B are left. The rehearsal fixes (#20 rehearsal 1) took the record buffer to 255 KB to make room.
+(irq 0) took 32 B more, leaving 8 B. The rehearsal 1 fixes (N1-N3, N6, N7, N11, N12) took 508 B more; the record
+buffer went from 256 KB to 255 KB to make room, and 524 B are left.
