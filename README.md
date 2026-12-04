@@ -47,4 +47,5 @@ new ones beside them. Nothing commercial is in this repository.
 | `games.json`, `mkmanifest.py` | the release's list of online discs, for card menus ([patch-your-own.md](docs/patch-your-own.md#gamesjson)) |
 | `docker/Dockerfile` | the SH-2 toolchain the build runs in |
 | `rig/` | the test bench (Mac Beetle, MiSTer, bots) |
+| `tools/` | FLIRT signature scanner and the per-VBL-root and async-poll census scripts ([tools/README.md](tools/README.md)) |
 | `notes/` | design notes; `notes/design.md` is the long form |

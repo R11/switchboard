@@ -10,6 +10,7 @@ python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms te
 python3 -m unittest test_e2e test_web test_dial      # several helpers and a local matchmaker
 python3 prove_fail.py                                # every helper mutation must be caught (about 40 min)
 ./py37.sh                                            # the suites under Python 3.7 in Docker (the DreamPi's python3)
+cd ../../tools/tests && python3 -m unittest test_sigtools   # the signature and census tools
 ```
 
 Each hook's `patches/<game>/test_hook.py` runs the game in Beetle. It needs the rig below, a `HARNESS=1` build of
