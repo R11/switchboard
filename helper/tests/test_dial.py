@@ -56,8 +56,9 @@ class CReset(unittest.TestCase):
             raise unittest.SkipTest("no host cc")
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, "cnlc")
+        nlc = os.environ.get("NLC_UNDER_TEST") or os.path.join(REPO, "nlc.c")     # prove_fail.py
         subprocess.check_call([cc, "-std=c99", "-Wall", "-Werror", "-I", os.path.join(HERE, "stub"), "-I", REPO,
-                               "-o", cls.exe, os.path.join(HERE, "cnlc_main.c"), os.path.join(REPO, "nlc.c")])
+                               "-o", cls.exe, os.path.join(HERE, "cnlc_main.c"), nlc])
 
     @classmethod
     def tearDownClass(cls):

@@ -277,7 +277,7 @@ Where sections 1-7 left a choice open, the disc does the following. Each is a re
 | R7 | budget 0 | no budget |
 | R8 | SEAT's silence end against the 3 s rule | the parameter; 0 means 3 s |
 | R9 | IDENT granted a 0 ms window | the card is not touched: IDENT waits for a window with time in it, up to its budget (then status 3) |
-| R10 | LAB_LOAD piece offsets | any; a piece in order extends the blob's whole prefix, other pieces mark the 32-byte units they cover in full |
+| R10 | LAB_LOAD piece offsets | any; a piece in order extends the blob's whole prefix, other pieces mark the 64-byte units they cover in full |
 | R11 | The interrupt's cost "with it on and off" (S4) | no message switches it off: once IDENT has started lab mode it stays on until the disc resets. Not built |
 | R12 | PONG states 2 and 3 | never sent: no PING is answered inside a window, as the helper sends none |
 | R13 | "fields missed" when the polled count is ahead | 0 (the difference is clamped) |
@@ -311,5 +311,5 @@ field low 16, up packet's field low 16, frt} (FFFF FFFF: no up packet that run);
 u16, then CRC32 u32 each. SDW: LAB_SDDONE's body after the session. NOTE: what u8 (1 call lost, 2 redial, 3 helper
 silent, 4 B abort, 5 result unacked, 6 BULK dropped, 7 RESET seen in S5, 8 EXIT), arg u32, S-stamp. END: END's body.
 
-**Memory (release build):** image 72,049 B at 0x06010000, RAM ends at 0x0606FFC0: the 256 KB record buffer, 32 KB of
+**Memory (release build):** image 72,237 B at 0x06010000, RAM ends at 0x0606FF88: the 256 KB record buffer, 32 KB of
 blobs, and the lab's state fit under 0x06070000 (the Makefile refuses a build that does not).

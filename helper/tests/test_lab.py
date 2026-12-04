@@ -19,8 +19,13 @@ import test_e2e  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "helper"))
 sb = test_e2e.sb
-import labwire as lw  # noqa: E402
-
+if os.environ.get("LABWIRE_UNDER_TEST"):               # prove_fail.py: a mutated labwire.py
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("labwire", os.environ["LABWIRE_UNDER_TEST"])
+    lw = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(lw)
+else:
+    import labwire as lw  # noqa: E402
 lw.sb = sb
 LABC = os.environ.get("LABC_UNDER_TEST")          # prove_fail.py: one of linktest/lab*.c, mutated
 SES = 0x1234ABCD
@@ -488,6 +493,15 @@ class Steps(unittest.TestCase):
         self.assertTrue(d.of(lw.T_SDREQ, "get"))
         self.assertEqual(d.of(lw.T_DATA)[0]["data"], self.record()[:64])
         self.assertTrue(os.path.exists(os.path.join(self.card, "aether", "LAB", lw.record_name(other))))
+
+    def test_a_windows_own_note_asks_for_no_window(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 3000))
+        d.do("poll 2", "mark after")
+        d.do("poll 300")
+        d.run()
+        self.assertEqual(d.of(lw.T_SDREQ, "after"), [])
 
     def test_exit_writes_then_leaves(self):
         d = Disc(self.card)
