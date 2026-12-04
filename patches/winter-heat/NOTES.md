@@ -144,6 +144,77 @@ six PRG_*.BIN:
   `mov.l r0,@(832,gbr)` encodings (MUTO 2, SAT2 13, SATO 13) are data too. SYS_SETSINT (*0x06000300) is called only by
   slInitSystem. Not audited: interrupts SBL's GFS/CDC take for themselves.
 
+## CD-DA ends (D2 audit, 2026-12-04)
+
+Referent: 00EXEC.EXE and the six PRG_*.BIN at 0x06070000 (where 0x0602FEF2 loads them), disassembled, with
+tools/poll_census.py and sh2pool.py (main 069de6a). flirt_scan names SGL here (139 hits) but no SBL function (sbl60 and
+sbl601: 0), so the CDC and GFS functions below are named by what they do [static].
+
+- Only SBL's CDC layer touches the CD block: every 0x2589xxxx literal is loaded in 0x0601C492-0x0601C674 (HIRQ
+  0x25890008, its mask, CR1-CR4, the data port). No overlay holds one.
+- HIRQ readers (CDC_GetHirqReq 0x0601C492, 5 calls): GFS and CDC internals 0x0601FB84, 0x06020A40, 0x06020B1A,
+  0x060213D0, inside a load; and the game's vblank callback 0x06027844, which tests DCHG (0x20, the lid) and calls the
+  BIOS's *0x0600026C. Nothing tests PEND or a play's end.
+- CD status (CDC_GetPeriStat 0x06020C58, the status check over it 0x06020C18): called from GFS only (0x0601FB72). No
+  game code or overlay calls a CDC status function.
+- Play: 0x0603D49A (59 calls: exe 17, EXPL 1, KATA 6, MITS 18, MUTO 12, SAT2 4, SATO 1) -> 0x0603D7DC -> CDC_CdPlay
+  0x0601C390, from the table 0x06055472 (track, index, mode): 9 tracks loop (mode 0x0F: 4 5 10 11 13-16 18), 21 play
+  once (0x00: 2 3 6-9 12 17 19-31). Its result (0x06062CFC) is stored, never read. Stop: 0x0603D8E0 (CDC_CdSeek
+  0x0601C42E, or a play; 7 calls: 6 in the exe, one of them every load-by-name, and MUTO 1).
+- Verdict: no screen advances and no loop exits on a track's end or on PAUSE; nothing in the game reads either. A
+  once-only track ends, the drive pauses, play goes on by steps. The check's cd part (CR1's status, PEND) can differ
+  between consoles at those ends without a split: the helper counts it as a hint.
+
+## Loads and CD polls (D3 audit, 2026-12-04)
+
+- The GFS calls the game makes (SBL GFS 2.14, named by use): Init 0x0601AC44, LoadDir 0x0601AD2C, SetDir 0x0601ADB8,
+  NameToId 0x0601ADFC, Open 0x0601AF82, Close 0x0601B02C, GetFileInfo 0x0601B1CE, Load 0x0601B2B2, NwFread 0x0601B44E,
+  NwGetStat 0x0601B64C, NwExecOne 0x0601B786. No game code or overlay calls NwIsComplete, NwExecServer or another GFS or
+  CDC entry.
+- poll_census (`--sym` NwExecOne and NwGetStat): 2 pool words, both in 00EXEC.EXE, 0x06024D10 (loaded at 0x06024CB2) and
+  0x06024D14 (0x06024CC4), the loop of 0x06024C56. The overlays: none. Per-tick polls: 0.
+- Every file read goes one of two ways; both block, and neither calls slSynch:
+  - load-by-name 0x06047D64: stops CD-DA (0x0603D8E0(1)), SetDir, NameToId (spins if the name is missing), then GFS_Load
+    0x0601B2B2, which loops inside GFS.
+  - 0x06024C56: NwFread, then NwExecOne and NwGetStat until the read is done, three tries, Close. Reached through
+    0x06024D20 (one file) and 0x06024D92 (two), and their wrappers 0x06024FA2, 0x06024FF8 and 0x06025068.
+- 0x06047D64's sites: 24 pool words (22 in the exe, PRG_MITS 0x0609DF24, PRG_MUTO 0x0609B7A8; #18's 0x0602DF24 and
+  0x0602B7A8 are these two as file offset + 0x06000000), 36 calls (0x0602FC3A's load is data). W16's 22 are the exe's 22
+  words (the count matches; their list not seen). By what they load [the phase by file name, static]:
+  - title and menus: 0x060253C0 and 0x06027E82 SCR_ADV.BIN, 0x06028C52 and 0x0604F9AE SCR_MENU.BIN, 0x0604FBFA
+    SCR_BKUE.PRS, 0x0603AF84 FD_TT.PRS;
+  - selects: 0x060300B0/C0 CH_SELJ/E, 0x0603219C/AC G_SELJ/E;
+  - an event's start: 0x0602FEF2 the event's PRG_*.BIN (table 0x06057020) and 0x0602FE84 PRG_EXPL.BIN to 0x06070000,
+    0x060366D8/E8 and MITS 0x0609DEB2/C2 SCR_GAMJ/E.PRS, 0x0603C5DC SDDRVS.TSK, 0x0603C5E8 MAP.BIN, 0x0603C7D4 (sound
+    RAM 0x05A0B000), 0x0603CFFC;
+  - an event's end and results: 0x06039EEC-0x0603A10A (11: SC_ECOMJ/E, SCR_NCOM, SCR_END, SCR_SIRY and the event's
+    SC_E*/SCR_N* by register, to 0x00298000-0x002C0000), 0x0603A862, MUTO 0x0609B6B2 (by register, to 0x002B0000),
+    0x0603E3FC RESULTJ.PRS, 0x06036A2E RANKING.PRS, 0x0604259C ALL_OVER.PRS.
+- 0x06024C56's sites, pool-word loads per image (not each classified as a call): 0x06024D92 59 calls (exe 3, EXPL 13,
+  KATA 4, MITS 6, MUTO 23, SAT2 5, SATO 5); 0x06024FA2 148 (exe 1, EXPL 20, KATA 12, MITS 50, MUTO 62, SAT2 2, SATO 1);
+  0x06024FF8 47 (exe 1, EXPL 11, KATA 3, MITS 4, MUTO 23, SAT2 3, SATO 2); 0x06025068 8 (MITS 6, MUTO 2). The overlays'
+  model and texture loads; none goes through 0x06047D64, so W16 doesn't bracket them.
+
+Against the hook:
+
+| Path | Sites | The hook today | An `LS_LOAD_BARRIER` on 0x06047D64 |
+|---|---|---|---|
+| 0x06047D64 (GFS_Load) | 36 calls | safe: the load runs inside one step on every console; the next slSynch meets at the bundle | covered |
+| 0x06024C56 (NwFread loop) | 3 calls in the exe, about 260 loads through its four entries | safe, the same | not covered; one entry hook on 0x06024C56 (as slSynch's) would cover all |
+| per-tick GFS_Nw* polls | 0 | | nothing for "poll to completion inside the step" |
+
+- A barrier here buys wall-clock alignment, not step alignment: each step already waits for every console's input, so
+  the step after a load has the same number everywhere. Run C (CPU cache timing alone) moved vblanks a step on 7 steps,
+  all loads, with WH_LOGIC equal at every step.
+- SGL holds SynchCount at 0 while no frame is handed over (vblank-in 0x06010244-0x0601028C; the flag it tests, gbr+0xA8,
+  is set at 0x0601A3B4), so a load leaves no backlog of fields and the slSynch after it waits for a vblank as usual
+  [static].
+- Fixture (not run): a load takes no step here, so "one console's load N steps late" becomes N more fields inside it.
+  The equivalent in rig/lsharness.py is a stall at the run after a load: a new `--stall-at RUN:FIELDS` (the helper sends
+  that console nothing for FIELDS fields while it waits on RUN), 4 seats `--scripted --logic` to 6000 runs, stalled at
+  4819 (speed skiing's end, run A) for 2, 30 and 300 fields, WH_LOGIC and the parts against run A. This audit predicts
+  equal at every step, the old check too.
+
 ## Hazards from likeagfeld (R11/switchboard#18, 2026-12-04)
 
 Their tags: [hw] seen on real Saturns, [emu] in emulation, [static] disassembly only. Then where this disc stands.
@@ -156,8 +227,9 @@ Their tags: [hw] seen on real Saturns, [emu] in emulation, [static] disassembly 
   skew would split (run E).
 - VBL roots (D5) [static]: W16 re-stores its callback after every wrapped load, which suggested the game re-registers
   in load paths (inferred). Here: it registers once (the census).
-- CD-DA (D2): 30 audio tracks; whether a screen advances on a track's end: not audited.
-- Non-blocking reads (D3): the NwFread loop 0x06024C56 blocks; per-tick GFS_Nw* polls in the overlays: not audited.
+- CD-DA (D2): 30 audio tracks. Here: nothing in the game reads a track's end or PAUSE (the D2 audit).
+- Non-blocking reads (D3): here every read blocks and no GFS_Nw* poll runs per tick, in the exe or an overlay (the D3
+  audit). W16's barriers bracket 0x06047D64's 36 calls but not the overlays' loads through 0x06024C56.
 - D11 [static]: PRG_KATA's 6 slSynch calls W16 never hooked: the step hooks slSynch's entry, so they step.
 - Hardware: they have no Winter Heat hardware run; their rate-2 A/B build was never played.
 
@@ -238,5 +310,5 @@ no new file: the game's writes went to the shared save in RAM. R11 had no WINTER
   console that stopped reading). Megamix saw a MiSTer stall in a stage load too (its Open item). Not chased: core repo.
 - The MiSTer sessions ran at 13-20 frames/s in events (full speed 30); the rig ran 29-30.
 - Real Saturn: session 7DCCCA07 (two real Saturns, 2026-12-04, before the check in parts) split at an event's end; its
-  cause is not known.
+  cause is not known. Fields per frame, D2 and D3 give no mechanism under this hook (above).
 - The bobsled heap words (above) are leftovers of uninitialised fields; nothing seen reads them for game state.
