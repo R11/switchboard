@@ -898,6 +898,17 @@ per DreamPi. Console A (`--lab-role A`) picks the session and both helpers start
 Everything lands in `--lab-dir/S<session>/` as JSON lines. `helper/tests/fake_linktest.py` is the disc's side for the
 tests (and runs as a process against a real helper).
 
+S6 and S7 (`lab_game.py`) play a game from recorded inputs between two link tests, through existing paths only. The
+EXIT step sends the disc back to its front. Console A's helper sends the other the game: disc, recording, stop frame,
+seats, pad width and delay. Each helper answers its front's HELLO with T_LOAD of that disc (a pick of its own, as
+PICK does; a MiSTer's core is reloaded). Each points its lockstep at a session file under the session's folder: the
+host's names the recording (`replay`, *Recorded inputs*), and `.hold` beside it is the stop frame, or the
+recording's end when that comes first. At that frame the host stops every console through the "host switches the
+game" end (LS_RESET), naming the link test disc. The console then gets T_LOAD of SBLINK, and linktest is identified
+again with the same session. The EXIT step is judged then: the game started and stopped at its planned frame.
+Recordings are `<id>.lsrec` in `--lab-recordings`; only the host reads one. A front that is not back within the
+step's budget fails the step, which goes again once at the end; a late front is still sent back to linktest.
+
 ### Asking, picking and the match rule (decision 4)
 
 A asks B; B accepts by asking A back (or declines). Then they are partners, and either picks a game

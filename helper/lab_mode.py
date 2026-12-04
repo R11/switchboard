@@ -6,6 +6,7 @@ files is imported. The pieces:
   lab_gate     the S0 version gate                 lab_matrix   the plan: S0-S8, the modem matrix, SB_LAB_CTL
   lab_seats    S5's virtual seats and FIFO stream  lab_stamps   per-hop H-stamps, H1 probes, NTP, CPU
   lab_check    the per-step completeness check     lab_bundle   one archive per DreamPi
+  lab_game     S6/S7: a game from recorded inputs between two link tests (the EXIT steps with a game)
 The wire is helper/labwire.py (R11's, with the disc-side builders the fake disc uses). Everything lands in
 --lab-dir/S<session>/ as JSON lines (events, results, stamps, probes, check, recovery, ntp, cpu, seats), gate.json and
 summary.json. Python 3.7+ (a DreamPi's python3). sbhelper hands itself in (attach), and labwire.sb is set to it, so a
@@ -20,6 +21,7 @@ import struct
 import time
 
 import lab_check
+import lab_game
 import lab_gate
 import lab_matrix
 import lab_seats
@@ -126,6 +128,7 @@ class Options:
         self.scale = kw.get("scale", 1.0)               # tests: every step length times this
         self.capture = kw.get("capture")                # callable(dir) -> stop callable, or None (tcpdump)
         self.session = kw.get("session")                # a fixed session id (tests)
+        self.recordings = kw.get("recordings")          # S6/S7's lsrec files, <id>.lsrec
 
 
 class Port:
@@ -188,11 +191,16 @@ class Lab:
         self.fifo = lab_seats.FifoRunner(self)
         self.checker = lab_check.Checker(self)
         self.recovery = lab_stamps.Recovery(self)
+        self.games = lab_game.Games(self)
         self.peer_hid = None
         self.peer_state = {}        # what the lab peer said: hello, gate, at (step name), stop
         self.at_since = {}
         self.at_sent = {}
         self.raw_ctl = None         # in a raw window: a parser for the RESULT that ends it
+        self.game_plan = None       # the host's plan for the game step it is at (lab_game.py)
+        self.game_plan_sent = -1e9
+        self.game_since = {}        # step name -> when this helper came to it
+        self.game_used = {}         # step name -> the host plan's n this helper ran (B)
         self.helper_md5 = _md5_file(self.opts.helper_file or getattr(sb, "__file__", None))
         self.capture_stop = None
         self.ltgo = None
@@ -231,6 +239,7 @@ class Lab:
             self._stop("console %s: linktest has no lab mode (LT_GO v%d): update the card" % (self.label, v["ver"]))
             return
         self.ltgo = v
+        self.games.call_open()
         if self.session is None:
             self._start_session()
         if self.session is not None:
@@ -248,9 +257,12 @@ class Lab:
         self.session = lab_session.Session(self.port, self.sid, plan, label=self.label,
                                            runners={lw.P_SEAT: self.seats, lw.P_FIFO: self.fifo,
                                                     lw.P_LINE: self.stamps, lw.P_DIAL: self.recovery,
-                                                    lw.P_IDENT: self.gate, lw.P_DECODE: self.seats},
+                                                    lw.P_IDENT: self.gate, lw.P_DECODE: self.seats,
+                                                    lw.P_EXIT: self.games},
                                            checker=self.checker.check)
         self.session.on_done = self._step_done
+        self.session.away_judge = self.games.judge
+        self.session.away_failed = self.games.away_failed
         self.session.next_ok = self._next_ok
         self.log.write("events", ev="session", session="%07X" % self.sid, plan=[s.name for s in plan])
         if self.opts.capture:
@@ -276,6 +288,10 @@ class Lab:
 
     def call_accepted(self):
         self.recovery.accepted()
+
+    def on_hello(self, caps, game):
+        """Server.handle(HELLO): a game step's front or game disc called in."""
+        self.games.on_hello(caps, game)
 
     def holding(self):
         s = self.session
@@ -351,7 +367,7 @@ class Lab:
             d = self.session.next_due()
             if d is not None:
                 due.append(d)
-        for part in (self.stamps, self.seats):
+        for part in (self.stamps, self.seats, self.games):
             d = part.next_due()
             if d is not None:
                 due.append(d)
@@ -365,6 +381,7 @@ class Lab:
             self.session.tick()
         self.stamps.tick()
         self.seats.tick()
+        self.games.tick()
         self._peer_resend()
 
     def _peer_resend(self):
@@ -432,12 +449,24 @@ class Lab:
             self.peer_state.setdefault("at", set()).add(m.get("step"))
             if m.get("step") in self.at_since and not m.get("reply"):
                 self._peer_send(dict(op="at", step=m.get("step"), reply=True))     # ours may have been lost
+        elif op == "game" and self.label != "A":
+            self.games.on_peer(m)
+        elif op == "game_ok":
+            self.peer_state.setdefault("game_ok", {})[m.get("step")] = m.get("n")
         elif op == "stop":
             self._stop("the other console's helper stopped: %s" % m.get("why"), tell=False)
 
     def _next_ok(self, step):
         """Steps marked sync start on both consoles together; a peer that does not come within PEER_WAIT_S is
-        logged and the step runs alone."""
+        logged and the step runs alone. A game step then waits for its plan (lab_game.py): the host's is sent until
+        the other helper has it, the other helper's comes from the host."""
+        if not self._barrier(step):
+            return False
+        if lab_game.is_game(step):
+            return self._game_plan_ready(step)
+        return True
+
+    def _barrier(self, step):
         if not step.meta.get("sync") or self.peer() is None:
             return True
         name = step.name
@@ -453,6 +482,52 @@ class Lab:
             self.log.write("events", ev="peer_not_there", step=name)
             return True
         return False
+
+    def _game_plan_ready(self, step):
+        now = self.clock()
+        name = step.name
+        since = self.game_since.setdefault(name, now)
+        if self.label == "A":
+            plan = self.game_plan
+            if plan is None or plan.get("step") != name:
+                plan = self.game_plan = self.games.host_plan(step)
+                self.game_plan_sent = -1e9
+            if self.peer() is None or plan.get("skip"):
+                if self.peer() is not None:
+                    self._peer_send(plan)       # the other helper skips it too
+                return True
+            if self.peer_state.get("game_ok", {}).get(name) == plan["n"]:
+                return True
+            if now - self.game_plan_sent >= PEER_RESEND_S:
+                self.game_plan_sent = now
+                self._peer_send(plan)
+            if now - since >= PEER_WAIT_S:
+                self.log.write("events", ev="peer_no_game_ok", step=name)
+                return True
+            return False
+        got = self.peer_state.get("game", {}).get(name)
+        if got is not None and got.get("n") != self.game_used.get(name):
+            return True
+        if now - since >= PEER_WAIT_S:
+            self.log.write("events", ev="no_game_plan", step=name)
+            return True
+        return False
+
+    def take_game_plan(self, step):
+        """The plan a game step runs with (lab_game.Games.prepare), once; the step's barrier is reset for a retry."""
+        for d in (self.at_since, self.at_sent, self.game_since):
+            d.pop(step.name, None)
+        self.peer_state.get("at", set()).discard(step.name)
+        if self.label == "A":
+            plan, self.game_plan = self.game_plan, None
+            if plan is None or plan.get("step") != step.name:
+                plan = self.games.host_plan(step)
+            return plan
+        got = self.peer_state.get("game", {}).get(step.name)
+        if got is None or got.get("n") == self.game_used.get(step.name):
+            return dict(op="game", step=step.name, skip="no game plan from the lab host")
+        self.game_used[step.name] = got.get("n")
+        return got
 
     def _hello(self):
         return dict(op="hello", role=self.label, session=None if self.sid is None else "%07X" % self.sid,
@@ -564,4 +639,5 @@ def options_from_args(a, here, state):
                    games_json=a.lab_games_json or os.path.join(here, "games.json"), commit=a.lab_commit,
                    ctl=a.lab_ctl, wrapper_out=a.lab_wrapper_out, peer=a.lab_peer,
                    helper_file=os.path.join(here, "sbhelper.py"), traces=a.lab_traces,
+                   recordings=a.lab_recordings or os.path.join(root, "recordings"),
                    service_cmd=service_command(a.lab_service_cmd), capture=tcpdump_capture(a.lab_capture))

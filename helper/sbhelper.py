@@ -7724,6 +7724,8 @@ class Helper:
                     (self.sat_menu or caps & CAP_LOADS_DISCS):
                 self.load = (LOBBY_PICK, LOAD_RETURN)
                 log.info("back to the room: our Saturn's switchboard returns to the Satiator menu (LOAD)")
+            if self.lab:  # lab mode hook (helper/lab_mode.py): a game step answers the front with T_LOAD (lab_game.py)
+                self.lab.on_hello(caps, self.game)
             log.info("HELLO ver %d caps %08X game %08X %r; name %r%s", ver, caps, self.game, self.title, name,
                      "; back from %08X" % was if was else "")
             nb = name.encode("ascii")
@@ -9457,6 +9459,8 @@ def build_parser():
     ap.add_argument("--lab-service-cmd", default=os.environ.get("SBHELPER_LAB_SERVICE_CMD"),
                     help="switches DreamPi between its own service and the lab wrapper: a command with {action} "
                          "(start or stop), e.g. 'sudo -n sh lab/dreampi_lab.sh {action}'")
+    ap.add_argument("--lab-recordings", default=os.environ.get("SBHELPER_LAB_RECORDINGS"),
+                    help="S6/S7's recorded inputs: <id>.lsrec files (default: recordings/ in --lab-dir)")
     ap.add_argument("--lab-capture", default=os.environ.get("SBHELPER_LAB_CAPTURE", "auto"),
                     help="a packet capture for the session: auto (tcpdump if present), off, or an interface")
     return ap

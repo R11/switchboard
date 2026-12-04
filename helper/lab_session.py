@@ -11,7 +11,10 @@ The rules it keeps (interface sections 2 and 5, our answers of 15:20Z, section 9
 - SD windows only between steps: a RESULT's GRANT, a pending SDREQ's before the next step (R4: a seq that is no
   result's or step's, here 0), and an ACK's flag 02 before its step runs (IDENT, EXIT). Everything to the console,
   control and peer packets included, is held for the window + 2 s or until LAB_SDDONE.
-- A step that fails or is incomplete repeats once at once, then once more at the end of the session.
+- A step that fails or is incomplete repeats once at once, then once more at the end of the session; a game step
+  (retry "end") only once, at the end: its console may need the whole session to come back.
+- An EXIT step is over when the disc calls back (LT_GO); away_judge(run) -> [problems] judges it then (a game step's
+  record), and away_failed(run) is told when its budget runs out.
 """
 
 import collections
@@ -62,7 +65,8 @@ def encode_params(probe, p):
 class Step:
     """One planned step. params: a dict (labwire.parse_params' keys). raw_s: the raw window's length when its ACK
     says raw. blobs: {blob id: bytes} sent with LAB_LOAD before the step. meta: what the plan says about it (setup,
-    service, profile, sync: both consoles start it together)."""
+    service, profile, sync: both consoles start it together). retry: True (once at once, once at the end), "end" (once,
+    at the end) or False."""
 
     def __init__(self, name, sstep, probe, params=None, budget=60, raw_s=0.0, expect_drop=False, meta=None,
                  blobs=None, retry=True):
@@ -95,6 +99,8 @@ class Run:
         self.helper = {}            # the helper's own records for this step (the checker reads them)
         self.outcome = None
         self.why = ""
+        self.skip = None            # a runner's prepare: why the step cannot run (it is skipped, never sent)
+        self.no_retry = False       # a judge: running it again cannot help
 
 
 class Session:
@@ -129,6 +135,8 @@ class Session:
         self.on_done = None         # callable(run)
         self.next_ok = None         # callable(step) -> bool: may it start now (a peer barrier)
         self.sd_log = []            # every SDDONE: the SD-window record
+        self.away_judge = None      # callable(run) -> [problems]: an EXIT step's verdict when the disc is back
+        self.away_failed = None     # callable(run): an EXIT step's budget ran out with the console away
 
     def _log(self, kind, **kw):
         self.port.log(kind, console=self.label, session="%07X" % self.session, **kw)
@@ -177,7 +185,8 @@ class Session:
             r.sent_t = None
         if r and r.state == "away":
             r.helper["back_s"] = round(now - r.started, 3)
-            self._finish(r, DONE)
+            problems = list(self.away_judge(r)) if self.away_judge else []
+            self._finish(r, INCOMPLETE if problems else DONE, "; ".join(problems))
 
     def call_closed(self, why):
         now = self.port.now()
@@ -373,6 +382,11 @@ class Session:
         runner = self.runners.get(step.probe)
         if runner is not None and hasattr(runner, "prepare"):
             runner.prepare(r, self)
+        if r.skip:
+            self._log("step", step=step.name, sstep=step.sstep, probe=lw.PROBES[step.probe], seq=r.seq,
+                      attempt=attempt, skip=r.skip, meta=step.meta)
+            self._finish(r, SKIPPED, r.skip)
+            return
         self._log("step", step=step.name, sstep=step.sstep, probe=lw.PROBES[step.probe], seq=r.seq, attempt=attempt,
                   params=_jsonable(r.params), budget=step.budget, meta=step.meta)
         self._send_blobs(r)
@@ -410,14 +424,19 @@ class Session:
     def _finish(self, r, outcome, why=""):
         if r.state == "over":
             return
+        if r.state == "away" and outcome == FAILED and self.away_failed:
+            self.away_failed(r)
         r.outcome, r.why, r.state = outcome, why, "over"
         if self.run is r:
             self.run = None
         self.history.append(r)
         self._log("step_over", step=r.step.name, seq=r.seq, attempt=r.attempt, outcome=outcome, why=why,
                   secs=round(self.port.now() - r.started, 3))
-        if outcome in (FAILED, INCOMPLETE) and r.step.retry and not self.stopped:
-            if r.attempt == 0:
+        if outcome in (FAILED, INCOMPLETE) and r.step.retry and not self.stopped and not r.no_retry:
+            if r.step.retry == "end":
+                if r.attempt == 0:
+                    self.at_end.append((r.step, 1))         # once, at the end
+            elif r.attempt == 0:
                 self.queue.appendleft((r.step, 1))          # once at once
             elif r.attempt == 1:
                 self.at_end.append((r.step, 2))             # once more at the end

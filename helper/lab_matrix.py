@@ -46,8 +46,13 @@ DIAL_BUDGET = 90
 AA_FIELDS, MATRIX_FIELDS = 180 * 60, 60 * 60
 SEAT_FIELDS = 300 * 60
 FIFO = dict(start_bps=480, step_bps=120, steps=8, fields_per_step=120, most=48)
-EXIT_BUDGET = {6: 360, 7: 300}
+# S6/S7 (lab_game.py, agreed on #20 at 19:03Z): the disc, its recording (<id>.lsrec in --lab-recordings) and the frame
+# every console stops at (None: the recording's end). S6 stops 1800 frames (30 s) past 7DCCCA07's split at 4160. The
+# budget covers the front's return, two disc loads, the game and linktest's return.
+EXIT_BUDGET = {6: 480, 7: 360}
 GAMES = {6: "SBWH4", 7: "SBBOMB"}
+RECORDINGS = {6: "SBWH4", 7: "SBBOMB"}
+STOP_FRAME = {6: 4160 + 1800, 7: None}
 
 
 def _line(name, sstep, fields, stamped=1, meta=None):
@@ -120,7 +125,9 @@ def plan(lab, which, session):
     if not short:
         for sstep in (6, 7):
             steps.append(ls.Step("S%d EXIT to %s" % (sstep, GAMES[sstep]), sstep, lw.P_EXIT, dict(why=sstep),
-                                 budget=EXIT_BUDGET[sstep], expect_drop=True, meta=dict(sync=True, game=GAMES[sstep])))
+                                 budget=EXIT_BUDGET[sstep], expect_drop=True, retry="end",
+                                 meta=dict(sync=True, game=GAMES[sstep], rec=RECORDINGS[sstep],
+                                           stop=STOP_FRAME[sstep])))
     # S8: the A/A control again on the untouched service, then END
     steps += [_dial("S8 dial default", 8, "default", "S8-default", "dreampi"),
               _line("S8 A/A line", 8, f(AA_FIELDS), meta=dict(aa="S8")),
