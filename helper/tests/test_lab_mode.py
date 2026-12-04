@@ -241,6 +241,22 @@ class Retries(LabCase):
         self.assertTrue(all(r.outcome == "incomplete" and "fell back" in r.why for r in dials))
 
 
+class Missed(LabCase):
+    def test_fields_missed_is_checked_on_a_satiator_console(self):
+        """The step's own window after its RESULT cannot explain a miss in a common block frozen before it (review of
+        #27, finding 4); IDENT's window before it runs (ACK flag 02) can."""
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b = self.bench(cfg=disc_cfg(missed={"LINE": 5, "IDENT": 3}), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line])
+        self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
+        out = {(n, a): (o, r.why) for (n, a, o), r in zip(b.outcomes(), b.lab.session.history)}
+        self.assertEqual(out[("S0 IDENT", 0)][0], "done")
+        self.assertEqual(out[("S1 A/A line", 0)][0], "incomplete")
+        self.assertIn("5 fields missed outside an SD window", out[("S1 A/A line", 0)][1])
+        r = b.lab.session.history[1]
+        self.assertEqual([x["inside"] for x in r.helper["sddone"]], [False])     # its own window, after RESULT
+
+
 class Gate(LabCase):
     def stop_of(self, cfg, secs=60, **opt):
         b = self.bench(cfg=cfg, **opt)

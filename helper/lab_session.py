@@ -231,8 +231,11 @@ class Session:
             self._log("sdreq", pending=m["pending"])
         elif t == lw.T_SDDONE:
             over = m["status"] != 0 or m["overruns"] > 0 or m["fields"] * FIELD_S * 1000 > self.sd_window_ms
+            # inside: the window came before the step ran (ACK flag 02: IDENT, EXIT), so it is within the step's
+            # common block; a RESULT's window comes after the block was frozen
+            inside = bool(self.run is not None and self.run.state == "sdfirst")
             rec = dict(seq=self.hold_seq, status=m["status"], bytes=m["bytes"], commands=m["commands"],
-                       fields=m["fields"], slowest=m["slowest"], overruns=m["overruns"], overrun=over)
+                       fields=m["fields"], slowest=m["slowest"], overruns=m["overruns"], overrun=over, inside=inside)
             self.sd_log.append(rec)
             self._log("sddone", **rec)
             if self.run is not None:

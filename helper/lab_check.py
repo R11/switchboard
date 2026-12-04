@@ -50,7 +50,7 @@ class Checker:
             irq_off = run.params.get("irq", 1) == 0           # R16: no interrupt, so no ticks per field
             if not (irq_off and com["tpf16"] == 0) and not TPF16_RANGE[0] <= com["tpf16"] <= TPF16_RANGE[1]:
                 p.append("ticks per field x16 %d out of range" % com["tpf16"])
-            sd = [x for x in run.helper.get("sddone", [])]
+            sd = [x for x in run.helper.get("sddone", []) if x.get("inside")]     # windows within the block only
             if com["missed"] and not sd:                        # R13: signed, either way is a wrong readout
                 p.append("%d fields missed outside an SD window: the readout is wrong" % com["missed"])
             if not run.helper.get("commons_agree", True):
