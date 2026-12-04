@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""dreampi_lab.py: the lab-only answer wrapper (#20). Upstream is a stand-in of DreamPi's netlink on a fake clock,
+under dreampi_answer's patch as dreampi_lab.py's hook applies it.
+python3 -m unittest -v test_dreampi_lab"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import textwrap
+import types
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import dreampi_answer  # noqa: E402
+import dreampi_lab as lab  # noqa: E402
+
+
+class Clock(object):
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+class Port(object):
+    """A modem port: each written command gets the scripted reply lines (default OK); ATA gets CONNECT."""
+
+    def __init__(self, replies=None):
+        self.tx, self.rx, self.replies = [], b"", dict(replies or {})
+
+    def write(self, b):
+        self.tx.append(b)
+        cmd = b.strip().decode("ascii")
+        if cmd == "ATA":
+            self.rx += b"CONNECT 14400\r\n"
+        else:
+            self.rx += (self.replies.get(cmd, "OK") + "\r\n").encode("ascii")
+
+    def read(self, n=1):
+        c, self.rx = self.rx[:n], self.rx[n:]
+        return c
+
+    @property
+    def in_waiting(self):
+        return len(self.rx)
+
+
+def upstream():
+    m = types.ModuleType("netlink")
+
+    class Modem(object):
+        def __init__(self, ser):
+            self._serial = ser
+
+    class Netlink(object):
+        def __init__(self, ser, dial):
+            self.modem, self.dial_string, self.resets = Modem(ser), dial, 0
+
+        def modem_answer(self):
+            return True
+
+        def reset(self):
+            self.resets += 1
+
+    m.Modem, m.Netlink = Modem, Netlink
+    return m
+
+
+class Core(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.ctl, self.out = os.path.join(self.d, "ctl.json"), os.path.join(self.d, "out.jsonl")
+        self.clock = Clock()
+        saved = dreampi_answer.now, dreampi_answer.pause
+        self.addCleanup(setattr, dreampi_answer, "pause", saved[1])
+        self.addCleanup(setattr, dreampi_answer, "now", saved[0])
+        dreampi_answer.now, dreampi_answer.pause = self.clock, self.clock.sleep
+
+    def wrap(self, m):
+        """As dreampi_lab's hook does: dreampi_answer's patch, then the lab's on top."""
+        dreampi_answer.patch(m)
+        return lab.patch_lab(m, self.ctl, self.out, self.clock, self.clock.sleep)
+
+    def write_ctl(self, **kw):
+        c = dict(setup="ec_off", answer_at=["AT\\N0", "AT%C0"], stats_at=["AT&V1"], deadline=self.clock.t + 600)
+        c.update(kw)
+        with open(self.ctl, "w") as f:
+            json.dump(c, f)
+
+    def events(self):
+        with open(self.out) as f:
+            return [json.loads(line) for line in f]
+
+    def test_setup_commands_go_alone_before_ata_and_are_recorded(self):
+        self.write_ctl()
+        m = upstream()
+        self.assertTrue(self.wrap(m))
+        port = Port({"AT%C0": "ERROR"})
+        self.assertTrue(m.Netlink(port, "7926").modem_answer())
+        self.assertEqual([b.strip() for b in port.tx], [b"AT\\N0", b"AT%C0", b"ATA"])
+        ev = [e for e in self.events() if e["ev"] == "answer_at"]
+        self.assertEqual([(e["cmd"], e["result"]) for e in ev], [("AT\\N0", "OK"), ("AT%C0", "ERROR")])
+        self.assertEqual(ev[0]["setup"], "ec_off")
+
+    def test_no_control_is_the_plain_answer(self):          # the A/A control's wrapper half
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        m.Netlink(port, "7926").modem_answer()
+        self.assertEqual([b.strip() for b in port.tx], [b"ATA"])
+
+    def test_expired_control_is_ignored(self):
+        self.write_ctl(deadline=self.clock.t - 1)
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        m.Netlink(port, "7926").modem_answer()
+        self.assertEqual([b.strip() for b in port.tx], [b"ATA"])
+
+    def test_other_dial_codes_are_untouched(self):
+        self.write_ctl()
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        self.assertTrue(m.Netlink(port, "1234").modem_answer())
+        self.assertEqual(port.tx, [])                       # upstream's own answer (the stand-in writes nothing)
+
+
+if __name__ == "__main__":
+    unittest.main()
