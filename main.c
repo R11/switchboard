@@ -719,6 +719,8 @@ static bool to_satiator(void)
     if (g_helper) helper_leave();
     else if (g_open && saturn_io_modem_dcd() == 1) helper_hang_up();
     link_close();
+    /* A+B+C+Start held through the reset boots the BIOS CD player: wait for its release, at most 8 s. */
+    for (uint32_t end = g_frames + 8u * g_fps; before(end) && (pad_read() & PAD_ABCS) == PAD_ABCS;) wait_frames(1);
     int r = satiator_return();
     return r != -1 && r != -3;
 }
