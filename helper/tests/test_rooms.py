@@ -400,6 +400,102 @@ class Start(Rooms):
         self.assertEqual((a.want, d.want), (0, 0))              # the start is used up
         self.assertTrue(a.rooms.room().playing)
 
+    def test_a_watcher_still_loading_at_a_sync_point_never_holds_the_seats_and_watches_from_the_next_start(self):
+        a, b, c, d = self.group("A", "B", "C", "D")
+        out = {}
+        for l in (a, b, c, d):
+            l.ls = sb.Lockstep(l)
+            out[l.name] = bytearray()
+            l.ls.deliver = (lambda buf: lambda data: buf.extend(data) or True)(out[l.name])
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        for l in (b, c, d):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 4, 5, "joined")
+        d.rooms.seat(d.hid, None)                               # D watches
+        self.until(lambda: self.watching(a) == ["D"], 5, "D watches")
+        sync = sb.LS_SYNC[1]
+
+        def session(d_pad):
+            """The room's start; A, B and C reach a sync point at run 20 and are ready at once, D as d_pad says."""
+            self.assertEqual(a.rooms.start(), (0, 3))
+            self.advance(1.0)
+            self.assertIn(d.hid, a.rooms.room().start["watchers"])
+            for l in (a, b, c, d):
+                l.set_local(game=BM, where=sb.W_SWITCHBOARD)
+            self.advance(2.0)
+            for l in (a, b, c, d):
+                out[l.name].clear()
+                self.assertTrue(l.ls.go(BM), l.name)
+            for run in range(60):
+                info = sb.LS_VALID | 5 if run % 4 == 0 else 0  # every console's state hash: the same game
+                for l, seat in ((a, 0), (b, 1), (c, 2)):
+                    l.ls.from_saturn(sb.ls_up(run, sync if 20 <= run < 30 else pad_of(seat)(run), info))
+                if d.ls.sid is not None:
+                    d.ls.from_saturn(sb.ls_up(run, d_pad(run), info))
+                self.advance(0.05, dt=0.05)
+            return {n: [r for _, r in sb.LsDownParser(3).feed(bytes(out[n]))] for n in "ABCD"}
+
+        frames = session(lambda run: 0x01)                      # D's drive is slow: it never says ready
+        release = 20 + BM_DELAY
+        self.assertGreaterEqual(a.ls.relay.next, 60)            # the seats never waited for D
+        self.assertEqual(frames["A"][release], bytes([sync] * 3))
+        self.assertIsNone(d.ls.sid)                             # D's helper took it out of the game
+        self.assertEqual(d.rooms.news[1], "Watching from the next round - you were still loading")
+        self.assertLessEqual(len(frames["D"]), release)        # D never got the release: its game never split off
+        self.assertEqual(frames["D"], frames["A"][:len(frames["D"])])
+        self.assertEqual(self.watching(a), ["D"])               # still in the room, watching
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.advance(3.0)
+        frames = session(lambda run: sync if 18 <= run < 30 else 0x01)    # the next start: D in again, ready in time
+        self.assertEqual(d.ls.relay, None)
+        self.assertIsNotNone(d.ls.sid)
+        self.assertEqual((a.ls.relay.dead, a.ls.relay.desync), (set(), 0))
+        self.assertGreaterEqual(min(len(v) for v in frames.values()), 60)
+        for n in "BCD":
+            self.assertEqual(frames[n][:60], frames["A"][:60], n)
+
+    def test_a_host_that_watches_and_is_still_loading_at_a_sync_point_is_held_there_and_the_seats_play_on(self):
+        a, b, c = self.group("A", "B", "C")
+        out = {}
+        for l in (a, b, c):
+            l.ls = sb.Lockstep(l)
+            out[l.name] = bytearray()
+            l.ls.deliver = (lambda buf: lambda data: buf.extend(data) or True)(out[l.name])
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        a.rooms.seat(a.hid, None)                               # the host watches; B and C play
+        self.until(lambda: self.watching(a) == ["A"], 5, "A watches")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        for l in (a, b, c):
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        for l in (a, b, c):
+            self.assertTrue(l.ls.go(BM), l.name)
+        sync = sb.LS_SYNC[1]
+        for run in range(60):
+            info = sb.LS_VALID | 5 if run % 4 == 0 else 0
+            for l, seat in ((b, 0), (c, 1)):
+                l.ls.from_saturn(sb.ls_up(run, sync if 20 <= run < 30 else pad_of(seat)(run), info))
+            a.ls.from_saturn(sb.ls_up(min(run, 20 + BM_DELAY), 0x01, info if run <= 20 else 0))
+            self.advance(0.05, dt=0.05)
+        frames = {n: [r for _, r in sb.LsDownParser(3).feed(bytes(out[n]))] for n in "ABC"}     # P1's seat is empty
+        release = 20 + BM_DELAY
+        self.assertIsNotNone(a.ls.sid)                          # the host's session runs on: it bundles for B and C
+        self.assertGreaterEqual(a.ls.relay.next, 60)
+        self.assertEqual(frames["B"][release], bytes([sync] * 3))
+        self.assertGreaterEqual(min(len(frames["B"]), len(frames["C"])), 60)
+        self.assertLessEqual(len(frames["A"]), release)        # A's own Saturn never got the release
+        self.assertEqual(a.rooms.news[1], "Watching from the next round - you were still loading")
+
     def test_a_second_start_press_is_harmless_and_seats_wait_for_the_game(self):
         a, b = self.group("A", "B")
         a.rooms.create()
