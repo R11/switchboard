@@ -76,6 +76,9 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
 - The UART is read only in main-loop context: at the step, while waiting for a bundle, and through SGL's idle
   callback (gbr+972, which slSynch calls while it waits for the vblank), so the 16-byte FIFO is read through an event's
   two-field frame. No interrupt touches the cart.
+- The check (lsnet LS_PARTS) comes in four parts by run: slRandom ^ the main loop's frame clock, SGL's fields per
+  frame, the field count 0x06061DC4, and the drive's status code with HIRQ's PEND (CR1 and HIRQ read at the step).
+- While the step waits for a bundle (lsnet LS_FREEZE) hook_vbl samples port 1 and does not call the game's callback.
 - Built with `-mhitachi` (hook_vbl runs in the vblank-in interrupt).
 
 ## Game facts (stock disc)

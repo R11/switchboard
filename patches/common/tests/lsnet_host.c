@@ -12,8 +12,10 @@
  *   wait           ls_wait() for the current run's bundle: only with the bundle in or the carrier lost (else it spins)
  *   leave N        (-DLS_PADW=12) LS_LEAVE_OF from now on: 1 our player leaves, 0 not
  *   tx             ls_tx(): the up queue's next FIFO window (-DLS_PADW=12; a pad or slot is HEX of its bytes)
+ *   part P HEX     (-DLS_PARTS) ls_part(P) from now on
  * stdout: "B run pads" per bundle consumed, "T bytes" per command that sent, then
- * "E rx_bad resets v2 v3 every seats". -DLS_DROP_RESETS builds it as a hook that resets on a lost call. */
+ * "E rx_bad resets v2 v3 every seats in_wait after": in_wait the MSR reads ls_waiting() said yes to, after its answer at
+ * the end (-1 -1 without -DLS_FREEZE). -DLS_DROP_RESETS builds it as a hook that resets on a lost call. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +28,8 @@ static unsigned char tx[4096];
 static int ntx;
 
 static void hex_in(const char *h);
+static int waiting_now(void);
+static int in_wait;
 
 static unsigned char ls_rd(int r)
 {
@@ -35,6 +39,7 @@ static unsigned char ls_rd(int r)
         return 0x60 | (fifo_head != fifo_tail) | (r ? 2 : 0);
     }
     if (r == 24) {
+        in_wait += waiting_now();
         if (!*seq_at)
             return dcd ? 0x80 : 0;
         r = *seq_at++ == '1' ? 0x80 : 0;
@@ -60,6 +65,27 @@ static int leave;
 static unsigned long ls_hash(void)
 {
     return 0x2A;
+}
+#endif
+
+#ifdef LS_PARTS
+static unsigned long parts[4];
+
+static unsigned long ls_part(int p)
+{
+    return parts[p];
+}
+#endif
+
+#ifdef LS_FREEZE
+static int waiting_now(void)
+{
+    return ls_waiting();
+}
+#else
+static int waiting_now(void)
+{
+    return 0;
 }
 #endif
 
@@ -157,6 +183,10 @@ int main(void)
             ls_send(pad_in(arg), (unsigned char)b);
         } else if (sscanf(line, "dcdseq %63s %8191s", seq, later) == 2) {
             seq_at = seq;
+#ifdef LS_PARTS
+        } else if (sscanf(line, "part %u %x", &a, &b) == 2) {
+            parts[a & 3] = b;
+#endif
         } else if (sscanf(line, "leave %u", &a) == 1) {
             leave = (int)a;
 #if LS_PADW == LS_TRANSPORT
@@ -170,6 +200,10 @@ int main(void)
         }
         flush_tx();
     }
-    printf("E %u %d %u %u %u %u\n", S.aux[LS_RX_BAD], resets, S.v2, S.v3, S.every, S.seats);
+#ifdef LS_FREEZE
+    printf("E %u %d %u %u %u %u %d %d\n", S.aux[LS_RX_BAD], resets, S.v2, S.v3, S.every, S.seats, in_wait, ls_waiting());
+#else
+    printf("E %u %d %u %u %u %u -1 -1\n", S.aux[LS_RX_BAD], resets, S.v2, S.v3, S.every, S.seats);
+#endif
     return 0;
 }

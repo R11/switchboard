@@ -39,6 +39,13 @@ MUTATIONS = [
     ("transport: the leave never said", "(LS_LEAVE_OF(pad) ? LS_LEAVING : 0);", "(0 ? LS_LEAVING : 0);"),
     ("transport: 17 bytes in one FIFO window", "    int n = 16;\n\n    if (S.txh == S.txt", "    int n = 17;\n\n    if (S.txh == S.txt"),
     ("transport: a slot's last word not compared", " || a->w[2] != b->w[2]", ""),
+    ("parts: the check never in parts", "    return p ? ls_fold(ls_part(p)) : ls_hash();", "    return ls_hash();"),
+    ("parts: the part by the wrong runs", "    int p = (int)(S.run >> 2) & 3;", "    int p = (int)S.run & 3;"),
+    ("parts: a part not folded", "    return p ? ls_fold(ls_part(p)) : ls_hash();", "    return p ? ls_part(p) : ls_hash();"),
+    ("parts: a wait's packets do not say so", "#define LS_CAPS LS_CAP_PARTS", "#define LS_CAPS 0"),
+    ("parts: the wait's end does not say so", "                ls_send(S.up_pad, LS_CAPS);", "                ls_send(S.up_pad, 0);"),
+    ("freeze: waiting never said", "#define LS_WAIT_IN() (LS_WAITED = 2)", "#define LS_WAIT_IN() (LS_WAITED = 1)"),
+    ("freeze: waiting never ends", "#define LS_WAIT_OUT() (LS_WAITED = 1)", "#define LS_WAIT_OUT() (LS_WAITED = 2)"),
     ("an overrun's FIFO kept", "        while (ls_rd(LS_LSR) & 1)\n            (void)ls_rd(LS_RBR);\n        s &= ~1;", "        ;"),
 ]
 

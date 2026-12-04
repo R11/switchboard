@@ -292,6 +292,9 @@ LS_REPORT_S = 10.0
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
+LS_CAP_PARTS = 0x01         # info without LS_VALID (a wait's packets): the hook's check comes in parts (lsnet LS_PARTS)
+LS_PARTS = ("state", "fpf", "fields", "cd")     # ... the check at run r is part (r >> 2) & 3
+LS_HINTS = ("cd",)          # parts that may differ in a game that has not split: counted apart, never a desync
 LS_SYNC = {1: 0xFF, 2: 0xFFFF, LS_TRANSPORT: (1 << 96) - 1}  # a pad no D-pad can press: the console waits at one of
                                                              # its game's sync points (a transport hook sends none)
 LS_ABSENT = {1: 0xFE, 2: 0xFFFE, LS_TRANSPORT: (1 << 96) - 2}    # no console in this seat at the start: no pad
@@ -2822,6 +2825,10 @@ class LsRelay:
         self.absent = set()             # ports with nobody at the start: their pad is unplugged for the session
         self.desync = 0
         self.first_desync = None
+        self.parts = False              # the hooks check in parts (LS_PARTS), as the host's own Saturn says
+        self.part_first = {}            # part -> (the frame it first differed at, the last frame it was equal or None)
+        self.part_ok = {}               # part -> the last frame every console's check of it was equal
+        self.hints = 0                  # LS_HINTS checks that differed
         self.late = 0
         self.last = [0] * self.nsrc     # frames each source's pad was the last one in
         self.hold = None                # bundle nothing from this frame on: every console stops at the same run
@@ -2952,6 +2959,19 @@ class LsRelay:
             out.append(self.next - 1)
         return out
 
+    def parts_text(self):
+        """Each part's first differing check (and the last equal one before it), when the hooks check in parts."""
+        if not self.parts:
+            return ""
+        def one(p):
+            if p not in self.part_first:
+                return "%s -" % p
+            f, ok = self.part_first[p]
+            return "%s %d%s" % (p, f, "" if ok is None else " (equal at %d)" % ok)
+        return "; checks first differed: %s; %s differed %d times" % (
+            ", ".join(one(p) for p in LS_PARTS if p not in LS_HINTS), "/".join(LS_HINTS), self.hints) + \
+            "".join(" (first %s)" % one(p) for p in LS_HINTS if p in self.part_first)
+
     def heard_from(self, src):
         self.heard[src] = self.clock()
 
@@ -2982,11 +3002,20 @@ class LsRelay:
             return
         row = self.hashes.setdefault(frame, {})
         row[src] = h
-        if len(set(row.values())) > 1 and not row.get("bad"):
+        part = LS_PARTS[frame >> 2 & 3] if self.parts else None
+        vals = [v for k, v in row.items() if k != "bad"]
+        if len(set(vals)) > 1 and not row.get("bad"):
             row["bad"] = True
-            self.desync += 1
-            if self.first_desync is None:
-                self.first_desync = (frame, dict((k, v) for k, v in row.items() if k != "bad"))
+            if part is not None and part not in self.part_first:
+                self.part_first[part] = (frame, self.part_ok.get(part))
+            if part in LS_HINTS:
+                self.hints += 1
+            else:
+                self.desync += 1
+                if self.first_desync is None:
+                    self.first_desync = (frame, dict((k, v) for k, v in row.items() if k != "bad"))
+        elif part is not None and part not in self.part_first and len(vals) >= max(2, len(self.consoles)):
+            self.part_ok[part] = max(frame, self.part_ok.get(part, -1))
         for f in [f for f in self.hashes if f < self.next - LS_KEEP]:
             del self.hashes[f]
 
@@ -3016,6 +3045,7 @@ class LsFeed:
         self.aux_raw = {}
         self.aux = dict((k, 0) for k in LS_AUX[1:])
         self.hashes = []                # (frame, hash) not yet passed on
+        self.parts = False              # its hook's checks come in parts (LS_CAP_PARTS in a wait's packet)
         self.digest = hashlib.sha1()
         self.digests = []               # (frames, hex) at each LS_DIGEST_EVERY
         self.last_rx = clock()
@@ -3065,6 +3095,8 @@ class LsFeed:
         for fr8, pad, info, lead in self.parser.feed(data):
             self.packets += 1
             self.stalled = bool(info & LS_STALL)
+            if info & LS_CAP_PARTS and not info & LS_VALID:
+                self.parts = True
             if self.parser.v2 and not self.v2:
                 self.v2, self.queue = True, self.queue_v2
             if not self.v2:
@@ -3167,8 +3199,9 @@ class LsFeed:
         if not self.v3:
             return "A6 (queue %d)" % self.queue
         h = sorted(x for _, x in self.held)
-        return "A4 (queue %d, %s, bundles held over the last %d runs: fewest %s, median %s, most %s)" % (
-            self.queue, "every run" if self.every else "every %d runs" % LS_UPK, LS_LOWER_RUNS,
+        return "A4 (queue %d, %s%s, bundles held over the last %d runs: fewest %s, median %s, most %s)" % (
+            self.queue, "every run" if self.every else "every %d runs" % LS_UPK,
+            ", checks in parts" if self.parts else "", LS_LOWER_RUNS,
             *(("-",) * 3 if not h else (h[0], h[len(h) // 2], h[-1])))
 
     def want_every(self):
@@ -3694,8 +3727,8 @@ class Lockstep:
                      f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
         if self.relay:
             r = self.relay
-            s += "; desyncs %d%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
-                r.desync, " (first at frame %d: %r)" % r.first_desync if r.first_desync else "",
+            s += "; desyncs %d%s%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
+                r.desync, " (first at frame %d: %r)" % r.first_desync if r.first_desync else "", r.parts_text(),
                 sorted(x + 1 for x in r.dead) or "none", r.late, "/".join(map(str, r.last)),
                 " ".join("%s:%s" % (k + 1 if isinstance(k, int) else k, "/".join(str(v.get(x, "-")) for x in LS_AUX[1:]))
                          for k, v in sorted(self.stats.items(), key=lambda kv: str(kv[0]))))
@@ -3716,6 +3749,7 @@ class Lockstep:
         if self.host:
             for frame, pad in new:
                 self.relay.put(self.src, frame, pad)
+            self.relay.parts = self.relay.parts or f.parts     # every console runs the host's disc
             for fr, h in f.hashes:
                 self.relay.put_hash(self.src, fr, h)
             f.hashes = []
@@ -7916,7 +7950,8 @@ class Companion:
                    "host": L.rooms.name_of(ls.host_hid), "you_host": ls.host, "started": ls.active,
                    "you": {"seat": None if ls.seat is None else ls.seat + 1, "stalls": f.aux["stalls"],
                            "drops": f.aux["drops"], "rx_bad": f.aux["rx_bad"], "runs": f.run + 1},
-                   "report": None, "desyncs": ls.relay.desync if ls.relay else None, "sid": "%08x" % ls.sid}
+                   "report": None, "desyncs": ls.relay.desync if ls.relay else None, "sid": "%08x" % ls.sid,
+                   "first_differed": dict((p, f) for p, (f, _) in ls.relay.part_first.items()) if ls.relay else None}
             h = ls.health
             if h:
                 rows = [dict(x, seat=i + 1, name=names[i]) for i, x in enumerate(h["rows"][:len(names)])]
