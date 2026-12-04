@@ -435,6 +435,68 @@ class NoShow(test_rooms.Rooms):
         self.hello_game(h, call, BM, DISC | sb.CAP_LOADS_DISCS)
         self.assertEqual(self.poll(h, call)[0], sb.T_START)
 
+    def mister_back_after(self, back):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        call = h.new_call()
+        call["hello"], h.game = True, BM
+        self.run_runs([a, b], 10)
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        self.assertEqual(launcher.loads, 1)
+        sid = c.ls.sid
+        h.call_ended(call)                                              # load_core drops the call
+        self.wait(back, h)                                              # core + disc boot + dial
+        self.assertEqual(c.ls.sid, sid)
+        call = h.new_call()
+        self.hello_game(h, call, BM, DISC)
+        t, _, body = self.poll(h, call)
+        self.assertEqual((t, body), (sb.T_START, c.ls.start_body))
+
+    def test_a_mister_whose_call_drops_on_the_retry_gets_start_25s_later(self):
+        self.mister_back_after(25)
+
+    def test_a_mister_whose_call_drops_on_the_retry_gets_start_40s_later(self):
+        self.mister_back_after(40)
+
+    def satiator_back_after(self, back):
+        a, b, c = ls = self.room3()
+        h = self.helper(c)
+        call = h.new_call()
+        call["hello"], h.game, h.saturn_caps = True, BM, DISC | sb.CAP_LOADS_DISCS
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        sid = c.ls.sid
+        h.call_ended(call)                                              # its player resets the console
+        self.wait(back, h)                                              # menu boot + Online + dial
+        self.assertEqual(c.ls.sid, sid)
+        call = h.new_call()
+        self.hello_game(h, call, 0, MENU)
+        t, _, body = self.poll(h, call)
+        self.assertEqual((t, struct.unpack(">I", body[:4])[0]), (sb.T_LOAD, BM))
+
+    def test_a_satiator_reset_slowly_after_the_retry_gets_load_25s_later(self):
+        self.satiator_back_after(25)
+
+    def test_a_satiator_reset_slowly_after_the_retry_gets_load_40s_later(self):
+        self.satiator_back_after(40)
+
+    def test_a_retried_seat_that_never_comes_back_is_still_let_go(self):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        call = h.new_call()
+        call["hello"], h.game = True, BM
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        h.call_ended(call)
+        self.wait(50, h)
+        call = h.new_call()                                             # back, then gone again before its GO
+        self.hello_game(h, call, BM, DISC)
+        h.call_ended(call)
+        self.wait(sb.LS_NO_SHOW_S - 60, h)
+        self.assertIsNotNone(c.ls.sid)
+        self.wait(15, h)                                                # the wait counts from the retry
+        self.assertIsNone(c.ls.sid)
+
     def test_a_console_back_without_the_retry_leaves_as_before(self):
         a, b, c = ls = self.room3()
         launcher, shelf = self.mister()

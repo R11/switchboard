@@ -4280,8 +4280,10 @@ class Lockstep:
         self._try_start(now)
         if self.sid is None:
             return
-        if self.pending and now - self.t0 >= LS_PENDING_S:
-            self.end("our Saturn did not take the START in %.0f s" % LS_PENDING_S)
+        # After the boot retry the console reloads or is reset and calls back: wait as long as the host's no-show rule.
+        since, limit = (self.t0, LS_PENDING_S) if self.boot_retry is None else (self.boot_retry, LS_NO_SHOW_S)
+        if self.pending and now - since >= limit:
+            self.end("our Saturn did not take the START in %.0f s" % limit)
             return
         self._boot_check(now)
         if self.host:
