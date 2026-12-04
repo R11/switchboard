@@ -22,6 +22,7 @@ real hardware.
 | You want to | Read |
 |---|---|
 | Play: set up a DreamPi, MiSTer, Satiator or CD | [docs/player-setup.md](docs/player-setup.md) |
+| Play in an emulator (Beetle) | [docs/emulator.md](docs/emulator.md) |
 | Install the helper on your own DreamPi | [docs/dreampi.md](docs/dreampi.md) |
 | Make the online discs from your own images | [docs/patch-your-own.md](docs/patch-your-own.md) |
 | Do any of this on Windows | [docs/windows.md](docs/windows.md) |

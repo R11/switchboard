@@ -16,6 +16,8 @@ The MiSTer's Switch Pro pad is unbound for the virtual pad and bound again at th
 import json, os, re, signal, socket, subprocess, sys, time
 from pathlib import Path
 
+from kit import PROBE_SRC
+
 HERE = Path(__file__).resolve().parent
 SWB = HERE.parent
 RIG = Path(os.environ.get("RIG_DIR", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/"
@@ -145,8 +147,9 @@ def start(out, media, cue):
     ini = out / "mac-netlink.ini"
     ini.write_text("[helper]\ncode = 7926\nport = 20011\npath = %s\nargs = --state-file %s\n"
                    % (SWB / "helper/sbhelper.py", mac / "sbhelper_state.json"))
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(RIG), NLB=str(NLB), SS_SATIATOR_DIR=str(sd))
-    p = subprocess.Popen([str(RIG / ".venv/bin/python"), str(SWB / "rig/dlink.py"), str(cue), "--out", str(mac),
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(RIG), NLB=str(NLB), SS_SATIATOR_DIR=str(sd),
+               PROBE_SRC=os.environ.get("PROBE_SRC", str(PROBE_SRC)))
+    p = subprocess.Popen([str(RIG / ".venv/bin/python"), str(SWB / "emu/dlink.py"), str(cue), "--out", str(mac),
                           "--control", str(CTL), "--ini", str(ini), "--real-lan"], stdout=open(mac / "stdout.log", "w"),
                          stderr=subprocess.STDOUT, env=env, start_new_session=True)
     q = subprocess.Popen(["/usr/bin/python3", str(SWB / "rig/peer.py"), str(out / "peer"), "PEER", "--port", "20013",
@@ -164,7 +167,7 @@ def stop(out=None):
         except ProcessLookupError:
             pass
     time.sleep(5)
-    for pat in ("rig/dlink.py", "rig/peer.py", "worker_probe.py", str(SWB / "helper/sbhelper.py")):
+    for pat in ("emu/dlink.py", "rig/peer.py", "worker_probe.py", str(SWB / "helper/sbhelper.py")):
         subprocess.run(["pkill", "-f", pat])
         time.sleep(1)
 

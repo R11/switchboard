@@ -1,11 +1,12 @@
-"""Saturn_NetLink's worker_probe.py (PROBE_SRC) with no cartridge: the cart slot holds the NetLink modem. Adds the one
-line Saturn_NetLink's copy lacks; refuses to run if the line it follows has moved."""
+"""Saturn_NetLink's worker_probe.py (PROBE_SRC, default beside the kit KIT_RIG: ../scripts/link-probe/) with no
+cartridge: the cart slot holds the NetLink modem. Adds the one line Saturn_NetLink's copy lacks; refuses to run if the
+line it follows has moved."""
 import os
 import sys
 from pathlib import Path
 
-SRC = Path(os.environ.get("PROBE_SRC", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/scripts/"
-                                       "link-probe/worker_probe.py"))
+SRC = Path(os.environ.get("PROBE_SRC") or
+           Path(os.environ["KIT_RIG"]).parent / "scripts" / "link-probe" / "worker_probe.py")
 ANCHOR = "   if b'jit' in v[i].key:opts[v[i].key]=b'disabled'\n"
 CART = "   if v[i].key==b'beetle_saturn_cart':opts[v[i].key]=b'None'\n"
 
