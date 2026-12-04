@@ -328,13 +328,16 @@ class Gate(LabCase):
         _, why = self.stop_of(disc_cfg(commit="1111111"))
         self.assertTrue(why.startswith("console A: linktest build 261204/1111111 is not the pinned release's"), why)
 
-    def test_the_clock(self):
-        _, why = self.stop_of(disc_cfg(), ntp=lambda: (0.0071, 0.001, "chronyc"))
-        self.assertTrue(why.startswith("console A: clock offset 7.1 ms is over 5 ms"), why)
-        _, why = self.stop_of(disc_cfg(), ntp=lambda: (0.001, 0.0031, "chronyc"))
-        self.assertTrue(why.startswith("console A: clock uncertainty 3.1 ms is over 2 ms"), why)
-        _, why = self.stop_of(disc_cfg(), ntp=lambda: None)
-        self.assertTrue(why.startswith("console A: clock offset unknown"), why)
+    def test_the_clock_is_data_not_a_gate(self):
+        """#20, 19:43Z: NTP's offset, root distance and jitter are recorded per DreamPi (R2), never checked."""
+        for ntp in (lambda: (0.0071, 0.031, "chronyc", 0.0004), lambda: (0.001, 0.0031, "ntpq"), lambda: None):
+            b, why = self.stop_of(disc_cfg(), ntp=ntp, secs=20)
+            self.assertIsNone(why)
+            gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
+            self.assertTrue(gate["ok"], gate)
+            self.assertFalse([c for c in gate["checks"] if c["check"].startswith("clock")])
+        ntp = [e for e in b.events("ntp")]
+        self.assertTrue(ntp and ntp[0]["offset_ms"] is None)
 
 
 class Faults(LabCase):
@@ -462,6 +465,12 @@ class Peers(LabCase):
         self.assertTrue(any(e.get("ev") == "peer_in" and e["delivered"] for e in a.events("stamps")))
         echoes = [e for e in a.events("probes") if e.get("ev") == "echo"]
         self.assertGreater(len(echoes), 100)                        # H1 at 60 Hz, four stamps each
+        self.assertTrue(all("rtt_ns" in e and "offset_ns" not in e and "ab_ns" not in e for e in echoes))
+        a.lab.finish()
+        summ = json.load(open(os.path.join(a.lab.log.dir, "summary.json")))
+        self.assertTrue(summ["valid"], summ)
+        self.assertEqual(summ["h1"]["samples"], len(echoes))
+        self.assertLess(abs(summ["h1"]["drift_ppm"]), 1.0)
         sa = a.lab.session.history[2].helper["seats"]
         sbb = b.lab.session.history[2].helper["seats"]
         self.assertTrue(sa["has_peer"] and sbb["has_peer"])
@@ -612,13 +621,16 @@ class Pieces(unittest.TestCase):
 
     def test_ntp_readers(self):
         self.assertEqual(lab_stamps.parse_chronyc(
-            "System time     : 0.000012345 seconds fast of NTP time\nRoot delay      : 0.002000 seconds\n"
-            "Root dispersion : 0.000500 seconds\n"), (0.000012345, 0.0015))
-        off, unc = lab_stamps.parse_ntpq("offset=-0.512, sys_jitter=0.1, rootdelay=3.0, rootdisp=0.25")
+            "System time     : 0.000012345 seconds fast of NTP time\nRMS offset      : 0.000020000 seconds\n"
+            "Root delay      : 0.002000 seconds\nRoot dispersion : 0.000500 seconds\n"),
+            (0.000012345, 0.0015, 0.00002))
+        off, dist, jit = lab_stamps.parse_ntpq("offset=-0.512, sys_jitter=0.1, rootdelay=3.0, rootdisp=0.25")
         self.assertAlmostEqual(off, -0.000512)
-        self.assertAlmostEqual(unc, 0.00175)
-        self.assertEqual(lab_stamps.parse_timedatectl("Offset: +812us\nRoot distance: 1.4ms\n"),
-                         (0.000812, 0.0014))
+        self.assertAlmostEqual(dist, 0.00175)
+        self.assertAlmostEqual(jit, 0.0001)
+        for got, want in zip(lab_stamps.parse_timedatectl("Offset: +812us\nRoot distance: 1.4ms\nJitter: 90us\n"),
+                             (0.000812, 0.0014, 0.00009)):
+            self.assertAlmostEqual(got, want)
         self.assertIsNone(lab_stamps.parse_chronyc("nothing"))
 
 
@@ -645,6 +657,54 @@ class Medium(LabCase):
         b.lab.seats.on_result(run, None)
         self.assertEqual(run.helper["seats"]["stall_legs"], {"internet": 1, "modem": 1})
         self.assertNotIn("late_all", run.helper["seats"])        # used for the join, not logged
+
+
+class H1(unittest.TestCase):
+    """#20, 19:43Z: H1 gives the round trip and each direction's variation (one-way less its own minimum, a linear
+    drift removed), valid with any constant offset; the drift rate between the Pis over 50 ppm flags the run."""
+
+    def samples(self, offset_ns, drift_ppm, n=6000, seed=7):
+        import random
+        rnd = random.Random(seed)
+        out = []
+        for i in range(n):
+            t = i * 16666667                                    # A's H at the send, 60 Hz
+            off = offset_ns + drift_ppm * 1e-6 * t              # B's clock less A's
+            up = 9000000 + int(rnd.expovariate(1 / 2e6))        # the true one-way delays, queueing on top
+            down = 11000000 + int(rnd.expovariate(1 / 3e6))
+            h2 = t + up + off                                   # B's H at the receive, and at its echo 50 us later
+            h3 = h2 + 50000
+            h4 = t + up + 50000 + down                          # A's H back
+            out.append((t, int(h2), int(h3), h4))
+        return out
+
+    def test_a_constant_offset_of_any_size_changes_neither_the_variation_nor_the_verdict(self):
+        a = lab_stamps.h1_analysis(self.samples(0, 0))
+        for off in (123456789, -987654321012, 5 * 10 ** 15):
+            b = lab_stamps.h1_analysis(self.samples(off, 0))
+            self.assertEqual(a["valid"], b["valid"])
+            for k in ("up_var_ms", "down_var_ms", "rtt_ms"):
+                for q in a[k]:
+                    self.assertAlmostEqual(a[k][q], b[k][q], places=3)
+            self.assertAlmostEqual(a["drift_ppm"], b["drift_ppm"], places=3)
+        self.assertTrue(a["valid"])
+        self.assertNotIn("one_way", json.dumps(a))              # no absolute one-way delay is claimed
+        self.assertLess(a["up_var_ms"]["p50"], 3.0)
+
+    def test_a_drift_over_50_ppm_flags_the_run_and_under_it_does_not(self):
+        ok = lab_stamps.h1_analysis(self.samples(42, 20))
+        self.assertTrue(ok["valid"])
+        self.assertAlmostEqual(ok["drift_ppm"], 20, delta=2)
+        bad = lab_stamps.h1_analysis(self.samples(42, 80))
+        self.assertFalse(bad["valid"])
+        self.assertAlmostEqual(bad["drift_ppm"], 80, delta=2)
+        self.assertIn("drift", bad["why"])
+        # the drift is removed: the variation is the queueing, not 80 ppm over 100 s (8 ms)
+        self.assertLess(bad["up_var_ms"]["p50"], 3.0)
+
+    def test_too_few_probes_is_no_verdict(self):
+        r = lab_stamps.h1_analysis(self.samples(0, 0, n=3))
+        self.assertIsNone(r["valid"])
 
 
 class Bundle(unittest.TestCase):

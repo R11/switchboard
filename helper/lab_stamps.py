@@ -6,10 +6,16 @@ Each helper logs its own hops in stamps.jsonl with (H, W) for every record, and 
   {"ev": "up", seq, tx: [field16, frt], rx: [src, seq, field16, frt], h2, w2}  ours, hops 1-2 (and 6 of an earlier one)
   {"ev": "fwd", seq, h3, w3}                                                     ours, hop 3
   {"ev": "peer_in", from, seq, tx_field, tx_frt, h2, w2, w3, h4, w4, h5, w5}    the peer's packet, hops 4-5 here
-H1 (helper <-> helper, 60 Hz, NTP-style four stamps) goes to probes.jsonl; NTP offset and uncertainty with an (H, W)
-pair to ntp.jsonl (each minute, and at the gate and the end); CPU load to cpu.jsonl every 10 s; L8 (DreamPi recovery:
-hang-up to answering again) to recovery.jsonl.
+H1 (helper <-> helper, 60 Hz, four stamps on each side's H and W) goes to probes.jsonl with its round trip; at the end
+h1_analysis gives the round trip and each direction's variation (one-way less its own minimum, a linear drift
+removed), which hold with any constant offset between the Pis, and R2's validity check: the drift rate between the
+Pis, fitted from H1 over the run, under 50 ppm, else the run is flagged (#20, 19:43Z). No absolute one-way delay is
+derived, from W or from an offset estimate. NTP offset, root distance and jitter go to ntp.jsonl as data (each
+minute, at the gate and the end), never checked; CPU load to cpu.jsonl every 10 s; L8 (DreamPi recovery: hang-up to
+answering again) to recovery.jsonl.
 """
+
+import array
 
 import json
 import re
@@ -22,6 +28,8 @@ PROBE_HZ = 60.0
 NTP_EVERY_S = 60.0
 CPU_EVERY_S = 10.0
 LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP = 0x11, 0x12, 0x13
+DRIFT_MAX_PPM = 50.0        # R2: the Pis' clocks may drift apart this fast over the run, else it is flagged
+H1_WINDOWS = 20             # the run's H1 probes in this many windows; the drift is fitted to each window's minima
 
 
 class Stamps:
@@ -36,6 +44,7 @@ class Stamps:
         self.peer_probe_last = None
         self.line = None            # the running LINE step's numbers
         self.cpu_prev = None
+        self.h1 = array.array("q")  # every echo: our H at the send, theirs at the receive and the echo, ours back
 
     # ---- the LINE step ----
 
@@ -110,15 +119,20 @@ class Stamps:
                                   reordered=d > 0x7FFFFFFF)
             if self.peer_probe_last is None or ((seq - self.peer_probe_last) & 0xFFFFFFFF) < 0x80000000:
                 self.peer_probe_last = seq
-            w3 = lab.real_ns()
-            lab.peer_send_raw(LTD_LAB_PROBE_ECHO, struct.pack(">IQQQQ", seq, h1, w1, w4, w3))
+            h3, w3 = lab.mono_ns(), lab.real_ns()
+            lab.peer_send_raw(LTD_LAB_PROBE_ECHO, struct.pack(">IQQQQQQ", seq, h1, w1, w4, w3, h4, h3))
             lab.log.write("probes", ev="in", seq=seq, w1=w1, w2=w4, h2=h4)
         elif kind == LTD_LAB_PROBE_ECHO and len(b) >= 36:
             seq, h1, w1, w2, w3 = struct.unpack(">IQQQQ", b[:36])
+            h2, h3 = struct.unpack(">QQ", b[36:52]) if len(b) >= 52 else (None, None)
             w4 = lab.real_ns()
-            lab.log.write("probes", ev="echo", seq=seq, h1=h1, w1=w1, w2=w2, w3=w3, w4=w4, h4=h4,
-                          offset_ns=((w2 - w1) + (w3 - w4)) // 2, delay_ns=(w4 - w1) - (w3 - w2),
-                          ab_ns=w2 - w1, ba_ns=w4 - w3)
+            # the round trip less the far side's hold, each on one clock (H when the far side sent its H): it holds
+            # with any offset between the Pis. No one-way delay is derived here (#20, 19:43Z).
+            rtt = (h4 - h1) - (h3 - h2) if h2 is not None else (w4 - w1) - (w3 - w2)
+            lab.log.write("probes", ev="echo", seq=seq, h1=h1, w1=w1, h2=h2, w2=w2, h3=h3, w3=w3, h4=h4, w4=w4,
+                          rtt_ns=rtt)
+            if h2 is not None:
+                self.h1.extend((h1, h2, h3, h4))
 
     # ---- time ----
 
@@ -159,7 +173,8 @@ class Stamps:
     # ---- NTP and CPU ----
 
     def sample_ntp(self, why):
-        """(offset s, uncertainty s, source) logged with an (H, W) pair; None when no reading."""
+        """NTP's offset, root distance and jitter (s) and its source, logged with an (H, W) pair as R2's data (never
+        checked); None when no reading."""
         fn = self.lab.opts.ntp or read_ntp
         try:
             s = fn()
@@ -167,11 +182,18 @@ class Stamps:
             self.lab.log.write("ntp", why=why, error=str(e))
             s = None
         if s is None:
-            self.lab.log.write("ntp", why=why, offset_ms=None, uncertainty_ms=None)
+            self.lab.log.write("ntp", why=why, offset_ms=None, root_distance_ms=None, jitter_ms=None)
             return None
-        off, unc, src = s
-        self.lab.log.write("ntp", why=why, offset_ms=off * 1e3, uncertainty_ms=unc * 1e3, source=src)
+        off, dist, src = s[:3]
+        jit = s[3] if len(s) > 3 else None
+        self.lab.log.write("ntp", why=why, offset_ms=off * 1e3, root_distance_ms=dist * 1e3,
+                           jitter_ms=None if jit is None else jit * 1e3, source=src)
         return s
+
+    def h1_summary(self):
+        """h1_analysis of every echo this helper's probes got back."""
+        a = self.h1
+        return h1_analysis((a[i], a[i + 1], a[i + 2], a[i + 3]) for i in range(0, len(a), 4))
 
     def sample_cpu(self):
         rec = {}
@@ -190,30 +212,88 @@ class Stamps:
         self.lab.log.write("cpu", **rec)
 
 
+def _pct(v, q):
+    return v[min(len(v) - 1, int(q * len(v)))]
+
+
+def _ms_stats(v):
+    v = sorted(v)
+    return dict(min=round(v[0] / 1e6, 3), p50=round(_pct(v, 0.5) / 1e6, 3), p90=round(_pct(v, 0.9) / 1e6, 3),
+                p99=round(_pct(v, 0.99) / 1e6, 3), max=round(v[-1] / 1e6, 3))
+
+
+def _slope(pts):
+    n = len(pts)
+    mx = sum(x for x, _ in pts) / n
+    my = sum(y for _, y in pts) / n
+    sxx = sum((x - mx) ** 2 for x, _ in pts)
+    return sum((x - mx) * (y - my) for x, y in pts) / sxx if sxx else 0.0
+
+
+def h1_analysis(samples, windows=H1_WINDOWS, drift_max_ppm=DRIFT_MAX_PPM):
+    """H1 over a run (#20, 19:43Z). samples: (h1, h2, h3, h4) per echo: our clock at the send and back, the far
+    side's at the receive and the echo. Gives the round trip, each direction's variation (its one-way time on the two
+    clocks less its own minimum, a linear drift removed) and R2's verdict: valid when the drift rate between the two
+    clocks, fitted to each window's minimum one-way times, is under drift_max_ppm. The far clock's offset cancels in
+    every number, so none of them depends on it, and no absolute one-way delay is given."""
+    t, up, down, rtt = [], [], [], []
+    for h1, h2, h3, h4 in samples:
+        t.append(h1)
+        up.append(h2 - h1)              # one way plus the offset
+        down.append(h4 - h3)            # one way less the offset
+        rtt.append((h4 - h1) - (h3 - h2))
+    n = len(t)
+    if n < 2 * windows:
+        return dict(samples=n, valid=None, why="too few H1 probes (%d) for a drift fit" % n)
+    t0, span = t[0], (t[-1] - t[0]) or 1
+    lo_up, lo_down = {}, {}
+    for i in range(n):
+        k = min(windows - 1, int((t[i] - t0) * windows / span))
+        if k not in lo_up or up[i] < lo_up[k][1]:
+            lo_up[k] = (t[i] - t0, up[i])
+        if k not in lo_down or down[i] < lo_down[k][1]:
+            lo_down[k] = (t[i] - t0, down[i])
+    # up's minimum moves with the drift (+r), down's against it (-r); a path change common to both cancels
+    r = (_slope([(x, y - lo_up[0][1]) for x, y in lo_up.values()]) -
+         _slope([(x, y - lo_down[0][1]) for x, y in lo_down.values()])) / 2.0
+    du = [up[i] - r * (t[i] - t0) for i in range(n)]
+    dd = [down[i] + r * (t[i] - t0) for i in range(n)]
+    mu, md = min(du), min(dd)
+    ppm = r * 1e6
+    valid = abs(ppm) < drift_max_ppm
+    return dict(samples=n, seconds=round(span / 1e9, 1), rtt_ms=_ms_stats(rtt),
+                up_var_ms=_ms_stats([x - mu for x in du]), down_var_ms=_ms_stats([x - md for x in dd]),
+                drift_ppm=round(ppm, 3), drift_max_ppm=drift_max_ppm, valid=valid,
+                why="" if valid else "the clocks drift %.1f ppm apart (over %.0f): the per-direction variation is "
+                                     "not trustworthy" % (ppm, drift_max_ppm))
+
+
 def parse_chronyc(text):
-    """`chronyc tracking`: (offset s, uncertainty s) or None. Uncertainty: root delay / 2 + root dispersion."""
+    """`chronyc tracking`: (offset s, root distance s, jitter s) or None. Root distance: root delay / 2 + root
+    dispersion; jitter: its RMS offset."""
     m = re.search(r"System time\s*:\s*([\d.]+) seconds (fast|slow)", text)
     d = re.search(r"Root delay\s*:\s*([\d.]+) seconds", text)
     disp = re.search(r"Root dispersion\s*:\s*([\d.]+) seconds", text)
+    rms = re.search(r"RMS offset\s*:\s*([\d.]+) seconds", text)
     if not (m and d and disp):
         return None
     off = float(m.group(1)) * (1 if m.group(2) == "fast" else -1)
-    return off, float(d.group(1)) / 2 + float(disp.group(1))
+    return off, float(d.group(1)) / 2 + float(disp.group(1)), float(rms.group(1)) if rms else None
 
 
 def parse_ntpq(text):
-    """`ntpq -c rv`: offset, rootdelay and rootdisp in ms."""
+    """`ntpq -c rv`: offset, rootdelay, rootdisp and sys_jitter in ms."""
     def num(k):
         m = re.search(r"\b%s=(-?[\d.]+)" % k, text)
         return float(m.group(1)) if m else None
-    off, rd, disp = num("offset"), num("rootdelay"), num("rootdisp")
+    off, rd, disp, jit = num("offset"), num("rootdelay"), num("rootdisp"), num("sys_jitter")
     if off is None or rd is None or disp is None:
         return None
-    return off / 1e3, (rd / 2 + disp) / 1e3
+    return off / 1e3, (rd / 2 + disp) / 1e3, None if jit is None else jit / 1e3
 
 
 def parse_timedatectl(text):
-    """`timedatectl timesync-status`: Offset and Root distance (systemd-timesyncd)."""
+    """`timedatectl timesync-status`: Offset, Root distance and Jitter (systemd-timesyncd)."""
     def ms(k):
         m = re.search(r"%s:\s*([+-]?[\d.]+)(us|ms|s)\b" % k, text)
         if not m:
@@ -223,7 +303,7 @@ def parse_timedatectl(text):
     dist = ms("Root distance")
     if off is None or dist is None:
         return None
-    return off, dist
+    return off, dist, ms("Jitter")
 
 
 READERS = ((["chronyc", "tracking"], parse_chronyc, "chronyc"),
@@ -232,7 +312,8 @@ READERS = ((["chronyc", "tracking"], parse_chronyc, "chronyc"),
 
 
 def read_ntp():
-    """The first reader this machine has that gives an answer: (offset s, uncertainty s, source), else None."""
+    """The first reader this machine has that gives an answer: (offset s, root distance s, source, jitter s or None),
+    else None."""
     for cmd, parse, name in READERS:
         try:
             out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3).stdout
@@ -240,7 +321,7 @@ def read_ntp():
             continue
         got = parse(out.decode("utf-8", "replace"))
         if got is not None:
-            return got[0], got[1], name
+            return got[0], got[1], name, got[2]
     return None
 
 

@@ -9,7 +9,8 @@ What is checked, for console X:
 - No Satiator (MiSTer): the helper reads the discs itself from its game folders (as mkmanifest.py --check).
 - linktest's build (IDENT's version and commit) against the pin's release.
 - This helper: sbhelper.py's md5 and the commit it is pinned to; the other helper's must be the same.
-- The clock: NTP offset <= 5 ms and its uncertainty <= 2 ms (unknown fails).
+The clock is not checked (#20, 19:43Z): NTP's offset, root distance and jitter go in the report and ntp.jsonl as
+data, and the run's validity is R2's drift check on H1 at the end (lab_stamps.h1_analysis).
 """
 
 import hashlib
@@ -20,8 +21,6 @@ import re
 import labwire as lw
 
 REQUIRED = ("SBLINK", "SBWH4", "SBBOMB")
-OFFSET_MAX_S = 0.005
-UNCERTAINTY_MAX_S = 0.002
 OMSAT = "run `python -m omsat …`"
 
 
@@ -70,8 +69,7 @@ class Gate:
                            status=run.whole["status"] if run.whole else None)
         session.satiator = r.get("satiator") is True
         why = self.check_ident(r)
-        if why is None:
-            why = self.check_clock()
+        self.record_clock()
         if why is not None:
             self.lab._stop(why)
             return
@@ -191,19 +189,14 @@ class Gate:
             return None, None
         return rows, (fronts.pop() if len(fronts) == 1 else "switchboard")
 
-    def check_clock(self):
-        X = "console %s" % self.lab.label
+    def record_clock(self):
+        """NTP now, in the report as data (R2): not a check."""
         s = self.lab.stamps.sample_ntp("gate")
         if s is None:
-            self._check("clock", False, why="no NTP reading")
-            return "%s: clock offset unknown (no NTP reading on this DreamPi)" % X
-        off, unc, src = s
-        self.report.update(clock=dict(offset_ms=off * 1e3, uncertainty_ms=unc * 1e3, source=src))
-        if not self._check("clock offset", abs(off) <= OFFSET_MAX_S, off * 1e3, OFFSET_MAX_S * 1e3):
-            return "%s: clock offset %.1f ms is over %.0f ms (%s)" % (X, off * 1e3, OFFSET_MAX_S * 1e3, src)
-        if not self._check("clock uncertainty", unc <= UNCERTAINTY_MAX_S, unc * 1e3, UNCERTAINTY_MAX_S * 1e3):
-            return "%s: clock uncertainty %.1f ms is over %.0f ms (%s)" % (X, unc * 1e3, UNCERTAINTY_MAX_S * 1e3, src)
-        return None
+            self.report["clock"] = None
+            return
+        self.report["clock"] = dict(offset_ms=s[0] * 1e3, root_distance_ms=s[1] * 1e3, source=s[2],
+                                    jitter_ms=None if len(s) < 4 or s[3] is None else s[3] * 1e3)
 
     # ---- the two helpers ----
 

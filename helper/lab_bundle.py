@@ -181,7 +181,8 @@ def main(argv=None):
         except ImportError:
             got = None
         b.add_bytes("system/ntp_now.json", (json.dumps(dict(
-            offset_ms=None if got is None else got[0] * 1e3, uncertainty_ms=None if got is None else got[1] * 1e3,
+            offset_ms=None if got is None else got[0] * 1e3, root_distance_ms=None if got is None else got[1] * 1e3,
+            jitter_ms=None if got is None or got[3] is None else got[3] * 1e3,
             source=None if got is None else got[2], w=time.time())) + "\n").encode())
 
     out = a.out or os.path.join(a.lab_dir, b.prefix + ".tar.gz")

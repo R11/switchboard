@@ -129,7 +129,7 @@ SEAT params:
   - The polled count is kept beside it, and every result reports their difference as "fields missed". That is a second path: if it is non-zero outside SD windows, the readout is wrong, not the line.
   - The interrupt's cost is measured once in S4, as C4 with it on and off.
 - **H, the helper:** CLOCK_MONOTONIC ns.
-- **W, wall time:** CLOCK_REALTIME ns, disciplined by NTP. The helpers log (H, W) pairs with the NTP offset and its uncertainty (that part is theirs).
+- **W, wall time:** CLOCK_REALTIME ns, disciplined by NTP. The helpers log (H, W) pairs with NTP's offset, root distance and jitter as data, never as a check (#20, 19:43Z).
 
 **Stamped packets (lab mode only):**
 
@@ -159,7 +159,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 - **S accuracy (continuous polling):** the true arrival is bracketed by the service gap before the read, reported as the step's longest gap (C4).
 - **S accuracy in raw windows read once or twice a field (C1, S5):** the stamp is when the game would see the byte. The true arrival is only known to within that read interval (16.7 or 8.3 ms). This is deliberate, not a flaw.
 - **C5 (drift):** the slope of S fields against H ns, fitted on the lower envelope of the PONG and B5 samples, per call (each call has its own delay floor). At an 80 min session with a stable floor of a few ms, that is about 1 ppm. The fit itself will state its spread.
-- **The split of the modem leg by direction has no referent.** The Saturn and its helper share no clock, so the offset between S and H cancels only in the round trip. For L2 we report each direction's delay *variation* (its delay minus its own minimum), which is exact, and the round-trip minimum. Any absolute up/down split (e.g. half each) is labelled uncalibrated (agreed, §8). Helper↔helper one-way delays are NTP-mapped, within the run's 2 ms uncertainty rule.
+- **The split of the modem leg by direction has no referent.** The Saturn and its helper share no clock, so the offset between S and H cancels only in the round trip. For L2 we report each direction's delay *variation* (its delay minus its own minimum), which is exact, and the round-trip minimum. Any absolute up/down split (e.g. half each) is labelled uncalibrated (agreed, §8). The helper↔helper leg gets the same treatment (#20, 19:43Z): H1's round trip and each direction's variation, a linear drift removed, with no absolute one-way delay claimed; R2's validity check is the drift rate between the Pis, fitted from H1 over the run, under 50 ppm, else the run is flagged in summary.json (still bundled).
 
 ## 5. The SD record
 

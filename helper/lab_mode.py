@@ -122,7 +122,7 @@ class Options:
         self.wrapper_out = kw.get("wrapper_out", "/run/sb-lab/out.jsonl")
         self.peer = kw.get("peer")                      # the lab peer's player name (default: the one linked peer)
         self.helper_file = kw.get("helper_file")
-        self.ntp = kw.get("ntp")                        # callable() -> (offset s, uncertainty s, source) or None
+        self.ntp = kw.get("ntp")                        # callable() -> (offset, root distance, source[, jitter])
         self.service_cmd = kw.get("service_cmd")        # callable(mode) for the dreampi/wrapper switch, or None
         self.traces = kw.get("traces")                  # folder of line traces for S5 (lab_seats format)
         self.scale = kw.get("scale", 1.0)               # tests: every step length times this
@@ -567,9 +567,12 @@ class Lab:
         self.stamps.sample_ntp("end")
         self.log.flush()
         if self.session is not None:
+            h1 = self.stamps.h1_summary()       # R2: the Pis' drift over the run; flagged, still bundled
+            self.log.write("events", ev="h1", **h1)
+            flags = [] if h1.get("valid") is not False else [h1["why"]]
             self.log.put_json("summary.json", dict(session="%07X" % self.sid, console=self.label,
                                                    steps=self.session.summary(), stopped=self.stopped,
-                                                   counts=self.log.counts))
+                                                   counts=self.log.counts, h1=h1, valid=not flags, flags=flags))
 
 
 def _md5_file(path):
