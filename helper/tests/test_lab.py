@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Lab mode (notes/lab-interface.md): helper/labwire.py's codec against the disc's linktest/lab*.c built for the host
+(clab_main.c: a fake clock, UART and Satiator), message by message and probe by probe, and the SD record read back.
+/usr/bin/python3 -m unittest -v test_lab"""
+
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_e2e  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, "helper"))
+sb = test_e2e.sb
+import labwire as lw  # noqa: E402
+
+lw.sb = sb
+LABC = os.environ.get("LABC_UNDER_TEST")          # prove_fail.py: one of linktest/lab*.c, mutated
+SES = 0x1234ABCD
+HS = lw.hstamp(123456789, 987654321)
+FIELD = 3730
+
+
+def head(pkt):
+    got = sb.LtParser(lw.LAB_MIN).feed(pkt)
+    assert len(got) == 1, got
+    return got[0][1]
+
+
+class Disc:
+    exe = None
+
+    @classmethod
+    def build(cls, tmp):
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        srcs = [os.path.join(REPO, "linktest", f) for f in ("lab.c", "labsd.c", "labprobe.c", "labseat.c", "labwire.c",
+                                                            "lt.c")]
+        if LABC:
+            srcs = [LABC if os.path.basename(s) == os.path.basename(LABC) else s for s in srcs]
+        cls.exe = os.path.join(tmp, "clab")
+        subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-Wno-unused-parameter", "-I",
+                               os.path.join(HERE, "stub"), "-I", REPO, "-I", os.path.join(REPO, "linktest"), "-o",
+                               cls.exe, os.path.join(HERE, "clab_main.c"), os.path.join(REPO, "sbframe.c")] + srcs)
+
+    def __init__(self, card=None):
+        self.cmds = ["card %s" % card] if card else []
+
+    def ctrl(self, pkt):
+        self.cmds.append("ctrl " + head(pkt).hex())
+
+    def do(self, *cmds):
+        self.cmds += list(cmds)
+
+    def run(self):
+        """The whole script in one process (its state lives there); "mark NAME" splits what it sent."""
+        out = subprocess.run([self.exe], input="\n".join(self.cmds) + "\n", stdout=subprocess.PIPE,
+                             universal_newlines=True, check=True, timeout=120).stdout.split("\n")
+        self.cmds = []
+        self.lines = [(l.split(" ", 1) + [""])[:2] for l in out if l]
+        self.msgs, self.marks, at = [], {}, None
+        for k, v in self.lines:
+            if k == "MARK":
+                at = v
+                self.marks[at] = len(self.msgs)
+            elif k == "TX":
+                b = bytes.fromhex(v)
+                m = lw.parse(b[0], b[1:])
+                if m:
+                    m["mark"] = at
+                    self.msgs.append(m)
+        self.up = b"".join(bytes.fromhex(v) for k, v in self.lines if k == "UP")
+        self.exists = [v == "1" for k, v in self.lines if k == "EXISTS"]
+        return self.msgs
+
+    def of(self, typ, mark=False):
+        return [m for m in self.msgs if m["type"] == typ and (mark is False or m["mark"] == mark)]
+
+    def results(self, mark=False):
+        r = lw.Results()
+        return [w for w in (r.add(m) for m in self.of(lw.T_RESULT, mark)) if w]
+
+
+def step(seq, probe, params=b"", budget=0, sstep=1, attempt=0, session=SES):
+    return lw.step(session, seq, sstep, probe, attempt, HS, budget, params)
+
+
+class Pure(unittest.TestCase):
+    """labwire.c's functions and labwire.py's give the same answers."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        Disc.build(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def ask(self, *cmds):
+        out = subprocess.run([Disc.exe], input="\n".join(cmds) + "\n", stdout=subprocess.PIPE,
+                             universal_newlines=True, check=True).stdout.split("\n")
+        return [l for l in out if l]
+
+    def test_crc32_is_zlibs(self):
+        rng = random.Random(4)
+        for data in (b"", b"123456789", bytes(rng.getrandbits(8) for _ in range(777))):
+            self.assertEqual(int(self.ask("crc " + data.hex())[0], 16), lw.crc32(data))
+
+    def test_a_record_reads_back_and_a_torn_one_stops_the_reader(self):
+        payload = bytes(range(200))
+        rec = bytes.fromhex(self.ask("seal 4 " + payload.hex())[0].split()[1])
+        self.assertEqual(lw.records(rec + rec), ([(4, payload)] * 2, 2 * len(rec)))
+        torn = rec + rec[:-1]
+        self.assertEqual(lw.records(torn), ([(4, payload)], len(rec)))
+        bad = bytearray(rec)
+        bad[20] ^= 1
+        self.assertEqual(lw.records(bytes(bad) + rec)[0], [])
+
+    def test_stats_and_histograms(self):
+        rng = random.Random(9)
+        for n in (0, 1, 2, 5, 99, 100, 101, 1000):
+            v = [rng.randrange(0, 0xFFFE) for _ in range(n)]
+            got = tuple(int(x) for x in self.ask("stats " + " ".join(map(str, v)))[0].split())
+            self.assertEqual(got, lw.stats(v), n)
+            h = [rng.randrange(0, 50) for _ in range(64)]
+            got = tuple(int(x) for x in self.ask("hist " + " ".join(map(str, h)))[0].split())
+            self.assertEqual(got, lw.hist_stats(h))
+
+    def test_span_in_256ths_of_a_field(self):
+        for a, b in (((10, 100), (12, 1965)), ((5, 3000), (5, 3100)), ((7, 10), (6, 3000)), ((1, 0), (300, 0))):
+            got = int(self.ask("span %d %d %d %d %d" % (a + b + (FIELD * 16,)))[0])
+            self.assertEqual(got, lw.span256(a, b, FIELD * 16))
+        self.assertEqual(lw.span256((10, 100), (12, 1965), FIELD * 16), 2 * 256 + 128)
+
+    def test_pad_change_list(self):
+        ch = [(0, 0x0100), (5, 0x0300), (9, 0)]
+        blob = lw.pad_changes(ch)
+        for run in (0, 4, 5, 8, 9, 100):
+            self.assertEqual(int(self.ask("padat %d %s" % (run, blob.hex()))[0]), lw.pad_at(ch, run))
+
+    def test_xor_frames_are_the_discs(self):
+        self.assertEqual(self.ask("rand %d 12" % SES)[0], b"".join(lw.xor_frames(SES, 3, 4, 1)[0]).hex())
+        self.assertEqual(self.ask("rand 0 5")[0], b"".join(lw.xor_frames(0, 5, 1, 1)[0]).hex())
+
+
+class Steps(unittest.TestCase):
+    """The disc's side of each message and probe, on the host."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        Disc.build(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.card = tempfile.mkdtemp(dir=self.tmp.name)
+        os.mkdir(os.path.join(self.card, "aether"))
+        self.man = b'{"front": "aether", "build": "3035ac6", "switchboard": "de3d59e"}'
+        with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:
+            f.write(self.man)
+
+    def record(self):
+        path = os.path.join(self.card, "aether", "LAB", lw.record_name(SES))
+        with open(path, "rb") as f:
+            return f.read()
+
+    def ident(self, d, seq=1):
+        d.ctrl(step(seq, lw.P_IDENT, sstep=0))
+        d.do("poll 2")
+        d.ctrl(lw.grant(SES, seq, 3000))
+        d.do("poll 3")
+
+    def test_nothing_before_the_first_ident(self):
+        d = Disc(self.card)
+        for pkt in (step(1, lw.P_END), lw.ping(SES, 1, HS), lw.grant(SES, 1, 3000), lw.abort(SES)):
+            d.ctrl(pkt)
+        d.do("poll 3")
+        self.assertEqual(d.run(), [])
+
+    def test_ident_reads_the_card_in_the_granted_window_and_forwards_the_manifest(self):
+        d = Disc(self.card)
+        d.ctrl(step(1, lw.P_IDENT, sstep=0))
+        d.do("poll 2", "exists /aether/LAB")
+        d.ctrl(lw.grant(SES, 1, 3000))
+        d.do("poll 3")
+        d.run()
+        ack = d.of(lw.T_ACK)
+        self.assertEqual([(a["seq"], a["status"], a["flags"]) for a in ack], [(1, 0, lw.ACK_SD)])
+        self.assertEqual(d.exists, [False], "the card before the window")
+        done = d.of(lw.T_SDDONE)
+        self.assertEqual(done[0]["status"], 0)
+        res = d.results()
+        self.assertEqual(len(res), 1)
+        r = res[0]["result"]
+        self.assertEqual((res[0]["status"], r["version"], r["go_ver"], r["lab_ver"], r["caps"], r["wire"]),
+                         (0, "dev", 2, 1, 0x7FF, 1))
+        self.assertEqual((r["satiator"], r["firmware"], r["aether"]), (True, "Host fake Satiator", True))
+        self.assertEqual((r["manifest_status"], r["manifest"]), (0, self.man))
+        self.assertTrue(r["manifest_ok"])
+
+    def test_ident_without_a_manifest_or_a_satiator(self):
+        os.remove(os.path.join(self.card, "aether", "ONLINE.MAN"))
+        d = Disc(self.card)
+        self.ident(d)
+        d.run()
+        res = d.results()[0]
+        self.assertEqual((res["status"], res["result"]["manifest_status"]), (12, 12))
+        d = Disc()
+        self.ident(d)
+        d.run()
+        res = d.results()[0]
+        self.assertEqual((res["status"], res["result"]["satiator"]), (11, False))
+
+    def test_a_big_manifest_comes_in_parts(self):
+        self.man = bytes(range(256)) * 16
+        with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:
+            f.write(self.man)
+        d = Disc(self.card)
+        self.ident(d)
+        d.run()
+        parts = d.of(lw.T_RESULT)
+        self.assertGreater(len(parts), 5)
+        self.assertTrue(all(len(p["raw"]) <= 1000 for p in parts))
+        self.assertEqual(d.results()[0]["result"]["manifest"], self.man)
+
+    def test_a_step_seq_runs_once_and_a_repeat_gets_its_ack_or_result_again(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_XOR, lw.xor_params(4, 8, 30)))
+        d.do("poll 3")
+        d.ctrl(step(2, lw.P_XOR, lw.xor_params(4, 8, 30)))
+        d.do("poll 3")
+        d.run()
+        xor = [m for m in d.of(lw.T_RESULT) if m["probe"] == lw.P_XOR]
+        self.assertEqual(len(d.of(lw.T_ACK)), 2)                # IDENT's and XOR's, not XOR's twice
+        self.assertGreaterEqual(len(xor), 2)
+        self.assertEqual(len({m["raw"] for m in xor}), 1, "the repeat is the same result, not a second run")
+
+    def test_busy_unsupported_and_bad_params(self):
+        d = Disc(self.card)
+        d.ctrl(step(1, lw.P_IDENT, sstep=0))
+        d.do("poll 2")
+        d.ctrl(step(2, lw.P_END))                               # IDENT waits for its window
+        d.do("poll 1")
+        d.run()
+        self.assertEqual([(a["seq"], a["status"]) for a in d.of(lw.T_ACK)], [(1, 0), (2, 6)])
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(3, 0x40))
+        d.do("poll 2")
+        d.ctrl(step(4, lw.P_FIFO, b"\x01"))
+        d.do("poll 2")
+        d.ctrl(step(5, lw.P_DECODE, lw.decode_params(10, 9, 0, 1, wire=2)))
+        d.do("poll 2")
+        d.run()
+        self.assertEqual([(a["seq"], a["status"]) for a in d.of(lw.T_ACK)][1:], [(3, 4), (4, 5), (5, 4)])
+
+    def test_ping_gets_a_pong_with_both_stamps(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.do("poll 5")
+        d.ctrl(lw.ping(SES, 77, HS))
+        d.run()
+        pong = d.of(lw.T_PONG)
+        self.assertEqual(len(pong), 1)
+        self.assertEqual((pong[0]["n"], pong[0]["state"]), (77, 0))
+        got, sent = pong[0]["got"], pong[0]["sent"]
+        self.assertGreater(got[0], 0)
+        self.assertGreaterEqual(lw.span256(got, sent, FIELD * 16), 0)
+        self.assertLess(sent[1], FIELD)
+
+    def test_a_result_is_resent_every_second_ten_times_then_noted(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_END))
+        d.do("poll 900")
+        d.ctrl(lw.grant(SES, 2, 3000))
+        d.do("poll 3")
+        d.run()
+        ends = [m for m in d.of(lw.T_RESULT) if m["probe"] == lw.P_END]
+        self.assertEqual(len(ends), 10)
+        notes = [p for t, p in lw.records(self.record())[0] if t == lw.R_NOTE]
+        self.assertIn(5, [n[0] for n in notes])
+
+    def test_blobs_load_in_pieces_and_a_missing_piece_is_named(self):
+        rows = [bytes(20)] + [bytes(random.Random(i).getrandbits(8) for _ in range(20)) for i in range(1, 300)]
+        blob = lw.down_stream(rows)
+        crc = lw.crc32(blob)
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        pieces = lw.load(SES, 3, blob)
+        for p in pieces[:2] + pieces[3:]:
+            d.ctrl(p)
+        d.ctrl(step(2, lw.P_DECODE, lw.decode_params(10, 3, crc, 2)))
+        d.do("poll 2")
+        d.ctrl(pieces[2])
+        d.ctrl(step(3, lw.P_DECODE, lw.decode_params(10, 3, crc, 2)))
+        d.do("poll 3")
+        d.run()
+        acks = d.of(lw.T_ACK)[1:]
+        self.assertEqual([(a["status"], a["arg"]) for a in acks], [(7, 2 * lw.PIECE), (0, 0)])
+        r = [w for w in d.results() if w["probe"] == lw.P_DECODE][0]["result"]
+        self.assertEqual(r["frames"], len(rows))
+        self.assertEqual(r["crc"], lw.crc32(b"".join(rows)))
+        self.assertLessEqual(r["ticks"][0], r["ticks"][1])
+        self.assertLessEqual(r["ticks"][1], r["ticks"][2])
+
+    def test_xor_repairs_every_group(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_XOR, lw.xor_params(5, 16, 40)))
+        d.do("poll 3")
+        d.run()
+        r = [w for w in d.results() if w["probe"] == lw.P_XOR][0]["result"]
+        self.assertEqual((r["correct"], r["groups"]), (40, 40))
+
+    def test_fifo_counts_reads_losses_and_overruns(self):
+        pat = bytes(0x30 + (i & 0x3F) for i in range(2000))
+        lost = pat[:300] + pat[303:603]                          # three pattern bytes never sent
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_FIFO, lw.fifo_params(1, 0, 48, 1200, 0, 2, 30)))
+        d.do("line 12", "sendat 2 " + lost.hex(), "poll 1")
+        d.run()
+        r = [w for w in d.results() if w["probe"] == lw.P_FIFO][0]["result"]["steps"]
+        self.assertEqual(len(r), 2)
+        self.assertEqual(sum(s["taken"] for s in r), len(lost))
+        self.assertEqual(sum(s["lost"] for s in r), 3)
+        self.assertEqual(sum(s["overruns"] for s in r), 0)
+        self.assertEqual(sum(sum(s["hist"]) for s in r), 60)
+        self.assertIn(max(s["most"] for s in r), (12, 13))     # 12 a field, a byte more where the pace and the field drift
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_FIFO, lw.fifo_params(1, 0, 48, 2400, 0, 1, 30)))
+        d.do("line 40", "sendat 2 " + pat[:1000].hex(), "poll 1")
+        d.run()
+        r = [w for w in d.results() if w["probe"] == lw.P_FIFO][0]["result"]["steps"][0]
+        self.assertGreater(r["overruns"], 0)
+        self.assertGreater(r["lost"], 0)
+
+    def seat(self, rows, late=(), seats=10, fields=None, changes=(), period=8):
+        """A SEAT window fed the helper's bundles, each sent a field before its run (late: those runs' bundles go five
+        fields late; the line is one byte stream, so the bundles behind one wait for it, then come at once)."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        fields = fields or len(rows) + 30
+        params = lw.seat_params(2, fields, period=period, silence=20)
+        if changes:
+            blob = lw.pad_changes(changes)
+            for p in lw.load(SES, 5, blob):
+                d.ctrl(p)
+            params = lw.seat_params(2, fields, 5, lw.crc32(blob), period=period, silence=20)
+        d.ctrl(step(2, lw.P_SEAT, params))
+        d.do("line 14")                                         # under the FIFO's 16 a field: no overrun
+        prev = bytes(seats * 2)
+        for f, row in enumerate(rows):
+            pkt = sb.ls_pad_reset(sb.ls_down(f, prev, row, 2))
+            d.do("sendat %d %s" % (f + 1 + (5 if f in late else 0), pkt.hex()))
+            prev = row
+        d.do("poll 1")
+        d.ctrl(lw.grant(SES, 2, 3000))
+        d.do("poll 2")
+        d.run()
+        return d, [w for w in d.results() if w["probe"] == lw.P_SEAT][0]
+
+    def test_seat_plays_one_run_a_field_and_lists_its_stalls(self):
+        rng = random.Random(7)
+        rows, row = [], bytearray(20)
+        for _ in range(60):
+            if rng.random() < 0.4:
+                s = rng.randrange(10)
+                row[2 * s:2 * s + 2] = rng.getrandbits(16).to_bytes(2, "big")
+            rows.append(bytes(row))
+        d, res = self.seat(rows, late=(20,))
+        r = res["result"]
+        self.assertEqual(res["status"], 0)
+        self.assertEqual(r["runs"], 60)
+        long = [s for s in r["stall_list"] if s["fields"] > 1]
+        self.assertEqual([s["run"] for s in long], [20, 60])            # 60: the wait that silence ended
+        self.assertTrue(4 <= long[0]["fields"] <= 6)
+        self.assertEqual(r["stalls"], len(r["stall_list"]))
+        self.assertEqual(r["stall_fields"], sum(s["fields"] for s in r["stall_list"]))
+        self.assertEqual(r["overruns"], 0)
+        self.assertEqual(r["ended_by"], "silence")
+        presses = [0] * 10
+        prev = bytes(20)
+        for row in rows:
+            for s in range(10):
+                a, b = int.from_bytes(prev[2 * s:2 * s + 2], "big"), int.from_bytes(row[2 * s:2 * s + 2], "big")
+                presses[s] += bin(b & ~a & 0xFFFF).count("1")
+            prev = row
+        self.assertEqual(r["presses"], presses)
+        crc, want = 0, []
+        for i, row in enumerate(rows):
+            crc = lw.crc32(row, crc)
+            if (i + 1) % 8 == 0:
+                want.append(crc)
+        self.assertEqual(r["hashes"], len(want))
+        self.assertEqual(r["last_hashes"], want[-8:])
+        self.assertEqual(sum(r["hist"]), r["mean100"] and sum(r["hist"]))
+        recs = [lw.bulk(p) for t, p in lw.records(self.record())[0] if t == lw.R_BULK]
+        log = [x for p in recs if p[2] == 1 for x in p[3]["runs"]]
+        self.assertEqual([x["run"] for x in log], list(range(60)))
+        self.assertEqual([p[3]["hashes"] for p in recs if p[2] == 2], [want])
+
+    def test_seat_sends_its_pads_up_as_a_hook_does(self):
+        changes = [(0, 0x0001), (10, 0x0005), (30, 0)]
+        rows = [bytes(20)] * 40
+        d, res = self.seat(rows, changes=changes)
+        ups = sb.LsUpParser(2).feed(d.up)
+        self.assertGreaterEqual(len(ups), 40)
+        first = {}
+        for fr8, pad, info, _ in ups:
+            first.setdefault(fr8, pad)
+        self.assertEqual([first[r] for r in range(40)], [lw.pad_at(changes, r) for r in range(40)])
+        self.assertEqual(res["result"]["sent_presses"], 2)
+
+    def test_seat_ends_on_silence(self):
+        rows = [bytes(20)] * 20
+        d, res = self.seat(rows, fields=400)
+        self.assertEqual((res["result"]["runs"], res["result"]["ended_by"]), (20, "silence"))
+
+    def test_the_record_holds_every_message_as_sent_and_nothing_outside_a_window(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_XOR, lw.xor_params(2, 4, 5)))
+        d.do("poll 3", "exists /aether/LAB/" + lw.record_name(SES))
+        d.ctrl(lw.grant(SES, 2, 3000))
+        d.do("poll 2")
+        d.ctrl(step(3, lw.P_END))
+        d.do("poll 3")
+        d.ctrl(lw.grant(SES, 3, 3000))
+        d.do("poll 2")
+        d.run()
+        recs, end = lw.records(self.record())
+        self.assertEqual(d.exists, [False])
+        self.assertEqual(end, len(self.record()))
+        kinds = [t for t, _ in recs]
+        self.assertEqual(kinds[:4], [lw.R_HEAD, lw.R_STEP, lw.R_SDW, lw.R_RESULT])
+        self.assertIn(lw.R_END, kinds)
+        self.assertIn(lw.R_SDW, kinds)
+        sent = {m["raw"] for m in d.of(lw.T_RESULT)}
+        for t, p in recs:
+            if t == lw.R_RESULT:
+                self.assertEqual(p[0], lw.T_RESULT)
+        self.assertTrue(sent <= {p[1:] for t, p in recs if t == lw.R_RESULT})
+
+    def test_a_new_ident_starts_a_new_record_and_get_reads_it_back(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 3000))
+        d.do("poll 2")
+        d.do("mark get")
+        d.ctrl(lw.get(SES, 0, 64))
+        d.do("poll 2")
+        d.ctrl(lw.grant(SES, 0xFFFF, 3000))
+        d.do("poll 2")
+        other = SES ^ 0x0F000000
+        d.ctrl(lw.step(other, 1, 0, lw.P_IDENT, 0, HS, 0))
+        d.do("poll 2")
+        d.ctrl(lw.grant(other, 1, 3000))
+        d.do("poll 3")
+        d.ctrl(lw.grant(other, 1, 3000))
+        d.do("poll 2")
+        d.run()
+        self.assertTrue(d.of(lw.T_SDREQ, "get"))
+        self.assertEqual(d.of(lw.T_DATA)[0]["data"], self.record()[:64])
+        self.assertTrue(os.path.exists(os.path.join(self.card, "aether", "LAB", lw.record_name(other))))
+
+    def test_exit_writes_then_leaves(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_EXIT, b"\x01"))
+        d.do("poll 2")
+        d.ctrl(lw.grant(SES, 2, 3000))
+        d.do("poll 2")
+        d.run()
+        self.assertEqual([k for k, v in d.lines if k == "EXIT"], ["EXIT"])
+        notes = [p for t, p in lw.records(self.record())[0] if t == lw.R_NOTE]
+        self.assertEqual([n[0] for n in notes], [8])
+
+    def test_dial_queries_after_hang_up_and_applies_before_the_dial(self):
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_DIAL, lw.dial_params(7, 1, 0, 3, 0, [(2, "AT&V1"), (1, "AT%C0"), (0, "ATI3")])))
+        d.do("poll 3")
+        d.run()
+        r = [w for w in d.results() if w["probe"] == lw.P_DIAL][0]["result"]
+        self.assertEqual(r["setup"], 7)
+        self.assertEqual([(c["flags"], c["result"], c["text"]) for c in r["commands"]],
+                         [(2, "OK", "AT&V1\nOK\n"), (1, "OK", "AT%C0\nOK\n"), (0, "OK", "ATI3\nOK\n")])
+        self.assertEqual((r["connect"], r["atd_fields"], r["fallback"]), ("CONNECT 14400/LAPM", 600, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6319,7 +6319,6 @@ class PlayerFile:
 # ---- the link test (linktest/, notes/design.md "Link test") ----
 
 LT_UP, LT_ECHO, LT_PEER, LT_CTRL = 0xB1, 0xB2, 0xB3, 0xB4
-LT_SYNCS = (LT_UP, LT_ECHO, LT_PEER, LT_CTRL)
 LT_MIN = {LT_UP: 6, LT_ECHO: 6, LT_PEER: 8, LT_CTRL: 4}
 LT_MAX = 1024               # bytes in one packet: the Saturn's receive buffer (linktest/lt.h LT_MAX)
 LTC_CFG, LTC_REPORT, LTC_INFO, LTC_BYE, LTC_SWEEP = 0x01, 0x02, 0x03, 0x04, 0x05
@@ -6371,9 +6370,11 @@ def lt_pack(sync, head, total):
 
 class LtParser:
     """Link test packets out of a byte stream: (sync, head after the length, total length). Bytes before a sync
-    byte (an A5 control frame) are skipped; a bad check drops one byte and hunts again."""
+    byte (an A5 control frame) are skipped; a bad check drops one byte and hunts again. mins: each sync's shortest
+    packet (lab mode adds B5-B7: helper/labwire.py LAB_MIN)."""
 
-    def __init__(self):
+    def __init__(self, mins=None):
+        self.mins = mins or LT_MIN
         self.buf = bytearray()
         self.bad = self.junk = 0
 
@@ -6381,7 +6382,7 @@ class LtParser:
         self.buf += data
         out = []
         while True:
-            i = next((k for k, b in enumerate(self.buf) if b in LT_SYNCS), -1)
+            i = next((k for k, b in enumerate(self.buf) if b in self.mins), -1)
             if i < 0:
                 self.junk += len(self.buf)
                 self.buf.clear()
@@ -6398,7 +6399,7 @@ class LtParser:
                 n, hl = self.buf[2] << 8 | self.buf[3], 4
                 ok = 255 < n <= LT_MAX
             else:
-                ok = n >= LT_MIN[self.buf[0]]
+                ok = n >= self.mins[self.buf[0]]
             if not ok:
                 self.bad += 1
                 del self.buf[:1]
