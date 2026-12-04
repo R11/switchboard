@@ -1336,7 +1336,7 @@ void lt_counts(lt_counts_t* c, int restart_gap)
 uint16_t lt_presses(void) { return presses(); }
 void lt_say(int colour, const char* m) { say(colour, m); s_dirty = true; }
 void lt_draw(void) { draw(); }
-void lt_parser_lab(int on) { s_rx.lab = (uint8_t)on; }
+void lt_parser_lab(int on) { s_rx.lab = (uint8_t)on; s_rx.n = 0; }
 
 void lt_on_echo(uint8_t seq, uint16_t t)
 {

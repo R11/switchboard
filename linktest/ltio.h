@@ -28,7 +28,7 @@ void lt_counts(lt_counts_t* c, int restart_gap);
 uint16_t lt_presses(void);
 void lt_say(int colour, const char* m);
 void lt_draw(void);
-void lt_parser_lab(int on);
+void lt_parser_lab(int on);         /* and a packet in progress is dropped */
 /* A stamped echo or peer packet, as on_echo / on_peer take the unstamped ones (credits, gaps, offsets). */
 void lt_on_echo(uint8_t seq, uint16_t t);
 void lt_on_peer(uint8_t idx, uint8_t seq, uint16_t t, uint8_t flags);

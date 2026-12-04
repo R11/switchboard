@@ -555,6 +555,7 @@ static void run_step(void)
     default: st = LAB_UNSUPPORTED; break;
     }
     labclk_on();                        /* back on for the step's end (nothing when it was never off) */
+    if (T.flags & LAB_ACK_RAW) lt_parser_lab(1);    /* a packet the window cut off is not the stream's (N6) */
     step_finish(st, len);
 }
 
@@ -765,6 +766,11 @@ void lab_poll(void)
             R.redial_at = g_frames + 20u * g_fps;
     }
     if (!lt_online()) return;
+    /* A packet's bytes come together: one left part-read through a second with no byte is junk (a raw window's
+     * leftovers), and the GRANTs the helper sends 2 s apart must not fill it (rehearsal 1, N6). */
+    uint32_t rx = lt_rx_bytes();
+    if (rx != R.rx_bytes) { R.rx_bytes = rx; R.rx_field = lab_fields; }
+    else if (fields_up(R.rx_field, g_fps)) { R.rx_field = lab_fields; lt_parser_lab(1); }
     if (R.step) { R.step = 0; begin_step(); }
     if (T.phase == PH_WAIT_SD && T.budget && fields_up(T.start_field, (uint32_t)T.budget * g_fps)) {
         if (T.probe == LAB_P_IDENT) { ident_finish(); T.status = LAB_BUDGET; }

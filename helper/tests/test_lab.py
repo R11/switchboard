@@ -635,6 +635,32 @@ class Steps(unittest.TestCase):
             self.assertTrue(w, lw.PROBES[probe])
             self.assertEqual(w[0]["common"]["missed"], 0, lw.PROBES[probe])
 
+    def test_the_stream_parser_starts_clean_after_a_raw_window_and_after_a_silent_second(self):
+        """Rehearsal 1, N6: after an S5 raw window the disc ignored 13 GRANTs (22 s and more). Its stream parser was
+        left inside a packet the window cut off (a LAB_LOAD's 191 bytes, from rig.log: any cut there swallows 2 to 13
+        GRANTs of 12 bytes), and took the GRANTs as that packet's bytes. A raw window's end drops a packet in
+        progress, and so does a second with no byte while no step runs (a packet's bytes come together; the helper
+        sends a GRANT every 2 s)."""
+        blob = lw.down_stream([bytes(20)] * 4)
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.do("poll 2", "mark fifo")
+        d.ctrl(step(2, lw.P_FIFO, lw.fifo_params(1, 0, 48, 1200, 0, 1, 20)))
+        d.do("poll 1", "mark idle")
+        d.ctrl(lw.grant(SES, 2, 0))
+        d.do("poll 30", "mark quiet", "poll 40", "mark end")
+        d.run()
+        parts, at = {}, None
+        for k, v in d.lines:
+            if k == "MARK":
+                at = v.strip()
+            elif k == "PARSER":
+                parts[at] = parts.get(at, 0) + 1
+        self.assertGreaterEqual(parts.get("fifo", 0), 1)          # the FIFO's raw window ended
+        self.assertEqual(parts.get("idle", 0), 0)                 # under a second with no byte
+        self.assertGreaterEqual(parts.get("quiet", 0), 1)         # a second and more
+
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""
         block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa
