@@ -68,6 +68,7 @@ class FakeDisc:
         seat_hash_bad=False,        # the disc's SEAT hash differs from the helper's (W6)
         dial_fallback=False,        # every DIAL falls back to the modem's defaults (its result says so)
         missed={},                  # probe name -> the fields missed its common block reports
+        satiator_unknown=False,     # IDENT says it could not tell whether a Satiator is there (byte 0)
         no_result=(),               # probe names whose RESULT never comes (the step is ACKed, then nothing)
     )
 
@@ -387,7 +388,13 @@ class FakeDisc:
                                        go_ver=cfg["go_ver"])
             if cfg["manifest"] is None:
                 st["ident_status"] = 12
-            return lw.ident_result(cfg["version"], cfg["commit"], cfg["caps"], satiator=1, firmware=cfg["firmware"],
+            elif len(cfg["manifest"]) > 4096:                   # as the disc: status 13, nothing forwarded
+                st["ident_status"] = 13
+                return lw.ident_result(cfg["version"], cfg["commit"], cfg["caps"], satiator=1,
+                                       firmware=cfg["firmware"], aether=int(cfg["aether"]), manifest=None, status=13,
+                                       go_ver=cfg["go_ver"])
+            return lw.ident_result(cfg["version"], cfg["commit"], cfg["caps"],
+                                   satiator=0 if cfg["satiator_unknown"] else 1, firmware=cfg["firmware"],
                                    aether=int(cfg["aether"]), manifest=cfg["manifest"], go_ver=cfg["go_ver"])
         if probe == lw.P_LINE:
             ln = self.line or st.get("line") or dict(rtts=[], up=0, down=0, upb=0, downb=0)

@@ -328,6 +328,31 @@ class Gate(LabCase):
         _, why = self.stop_of(disc_cfg(commit="1111111"))
         self.assertTrue(why.startswith("console A: linktest build 261204/1111111 is not the pinned release's"), why)
 
+    def test_a_manifest_over_4096_bytes_is_a_writer_bug(self):
+        _, why = self.stop_of(disc_cfg(manifest=good_manifest() + b" " * 4096))
+        self.assertEqual(why, "console A: ONLINE.MAN is over 4,096 bytes (status 13): the writer that made it has a "
+                              "bug; report it, then run `python -m omsat …`")
+
+    def test_an_empty_md5_never_matches_an_empty_pin(self):
+        """Review of #27 (low): a manifest md5 of null against a pinned key of null passed."""
+        games = json.loads(json.dumps(GAMES))
+        for d in games["discs"]:
+            if d["disc"] == "SBWH4":
+                d["track01_md5_aether"] = None
+        path = os.path.join(self.tmp, "games.json")
+        with open(path, "w") as f:
+            json.dump(games, f)
+        man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], None))
+        _, why = self.stop_of(disc_cfg(manifest=man), games_json=path)
+        self.assertTrue(why and "SBWH4 Track 01 md5 None is not" in why, why)
+
+    def test_an_unknown_satiator_is_a_stop_not_no_satiator(self):
+        """Review of #27 (low): IDENT's Satiator byte 0 (unknown) took the no-Satiator path and checked the helper's
+        own folders instead of the card."""
+        _, why = self.stop_of(disc_cfg(satiator_unknown=True))
+        self.assertEqual(why, "console A: linktest could not tell whether a Satiator is there: the card cannot be "
+                              "checked (reseat it and boot again)")
+
     def test_the_clock_is_data_not_a_gate(self):
         """#20, 19:43Z: NTP's offset, root distance and jitter are recorded per DreamPi (R2), never checked."""
         for ntp in (lambda: (0.0071, 0.031, "chronyc", 0.0004), lambda: (0.001, 0.0031, "ntpq"), lambda: None):

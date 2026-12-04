@@ -106,10 +106,18 @@ class Gate:
         commit = self.lab.commit()        # reported; the two helpers' commits must agree (peer_changed)
         self._check("helper commit vs the pin (reported only)", _same_commit(commit, pin.get("commit")), commit,
                     pin.get("commit"))
+        if r.get("satiator") is None:
+            self._check("satiator", False, why="unknown")
+            return "%s: linktest could not tell whether a Satiator is there: the card cannot be checked (reseat it " \
+                   "and boot again)" % X
         if r.get("satiator") is True:
             if r.get("manifest_status") == 12:
                 self._check("manifest", False, why="absent")
                 return "%s: no card manifest: %s" % (X, OMSAT)
+            if r.get("manifest_status") == 13:
+                self._check("manifest", False, why="over 4,096 bytes")
+                return "%s: ONLINE.MAN is over 4,096 bytes (status 13): the writer that made it has a bug; report " \
+                       "it, then %s" % (X, OMSAT)
             man = r.get("manifest") or b""
             if r.get("manifest_status") != 0 or not r.get("manifest_ok"):
                 self._check("manifest", False, why="status %s or CRC/length mismatch" % r.get("manifest_status"))
@@ -155,8 +163,8 @@ class Gate:
             if want is None:
                 self._check("disc %s" % disc, True, why="not in games.json: not checked")
                 continue
-            if not self._check("disc %s md5" % disc, (md5 or "").lower() == (want.get(key) or "").lower(), md5,
-                               want.get(key)):
+            ok = _is_md5(md5) and _is_md5(want.get(key)) and md5.lower() == want.get(key).lower()
+            if not self._check("disc %s md5" % disc, ok, md5, want.get(key)):         # 32 hex digits on both sides
                 return "%s: %s Track 01 md5 %s is not the pinned games.json's %s %s" % (X, disc, md5, key,
                                                                                          want.get(key))
             wm = want.get("match_id")
@@ -228,6 +236,10 @@ class Gate:
 
 def _s(b):
     return b.decode("ascii", "replace") if isinstance(b, (bytes, bytearray)) else (b or "")
+
+
+def _is_md5(v):
+    return isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F]{32}", v) is not None
 
 
 def _same_commit(a, b):
