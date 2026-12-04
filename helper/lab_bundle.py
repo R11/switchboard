@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""One command per DreamPi: everything the #20 session left on this machine in one archive, with a file list and
+sha256s (data plan item 9). Read-only on everything it collects; it writes only the archive.
+
+  python3 lab_bundle.py [--lab-dir DIR] [--session HEX|latest] [--out FILE.tar.gz]
+
+What goes in (each missing piece is skipped with a note in MANIFEST.json, never a failure):
+  session/    lab mode's logs: events, results, stamps (per hop), probes (H1), check (R1), recovery (L8), ntp (R2),
+              cpu (R3), seats (W), gate.json (R5), summary.json, and the packet capture (capture.pcap) or its note
+  helper/     the helper's journal since the session began (or --helper-log), and its link test CSV
+  netlink/    DreamPi's netlink log, copied read-only (--netlink-log; the usual places are tried)
+  wrapper/    the answer wrapper's results file (SB_LAB_OUT) and its control file as left
+  system/     the journal of dreampi, sbhelper and the lab unit; load and uptime; an NTP reading now
+  MANIFEST.json and SHA256SUMS: every file's path, size and sha256
+Python 3.7+.
+"""
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NETLINK_LOGS = ("/home/pi/dreampi/netlink.log", "/var/log/dreampi.log", "/home/pi/dreampi/dreampi.log",
+                "/var/log/syslog")
+UNITS = ("sbhelper", "dreampi", "sb-lab-dreampi")
+
+
+def _sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _run(cmd, timeout=20):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        return p.returncode, p.stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e).encode()
+
+
+def find_session(lab_dir, which):
+    if which and which != "latest":
+        d = os.path.join(lab_dir, "S" + which.upper().lstrip("S"))
+        return d if os.path.isdir(d) else None
+    try:
+        dirs = [os.path.join(lab_dir, n) for n in os.listdir(lab_dir) if n.startswith("S")]
+    except OSError:
+        return None
+    dirs = [d for d in dirs if os.path.isdir(d)]
+    return max(dirs, key=os.path.getmtime) if dirs else None
+
+
+def session_start(ses):
+    """The session's first wall-clock time (epoch s), from its events, else the folder's time."""
+    try:
+        with open(os.path.join(ses, "events.jsonl")) as f:
+            first = json.loads(f.readline())
+        return first["w"] / 1e9
+    except (OSError, ValueError, KeyError):
+        return os.path.getmtime(ses)
+
+
+class Bundle:
+    def __init__(self, prefix):
+        self.prefix = prefix
+        self.files = []             # (archive path, bytes)
+        self.notes = []
+
+    def add_bytes(self, path, data):
+        self.files.append((path, bytes(data)))
+
+    def add_file(self, path, src, limit=None):
+        try:
+            with open(src, "rb") as f:
+                if limit:
+                    f.seek(0, 2)
+                    size = f.tell()
+                    f.seek(max(0, size - limit))
+                    if size > limit:
+                        self.notes.append("%s: the last %d bytes of %d" % (src, limit, size))
+                data = f.read()
+        except OSError as e:
+            self.notes.append("%s: not read (%s)" % (src, e.strerror or e))
+            return False
+        self.add_bytes(path, data)
+        return True
+
+    def write(self, out):
+        listing = [dict(path=p, bytes=len(d), sha256=_sha256(d)) for p, d in self.files]
+        man = dict(created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), host=platform.node(),
+                   files=listing, notes=self.notes)
+        man_b = (json.dumps(man, indent=1) + "\n").encode()
+        sums = "".join("%s  %s\n" % (f["sha256"], f["path"]) for f in listing).encode()
+        tmp = out + ".tmp"
+        with tarfile.open(tmp, "w:gz") as t:
+            for p, d in self.files + [("MANIFEST.json", man_b), ("SHA256SUMS", sums)]:
+                info = tarfile.TarInfo(os.path.join(self.prefix, p))
+                info.size, info.mtime, info.mode = len(d), int(time.time()), 0o644
+                t.addfile(info, io.BytesIO(d))
+        os.replace(tmp, out)
+        return man
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR") or os.path.join(HERE, "lab"))
+    ap.add_argument("--session", default="latest", help="the session id in hex, or latest")
+    ap.add_argument("--out", help="the archive (default: lab-<host>-S<session>-<utc>.tar.gz in the lab folder)")
+    ap.add_argument("--helper-log", help="the helper's log file, if it does not log to the journal")
+    ap.add_argument("--linktest-csv", default=os.path.join(HERE, "sbhelper_linktest.csv"))
+    ap.add_argument("--netlink-log", help="DreamPi's netlink log (default: the usual places)")
+    ap.add_argument("--wrapper-out", default=os.environ.get("SB_LAB_OUT", "/run/sb-lab/out.jsonl"))
+    ap.add_argument("--wrapper-ctl", default=os.environ.get("SB_LAB_CTL", "/run/sb-lab/ctl.json"))
+    ap.add_argument("--no-journal", action="store_true", help="skip journalctl (tests, or no systemd)")
+    ap.add_argument("--no-system", action="store_true", help="skip load, uptime and the NTP reading now")
+    a = ap.parse_args(argv)
+
+    ses = find_session(a.lab_dir, a.session)
+    if ses is None:
+        sys.stderr.write("lab_bundle: no session %s under %s\n" % (a.session, a.lab_dir))
+        return 2
+    name = os.path.basename(ses)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    b = Bundle("lab-%s-%s-%s" % (platform.node() or "host", name, stamp))
+    since = session_start(ses)
+
+    for root, _, files in os.walk(ses):
+        for n in sorted(files):
+            src = os.path.join(root, n)
+            b.add_file(os.path.join("session", os.path.relpath(src, ses)).replace(os.sep, "/"), src)
+    if not os.path.exists(os.path.join(ses, "capture.pcap")):
+        b.notes.append("capture: no capture.pcap (tcpdump absent or --lab-capture off)%s" % (
+            "; see session/capture.note" if os.path.exists(os.path.join(ses, "capture.note")) else ""))
+
+    if a.helper_log:
+        b.add_file("helper/sbhelper.log", a.helper_log, limit=64 << 20)
+    if os.path.exists(a.linktest_csv):
+        b.add_file("helper/sbhelper_linktest.csv", a.linktest_csv)
+    else:
+        b.notes.append("helper: no link test CSV at %s" % a.linktest_csv)
+
+    nl = [a.netlink_log] if a.netlink_log else [p for p in NETLINK_LOGS if os.path.exists(p)]
+    if nl and os.path.exists(nl[0]):
+        b.add_file("netlink/" + os.path.basename(nl[0]), nl[0], limit=64 << 20)
+    else:
+        b.notes.append("netlink log: not found (%s)" % ", ".join(nl or NETLINK_LOGS))
+
+    for src, dst, what in ((a.wrapper_out, "wrapper/sb_lab_out.jsonl", "wrapper results"),
+                           (a.wrapper_ctl, "wrapper/sb_lab_ctl.json", "wrapper control file")):
+        if os.path.exists(src):
+            b.add_file(dst, src)
+        else:
+            b.notes.append("%s: absent (%s)" % (what, src))
+
+    if not a.no_journal:
+        if shutil.which("journalctl"):
+            cmd = ["journalctl", "--no-pager", "-o", "short-iso-precise", "--since", "@%d" % int(since - 60)]
+            for u in UNITS:
+                cmd += ["-u", u]
+            rc, out = _run(cmd, timeout=60)
+            b.add_bytes("system/journal.txt", out)
+            if rc:
+                b.notes.append("journalctl exited %s" % rc)
+        else:
+            b.notes.append("journal: no journalctl")
+    if not a.no_system:
+        for path, dst in (("/proc/loadavg", "system/loadavg.txt"), ("/proc/uptime", "system/uptime.txt")):
+            if os.path.exists(path):
+                b.add_file(dst, path)
+        try:
+            sys.path.insert(0, HERE)
+            import lab_stamps
+            got = lab_stamps.read_ntp()
+        except ImportError:
+            got = None
+        b.add_bytes("system/ntp_now.json", (json.dumps(dict(
+            offset_ms=None if got is None else got[0] * 1e3, uncertainty_ms=None if got is None else got[1] * 1e3,
+            source=None if got is None else got[2], w=time.time())) + "\n").encode())
+
+    out = a.out or os.path.join(a.lab_dir, b.prefix + ".tar.gz")
+    man = b.write(out)
+    print("%s: %d files%s" % (out, len(man["files"]), "; notes: " + "; ".join(man["notes"]) if man["notes"] else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
