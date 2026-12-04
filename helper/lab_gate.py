@@ -53,9 +53,17 @@ class Gate:
 
     # ---- the IDENT step's runner ----
 
+    def prepare(self, run, session):
+        """Every IDENT (the first, and the one after each EXIT) must pass the gate before any other step runs."""
+        self.passed = False
+
     def on_result(self, run, session):
         r = run.result or {}
         if not r:
+            st = run.whole["status"] if run.whole else None
+            name = lw.STATUS[st] if st is not None and st < len(lw.STATUS) else "?"
+            why = run.why or "status %s, %s" % (st, name)
+            self.lab._stop("console %s: IDENT gave no result (%s): the gate cannot pass" % (self.lab.label, why))
             return
         X = "console %s" % self.lab.label
         self.report.update(ident=_plain(r, drop=("manifest",)), session="%07X" % session.session,

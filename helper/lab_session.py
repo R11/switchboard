@@ -134,6 +134,7 @@ class Session:
         self.ended = False
         self.on_done = None         # callable(run)
         self.next_ok = None         # callable(step) -> bool: may it start now (a peer barrier)
+        self.ready = None           # callable() -> bool: may a step other than IDENT run (the S0 gate passed)
         self.sd_log = []            # every SDDONE: the SD-window record
         self.away_judge = None      # callable(run) -> [problems]: an EXIT step's verdict when the disc is back
         self.away_failed = None     # callable(run): an EXIT step's budget ran out with the console away
@@ -373,6 +374,8 @@ class Session:
         if step.probe != lw.P_IDENT and not self.idented:
             self.queue.appendleft((Step("S0 IDENT again", 0, lw.P_IDENT, budget=120), 0))
             step, attempt = self.queue[0]
+        if step.probe != lw.P_IDENT and self.ready is not None and not self.ready():
+            return                  # nothing but IDENT before the S0 gate has passed (again, after an EXIT)
         if self.next_ok and not self.next_ok(step):
             return
         self.queue.popleft()

@@ -228,6 +228,36 @@ class Gate(LabCase):
         b, why = self.stop_of(disc_cfg(manifest=good_manifest("switchboard")))
         self.assertIsNone(why)
 
+    def test_an_ident_with_no_result_body_stops_and_nothing_after_s0_runs(self):
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b, why = self.stop_of(disc_cfg(status={"IDENT": 3}), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line])
+        self.assertEqual(why, "console A: IDENT gave no result (status 3, budget spent): the gate cannot pass")
+        self.run_until(lambda: False, 30)
+        self.assertEqual([n for n, _, _ in b.outcomes()], ["S0 IDENT"])
+        self.assertFalse(any(st["probe"] == lw.P_LINE for st in b.disc.steps.values()))
+        self.assertFalse(json.load(open(os.path.join(b.lab.log.dir, "gate.json")))["ok"])
+
+    def test_an_ident_that_fails_twice_stops_the_session(self):
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b, why = self.stop_of(disc_cfg(no_result=("IDENT",)), secs=200,
+                              plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=20), line])
+        self.assertTrue(why and why.startswith("console A: IDENT failed twice"), why)
+        self.assertEqual([(n, a) for n, a, _ in b.outcomes()], [("S0 IDENT", 0), ("S0 IDENT", 1)])
+        self.assertFalse(any(st["probe"] == lw.P_LINE for st in b.disc.steps.values()))
+
+    def test_no_step_after_s0_runs_before_the_gate_passes(self):
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT),
+                             ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)])
+        b.lab.gate.check_clock = lambda: None
+        orig = b.lab.gate.on_result
+        b.lab.gate.on_result = lambda run, session: None          # IDENT done, but the gate never decides
+        self.run_until(lambda: False, 40)
+        self.assertEqual([n for n, _, _ in b.outcomes()], ["S0 IDENT"])
+        self.assertFalse(any(st["probe"] == lw.P_XOR for st in b.disc.steps.values()))
+        b.lab.gate.on_result = orig
+
     def test_a_required_disc_missing_and_a_wrong_build(self):
         man = json.loads(good_manifest().decode())
         man["discs"] = [d for d in man["discs"] if d["disc"] != "SBBOMB"]

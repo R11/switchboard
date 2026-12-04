@@ -66,6 +66,7 @@ class FakeDisc:
         dial_answer=None,           # per command result name ("OK", "ERROR", ...)
         sd_dir=None,                # the SD card (a folder); None: in memory
         seat_hash_bad=False,        # the disc's SEAT hash differs from the helper's (W6)
+        no_result=(),               # probe names whose RESULT never comes (the step is ACKed, then nothing)
     )
 
     def __init__(self, clock, cfg=None, sb=None):
@@ -370,6 +371,8 @@ class FakeDisc:
             self.records.append(lw.record(lw.R_RESULT, self.sb.LtParser(lw.LAB_MIN).feed(pk)[0][1]))
         if self.cur == seq:
             self.cur = None
+        if lw.PROBES[probe] in self.cfg["no_result"]:
+            send = False
         self.results[seq] = [pkts, 0, self.clock() if send else self.clock() + 1e9]
 
     def _body(self, st):

@@ -263,6 +263,7 @@ class Lab:
         self.session.on_done = self._step_done
         self.session.away_judge = self.games.judge
         self.session.away_failed = self.games.away_failed
+        self.session.ready = lambda: self.gate.passed
         self.session.next_ok = self._next_ok
         self.log.write("events", ev="session", session="%07X" % self.sid, plan=[s.name for s in plan])
         if self.opts.capture:
@@ -540,6 +541,8 @@ class Lab:
                        common=run.whole["common"] if run.whole else None,
                        status=run.whole["status"] if run.whole else None, helper=lab_session._jsonable(run.helper),
                        meta=run.step.meta)
+        if run.step.probe == lw.P_IDENT and run.outcome != lab_session.DONE and not self.gate.passed and                 run.attempt >= 1:
+            self._stop("console %s: IDENT failed twice (%s): the gate cannot pass" % (self.label, run.why))
         if run.step.probe == lw.P_END:
             self.finish()
 
