@@ -20,7 +20,7 @@ void labclk_put(uint8_t* b, int* o);
 uint32_t labclk_tpf16(int restart);
 /* phi/8 (on) or back to phi/128 for a timed span: the field's ticks across it are left out. */
 void labclk_fast(int on);
-/* Waits for the next interrupt-counted field (bounded at 0.25 s). */
+/* Waits for the next field: the interrupt's, or with it off the polled edge's (tick_quiet), bounded. */
 void labclk_next_field(void);
 /* The polled field edge (tick_quiet), with the FRT there: while the interrupt is off (a step's irq 0) it counts the
  * field in the interrupt's place, so lab_fields and the stamps go on. */

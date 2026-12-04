@@ -582,5 +582,26 @@ class Steps(unittest.TestCase):
         self.assertEqual(lw.common(block(7))["missed"], 7)
 
 
+class LabClk(unittest.TestCase):
+    def test_with_the_interrupt_off_the_next_field_is_the_polled_edge(self):
+        """irq 0 (R16): labclk_next_field polls tick_quiet, so it ends on the polled field edge, not after its whole
+        bound with nothing read (review of #27, finding 5)."""
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        tmp = tempfile.mkdtemp()
+        try:
+            exe = os.path.join(tmp, "clabclk")
+            subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-O1", "-I", REPO, "-I",
+                                   os.path.join(REPO, "linktest"), "-include",
+                                   os.path.join(HERE, "stub", "labclk_io.h"), "-o", exe,
+                                   os.path.join(HERE, "clabclk_main.c"), os.path.join(REPO, "linktest", "labclk.c")])
+            out = subprocess.run([exe], stdout=subprocess.PIPE, universal_newlines=True, check=True,
+                                 timeout=60).stdout.split()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertEqual(out, ["40", "1"])
+
+
 if __name__ == "__main__":
     unittest.main()
