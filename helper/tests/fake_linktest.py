@@ -295,6 +295,8 @@ class FakeDisc:
             p, status = {}, 5
         if name in self.cfg["unsupported"] or m["probe"] >= len(lw.PROBES):
             status = 4
+        if status == 0 and m["probe"] == lw.P_DIAL and any(lw.dial_refused(t) for _, t in p.get("cmds", [])):
+            status = 5                      # R17: a command that changes a modem for good
         if status == 0 and m["probe"] in (lw.P_SEAT, lw.P_DECODE) and p.get("blob"):
             blob = self.blobs.get(p["blob"])
             if blob is None or lw.crc32(bytes(blob)) != p["crc"]:
@@ -361,7 +363,8 @@ class FakeDisc:
         body = self._body(st) if status == 0 or probe == lw.P_IDENT else b""
         if probe == lw.P_IDENT and status == 0:
             status = st.get("ident_status", 0)
-        com = lw.common_block(st.get("start", self.stamp()), self.stamp(), 0, TPF * 16, 40, 1200)
+        irq_off = (st.get("params") or {}).get("irq", 1) == 0
+        com = lw.common_block(st.get("start", self.stamp()), self.stamp(), 0, 0 if irq_off else TPF * 16, 40, 1200)
         pkts = lw.result_packets(self.session, seq, st["sstep"], probe, st["attempt"], status, com, body)
         for pk in pkts:
             self.records.append(lw.record(lw.R_RESULT, self.sb.LtParser(lw.LAB_MIN).feed(pk)[0][1]))

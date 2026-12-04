@@ -45,12 +45,12 @@ def encode_params(probe, p):
         return lw.dial_params(p["setup"], p["ec"], p["comp"], p["mod"], p["rep"], [tuple(c) for c in p["cmds"]])
     if probe == lw.P_FIFO:
         return lw.fifo_params(p["reads"], p["second_at"], p["most"], p["start_bps"], p["step_bps"], p["steps"],
-                              p["fields_per_step"])
+                              p["fields_per_step"], p.get("irq", 1))
     if probe == lw.P_DECODE:
         return lw.decode_params(p["seats"], p["blob"], p["crc"], p["repeats"], p.get("wire", lw.WIRE),
-                                p.get("padw", 2))
+                                p.get("padw", 2), p.get("irq", 1))
     if probe == lw.P_XOR:
-        return lw.xor_params(p["k"], p["bytes_per_frame"], p["groups"])
+        return lw.xor_params(p["k"], p["bytes_per_frame"], p["groups"], p.get("irq", 1))
     if probe == lw.P_SEAT:
         return lw.seat_params(p["seat"], p["fields"], p["blob"], p["crc"], p["seats"], p["reads"], p["second_at"],
                               p["silence"], p["period"], p.get("wire", lw.WIRE), p.get("padw", 2))

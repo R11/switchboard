@@ -107,6 +107,12 @@ def plan(lab, which, session):
                              raw_s=total / 60.0))
     steps.append(lab_seats.decode_step(session))
     steps.append(ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=1000), budget=60))
+    # the same three with the VBlank-IN interrupt off for the step (R16): C4 with it on and off
+    fifo1 = next(s for s in steps if s.name == "S4 FIFO x1")
+    for s in (fifo1, steps[-2], steps[-1]):
+        off = ls.Step(s.name + " irq off", 4, s.probe, dict(s.params, irq=0), budget=s.budget, raw_s=s.raw_s,
+                      blobs=s.blobs, meta=dict(s.meta, irq=0))
+        steps.append(off)
     # S5: the #20 wire at 10 seats, 3 profiles
     for prof in (PROFILES if not short else PROFILES[:1]):
         steps.append(lab_seats.seat_step(lab, session, prof, f(SEAT_FIELDS)))

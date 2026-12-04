@@ -292,6 +292,14 @@ class Faults(LabCase):
         self.assertTrue(sd and all(e["overrun"] for e in sd))
         self.assertGreaterEqual(min(done - g for g, done in wins), 4.0)    # the window + 1 s, held throughout
 
+    def test_a_dial_with_a_refused_command_fails_with_bad_params(self):
+        dial = ls.Step("S2 dial bad", 2, lw.P_DIAL, dict(setup=0, ec=0, comp=0, mod=0, rep=0, cmds=[(1, "AT& W")]),
+                       budget=30, expect_drop=True)
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), dial])
+        self.assertTrue(self.run_until(ended(b), 60))
+        self.assertEqual([x[1:] for x in b.outcomes()[1:]], [(0, "failed"), (1, "failed"), (2, "failed")])
+        self.assertIn("bad params", b.lab.session.history[1].why)
+
     def test_an_unsupported_probe_is_skipped_not_retried(self):
         xor = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
         b = self.bench(cfg=disc_cfg(unsupported=("XOR",)), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), xor])
@@ -321,13 +329,15 @@ class Faults(LabCase):
 class Peers(LabCase):
     """Two helpers linked (the lab peer): the gate's comparison, B7, H1 and S5 with both real seats."""
 
-    def pair(self, plan, cfg_b=None):
+    def pair(self, plan, cfg_b=None, md5_b=None):
         la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
         lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
         la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
         lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
         a = self.bench(links=la, plan=plan, role="A")
         b = self.bench(links=lb, plan=plan, role="B", cfg=cfg_b)
+        if md5_b:
+            b.lab.helper_md5 = md5_b
         la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
         lb.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", la.port))
         self.run_until(lambda: a.lab.peer() is not None and b.lab.peer() is not None, 10, dt=0.01)
@@ -368,8 +378,7 @@ class Peers(LabCase):
     def test_a_different_helper_on_the_other_side_stops_both(self):
         plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
                                                                                          groups=10))]
-        a, b = self.pair(plan)
-        b.lab.helper_md5 = "0" * 32
+        a, b = self.pair(plan, md5_b="0" * 32)
         self.run_until(lambda: a.lab.stopped and b.lab.stopped, 60)
         self.assertIn("the two consoles differ: sbhelper.py md5", a.lab.stopped)
         self.assertTrue(b.lab.stopped)
@@ -442,11 +451,16 @@ class Pieces(unittest.TestCase):
         unstamped = [s for s in by[2] if s.probe == lw.P_LINE and not s.params["stamped"]]
         self.assertEqual(len(unstamped), 1)
         for s in steps:                                            # every step's params encode and parse back
-            self.assertEqual(lw.parse_params(s.probe, ls.encode_params(s.probe, s.params)) or {},
-                             {k: (list(map(tuple, v)) if k == "cmds" else v) for k, v in s.params.items()
-                              if k in (dict(lw.PARAMS).get(s.probe, ("", ()))[1] + ("setup", "ec", "comp", "mod",
-                                                                                     "rep", "cmds"))}
-                             if s.probe in lw.PARAMS or s.probe == lw.P_DIAL else {})
+            got = lw.parse_params(s.probe, ls.encode_params(s.probe, s.params))
+            for k, v in s.params.items():
+                self.assertEqual(got.get(k), [tuple(c) for c in v] if k == "cmds" else v, (s.name, k))
+            if s.probe in (lw.P_FIFO, lw.P_DECODE, lw.P_XOR):
+                self.assertEqual(got["irq"], s.params.get("irq", 1), s.name)
+        off = [s.name for s in by[4] if s.params.get("irq") == 0]
+        self.assertEqual(off, ["S4 FIFO x1 irq off", "S4 DECODE irq off", "S4 XOR irq off"])     # C4 both ways (R16)
+        for s in steps:
+            for _, cmd in s.params.get("cmds", []):
+                self.assertFalse(lw.dial_refused(cmd), cmd)         # nothing the disc refuses (R17)
 
     def test_aa_compare(self):
         def line(med, lost=0):

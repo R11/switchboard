@@ -463,17 +463,21 @@ def parse_h2s(typ, body):
 
 
 PARAMS = {P_LINE: (">HBBBHB", ("size", "rate", "dir", "mode", "fields", "stamped")),
-          P_FIFO: (">BHBHHBH", ("reads", "second_at", "most", "start_bps", "step_bps", "steps", "fields_per_step")),
-          P_DECODE: (">BBBBIH", ("wire", "seats", "padw", "blob", "crc", "repeats")),
-          P_XOR: (">BBH", ("k", "bytes_per_frame", "groups")),
+          P_FIFO: (">BHBHHBHB", ("reads", "second_at", "most", "start_bps", "step_bps", "steps", "fields_per_step",
+                                 "irq")),
+          P_DECODE: (">BBBBIHB", ("wire", "seats", "padw", "blob", "crc", "repeats", "irq")),
+          P_XOR: (">BBHB", ("k", "bytes_per_frame", "groups", "irq")),
           P_SEAT: (">BBBBBHIHBIH", ("wire", "seats", "seat", "padw", "reads", "second_at", "fields", "silence",
                                     "blob", "crc", "period")),
           P_EXIT: (">B", ("why",))}
 
 
 def parse_params(probe, b):
-    """A LAB_STEP's params as a dict (the *_params builders make them); ValueError when short."""
+    """A LAB_STEP's params as a dict (the *_params builders make them); ValueError when short. FIFO, DECODE and
+    XOR without their irq byte (R16) read as irq 1."""
     try:
+        if probe in (P_FIFO, P_DECODE, P_XOR) and len(b) == struct.calcsize(PARAMS[probe][0]) - 1:
+            b = bytes(b) + b"\x01"
         if probe == P_DIAL:
             setup, ec, comp, mod, rep, n = struct.unpack_from(">6B", b)
             o, cmds = 6, []
@@ -513,7 +517,7 @@ def data_body(session, off, data):
 
 def common_block(start=(0, 0), end=(0, 0), missed=0, tpf16=0, gap=0, draw=0, overruns=0, framing=0, bad=0):
     return struct.pack(">IHIH", start[0], start[1], end[0], end[1]) + \
-        struct.pack(">HIHIHHH", missed, tpf16, gap, draw, overruns, framing, bad)
+        struct.pack(">hIHIHHH", missed, tpf16, gap, draw, overruns, framing, bad)
 
 
 SLICE = 700                     # section 9 R3: a result's body in 700-byte slices, the head and common block in each
