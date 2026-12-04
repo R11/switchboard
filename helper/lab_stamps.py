@@ -49,7 +49,7 @@ class Stamps:
     # ---- the LINE step ----
 
     def prepare(self, run, session):
-        self.line = dict(seq=run.seq, ups=0, echoes=0, fwd=0, peer_in=0, peer_out=0, gaps=0, last=None,
+        self.line = dict(seq=run.seq, ups=0, echoes=0, fwd=0, peer_in=0, peer_out=0, rx=0, rx_peer=0, gaps=0, last=None,
                          size=run.params.get("size", 16), dir=run.params.get("dir", 2),
                          stamped=run.params.get("stamped", 1))
 
@@ -74,6 +74,10 @@ class Stamps:
             if ln["last"] is not None:
                 ln["gaps"] += max(0, ((v["seq"] - ln["last"]) & 0xFFFF) - 1)
             ln["last"] = v["seq"]
+            if v["src"] is not None:    # hop 6: this B5 says which B6 (src 0) or B7 (a peer's idx) was read last
+                ln["rx"] += 1
+                if v["src"]:
+                    ln["rx_peer"] += 1
         lab.log.write("stamps", ev="up", seq=v["seq"], tx=list(v["tx"]), size=total,
                       rx=[v["src"], v["rx_seq"], v["rx"][0], v["rx"][1]], h2=h2, w2=w2)
         s = lab.session

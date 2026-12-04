@@ -57,11 +57,12 @@ STOP_FRAME = {6: 4160 + 1800, 7: None}
 
 def _line(name, sstep, fields, stamped=1, meta=None, lead=None):
     """A LINE on the call its DIAL (lead) set up: it runs only right after that DIAL was done, and its retries dial
-    again first (the DIAL does not repeat alone)."""
+    again first (the DIAL does not repeat alone). Both consoles start it together (sync), so each one's B7s (hops
+    5-6) come while the other's LINE runs."""
     if lead is not None:
         lead.retry = False
     return ls.Step(name, sstep, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=fields, stamped=stamped),
-                   budget=int(fields / 60.0) + 20, meta=meta, lead=lead)
+                   budget=int(fields / 60.0) + 20, meta=dict(meta or {}, sync=True), lead=lead)
 
 
 def _dial(name, sstep, setup, label, service, probe_only=False, meta=None):

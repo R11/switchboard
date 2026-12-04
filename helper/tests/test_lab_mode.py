@@ -460,6 +460,7 @@ class Peers(LabCase):
         ga = json.load(open(os.path.join(a.lab.log.dir, "gate.json")))
         self.assertTrue(ga["ok"] and ga["peer"]["md5"] == ga.get("peer", {}).get("md5"))
         line = a.lab.session.history[1].helper["line"]
+        self.assertGreater(line["rx"], 100)                         # hop 6: B5s saying what the Saturn read last
         self.assertGreater(line["fwd"], 100)
         self.assertGreater(line["peer_out"], 100)                   # B's B5s reached A's Saturn as B7
         self.assertTrue(any(e.get("ev") == "peer_in" and e["delivered"] for e in a.events("stamps")))
@@ -476,6 +477,24 @@ class Peers(LabCase):
         self.assertTrue(sa["has_peer"] and sbb["has_peer"])
         self.assertEqual(sa["crcs"], sbb["crcs"])                   # W6: both consoles got the same runs
         self.assertEqual(sa["watcher_waits"], 0)                    # W4
+
+    def test_a_line_with_no_hop_4_to_6_data_from_the_lab_peer_is_incomplete(self):
+        """Review of #27 (medium): a session must not pass the checker with no hop 5-6 data for a setup."""
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=600, stamped=1),
+                       budget=30)
+        la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        a = self.bench(links=la, plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line], role="A")
+        b = self.bench(links=lb, plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT)], role="B")   # its console runs no LINE
+        la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
+        lb.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", la.port))
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 300), (a.outcomes(), b.outcomes()))
+        r = a.lab.session.history[1]
+        self.assertEqual(r.outcome, "incomplete")
+        self.assertIn("no B5 from the lab peer's Saturn reached this helper", r.why)
+        self.assertNotIn("hop 6", r.why)                         # its own echoes still say what it read
 
     def test_a_different_helper_on_the_other_side_stops_both(self):
         plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
@@ -561,6 +580,8 @@ class Off(unittest.TestCase):
 class Pieces(unittest.TestCase):
     def test_the_full_plan_matches_the_agreed_session(self):
         steps = lab_matrix.plan(None, "full", SES)
+        lines = [s for s in steps if s.probe == lw.P_LINE]
+        self.assertTrue(lines and all(s.meta.get("sync") for s in lines))      # both consoles' LINEs together
         by = {}
         for s in steps:
             by.setdefault(s.sstep, []).append(s)

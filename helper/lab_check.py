@@ -77,6 +77,15 @@ class Checker:
                     p.append("only %d of %d B5s echoed" % (ln.get("echoes", 0), ln["ups"]))
                 if self.lab.peer() is not None and ln.get("ups") and ln.get("fwd", 0) < ln["ups"] * 0.9:
                     p.append("only %d of %d B5s forwarded to the lab peer" % (ln.get("fwd", 0), ln["ups"]))
+                if self.lab.peer() is not None:         # hops 4-6: the lab peer's stamped packets, here
+                    if not ln.get("peer_in"):
+                        p.append("no B5 from the lab peer's Saturn reached this helper while the LINE ran (hops "
+                                 "4-5)")
+                    elif ln.get("peer_out", 0) < ln["peer_in"] * 0.9:
+                        p.append("only %d of the lab peer's %d B5s reached our Saturn as B7 (hop 5)" % (
+                            ln.get("peer_out", 0), ln["peer_in"]))
+                    if not ln.get("rx"):
+                        p.append("no B5 says what our Saturn read (hop 6)")
         elif probe == lw.P_DIAL:
             if not r.get("connect"):
                 p.append("no CONNECT line")
