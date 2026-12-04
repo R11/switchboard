@@ -188,6 +188,26 @@ class Core(unittest.TestCase):
             n.reset()
         self.assertEqual(n.resets, 1)
 
+    def test_a_setup_that_fails_part_way_still_answers_and_is_restored(self):
+        self.write_ctl()
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        write = port.write
+
+        def flaky(b):
+            if b.strip() == b"AT%C0":
+                raise IOError("write failed")
+            write(b)
+        port.write = flaky
+        n = m.Netlink(port, "7926")
+        with self.assertLogs("dreampi", "ERROR"):
+            self.assertTrue(n.modem_answer())
+        port.tx = []
+        n.reset()
+        self.assertEqual([b.strip() for b in port.tx], [b"AT&V1", b"ATZ"])   # AT\N0 went through: it is undone
+        self.assertEqual(n.resets, 1)
+
 
 class Entry(unittest.TestCase):
     def run_lab(self, netlink_src):

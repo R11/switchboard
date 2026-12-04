@@ -92,11 +92,15 @@ def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep
     def modem_answer(self):
         c = read_control(ctl_path, clock()) if getattr(self, "dial_string", None) in dreampi_answer.CODES else None
         if c is not None:
-            ser = self.modem._serial
-            for cmd in c["answer_at"]:
-                result, lines = send_alone(ser, cmd, clock, sleep)
-                record(out_path, dict(ev="answer_at", setup=c["setup"], cmd=cmd, result=result, lines=lines), clock())
-            self._sb_lab = c
+            self._sb_lab = c                        # set first: whatever part of the setup went through, reset undoes
+            try:
+                ser = self.modem._serial
+                for cmd in c["answer_at"]:
+                    result, lines = send_alone(ser, cmd, clock, sleep)
+                    record(out_path, dict(ev="answer_at", setup=c["setup"], cmd=cmd, result=result, lines=lines),
+                           clock())
+            except Exception:
+                log.exception("lab: sending the setup %s failed; answering anyway", c["setup"])
         return orig_answer(self)
 
     cls.modem_answer = modem_answer

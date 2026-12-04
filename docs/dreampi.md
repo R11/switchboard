@@ -173,7 +173,8 @@ With no control file, or once `deadline` (Unix time) has passed, the answer is t
 reply goes to `/tmp/sb_lab_out.jsonl`, one JSON object per line (`ev` is `answer_at`, `stats` or `restore`).
 
 To run it, copy `helper/dreampi_lab.py` next to `dreampi_answer.py` in `/home/pi/sbhelper/`, and
-`helper/lab/dreampi_lab.sh` to `/home/pi/sbhelper/lab/`. Then, on the Pi:
+`helper/lab/dreampi_lab.sh` to `/home/pi/sbhelper/lab/`. It needs systemd 236 or newer (`systemctl --version`;
+Raspbian buster has 241). Then, on the Pi:
 
 ```sh
 sudo sh /home/pi/sbhelper/lab/dreampi_lab.sh start 3600    # at most an hour; the default is 7200 s
