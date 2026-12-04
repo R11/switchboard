@@ -4,6 +4,7 @@ import configparser
 import hashlib
 import importlib.util
 import os
+import re
 import socket
 import sys
 import time
@@ -148,8 +149,23 @@ def check_sd(sd):
     if not games:
         out.append(("error", "sd", "no online/ or AetherOnlineGames/ folder in %s (mkonline.py makes online/)" % sd))
     for g in games:
-        n = len(disc_cues(g))
+        cues = disc_cues(g)
+        n = len(cues)
         out.append(("ok" if n else "warn", "sd", "%s/: %d disc%s" % (g.name, n, "" if n == 1 else "s")))
+        for cue in cues:                # one broken disc stops Beetle loading the whole list
+            for t in cue_files(cue):
+                if not (cue.parent / t).is_file():
+                    out.append(("error", "sd", "%s: its file %s is missing" % (cue.relative_to(sd), t)))
+    return out
+
+
+def cue_files(cue):
+    """The FILE names a .cue sheet names."""
+    out = []
+    for ln in Path(cue).read_text(errors="replace").splitlines():
+        m = re.match(r'\s*FILE\s+(?:"([^"]+)"|(\S+))', ln, re.I)
+        if m:
+            out.append(m.group(1) or m.group(2))
     return out
 
 
@@ -163,17 +179,22 @@ def disc_cues(folder):
     return out
 
 
-def port_free(port, udp=False):
+def port_free(port, udp=False, lan=None):
+    """No server on 127.0.0.1, 0.0.0.0 or `lan` (this computer's LAN address) holds the port."""
+    lans = (lan,) if lan else ()
     if not udp:
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
-            return False
-        except OSError:
-            pass
-    for host in ("127.0.0.1", "0.0.0.0"):
+        for host in ("127.0.0.1",) + lans:
+            try:
+                socket.create_connection((host, port), timeout=0.5).close()
+                return False
+            except OSError:
+                pass
+    for host in ("127.0.0.1", "0.0.0.0") + lans:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
         if not udp and os.name == "posix":          # as the servers bind: a closed one's TIME_WAIT is no tenant
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name == "nt":             # else Windows lets this bind beside a server on one address
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
             s.bind((host, port))
         except OSError:
@@ -190,9 +211,9 @@ def check_ports(cfg):
         return [("error", "ports", str(e))]
     if len(set(ps.values())) != len(ps):
         return [("error", "ports", "two uses of one port: %s" % cfg["ports"])]
-    out = []
+    out, lan = [], lan_address(cfg)
     for name, port in ps.items():
-        free = port_free(port, udp=name == "udp")
+        free = port_free(port, udp=name == "udp", lan=lan)
         out.append(("ok", "ports", "%s %d free" % (name, port)) if free else
                    ("error", "ports", "%s %d is in use (another sbemu? set ports = ... in sbemu.ini)" % (name, port)))
     return out
@@ -209,7 +230,8 @@ def check_files(cfg):
             continue
         p = Path(cfg[key])
         ok = (p / must).is_file() if must else p.is_file()
-        out.append(("ok", key, str(p)) if ok else ("error", key, "%s: not %s" % (p, what)))
+        out.append(("ok", key, str(p)) if ok else ("error", key, "%s: %s" % (p, "not " + what if p.exists() else
+                                                                             "missing (%s)" % what)))
     return out
 
 
@@ -248,6 +270,14 @@ def helper_module(path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def lan_address(cfg):
+    """This computer's home-network address by the helper's rule, or None."""
+    try:
+        return helper_module(cfg["helper"]).lan_address()
+    except Exception:
+        return None
 
 
 def check_name(cfg, sb):

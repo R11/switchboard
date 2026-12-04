@@ -165,7 +165,13 @@ def lid(pad, log, ds, sd):
             for raw in (dict(eject=True), dict(disc=n), dict(eject=False)):
                 pad.do(dict(raw=raw))
                 pad.do(dict(frames=10))
-            say("lid: s_emulate '%s' -> disc %d (%s) in" % (m.group(1), n, Path(ds[n]).parent.name))
+            say("lid: s_emulate '%s' -> disc %d (%s) in" % (m.group(1), n, disc_name(ds[n])))
+
+
+def disc_name(cue):
+    """A disc's folder name; "menu" for the card's autoboot (sbemu writes its cue into its own data folder)."""
+    p = Path(cue)
+    return "menu" if p.stem.lower() == "autoboot" else p.parent.name
 
 
 def handle(pad, w, ds):
@@ -190,14 +196,14 @@ def handle(pad, w, ds):
         return json.dumps(dict(pad.must(dict(status=True)), mode=pad.mode))
     if w[0] == "disc":
         n = int(w[1])
-        swap(pad, n, Path(ds[n]).parent.name)
+        swap(pad, n, disc_name(ds[n]))
         return "ok"
     if w[0] == "peek":                  # peek ADDR N [ADDR N ...]: work RAM (hex) and the CPUs' state
         req = [["%s" % w[i], w[i], int(w[i + 1])] for i in range(1, len(w) - 1, 2)]
         r = pad.do(dict(raw=dict(peek=req)))
         return json.dumps(dict(mem=r.get("mem"), cpu=r.get("cpu"), registers=r.get("registers"), error=r.get("error")))
     if w[0] == "discs":
-        return " ".join("%d:%s" % (i, Path(d).parent.name) for i, d in enumerate(ds))
+        return " ".join("%d:%s" % (i, disc_name(d)) for i, d in enumerate(ds))
     return "unknown: %s" % " ".join(w)
 
 

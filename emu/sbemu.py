@@ -168,7 +168,7 @@ def supervise(cfg):
     base = dict(sbemu=os.getpid(), dlink=p.pid, run=str(r["run"]))
     procs.write_pids(pf, **base)
     threading.Thread(target=track, args=(pf, base, r["mac"] / "pids.json", stop, lock), daemon=True).start()
-    padserver.say("dlink %d; discs: %s" % (p.pid, ", ".join(Path(d).parent.name for d in r["ds"])))
+    padserver.say("dlink %d; discs: %s" % (p.pid, ", ".join(padserver.disc_name(d) for d in r["ds"])))
     try:
         if not padserver.wait_port(ps["dlink"], 120, alive=lambda: p.poll() is None and not stop.is_set()):
             padserver.say("the console did not come up; see %s" % (r["mac"] / "stdout.log"))
@@ -284,8 +284,7 @@ def status(cfg):
 
 
 def page(cfg):
-    sb = checks.helper_module(cfg["helper"])
-    ip = sb.lan_address()
+    ip = checks.lan_address(cfg)
     if not ip:
         print("no home-network address on this computer: the page is off")
         return 1

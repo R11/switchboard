@@ -65,6 +65,7 @@ class Kit:
         for g in ("SBBOMB", "SBDHL"):
             (self.sd / "online" / g).mkdir(parents=True)
             (self.sd / "online" / g / (g + ".cue")).write_text('FILE "x.bin" BINARY\n')
+            (self.sd / "online" / g / "x.bin").write_bytes(b"")
         w = self.root / "kit" / "beetle-modem"
         (w / "core-source").mkdir(parents=True)
         (w / "modem.py").write_text("")
@@ -153,6 +154,33 @@ class Setup(Base):
                 self.assertTrue(any(word in e for e in errs), (part, errs))
             finally:
                 hide.rename(p)
+
+    def test_a_disc_whose_cue_names_a_missing_file_fails(self):
+        (self.kit.sd / "online" / "SBDHL" / "SBDHL.cue").write_text('FILE "x.bin" BINARY\nFILE y.raw BINARY\n')
+        errs = self.errors(checks.check_sd(self.kit.sd), "sd")
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("SBDHL", errs[0])
+        self.assertIn("y.raw", errs[0])
+
+    def test_a_missing_core_says_missing(self):
+        cfg = checks.defaults(dict(worker=str(self.kit.worker), helper=str(HELPER)))
+        (self.kit.worker / checks.core_name()).unlink()
+        errs = self.errors(checks.check_files(cfg), "core")
+        self.assertTrue(errs and "missing" in errs[0], errs)
+
+    def test_a_server_on_the_lan_address_holds_its_port(self):
+        cfg = checks.defaults(dict(ports=",".join(map(str, self.kit.ports)), helper=str(HELPER)))
+        lan = checks.lan_address(cfg)
+        if not lan or lan.startswith("127."):
+            self.skipTest("no home-network address")
+        srv = socket.socket()
+        srv.bind((lan, self.kit.ports[3]))
+        srv.listen(1)
+        try:
+            errs = self.errors(checks.check_ports(cfg), "ports")
+            self.assertTrue(any(str(self.kit.ports[3]) in e for e in errs), errs)
+        finally:
+            srv.close()
 
     def test_aether_online_games_stands_in_for_online(self):
         (self.kit.sd / "online").rename(self.kit.sd / "AetherOnlineGames")
@@ -413,6 +441,7 @@ class Running(Base):
         self.assertTrue(any(r["buttons"] for r in busy[-40:]), busy[-40:])
         rc, out = cli("--config", str(self.kit.ini), "ctl", "status")
         self.assertEqual(json.loads(out)["name"], "FAKE")
+        self.assertEqual(cli("--config", str(self.kit.ini), "ctl", "discs")[1].strip(), "0:menu 1:SBBOMB 2:SBDHL")
 
 
 if __name__ == "__main__":
