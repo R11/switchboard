@@ -55,9 +55,13 @@ RECORDINGS = {6: "SBWH4", 7: "SBBOMB"}
 STOP_FRAME = {6: 4160 + 1800, 7: None}
 
 
-def _line(name, sstep, fields, stamped=1, meta=None):
+def _line(name, sstep, fields, stamped=1, meta=None, lead=None):
+    """A LINE on the call its DIAL (lead) set up: it runs only right after that DIAL was done, and its retries dial
+    again first (the DIAL does not repeat alone)."""
+    if lead is not None:
+        lead.retry = False
     return ls.Step(name, sstep, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=fields, stamped=stamped),
-                   budget=int(fields / 60.0) + 20, meta=meta)
+                   budget=int(fields / 60.0) + 20, meta=meta, lead=lead)
 
 
 def _dial(name, sstep, setup, label, service, probe_only=False, meta=None):
@@ -88,20 +92,20 @@ def plan(lab, which, session):
     steps = [ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=300),
              _dial("S0 modem probe", 0, "default", "S0-probe", "wrapper", probe_only=True)]
     # S1: the A/A control on the untouched dreampi.service
-    steps += [_dial("S1 dial default", 1, "default", "S1-default", "dreampi"),
-              _line("S1 A/A line", 1, f(AA_FIELDS), meta=dict(aa="S1"))]
+    d = _dial("S1 dial default", 1, "default", "S1-default", "dreampi")
+    steps += [d, _line("S1 A/A line", 1, f(AA_FIELDS), meta=dict(aa="S1"), lead=d)]
     # S2: the modem matrix, each setup twice, shuffled by the session id (both helpers get the same order)
     units = [(s, k) for s in (MATRIX if not short else ("default", "ec_off")) for k in range(1, REPEATS + 1)]
     units.append(("default_raw", 1))
     for setup, k in ls.shuffled(units, session):
         knob = "default" if setup == "default_raw" else setup
         label = "S2-%s-%d" % (setup, k)
-        steps += [_dial("S2 dial %s #%d" % (setup, k), 2, knob, label, "wrapper"),
-                  _line("S2 line %s #%d" % (setup, k), 2, f(MATRIX_FIELDS), stamped=0 if setup == "default_raw" else 1,
-                        meta=dict(setup=label, knob=setup))]
+        d = _dial("S2 dial %s #%d" % (setup, k), 2, knob, label, "wrapper")
+        steps += [d, _line("S2 line %s #%d" % (setup, k), 2, f(MATRIX_FIELDS),
+                           stamped=0 if setup == "default_raw" else 1, meta=dict(setup=label, knob=setup), lead=d)]
     # S3: the A/A control through the wrapper at defaults
-    steps += [_dial("S3 dial default", 3, "default", "S3-default", "wrapper"),
-              _line("S3 A/A line", 3, f(AA_FIELDS), meta=dict(aa="S3"))]
+    d = _dial("S3 dial default", 3, "default", "S3-default", "wrapper")
+    steps += [d, _line("S3 A/A line", 3, f(AA_FIELDS), meta=dict(aa="S3"), lead=d)]
     # S4: Saturn limits
     for reads in (1, 2):
         p = dict(FIFO, reads=reads, second_at=1864 if reads == 2 else 0)
@@ -129,8 +133,8 @@ def plan(lab, which, session):
                                  meta=dict(sync=True, game=GAMES[sstep], rec=RECORDINGS[sstep],
                                            stop=STOP_FRAME[sstep])))
     # S8: the A/A control again on the untouched service, then END
-    steps += [_dial("S8 dial default", 8, "default", "S8-default", "dreampi"),
-              _line("S8 A/A line", 8, f(AA_FIELDS), meta=dict(aa="S8")),
+    d = _dial("S8 dial default", 8, "default", "S8-default", "dreampi")
+    steps += [d, _line("S8 A/A line", 8, f(AA_FIELDS), meta=dict(aa="S8"), lead=d),
               ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
     if which not in ("full", "short"):
         with open(which) as fh:

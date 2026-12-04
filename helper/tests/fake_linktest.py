@@ -66,6 +66,7 @@ class FakeDisc:
         dial_answer=None,           # per command result name ("OK", "ERROR", ...)
         sd_dir=None,                # the SD card (a folder); None: in memory
         seat_hash_bad=False,        # the disc's SEAT hash differs from the helper's (W6)
+        dial_fallback=False,        # every DIAL falls back to the modem's defaults (its result says so)
         no_result=(),               # probe names whose RESULT never comes (the step is ACKed, then nothing)
     )
 
@@ -395,7 +396,7 @@ class FakeDisc:
             ans = cfg["dial_answer"] or ["OK"] * len(p["cmds"])
             return lw.dial_result(p["setup"], [(fl, ans[i] if i < len(ans) else "OK", "%s\n" % (
                 ans[i] if i < len(ans) else "OK")) for i, (fl, _) in enumerate(p["cmds"])],
-                cfg["connect"].decode(), 1500)
+                cfg["connect"].decode(), 1500, 1 if cfg["dial_fallback"] else 0)
         if probe == lw.P_FIFO:
             per = st.get("per_step") or [0] * p["steps"]
             return lw.fifo_result([dict(taken=n, lost=0, overruns=0, overrun_fields=0, most=16,

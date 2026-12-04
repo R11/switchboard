@@ -11,8 +11,11 @@ The rules it keeps (interface sections 2 and 5, our answers of 15:20Z, section 9
 - SD windows only between steps: a RESULT's GRANT, a pending SDREQ's before the next step (R4: a seq that is no
   result's or step's, here 0), and an ACK's flag 02 before its step runs (IDENT, EXIT). Everything to the console,
   control and peer packets included, is held for the window + 2 s or until LAB_SDDONE.
-- A step that fails or is incomplete repeats once at once, then once more at the end of the session; a game step
-  (retry "end") only once, at the end: its console may need the whole session to come back.
+- A step that fails or is incomplete repeats once at once, then once more at the end of the session (before END,
+  so the retries are inside the capture and END's totals); a game step (retry "end") only once, at the end: its
+  console may need the whole session to come back.
+- A step with a lead (a LINE and the DIAL that set up its call) runs only right after its lead was done; otherwise it
+  fails unsent. Its retries run the lead again first.
 - An EXIT step is over when the disc calls back (LT_GO); away_judge(run) -> [problems] judges it then (a game step's
   record), and away_failed(run) is told when its budget runs out.
 """
@@ -66,16 +69,17 @@ class Step:
     """One planned step. params: a dict (labwire.parse_params' keys). raw_s: the raw window's length when its ACK
     says raw. blobs: {blob id: bytes} sent with LAB_LOAD before the step. meta: what the plan says about it (setup,
     service, profile, sync: both consoles start it together). retry: True (once at once, once at the end), "end" (once,
-    at the end) or False."""
+    at the end) or False. lead: the step that must run, done, right before this one (a LINE's DIAL)."""
 
     def __init__(self, name, sstep, probe, params=None, budget=60, raw_s=0.0, expect_drop=False, meta=None,
-                 blobs=None, retry=True):
+                 blobs=None, retry=True, lead=None):
         self.name, self.sstep, self.probe = name, sstep, probe
         self.params = dict(params or {})
         self.budget, self.raw_s, self.expect_drop = budget, raw_s, expect_drop
         self.meta = dict(meta or {})
         self.blobs = dict(blobs or {})
         self.retry = retry
+        self.lead = lead
 
     def __repr__(self):
         return "Step(%s)" % self.name
@@ -360,9 +364,9 @@ class Session:
             self.sdreq = None
             self._grant(0, self.sd_window_ms)
             return
-        if not self.queue and self.at_end:
+        if self.at_end and (not self.queue or self.queue[0][0].probe == lw.P_END):
             self._log("retries_at_end", steps=[s.name for s, _ in self.at_end])
-            self.queue.extend(self.at_end)
+            self.queue.extendleft(reversed(self.at_end))
             self.at_end = []
         if not self.queue:
             if not self.ended:
@@ -381,6 +385,18 @@ class Session:
         self.queue.popleft()
         self.seq = (self.seq + 1) & 0xFFFF or 1
         r = Run(step, self.seq, attempt, self.port.now())
+        if step.lead is not None:
+            last = self.history[-1] if self.history else None
+            bad = None
+            if last is None or last.step is not step.lead:
+                bad = "not right after its %s" % step.lead.name
+            elif last.outcome != DONE:
+                bad = "its %s was %s (%s)" % (step.lead.name, last.outcome, last.why)
+            if bad:
+                self._log("step", step=step.name, sstep=step.sstep, probe=lw.PROBES[step.probe], seq=r.seq,
+                          attempt=attempt, unsent=bad, meta=step.meta)
+                self._finish(r, FAILED, bad)
+                return
         self.run = r
         runner = self.runners.get(step.probe)
         if runner is not None and hasattr(runner, "prepare"):
@@ -436,13 +452,14 @@ class Session:
         self._log("step_over", step=r.step.name, seq=r.seq, attempt=r.attempt, outcome=outcome, why=why,
                   secs=round(self.port.now() - r.started, 3))
         if outcome in (FAILED, INCOMPLETE) and r.step.retry and not self.stopped and not r.no_retry:
+            unit = ([r.step.lead] if r.step.lead is not None else []) + [r.step]
             if r.step.retry == "end":
                 if r.attempt == 0:
-                    self.at_end.append((r.step, 1))         # once, at the end
+                    self.at_end += [(s, 1) for s in unit]   # once, at the end
             elif r.attempt == 0:
-                self.queue.appendleft((r.step, 1))          # once at once
+                self.queue.extendleft(reversed([(s, 1) for s in unit]))     # once at once
             elif r.attempt == 1:
-                self.at_end.append((r.step, 2))             # once more at the end
+                self.at_end += [(s, 2) for s in unit]       # once more at the end
         if self.on_done:
             self.on_done(r)
 

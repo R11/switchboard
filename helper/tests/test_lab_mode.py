@@ -195,6 +195,52 @@ class Session(LabCase):
         self.assertEqual(svc[:3], ["wrapper", "dreampi", "wrapper"])
 
 
+class Retries(LabCase):
+    """End-of-session retries come before END; a LINE is retried with its DIAL; a DIAL that failed or fell back is
+    never followed by a LINE labelled with its setup (review of #27, finding 3)."""
+
+    def unit(self, setup="ec_off"):
+        dial = lab_matrix._dial("S2 dial %s #1" % setup, 2, setup, "S2-%s-1" % setup, "wrapper")
+        line = lab_matrix._line("S2 line %s #1" % setup, 2, 120, meta=dict(setup="S2-%s-1" % setup), lead=dial)
+        return dial, line
+
+    def test_end_of_session_retries_run_before_end(self):
+        line = ls.Step("S3 A/A line", 3, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b = self.bench(cfg=disc_cfg(status={"LINE": 3}),
+                       plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line, ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 300), b.outcomes())
+        self.assertEqual([(n, a) for n, a, _ in b.outcomes()], [("S0 IDENT", 0), ("S3 A/A line", 0),
+                                                                ("S3 A/A line", 1), ("S3 A/A line", 2),
+                                                                ("S8 END", 0)])
+        summary = json.load(open(os.path.join(b.lab.log.dir, "summary.json")))
+        self.assertEqual([x["attempt"] for x in summary["steps"]["S3 A/A line"]], [0, 1, 2])
+
+    def test_a_retried_line_dials_its_setup_again_first(self):
+        dial, line = self.unit()
+        b = self.bench(cfg=disc_cfg(status={"LINE": 3}),
+                       plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), dial, line,
+                             ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 600), b.outcomes())
+        names = [n for n, _, _ in b.outcomes()]
+        self.assertEqual(names, ["S0 IDENT", "S2 dial ec_off #1", "S2 line ec_off #1"] * 1 +
+                         ["S2 dial ec_off #1", "S2 line ec_off #1"] * 2 + ["S8 END"])
+
+    def test_a_dial_that_falls_back_is_not_followed_by_its_line(self):
+        dial, line = self.unit()
+        b = self.bench(cfg=disc_cfg(dial_fallback=True),
+                       plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), dial, line,
+                             ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 600), b.outcomes())
+        lines = [r for r in b.lab.session.history if r.step is line]
+        self.assertEqual([(r.attempt, r.outcome) for r in lines], [(0, "failed"), (1, "failed"), (2, "failed")])
+        self.assertTrue(all("fell back" in r.why for r in lines), [r.why for r in lines])
+        self.assertFalse(any(st["probe"] == lw.P_LINE for st in b.disc.steps.values()))   # never sent
+        dials = [r for r in b.lab.session.history if r.step is dial]
+        self.assertEqual(len(dials), 3)
+        self.assertTrue(all(r.outcome == "incomplete" and "fell back" in r.why for r in dials))
+
+
 class Gate(LabCase):
     def stop_of(self, cfg, secs=60, **opt):
         b = self.bench(cfg=cfg, **opt)

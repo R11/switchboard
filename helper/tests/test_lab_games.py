@@ -165,7 +165,7 @@ class Games(tl.LabCase):
         for x in (a, b):
             got = [(n, at, o) for n, at, o in x.outcomes() if not n.startswith("S0")]
             self.assertEqual(got, [("S6 EXIT to SBWH4", 0, "failed"), ("S7 A/A line", 0, "done"),
-                                   ("S8 END", 0, "done"), ("S6 EXIT to SBWH4", 1, "done")], x.outcomes())
+                                   ("S6 EXIT to SBWH4", 1, "done"), ("S8 END", 0, "done")], x.outcomes())
             first = next(r for r in x.lab.session.history if r.step.probe == lw.P_EXIT)
             self.assertIn("did not", first.why)
             self.assertIsNone(first.helper["game"]["sid"])

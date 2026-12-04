@@ -87,6 +87,9 @@ class Checker:
                                                                  len(run.params.get("cmds", []))))
             if "recovery" not in run.helper:
                 p.append("no recovery timing (L8)")
+            if r.get("fallback") and run.step.meta.get("knob", "default") != "default":
+                p.append("the dial fell back to the modem's defaults: its call is not setup %s" %
+                         run.step.meta.get("setup"))
         elif probe == lw.P_FIFO:
             steps = r.get("steps", [])
             if len(steps) != run.params.get("steps"):
