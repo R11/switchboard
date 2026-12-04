@@ -1,0 +1,228 @@
+"""The session's plan (#20 data list, 14:13Z): S0-S8 as lab_session Steps, the S2 modem matrix with shuffled repeats,
+the A/A controls, and the answer wrapper's control file.
+
+SB_LAB_CTL (read by helper/dreampi_lab.py on branch aether-lab-answer; default /run/sb-lab/ctl.json): one JSON
+object, mode 0644, written before each DIAL step (and again once the wrapper is started) so it is live when the
+DreamPi answers the redial, and replaced as a whole:
+  {"setup": "<this step's label>", "answer_at": ["AT\\N0", ...], "stats_at": ["AT&V", "AT&V1", "AT%L", "AT%Q"],
+   "deadline": <epoch seconds (time.time()): the wrapper ignores the file after it>}
+answer_at goes to the answering modem one command at a time before ATA; stats_at after the call, before its ATZ.
+A step that must run on the untouched dreampi.service (S1, S8) removes the file instead.
+
+M1 setups (each on both ends unless S0 recorded that a modem refused it):
+  default        the Saturn's own dial; the answering modem as DreamPi sets it
+  ec_off         \\N0 both ends                 comp_off     %C0 both ends
+  ec_comp_off    \\N0 + %C0 both ends           v14          character mode (\\N1 here: see the PR's questions)
+  v32b           +MS=V32B (14400) both ends     default_raw  the default dial, LINE unstamped (B5's own A/B)
+"""
+
+import json
+import os
+import time
+
+import labwire as lw
+import lab_seats
+import lab_session as ls
+
+SETUPS = {
+    # name: (Saturn knobs ec, comp, mod, rep; Saturn extra commands; answering modem commands)
+    "default": ((0, 0, 0, 0), [], []),
+    "ec_off": ((1, 0, 0, 0), [], ["AT\\N0"]),
+    "comp_off": ((0, 1, 0, 0), [], ["AT%C0"]),
+    "ec_comp_off": ((1, 1, 0, 0), [], ["AT\\N0", "AT%C0"]),
+    "v14": ((0, 0, 0, 0), ["AT\\N1"], ["AT\\N1"]),
+    "v32b": ((0, 0, 3, 0), [], ["AT+MS=V32B"]),
+}
+MATRIX = ("default", "ec_off", "comp_off", "ec_comp_off", "v14", "v32b")
+STATS_AT = ["AT&V", "AT&V1", "AT%L", "AT%Q"]       # L7: settings, line level, EQM
+PROBE_CMDS = ["AT\\N0", "AT\\N1", "AT\\N2", "AT\\N3", "AT%C0", "AT%C1", "AT+MS=V32B", "AT+MS=V22B", "AT\\V1",
+              "AT&V", "AT&V1", "AT%L", "AT%Q"]
+REPEATS = 2
+DIAL_APPLY, DIAL_QUERY = 0x01, 0x02     # a DIAL command's flags (00: probe only)
+PROFILES = ("good", "typical", "bad")
+
+# budgets in seconds and lengths in fields, from the session table (scaled by Options.scale in tests)
+DIAL_BUDGET = 90
+AA_FIELDS, MATRIX_FIELDS = 180 * 60, 60 * 60
+SEAT_FIELDS = 300 * 60
+FIFO = dict(start_bps=480, step_bps=120, steps=8, fields_per_step=120, most=48)
+# S6/S7 (lab_game.py, agreed on #20 at 19:03Z): the disc, its recording (<id>.lsrec in --lab-recordings) and the frame
+# every console stops at (None: the recording's end). S6 stops 1800 frames (30 s) past 7DCCCA07's split at 4160. The
+# budget covers the front's return, two disc loads, the game and linktest's return.
+EXIT_BUDGET = {6: 480, 7: 360}
+GAMES = {6: "SBWH4", 7: "SBBOMB"}
+RECORDINGS = {6: "SBWH4", 7: "SBBOMB"}
+STOP_FRAME = {6: 4160 + 1800, 7: None}
+
+
+def _line(name, sstep, fields, stamped=1, meta=None, lead=None):
+    """A LINE on the call its DIAL (lead) set up: it runs only right after that DIAL was done, and its retries dial
+    again first (the DIAL does not repeat alone). Both consoles start it together (sync), so each one's B7s (hops
+    5-6) come while the other's LINE runs."""
+    if lead is not None:
+        lead.retry = False
+    return ls.Step(name, sstep, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=fields, stamped=stamped),
+                   budget=int(fields / 60.0) + 20, meta=dict(meta or {}, sync=True), lead=lead)
+
+
+def _dial(name, sstep, setup, label, service, probe_only=False, meta=None):
+    knobs, sat_cmds, ans_cmds = SETUPS[setup]
+    if probe_only:
+        cmds = [(0, c) for c in PROBE_CMDS]
+    else:
+        cmds = [(DIAL_APPLY, c) for c in sat_cmds] + [(DIAL_QUERY, c) for c in STATS_AT]
+    m = dict(setup=label, knob=setup, service=service, answer_at=[] if probe_only else ans_cmds,
+             stats_at=list(PROBE_CMDS) if probe_only else list(STATS_AT))
+    m.update(meta or {})
+    return ls.Step(name, sstep, lw.P_DIAL, dict(setup=MATRIX.index(setup) if setup in MATRIX else 0, ec=knobs[0],
+                                                 comp=knobs[1], mod=knobs[2], rep=knobs[3], cmds=cmds),
+                   budget=DIAL_BUDGET, expect_drop=True, meta=m)
+
+
+def plan(lab, which, session):
+    """The Steps for this session. which: "full" (the agreed S0-S8), "short" (one of each, small, for rehearsals
+    and tests), or a JSON file naming steps from the full plan to keep (["S0 IDENT", ...])."""
+    if isinstance(which, (list, tuple)):
+        return list(which)              # tests and rehearsals: the Steps themselves
+    scale = getattr(lab.opts, "scale", 1.0) if lab is not None else 1.0
+    short = which == "short"
+
+    def f(fields):
+        return max(60, int(fields * scale)) if not short else 120
+
+    steps = [ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=300),
+             _dial("S0 modem probe", 0, "default", "S0-probe", "wrapper", probe_only=True)]
+    # S1: the A/A control on the untouched dreampi.service
+    d = _dial("S1 dial default", 1, "default", "S1-default", "dreampi")
+    steps += [d, _line("S1 A/A line", 1, f(AA_FIELDS), meta=dict(aa="S1"), lead=d)]
+    # S2: the modem matrix, each setup twice, shuffled by the session id (both helpers get the same order)
+    units = [(s, k) for s in (MATRIX if not short else ("default", "ec_off")) for k in range(1, REPEATS + 1)]
+    units.append(("default_raw", 1))
+    for setup, k in ls.shuffled(units, session):
+        knob = "default" if setup == "default_raw" else setup
+        label = "S2-%s-%d" % (setup, k)
+        d = _dial("S2 dial %s #%d" % (setup, k), 2, knob, label, "wrapper")
+        steps += [d, _line("S2 line %s #%d" % (setup, k), 2, f(MATRIX_FIELDS),
+                           stamped=0 if setup == "default_raw" else 1, meta=dict(setup=label, knob=setup), lead=d)]
+    # S3: the A/A control through the wrapper at defaults
+    d = _dial("S3 dial default", 3, "default", "S3-default", "wrapper")
+    steps += [d, _line("S3 A/A line", 3, f(AA_FIELDS), meta=dict(aa="S3"), lead=d)]
+    # S4: Saturn limits
+    for reads in (1, 2):
+        p = dict(FIFO, reads=reads, second_at=1864 if reads == 2 else 0)
+        if short:
+            p.update(steps=2, fields_per_step=60)
+        total = p["steps"] * p["fields_per_step"]
+        steps.append(ls.Step("S4 FIFO x%d" % reads, 4, lw.P_FIFO, p, budget=int(total / 60.0) + 20,
+                             raw_s=total / 60.0))
+    steps.append(lab_seats.decode_step(session))
+    steps.append(ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=1000), budget=60))
+    # the same three with the VBlank-IN interrupt off for the step (R16): C4 with it on and off
+    fifo1 = next(s for s in steps if s.name == "S4 FIFO x1")
+    for s in (fifo1, steps[-2], steps[-1]):
+        off = ls.Step(s.name + " irq off", 4, s.probe, dict(s.params, irq=0), budget=s.budget, raw_s=s.raw_s,
+                      blobs=s.blobs, meta=dict(s.meta, irq=0))
+        steps.append(off)
+    # S5: the #20 wire at 10 seats, 3 profiles
+    for prof in (PROFILES if not short else PROFILES[:1]):
+        steps.append(lab_seats.seat_step(lab, session, prof, f(SEAT_FIELDS)))
+    # S6, S7: real games (EXIT; the game; the disc again, then IDENT)
+    if not short:
+        for sstep in (6, 7):
+            steps.append(ls.Step("S%d EXIT to %s" % (sstep, GAMES[sstep]), sstep, lw.P_EXIT, dict(why=sstep),
+                                 budget=EXIT_BUDGET[sstep], expect_drop=True, retry="end",
+                                 meta=dict(sync=True, game=GAMES[sstep], rec=RECORDINGS[sstep],
+                                           stop=STOP_FRAME[sstep])))
+    # S8: the A/A control again on the untouched service, then END
+    d = _dial("S8 dial default", 8, "default", "S8-default", "dreampi")
+    steps += [d, _line("S8 A/A line", 8, f(AA_FIELDS), meta=dict(aa="S8"), lead=d),
+              ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
+    if which not in ("full", "short"):
+        with open(which) as fh:
+            keep = json.load(fh)
+        steps = [s for s in steps if s.name in keep]
+    return steps
+
+
+def write_ctl(lab, run, now=None):
+    """SB_LAB_CTL for a DIAL step (removed for the untouched service); the service switch is noted and done at the
+    hang-up (Lab.call_closed -> service_switch)."""
+    m = run.step.meta
+    path = lab.opts.ctl
+    run.helper["ctl"] = None
+    if not path:
+        return None
+    if m.get("service") == "dreampi":
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        lab.pending_ctl = None
+    else:
+        ctl = dict(setup=m.get("setup"), answer_at=list(m.get("answer_at", [])), stats_at=list(m.get("stats_at", [])),
+                   deadline=(now if now is not None else time.time()) + run.step.budget + 30)
+        run.helper["ctl"] = ctl
+        lab.pending_ctl = (path, ctl)
+        put_ctl(lab, path, ctl)
+    want = m.get("service")
+    if want and want != getattr(lab, "service_mode", None):
+        lab.service_pending = want
+    return run.helper["ctl"]
+
+
+def put_ctl(lab, path, ctl):
+    """Write the control file whole, mode 0644: the wrapper trusts it only from root or the lab user, and never
+    group- or world-writable. Its folder (/run/sb-lab) is the wrapper's own: before the wrapper starts there may be
+    none, and the file is written again once the switch to the wrapper is made."""
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(ctl, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        lab.log.write("events", ev="ctl", path=path, **ctl)
+        return True
+    except OSError as e:
+        lab.log.write("events", ev="ctl_not_written", path=path, error=str(e), setup=ctl.get("setup"))
+        return False
+
+
+def service_switch(lab):
+    """At a DIAL step's hang-up: start or stop the wrapper's lab unit if this step wants the other service. Without
+    a command (--lab-service-cmd), the operator's setup is taken as right and the assumption is logged."""
+    want = getattr(lab, "service_pending", None)
+    if not want:
+        return
+    lab.service_pending = None
+    cmd = lab.opts.service_cmd
+    if cmd is None:
+        lab.log.write("events", ev="service", mode=want, done=False, note="no --lab-service-cmd: assumed in place")
+    else:
+        try:
+            cmd(want)
+            lab.log.write("events", ev="service", mode=want, done=True)
+        except Exception as e:      # noqa: BLE001
+            lab.log.write("events", ev="service", mode=want, done=False, error=str(e))
+    lab.service_mode = want
+    pend = getattr(lab, "pending_ctl", None)
+    if want == "wrapper" and pend:
+        put_ctl(lab, *pend)
+
+
+def aa_compare(results):
+    """The A/A controls (S1, S3, S8) against each other and the default setup's noise: {ok, why, rows}. results: the
+    LINE results (labwire.decode_result dicts) by label; medians in 1/256 field."""
+    rows = {k: v for k, v in results.items() if v}
+    if len(rows) < 2:
+        return dict(ok=None, why="fewer than 2 A/A controls", rows=rows)
+    med = {k: (v.get("rtt256") or {}).get("median") for k, v in rows.items()}
+    loss = {k: (v.get("lost", 0) / max(1, v.get("up_packets", 0))) for k, v in rows.items()}
+    base = sorted(m for m in med.values() if m is not None)
+    if not base:
+        return dict(ok=False, why="no round trips", rows=rows)
+    ref = base[len(base) // 2]
+    bad = [k for k, m in med.items() if m is None or abs(m - ref) > 0.10 * ref]
+    lref = sorted(loss.values())[len(loss) // 2]
+    bad += [k for k, l in loss.items() if abs(l - lref) > 0.01 and k not in bad]
+    return dict(ok=not bad, why="outside 10%% median / 1 pt loss: %s" % ", ".join(bad) if bad else "",
+                rows={k: dict(rtt_med=med[k], loss=round(loss[k], 4)) for k in rows})

@@ -2,9 +2,12 @@
 
 #include "labclk.h"
 
-#define FRT_FRCH (*(volatile uint8_t*)0xFFFFFE12u)
-#define FRT_FRCL (*(volatile uint8_t*)0xFFFFFE13u)
-#define FRT_TCR  (*(volatile uint8_t*)0xFFFFFE16u)
+#ifndef LAB_IO                         /* helper/tests/clabclk_main.c builds this file on the host */
+#define LAB_IO(a) (*(volatile uint8_t*)(a))
+#endif
+#define FRT_FRCH LAB_IO(0xFFFFFE12u)
+#define FRT_FRCL LAB_IO(0xFFFFFE13u)
+#define FRT_TCR  LAB_IO(0xFFFFFE16u)
 #define BIOS_SET_SCU_INT  (*(void (**)(uint32_t, void (*)(void)))0x06000300u)
 #define BIOS_GET_SCU_INT  (*(void* (**)(uint32_t))0x06000304u)
 #define BIOS_CHG_SCU_MASK (*(void (**)(uint32_t, uint32_t))0x06000344u)
@@ -34,8 +37,16 @@ void labclk_polled(uint16_t t)
     if (!lab_clk_on) { s_latch = t; lab_fields++; }
 }
 
+#ifdef __sh__
 static uint32_t sr_get(void) { uint32_t sr; __asm__ volatile("stc sr,%0" : "=r"(sr)); return sr; }
 static void sr_set(uint32_t sr) { __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory"); }
+#else
+static uint32_t s_sr;
+static uint32_t sr_get(void) { return s_sr; }
+static void sr_set(uint32_t sr) { s_sr = sr; }
+#endif
+
+void tick_quiet(void);
 
 void labclk_on(void)
 {
@@ -110,5 +121,8 @@ void labclk_fast(int on)
 void labclk_next_field(void)
 {
     uint32_t f = lab_fields;
-    for (uint32_t i = 0; i < 4000000u && lab_fields == f; i++) {}
+    /* The polled edge too: with the interrupt off (a step's irq 0) only it counts a field, and without it the wait
+     * would run its whole bound (about 1 s) blind while the line fills the FIFO. */
+    for (uint32_t i = 0; i < 4000000u && lab_fields == f; i++)
+        tick_quiet();
 }

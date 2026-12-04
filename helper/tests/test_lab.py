@@ -229,6 +229,16 @@ class Steps(unittest.TestCase):
         res = d.results()[0]
         self.assertEqual((res["status"], res["result"]["satiator"]), (11, False))
 
+    def test_a_manifest_over_4096_bytes_is_status_13(self):
+        """Agreed on #20 (17:10Z, 17:23Z): over 4,096 B is 13, "manifest too big" (a writer bug), not 10."""
+        with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:
+            f.write(b"x" * 4097)
+        d = Disc(self.card)
+        self.ident(d)
+        d.run()
+        res = d.results()[0]
+        self.assertEqual((res["status"], res["result"]["manifest_status"], res["result"]["manifest"]), (13, 13, b""))
+
     def test_a_big_manifest_comes_in_parts(self):
         self.man = bytes(range(256)) * 16
         with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:
@@ -580,6 +590,27 @@ class Steps(unittest.TestCase):
         block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa
         self.assertEqual(lw.common(block(-3))["missed"], -3)
         self.assertEqual(lw.common(block(7))["missed"], 7)
+
+
+class LabClk(unittest.TestCase):
+    def test_with_the_interrupt_off_the_next_field_is_the_polled_edge(self):
+        """irq 0 (R16): labclk_next_field polls tick_quiet, so it ends on the polled field edge, not after its whole
+        bound with nothing read (review of #27, finding 5)."""
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        tmp = tempfile.mkdtemp()
+        try:
+            exe = os.path.join(tmp, "clabclk")
+            subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-O1", "-I", REPO, "-I",
+                                   os.path.join(REPO, "linktest"), "-include",
+                                   os.path.join(HERE, "stub", "labclk_io.h"), "-o", exe,
+                                   os.path.join(HERE, "clabclk_main.c"), os.path.join(REPO, "linktest", "labclk.c")])
+            out = subprocess.run([exe], stdout=subprocess.PIPE, universal_newlines=True, check=True,
+                                 timeout=60).stdout.split()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertEqual(out, ["40", "1"])
 
 
 if __name__ == "__main__":

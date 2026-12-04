@@ -1,0 +1,934 @@
+#!/usr/bin/env python3
+"""Helper lab mode (#20) end to end: a real sbhelper Server with lab mode attached, the fake linktest disc
+(fake_linktest.py) on its Saturn socket, all under one virtual clock. S0-S8, the gate's stops, a lost call, a silent
+console, an SD window that overruns, two helpers (B7, H1, S5's real seats), and lab mode off. Also the pieces:
+the plan, SB_LAB_CTL, the traces, the NTP readers and the bundle.
+python3 -m unittest -v test_lab_mode"""
+
+import json
+import os
+import shutil
+import socket
+import struct
+import sys
+import tarfile
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+import test_e2e  # noqa: E402
+
+sb = test_e2e.sb
+import labwire as lw  # noqa: E402
+
+lw.sb = sb
+import fake_linktest as fake  # noqa: E402
+import lab_bundle  # noqa: E402
+import lab_matrix  # noqa: E402
+import lab_mode  # noqa: E402
+import lab_seats  # noqa: E402
+import lab_session as ls  # noqa: E402
+import lab_stamps  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(HERE))
+with open(os.path.join(REPO, "games.json"), encoding="utf-8") as _f:
+    GAMES = json.load(_f)
+PIN = {d["disc"]: d for d in GAMES["discs"]}
+SES = 0x0123ABC
+
+
+def good_manifest(front="aether", **over):
+    key = "track01_md5_aether" if front == "aether" else "track01_md5"
+    discs = {d: (PIN[d]["match_id"], PIN[d][key]) for d in ("SBLINK", "SBWH4", "SBBOMB", "SBGH")}
+    discs.update(over)
+    return fake.manifest(front, discs, commit=GAMES["switchboard"]["commit"])
+
+
+def disc_cfg(**kw):
+    cfg = dict(version=GAMES["switchboard"]["version"], commit=GAMES["switchboard"]["commit"],
+               manifest=good_manifest())
+    cfg.update(kw)
+    return cfg
+
+
+class Clock:
+    def __init__(self):
+        self.t = 5000.0
+
+    def __call__(self):
+        return self.t
+
+
+class Bench:
+    """One helper (Server + lab mode) and its fake disc, on a shared clock."""
+
+    def __init__(self, tmp, clock, cfg=None, plan="short", role="A", links=None, name="A", **opt):
+        self.clock = clock
+        self.dir = os.path.join(tmp, name)
+        os.makedirs(self.dir, exist_ok=True)
+        h = sb.Helper(os.path.join(self.dir, "player.txt"), links, clock=clock)
+        self.srv = sb.Server(h, "127.0.0.1", 0, clock=clock)
+        self.ctl = os.path.join(self.dir, "ctl.json")
+        o = dict(role=role, dir=os.path.join(self.dir, "lab"), plan=plan, games_json=os.path.join(REPO, "games.json"),
+                 ctl=self.ctl, wrapper_out=os.path.join(self.dir, "out.jsonl"), session=SES if role == "A" else None,
+                 ntp=lambda: (0.0012, 0.0008, "test"), helper_file=sb.__file__)
+        o.update(opt)
+        self.lab = lab_mode.attach(sb, h, lab_mode.Options(**o))
+        self.client = fake.Client(self.srv.addr[1], clock=clock, cfg=cfg if cfg is not None else disc_cfg(), sb=sb)
+        self.disc = self.client.disc
+
+    def step(self):
+        self.client.pump()
+        self.srv.step(0)
+
+    def close(self):
+        self.client.close()
+        self.srv.close()
+        self.lab.log.close()
+
+    def events(self, stream="events"):
+        d = self.lab.log.dir
+        if not d or not os.path.exists(os.path.join(d, stream + ".jsonl")):
+            return [r for s, r in self.lab.log.pending if s == stream]
+        with open(os.path.join(d, stream + ".jsonl")) as f:
+            return [json.loads(line) for line in f]
+
+    def outcomes(self):
+        return [(r.step.name, r.attempt, r.outcome) for r in self.lab.session.history] if self.lab.session else []
+
+
+class LabCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.clock = Clock()
+        self.benches = []
+
+    def tearDown(self):
+        for b in self.benches:
+            b.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def bench(self, **kw):
+        b = Bench(self.tmp, self.clock, name="B%d" % len(self.benches), **kw)
+        self.benches.append(b)
+        return b
+
+    def run_until(self, cond, secs, dt=0.004):
+        end = self.clock.t + secs
+        while self.clock.t < end:
+            self.clock.t += dt
+            for b in self.benches:
+                b.step()
+            if cond():
+                return True
+        return False
+
+
+def ended(b):
+    return lambda: b.lab.session is not None and (b.lab.session.ended or b.lab.session.stopped)
+
+
+class Session(LabCase):
+    """The short plan end to end: S0 to S8, one of each probe."""
+
+    def test_the_short_plan_runs_every_step_once_and_logs_it(self):
+        b = self.bench()
+        self.assertTrue(self.run_until(ended(b), 400), b.outcomes())
+        s = b.lab.session
+        self.assertIsNone(s.stopped)
+        bad = [x for x in b.outcomes() if x[2] != "done"]
+        self.assertEqual(bad, [])
+        names = [n for n, a, o in b.outcomes()]
+        for want in ("S0 IDENT", "S0 modem probe", "S1 A/A line", "S2 dial ec_off #1", "S3 A/A line", "S4 FIFO x2",
+                     "S4 DECODE", "S4 XOR", "S5 seats good", "S8 END"):
+            self.assertIn(want, names)
+        self.assertEqual(sum(1 for n in names if n.startswith("S2 line")), 5)     # 2 setups x 2, and the A/B
+        gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
+        self.assertTrue(gate["ok"], gate)
+        checks = b.events("check")
+        self.assertTrue(checks and all(c["ok"] for c in checks), [c for c in checks if not c["ok"]])
+        self.assertTrue(os.path.exists(os.path.join(b.lab.log.dir, "summary.json")))
+        # every step went to the disc's SD record, in windows, and reads back whole
+        recs, off = lw.records(bytes(b.disc.sd))
+        self.assertEqual(off, len(b.disc.sd))
+        self.assertGreater(sum(1 for t, _ in recs if t == lw.R_RESULT), 20)
+        # L8: each DIAL's hang-up to the next call is timed
+        rec = [r for r in b.events("recovery") if r.get("ev") == "cycle"]
+        self.assertGreaterEqual(len(rec), 9)
+        self.assertTrue(all("line_down" in r and "accepted" in r for r in rec))
+        dials = [r for r in b.events("recovery") if r.get("ev") == "dial"]
+        self.assertTrue(all(r.get("derived") for r in dials if r["step"] != "S0 modem probe"), dials)
+
+    def test_lab_messages_wait_for_ident_and_a_step_is_resent_until_its_ack(self):
+        b = self.bench(cfg=disc_cfg(ack_delay_s=2.5))
+        self.run_until(lambda: b.lab.session and b.lab.session.history, 60)
+        steps = [e for e in b.events() if e.get("ev") == "step"]
+        self.assertEqual(steps[0]["step"], "S0 IDENT")
+        first = b.lab.session.history[0]
+        self.assertEqual(first.step.name, "S0 IDENT")
+        self.assertGreaterEqual(first.helper.get("step_resends", 0), 2)
+        self.assertEqual(sum(1 for st in b.disc.steps.values() if st["probe"] == lw.P_IDENT), 1)   # never twice
+
+    def test_the_answer_wrappers_control_file_is_written_before_each_dial(self):
+        b = self.bench()
+        seen = []
+
+        def watch():
+            if os.path.exists(b.ctl):
+                c = json.load(open(b.ctl))
+                if not seen or seen[-1]["setup"] != c["setup"]:
+                    seen.append(c)
+            return ended(b)()
+        self.run_until(watch, 400)
+        labels = [c["setup"] for c in seen]
+        self.assertEqual(labels[0], "S0-probe")
+        self.assertIn("S2-ec_off-1", labels)
+        ec = next(c for c in seen if c["setup"] == "S2-ec_off-1")
+        self.assertEqual(ec["answer_at"], ["AT\\N0"])
+        self.assertEqual(ec["stats_at"], ["AT&V", "AT&V1", "AT%L", "AT%Q"])
+        self.assertGreater(ec["deadline"], time.time())         # epoch seconds, as the wrapper reads it
+        self.assertNotIn("S1-default", labels)                  # S1 and S8: the untouched service, no file
+        svc = [e["mode"] for e in b.events() if e.get("ev") == "service"]
+        self.assertEqual(svc[:3], ["wrapper", "dreampi", "wrapper"])
+
+
+class Retries(LabCase):
+    """End-of-session retries come before END; a LINE is retried with its DIAL; a DIAL that failed or fell back is
+    never followed by a LINE labelled with its setup (review of #27, finding 3)."""
+
+    def unit(self, setup="ec_off"):
+        dial = lab_matrix._dial("S2 dial %s #1" % setup, 2, setup, "S2-%s-1" % setup, "wrapper")
+        line = lab_matrix._line("S2 line %s #1" % setup, 2, 120, meta=dict(setup="S2-%s-1" % setup), lead=dial)
+        return dial, line
+
+    def test_end_of_session_retries_run_before_end(self):
+        line = ls.Step("S3 A/A line", 3, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b = self.bench(cfg=disc_cfg(status={"LINE": 3}),
+                       plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line, ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 300), b.outcomes())
+        self.assertEqual([(n, a) for n, a, _ in b.outcomes()], [("S0 IDENT", 0), ("S3 A/A line", 0),
+                                                                ("S3 A/A line", 1), ("S3 A/A line", 2),
+                                                                ("S8 END", 0)])
+        summary = json.load(open(os.path.join(b.lab.log.dir, "summary.json")))
+        self.assertEqual([x["attempt"] for x in summary["steps"]["S3 A/A line"]], [0, 1, 2])
+
+    def test_a_retried_line_dials_its_setup_again_first(self):
+        dial, line = self.unit()
+        b = self.bench(cfg=disc_cfg(status={"LINE": 3}),
+                       plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), dial, line,
+                             ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 600), b.outcomes())
+        names = [n for n, _, _ in b.outcomes()]
+        self.assertEqual(names, ["S0 IDENT", "S2 dial ec_off #1", "S2 line ec_off #1"] * 1 +
+                         ["S2 dial ec_off #1", "S2 line ec_off #1"] * 2 + ["S8 END"])
+
+    def test_a_dial_that_falls_back_is_not_followed_by_its_line(self):
+        dial, line = self.unit()
+        b = self.bench(cfg=disc_cfg(dial_fallback=True),
+                       plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), dial, line,
+                             ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 600), b.outcomes())
+        lines = [r for r in b.lab.session.history if r.step is line]
+        self.assertEqual([(r.attempt, r.outcome) for r in lines], [(0, "failed"), (1, "failed"), (2, "failed")])
+        self.assertTrue(all("fell back" in r.why for r in lines), [r.why for r in lines])
+        self.assertFalse(any(st["probe"] == lw.P_LINE for st in b.disc.steps.values()))   # never sent
+        dials = [r for r in b.lab.session.history if r.step is dial]
+        self.assertEqual(len(dials), 3)
+        self.assertTrue(all(r.outcome == "incomplete" and "fell back" in r.why for r in dials))
+
+
+class Missed(LabCase):
+    def test_fields_missed_is_checked_on_a_satiator_console(self):
+        """The step's own window after its RESULT cannot explain a miss in a common block frozen before it (review of
+        #27, finding 4); IDENT's window before it runs (ACK flag 02) can."""
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b = self.bench(cfg=disc_cfg(missed={"LINE": 5, "IDENT": 3}), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line])
+        self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
+        out = {(n, a): (o, r.why) for (n, a, o), r in zip(b.outcomes(), b.lab.session.history)}
+        self.assertEqual(out[("S0 IDENT", 0)][0], "done")
+        self.assertEqual(out[("S1 A/A line", 0)][0], "incomplete")
+        self.assertIn("5 fields missed outside an SD window", out[("S1 A/A line", 0)][1])
+        r = b.lab.session.history[1]
+        self.assertEqual([x["inside"] for x in r.helper["sddone"]], [False])     # its own window, after RESULT
+
+
+class Gate(LabCase):
+    def stop_of(self, cfg, secs=60, **opt):
+        b = self.bench(cfg=cfg, **opt)
+        self.run_until(lambda: b.lab.stopped, secs)
+        return b, b.lab.stopped
+
+    def test_an_old_disc_is_stopped_and_sent_no_lab_message(self):
+        b, why = self.stop_of(disc_cfg(go_ver=1))
+        self.assertEqual(why, "console A: linktest has no lab mode (LT_GO v1): update the card")
+        self.run_until(lambda: False, 5)
+        self.assertEqual(b.disc.steps, {})
+        self.assertIsNone(b.disc.session)
+
+    def test_a_missing_manifest(self):
+        b, why = self.stop_of(disc_cfg(manifest=None))
+        self.assertEqual(why, "console A: no card manifest: run `python -m omsat …`")
+        gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
+        self.assertFalse(gate["ok"])
+
+    def test_an_unreadable_manifest(self):
+        _, why = self.stop_of(disc_cfg(manifest=b"{not json"))
+        self.assertEqual(why, "console A: ONLINE.MAN unreadable: run `python -m omsat …`")
+        _, why = self.stop_of(disc_cfg(manifest=json.dumps({"format": 2, "front": "aether"}).encode()))
+        self.assertEqual(why, "console A: ONLINE.MAN unreadable: run `python -m omsat …`")
+
+    def test_a_disc_md5_by_front(self):
+        man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], PIN["SBWH4"]["track01_md5"]))   # switchboard's md5
+        _, why = self.stop_of(disc_cfg(manifest=man))
+        self.assertIn("console A: SBWH4 Track 01 md5 %s is not the pinned games.json's track01_md5_aether"
+                      % PIN["SBWH4"]["track01_md5"], why)
+        b, why = self.stop_of(disc_cfg(manifest=good_manifest("switchboard")))
+        self.assertIsNone(why)
+
+    def test_an_ident_with_no_result_body_stops_and_nothing_after_s0_runs(self):
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b, why = self.stop_of(disc_cfg(status={"IDENT": 3}), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line])
+        self.assertEqual(why, "console A: IDENT gave no result (status 3, budget spent): the gate cannot pass")
+        self.run_until(lambda: False, 30)
+        self.assertEqual([n for n, _, _ in b.outcomes()], ["S0 IDENT"])
+        self.assertFalse(any(st["probe"] == lw.P_LINE for st in b.disc.steps.values()))
+        self.assertFalse(json.load(open(os.path.join(b.lab.log.dir, "gate.json")))["ok"])
+
+    def test_an_ident_that_fails_twice_stops_the_session(self):
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30)
+        b, why = self.stop_of(disc_cfg(no_result=("IDENT",)), secs=200,
+                              plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=20), line])
+        self.assertTrue(why and why.startswith("console A: IDENT failed twice"), why)
+        self.assertEqual([(n, a) for n, a, _ in b.outcomes()], [("S0 IDENT", 0), ("S0 IDENT", 1)])
+        self.assertFalse(any(st["probe"] == lw.P_LINE for st in b.disc.steps.values()))
+
+    def test_no_step_after_s0_runs_before_the_gate_passes(self):
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT),
+                             ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)])
+        b.lab.gate.check_clock = lambda: None
+        orig = b.lab.gate.on_result
+        b.lab.gate.on_result = lambda run, session: None          # IDENT done, but the gate never decides
+        self.run_until(lambda: False, 40)
+        self.assertEqual([n for n, _, _ in b.outcomes()], ["S0 IDENT"])
+        self.assertFalse(any(st["probe"] == lw.P_XOR for st in b.disc.steps.values()))
+        b.lab.gate.on_result = orig
+
+    def test_a_required_disc_missing_and_a_wrong_build(self):
+        man = json.loads(good_manifest().decode())
+        man["discs"] = [d for d in man["discs"] if d["disc"] != "SBBOMB"]
+        _, why = self.stop_of(disc_cfg(manifest=json.dumps(man).encode()))
+        self.assertTrue(why.startswith("console A: SBBOMB is not on the card"), why)
+        _, why = self.stop_of(disc_cfg(commit="1111111"))
+        self.assertTrue(why.startswith("console A: linktest build 261204/1111111 is not the pinned release's"), why)
+
+    def test_a_manifest_over_4096_bytes_is_a_writer_bug(self):
+        _, why = self.stop_of(disc_cfg(manifest=good_manifest() + b" " * 4096))
+        self.assertEqual(why, "console A: ONLINE.MAN is over 4,096 bytes (status 13): the writer that made it has a "
+                              "bug; report it, then run `python -m omsat …`")
+
+    def test_an_empty_md5_never_matches_an_empty_pin(self):
+        """Review of #27 (low): a manifest md5 of null against a pinned key of null passed."""
+        games = json.loads(json.dumps(GAMES))
+        for d in games["discs"]:
+            if d["disc"] == "SBWH4":
+                d["track01_md5_aether"] = None
+        path = os.path.join(self.tmp, "games.json")
+        with open(path, "w") as f:
+            json.dump(games, f)
+        man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], None))
+        _, why = self.stop_of(disc_cfg(manifest=man), games_json=path)
+        self.assertTrue(why and "SBWH4 Track 01 md5 None is not" in why, why)
+
+    def test_an_unknown_satiator_is_a_stop_not_no_satiator(self):
+        """Review of #27 (low): IDENT's Satiator byte 0 (unknown) took the no-Satiator path and checked the helper's
+        own folders instead of the card."""
+        _, why = self.stop_of(disc_cfg(satiator_unknown=True))
+        self.assertEqual(why, "console A: linktest could not tell whether a Satiator is there: the card cannot be "
+                              "checked (reseat it and boot again)")
+
+    def test_the_clock_is_data_not_a_gate(self):
+        """#20, 19:43Z: NTP's offset, root distance and jitter are recorded per DreamPi (R2), never checked."""
+        for ntp in (lambda: (0.0071, 0.031, "chronyc", 0.0004), lambda: (0.001, 0.0031, "ntpq"), lambda: None):
+            b, why = self.stop_of(disc_cfg(), ntp=ntp, secs=20)
+            self.assertIsNone(why)
+            gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
+            self.assertTrue(gate["ok"], gate)
+            self.assertFalse([c for c in gate["checks"] if c["check"].startswith("clock")])
+        ntp = [e for e in b.events("ntp")]
+        self.assertTrue(ntp and ntp[0]["offset_ms"] is None)
+
+
+class Faults(LabCase):
+    def plan(self, *steps):
+        return list(steps)
+
+    def test_a_lost_call_mid_step_ends_it_with_status_8_then_it_runs_again(self):
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=600, stamped=1),
+                       budget=30)
+        b = self.bench(cfg=disc_cfg(drop_call_in="LINE"), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=60), line])
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertEqual(b.outcomes(), [("S0 IDENT", 0, "done"), ("S1 A/A line", 0, "failed"),
+                                        ("S1 A/A line", 1, "done")])
+        lost = b.lab.session.history[1]
+        self.assertEqual(lost.whole["status"], 8)
+        self.assertEqual(b.client.disc.calls, 2)
+        recs = [t for t, _ in lw.records(bytes(b.disc.sd))[0]]
+        self.assertIn(lw.R_NOTE, recs)
+
+    def test_a_silent_console_is_found_by_its_pongs_and_retried_at_the_end(self):
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=3600, stamped=1),
+                       budget=90)
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=60), line])
+        self.run_until(lambda: b.lab.session and b.lab.session.run and b.lab.session.run.state == "running" and
+                       b.lab.session.run.step is line, 60)
+        b.disc.cfg["silent_from"] = self.clock.t
+        self.assertTrue(self.run_until(ended(b), 300), b.outcomes())
+        ev = [e["ev"] for e in b.events()]
+        self.assertIn("console_silent", ev)
+        self.assertEqual(ev.count("pong_missed") % 3, 0)
+        self.assertEqual([x[1:] for x in b.outcomes()[1:]], [(0, "failed"), (1, "failed"), (2, "failed")])
+        self.assertIn("retries_at_end", ev)
+        end = [e for e in b.events() if e.get("ev") == "session_end"][0]
+        self.assertEqual(end["not_done"], ["S1 A/A line"] * 3)
+
+    def test_an_sd_window_holds_every_byte_and_an_overrun_is_logged(self):
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=300, stamped=1),
+                       budget=30)
+        b = self.bench(cfg=disc_cfg(sd_overrun=True), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=60), line])
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        wins = [w for w in b.disc.win_log if w[1] is not None]
+        self.assertGreaterEqual(len(wins), 3)
+        d = b.disc.cfg["delay_s"]
+        for g, done in wins:
+            inside = [t for t, n in b.disc.rx_log if g < t < done + 2 * d - 0.001]
+            self.assertEqual(inside, [], (g, done))
+        sd = [e for e in b.events() if e.get("ev") == "sddone"]
+        self.assertTrue(sd and all(e["overrun"] for e in sd))
+        self.assertGreaterEqual(min(done - g for g, done in wins), 4.0)    # the window + 1 s, held throughout
+
+    def test_a_dial_with_a_refused_command_fails_with_bad_params(self):
+        dial = ls.Step("S2 dial bad", 2, lw.P_DIAL, dict(setup=0, ec=0, comp=0, mod=0, rep=0, cmds=[(1, "AT& W")]),
+                       budget=30, expect_drop=True)
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), dial])
+        self.assertTrue(self.run_until(ended(b), 60))
+        self.assertEqual([x[1:] for x in b.outcomes()[1:]], [(0, "failed"), (1, "failed"), (2, "failed")])
+        self.assertIn("bad params", b.lab.session.history[1].why)
+
+    def test_an_unsupported_probe_is_skipped_not_retried(self):
+        xor = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
+        b = self.bench(cfg=disc_cfg(unsupported=("XOR",)), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), xor])
+        self.assertTrue(self.run_until(ended(b), 60))
+        self.assertEqual(b.outcomes()[1:], [("S4 XOR", 0, "skipped")])
+
+    def test_a_wrong_seat_hash_is_incomplete_and_repeats(self):
+        seat = lab_seats.seat_step(None, SES, "good", 1300)
+        b = self.bench(cfg=disc_cfg(seat_hash_bad=True), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat])
+        self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
+        self.assertEqual([x[1:] for x in b.outcomes()[1:]], [(0, "incomplete"), (1, "incomplete"),
+                                                             (2, "incomplete")])
+        self.assertIn("W6", b.lab.session.history[1].why)
+
+    def test_exit_grants_its_window_then_the_console_comes_back_and_is_identified_again(self):
+        ex = ls.Step("S6 EXIT to SBWH4", 6, lw.P_EXIT, dict(why=6), budget=60, expect_drop=True)
+        xor = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), ex, xor])
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertEqual([x[0] for x in b.outcomes()], ["S0 IDENT", "S6 EXIT to SBWH4", "S0 IDENT again", "S4 XOR"])
+        self.assertTrue(all(x[2] == "done" for x in b.outcomes()))
+        notes = [p for t, p in lw.records(bytes(b.disc.sd))[0] if t == lw.R_NOTE]
+        self.assertIn(8, [p[0] for p in notes])                    # the EXIT note, written in its window
+        self.assertEqual(b.client.disc.calls, 2)
+
+
+class Peers(LabCase):
+    """Two helpers linked (the lab peer): the gate's comparison, B7, H1 and S5 with both real seats."""
+
+    def pair(self, plan, cfg_b=None, md5_b=None):
+        la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        a = self.bench(links=la, plan=plan, role="A")
+        b = self.bench(links=lb, plan=plan, role="B", cfg=cfg_b)
+        if md5_b:
+            b.lab.helper_md5 = md5_b
+        la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
+        lb.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", la.port))
+        self.run_until(lambda: a.lab.peer() is not None and b.lab.peer() is not None, 10, dt=0.01)
+        self.assertIsNotNone(a.lab.peer())
+        return a, b
+
+    def test_two_consoles_line_s5_and_probes(self):
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT),        # noqa: E731
+                        ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=600,
+                                                                  stamped=1), budget=30, meta=dict(sync=True))]
+        a, b = self.pair(plan())
+        a.lab.opts.plan = b.lab.opts.plan = plan() + [lab_seats.seat_step(a.lab, SES, "good", 1300)]
+        a.lab.session = b.lab.session = None
+        # the plans are made when the session starts: restart both on a fresh call
+        for x in (a, b):
+            x.client.close()
+            x.client = fake.Client(x.srv.addr[1], clock=self.clock, cfg=disc_cfg(), sb=sb)
+            x.disc = x.client.disc
+        a.lab.opts.plan = plan() + [lab_seats.seat_step(a.lab, SES, "good", 1300)]
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 300), (a.outcomes(), b.outcomes()))
+        self.assertEqual(b.lab.sid, SES)                            # B took the session A picked
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done"] * 3, x.outcomes())
+        ga = json.load(open(os.path.join(a.lab.log.dir, "gate.json")))
+        self.assertTrue(ga["ok"] and ga["peer"]["md5"] == ga.get("peer", {}).get("md5"))
+        line = a.lab.session.history[1].helper["line"]
+        self.assertGreater(line["rx"], 100)                         # hop 6: B5s saying what the Saturn read last
+        self.assertGreater(line["fwd"], 100)
+        self.assertGreater(line["peer_out"], 100)                   # B's B5s reached A's Saturn as B7
+        self.assertTrue(any(e.get("ev") == "peer_in" and e["delivered"] for e in a.events("stamps")))
+        echoes = [e for e in a.events("probes") if e.get("ev") == "echo"]
+        self.assertGreater(len(echoes), 100)                        # H1 at 60 Hz, four stamps each
+        self.assertTrue(all("rtt_ns" in e and "offset_ns" not in e and "ab_ns" not in e for e in echoes))
+        a.lab.finish()
+        summ = json.load(open(os.path.join(a.lab.log.dir, "summary.json")))
+        self.assertTrue(summ["valid"], summ)
+        self.assertEqual(summ["h1"]["samples"], len(echoes))
+        self.assertLess(abs(summ["h1"]["drift_ppm"]), 1.0)
+        sa = a.lab.session.history[2].helper["seats"]
+        sbb = b.lab.session.history[2].helper["seats"]
+        self.assertTrue(sa["has_peer"] and sbb["has_peer"])
+        self.assertEqual(sa["crcs"], sbb["crcs"])                   # W6: both consoles got the same runs
+        self.assertEqual(sa["watcher_waits"], 0)                    # W4
+
+    def test_a_release_that_waits_for_the_watcher_is_measured_and_fails_w4(self):
+        """Review of #27 (low): W4 was a hard-coded 0. Make the release wait for the watcher's value (the bug W4
+        guards against) and the measured count must catch it."""
+        orig = getattr(lab_seats.SeatRunner, "_watcher_val", None)
+        lab_seats.SeatRunner._watcher_val = lambda self, st, r, w, now: w if w[1] <= now else None
+        try:
+            seat = lab_seats.seat_step(None, SES, "good", 1300)
+            b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat])
+            self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
+        finally:
+            lab_seats.SeatRunner._watcher_val = orig
+        r = b.lab.session.history[1]
+        self.assertGreater(r.helper["seats"]["watcher_waits"], 0)
+        self.assertIn("W4", r.why)
+
+    def test_a_line_with_no_hop_4_to_6_data_from_the_lab_peer_is_incomplete(self):
+        """Review of #27 (medium): a session must not pass the checker with no hop 5-6 data for a setup."""
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=600, stamped=1),
+                       budget=30)
+        la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        a = self.bench(links=la, plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line], role="A")
+        b = self.bench(links=lb, plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT)], role="B")   # its console runs no LINE
+        la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
+        lb.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", la.port))
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 300), (a.outcomes(), b.outcomes()))
+        r = a.lab.session.history[1]
+        self.assertEqual(r.outcome, "incomplete")
+        self.assertIn("no B5 from the lab peer's Saturn reached this helper", r.why)
+        self.assertNotIn("hop 6", r.why)                         # its own echoes still say what it read
+
+    def trio(self, peer=None):
+        links = []
+        for nm in ("ALICE", "BOB", "CAROL"):
+            L = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+            L.set_local(name=nm, game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+            links.append(L)
+        a = self.bench(links=links[0], plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT)], role="A", peer=peer)
+        a.client.disc.connect_at = self.clock() + 1e9           # its console calls once both peers are linked
+        for k, L in enumerate(links[1:], 1):                    # one direct find at a time
+            self.benches.append(_LinksOnly(L))
+            links[0].start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", L.port))
+            L.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", links[0].port))
+            self.run_until(lambda: sum(1 for p in links[0].peers.values() if p.state == "linked" and p.name) == k,
+                           20, dt=0.01)
+        a.client.disc.connect_at = self.clock()
+        return a
+
+    def test_an_ambiguous_lab_peer_fails_the_gate(self):
+        """Review of #27 (medium): with two helpers linked and no --lab-peer, the lab peer is not silently none."""
+        a = self.trio()
+        self.assertTrue(self.run_until(lambda: a.lab.stopped, 60))
+        self.assertEqual(a.lab.stopped, "console A: 2 helpers are linked and --lab-peer names none of them: "
+                                        "the lab peer is not known")
+        self.assertFalse(json.load(open(os.path.join(a.lab.log.dir, "gate.json")))["ok"])
+
+    def test_a_named_lab_peer_resolves_it(self):
+        a = self.trio(peer="BOB")
+        self.assertTrue(self.run_until(lambda: a.lab.gate.passed, 60), a.lab.stopped)
+        self.assertEqual(a.lab.peer().name, "BOB")
+
+    def test_a_named_lab_peer_that_is_not_linked_fails_the_gate(self):
+        a = self.trio(peer="DAVE")
+        self.assertTrue(self.run_until(lambda: a.lab.stopped, 60))
+        self.assertEqual(a.lab.stopped, "console A: the lab peer DAVE (--lab-peer) is not linked")
+
+    def test_a_different_helper_on_the_other_side_stops_both(self):
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
+                                                                                         groups=10))]
+        a, b = self.pair(plan, md5_b="0" * 32)
+        self.run_until(lambda: a.lab.stopped and b.lab.stopped, 60)
+        self.assertIn("the two consoles differ: sbhelper.py md5", a.lab.stopped)
+        self.assertTrue(b.lab.stopped)
+
+
+class _LinksOnly:
+    """A linked helper with no console: its Links stepped by run_until."""
+
+    def __init__(self, links):
+        self.links = links
+
+    def step(self):
+        import select
+        L = self.links
+        if select.select([L.udp], [], [], 0)[0]:
+            L.on_readable(L.udp)
+        L.tick()
+
+    def close(self):
+        self.links.close()
+
+
+class Grant(unittest.TestCase):
+    """Review of #27 (low): a RESULT sent again while its SD window is open gets no second GRANT (the disc is inside
+    an SD command with its UART unpolled)."""
+
+    def test_no_second_grant_inside_an_open_window(self):
+        t = [100.0]
+        sent = []
+
+        class P:
+            def send(self, pkt):
+                sent.append(pkt)
+                return True
+
+            def now(self):
+                return t[0]
+
+            def hstamp(self):
+                return bytes(16)
+
+            def log(self, kind, **kw):
+                pass
+        step = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
+        s = ls.Session(P(), SES, [step])
+        s.call_open()
+        s.idented = True
+        s.tick()
+        seq = s.run.seq
+        s.on_msg(lw.parse(lw.T_ACK, lw.ack_body(SES, seq, lw.P_XOR, 0, (0, 0))))
+        com = lw.common_block((1, 0), (2, 0), 0, 59660, 40, 1200)
+        pkts = lw.result_packets(SES, seq, 4, lw.P_XOR, 0, 0, com, lw.xor_result((1, 1, 1), 0, 10, 10))
+        msg = lw.parse(lw.T_RESULT, sb.LtParser(lw.LAB_MIN).feed(pkts[0])[0][1][1:])
+
+        def grants():
+            return sum(1 for p in sent if sb.LtParser(lw.LAB_MIN).feed(p)[0][1][0] == lw.T_GRANT)
+        s.on_msg(msg)
+        self.assertEqual((s.run.state, grants()), ("sd", 1))
+        t[0] += 1.0
+        s.on_msg(msg)                                   # sent again: our GRANT crossed it
+        self.assertEqual(grants(), 1)
+
+
+class Window(unittest.TestCase):
+    """B6 and B7 go through the link test's own line window: a stamped line over the CONNECT rate is cut back, not
+    queued without end in a DreamPi's netlink.py (design.md, Link test)."""
+
+    def test_echoes_past_the_window_are_not_sent(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            clock = Clock()
+            h = sb.Helper(os.path.join(tmp, "p.txt"), clock=clock)
+            lab = lab_mode.attach(sb, h, lab_mode.Options(dir=None, session=SES, plan=[]))
+            out = []
+            h.lt.deliver = lambda b: out.append(b) or True
+            h.saturn_caps = lw.CAP_LAB
+            h.lt.begin(lw.go_body(b"CONNECT 2400", b"", build=b"x"))         # 240 B/s: a 512-byte window
+            for k in range(150):
+                lab.stamps.on_up(sb.LtParser(lw.LAB_MIN).feed(lw.b5(k, (k, 0), total=16))[0][1], 16)
+            echoes = [p for p in out if p[0] == lw.B6]
+            self.assertEqual(len(echoes[0]), 5)                    # B6 is the 5-byte minimum
+            self.assertLessEqual(len(echoes), sb.LT_WIN_PKTS)      # nothing unacknowledged past the window
+            self.assertEqual(h.lt.tot["dropped"], 150 - len(echoes))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class Off(unittest.TestCase):
+    """Lab mode off: the helper says no lab cap, sends a lab disc no lab message, and its link test runs as today."""
+
+    def test_no_cap_no_lab_messages(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            clock = Clock()
+            srv = sb.Server(sb.Helper(os.path.join(tmp, "p.txt"), clock=clock), "127.0.0.1", 0, clock=clock)
+            c = fake.Client(srv.addr[1], clock=clock, cfg=disc_cfg(), sb=sb)
+            s = None
+            for _ in range(500):
+                clock.t += 0.01
+                c.pump()
+                srv.step(0)
+            self.assertTrue(srv.helper.lt.active)
+            self.assertIsNone(srv.helper.lab)
+            self.assertEqual(c.disc.steps, {})
+            hello = c.disc.hello_frames()[0]
+            s = socket.create_connection(srv.addr)
+            s.sendall(hello)
+            s.settimeout(0.05)
+            got = b""
+            for _ in range(10):
+                srv.step(0.01)
+                try:
+                    got += s.recv(4096)
+                except socket.timeout:
+                    pass
+            caps = struct.unpack(">I", sb.Decoder().feed(got)[0][2][1:5])[0]
+            self.assertFalse(caps & lw.CAP_LAB)
+            s.close()
+            c.close()
+            srv.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_with_lab_mode_the_welcome_says_so(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            h = sb.Helper(os.path.join(tmp, "p.txt"))
+            lab_mode.attach(sb, h, lab_mode.Options(dir=None))
+            out = h.handle(h.new_call(), sb.T_HELLO, 1, fake.FakeDisc(time.monotonic, {}, sb).hello_frames()[0][4:-2])
+            caps = struct.unpack(">I", sb.Decoder().feed(out)[0][2][1:5])[0]
+            self.assertTrue(caps & lw.CAP_LAB)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class Pieces(unittest.TestCase):
+    def test_the_full_plan_matches_the_agreed_session(self):
+        steps = lab_matrix.plan(None, "full", SES)
+        lines = [s for s in steps if s.probe == lw.P_LINE]
+        self.assertTrue(lines and all(s.meta.get("sync") for s in lines))      # both consoles' LINEs together
+        # L7: line level and EQM after each call, each probed in S0 (the firmware proposal, 17:24Z)
+        dials = [s for s in steps if s.probe == lw.P_DIAL]
+        probe = next(s for s in dials if s.name == "S0 modem probe")
+        self.assertTrue({"AT%L", "AT%Q"} <= {c for _, c in probe.params["cmds"]})
+        for d in dials:
+            if d is not probe:
+                self.assertTrue({"AT%L", "AT%Q", "AT&V"} <= {c for f, c in d.params["cmds"] if f == 2}, d)
+                self.assertTrue({"AT%L", "AT%Q"} <= set(d.meta["stats_at"]))
+            self.assertLessEqual(len(d.params["cmds"]), 16)               # the disc's DIAL_CMDS
+        by = {}
+        for s in steps:
+            by.setdefault(s.sstep, []).append(s)
+        self.assertEqual(sorted(by), list(range(9)))
+        s2 = [s for s in by[2] if s.probe == lw.P_DIAL]
+        self.assertEqual(len(s2), len(lab_matrix.MATRIX) * 2 + 1)
+        order_a = [s.name for s in lab_matrix.plan(None, "full", SES)]
+        self.assertEqual(order_a, [s.name for s in steps])          # the same session: the same shuffle
+        self.assertNotEqual(order_a, [s.name for s in lab_matrix.plan(None, "full", SES + 1)])
+        self.assertEqual([s.meta["profile"] for s in by[5]], ["good", "typical", "bad"])
+        self.assertEqual(by[5][0].params["fields"], 300 * 60)
+        self.assertEqual([s.probe for s in by[6] + by[7]], [lw.P_EXIT, lw.P_EXIT])
+        self.assertEqual(by[8][-1].probe, lw.P_END)
+        unstamped = [s for s in by[2] if s.probe == lw.P_LINE and not s.params["stamped"]]
+        self.assertEqual(len(unstamped), 1)
+        for s in steps:                                            # every step's params encode and parse back
+            got = lw.parse_params(s.probe, ls.encode_params(s.probe, s.params))
+            for k, v in s.params.items():
+                self.assertEqual(got.get(k), [tuple(c) for c in v] if k == "cmds" else v, (s.name, k))
+            if s.probe in (lw.P_FIFO, lw.P_DECODE, lw.P_XOR):
+                self.assertEqual(got["irq"], s.params.get("irq", 1), s.name)
+        off = [s.name for s in by[4] if s.params.get("irq") == 0]
+        self.assertEqual(off, ["S4 FIFO x1 irq off", "S4 DECODE irq off", "S4 XOR irq off"])     # C4 both ways (R16)
+        for s in steps:
+            for _, cmd in s.params.get("cmds", []):
+                self.assertFalse(lw.dial_refused(cmd), cmd)         # nothing the disc refuses (R17)
+
+    def test_aa_compare(self):
+        def line(med, lost=0):
+            return dict(rtt256=dict(median=med), lost=lost, up_packets=1000)
+        self.assertTrue(lab_matrix.aa_compare(dict(S1=line(2560), S3=line(2600), S8=line(2500)))["ok"])
+        r = lab_matrix.aa_compare(dict(S1=line(2560), S3=line(3000), S8=line(2500)))
+        self.assertFalse(r["ok"])
+        self.assertIn("S3", r["why"])
+        self.assertFalse(lab_matrix.aa_compare(dict(S1=line(2560), S3=line(2560, 30), S8=line(2560)))["ok"])
+
+    def test_traces_round_trip_and_are_made_once(self):
+        d = tempfile.mkdtemp()
+        try:
+            rows, path = lab_seats.trace_for(d, "bad", 3, 500, SES)
+            self.assertEqual(len(rows), 500)
+            again, _ = lab_seats.trace_for(d, "bad", 3, 10, SES + 1)        # the file is read back, not remade
+            self.assertEqual(again, lab_seats.read_trace(path))
+            self.assertEqual(again[0][2] in "-MI", True)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_decode_blob_is_what_the_hooks_take(self):
+        st = lab_seats.decode_step(SES)
+        blob = st.blobs[lab_seats.BLOB_DECODE]
+        rows = sb.LsDownParser(10, 2).feed(blob)
+        crc = 0
+        for _, r in rows:
+            import zlib
+            crc = zlib.crc32(r, crc)
+        self.assertEqual(crc & 0xFFFFFFFF, st.meta["expect_crc"])
+        self.assertEqual(len(rows), 600)
+
+    def test_ntp_readers(self):
+        self.assertEqual(lab_stamps.parse_chronyc(
+            "System time     : 0.000012345 seconds fast of NTP time\nRMS offset      : 0.000020000 seconds\n"
+            "Root delay      : 0.002000 seconds\nRoot dispersion : 0.000500 seconds\n"),
+            (0.000012345, 0.0015, 0.00002))
+        off, dist, jit = lab_stamps.parse_ntpq("offset=-0.512, sys_jitter=0.1, rootdelay=3.0, rootdisp=0.25")
+        self.assertAlmostEqual(off, -0.000512)
+        self.assertAlmostEqual(dist, 0.00175)
+        self.assertAlmostEqual(jit, 0.0001)
+        for got, want in zip(lab_stamps.parse_timedatectl("Offset: +812us\nRoot distance: 1.4ms\nJitter: 90us\n"),
+                             (0.000812, 0.0014, 0.00009)):
+            self.assertAlmostEqual(got, want)
+        self.assertIsNone(lab_stamps.parse_chronyc("nothing"))
+
+
+class Medium(LabCase):
+    """The review of #27's medium findings."""
+
+    def test_w_is_the_realtime_clock_not_monotonic_plus_an_offset(self):
+        b = self.bench()                    # the helper's clock is virtual (5000 s), as monotonic is unrelated to W
+        w = b.lab.real_ns() / 1e9
+        self.assertLess(abs(w - time.time()), 2.0)
+        real = time.time_ns
+        try:
+            time.time_ns = lambda: real() + 3600 * 10 ** 9      # chrony steps the clock after the helper started
+            self.assertLess(abs(b.lab.real_ns() / 1e9 - time.time() - 3600), 2.0)
+        finally:
+            time.time_ns = real
+
+    def test_every_late_run_joins_the_stalls_not_only_the_first_64(self):
+        b = self.bench()
+        late = [(r, 5.0, 1, "internet") for r in range(0, 200, 2)]
+        run = ls.Run(lab_seats.seat_step(None, SES, "good", 1300), 1, 0, 0.0)
+        run.helper["seats"] = dict(late_first=late[:64], late_all=[x[0] for x in late])
+        run.result = dict(stall_list=[dict(run=150, field=0, fields=1), dict(run=151, field=0, fields=1)])
+        b.lab.seats.on_result(run, None)
+        self.assertEqual(run.helper["seats"]["stall_legs"], {"internet": 1, "modem": 1})
+        self.assertNotIn("late_all", run.helper["seats"])        # used for the join, not logged
+
+
+class H1(unittest.TestCase):
+    """#20, 19:43Z: H1 gives the round trip and each direction's variation (one-way less its own minimum, a linear
+    drift removed), valid with any constant offset; the drift rate between the Pis over 50 ppm flags the run."""
+
+    def samples(self, offset_ns, drift_ppm, n=6000, seed=7):
+        import random
+        rnd = random.Random(seed)
+        out = []
+        for i in range(n):
+            t = i * 16666667                                    # A's H at the send, 60 Hz
+            off = offset_ns + drift_ppm * 1e-6 * t              # B's clock less A's
+            up = 9000000 + int(rnd.expovariate(1 / 2e6))        # the true one-way delays, queueing on top
+            down = 11000000 + int(rnd.expovariate(1 / 3e6))
+            h2 = t + up + off                                   # B's H at the receive, and at its echo 50 us later
+            h3 = h2 + 50000
+            h4 = t + up + 50000 + down                          # A's H back
+            out.append((t, int(h2), int(h3), h4))
+        return out
+
+    def test_a_constant_offset_of_any_size_changes_neither_the_variation_nor_the_verdict(self):
+        a = lab_stamps.h1_analysis(self.samples(0, 0))
+        for off in (123456789, -987654321012, 5 * 10 ** 15):
+            b = lab_stamps.h1_analysis(self.samples(off, 0))
+            self.assertEqual(a["valid"], b["valid"])
+            for k in ("up_var_ms", "down_var_ms", "rtt_ms"):
+                for q in a[k]:
+                    self.assertAlmostEqual(a[k][q], b[k][q], places=3)
+            self.assertAlmostEqual(a["drift_ppm"], b["drift_ppm"], places=3)
+        self.assertTrue(a["valid"])
+        self.assertNotIn("one_way", json.dumps(a))              # no absolute one-way delay is claimed
+        self.assertLess(a["up_var_ms"]["p50"], 3.0)
+
+    def test_a_drift_over_50_ppm_flags_the_run_and_under_it_does_not(self):
+        ok = lab_stamps.h1_analysis(self.samples(42, 20))
+        self.assertTrue(ok["valid"])
+        self.assertAlmostEqual(ok["drift_ppm"], 20, delta=2)
+        bad = lab_stamps.h1_analysis(self.samples(42, 80))
+        self.assertFalse(bad["valid"])
+        self.assertAlmostEqual(bad["drift_ppm"], 80, delta=2)
+        self.assertIn("drift", bad["why"])
+        # the drift is removed: the variation is the queueing, not 80 ppm over 100 s (8 ms)
+        self.assertLess(bad["up_var_ms"]["p50"], 3.0)
+
+    def test_too_few_probes_is_no_verdict(self):
+        r = lab_stamps.h1_analysis(self.samples(0, 0, n=3))
+        self.assertIsNone(r["valid"])
+
+
+class Bundle(unittest.TestCase):
+    def test_one_archive_with_a_file_list_and_sha256s(self):
+        d = tempfile.mkdtemp()
+        try:
+            ses = os.path.join(d, "lab", "S0123ABC")
+            os.makedirs(ses)
+            for n in ("events.jsonl", "results.jsonl", "gate.json"):
+                with open(os.path.join(ses, n), "w") as f:
+                    f.write('{"x": 1}\n')
+            nl = os.path.join(d, "netlink.log")
+            with open(nl, "w") as f:
+                f.write("netlink says hi\n")
+            out = os.path.join(d, "bundle.tar.gz")
+            rc = lab_bundle.main(["--lab-dir", os.path.join(d, "lab"), "--session", "0123ABC", "--out", out,
+                                  "--netlink-log", nl, "--wrapper-out", os.path.join(d, "absent.jsonl"),
+                                  "--no-journal", "--no-system"])
+            self.assertEqual(rc, 0)
+            with tarfile.open(out) as t:
+                names = t.getnames()
+                man = json.load(t.extractfile([n for n in names if n.endswith("MANIFEST.json")][0]))
+            self.assertTrue(any(n.endswith("session/events.jsonl") for n in names))
+            self.assertTrue(any(n.endswith("netlink/netlink.log") for n in names))
+            files = {f["path"]: f for f in man["files"]}
+            self.assertTrue(all(len(f["sha256"]) == 64 for f in files.values()))
+            self.assertIn("wrapper results: absent", " ".join(man["notes"]))
+            self.assertIn("capture", " ".join(man["notes"]))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_s5s_traces_are_logged_with_their_sha256_and_bundled(self):
+        """Review of #27 (low): S5's virtual seats must be reproducible from the bundle."""
+        tmp = tempfile.mkdtemp()
+        try:
+            clock = Clock()
+            traces = os.path.join(tmp, "traces")
+            lab_seats.write_trace(os.path.join(traces + "-old.trace"), [(1.0, 2.0, "-")], "x")
+            case = LabCase("run_until")
+            case.tmp, case.clock, case.benches = tmp, clock, []
+            seat = lab_seats.seat_step(None, SES, "good", 600)
+            b = case.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], traces=traces)
+            self.assertTrue(case.run_until(ended(b), 200), b.outcomes())
+            start = [e for e in b.events("seats") if e.get("ev") == "start"][0]
+            import hashlib
+            for s, t in start["traces"].items():
+                with open(t["path"], "rb") as f:
+                    self.assertEqual(t["sha256"], hashlib.sha256(f.read()).hexdigest())
+            out = os.path.join(tmp, "bundle.tar.gz")
+            self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(b.dir, "lab"), "--session", "latest",
+                                              "--out", out, "--no-journal", "--no-system"]), 0)
+            with tarfile.open(out) as t:
+                names = t.getnames()
+            names = [n.replace("\\", "/") for n in names]
+            got = sorted(n.split("/traces/")[1] for n in names if "/traces/" in n)
+            self.assertEqual(got, sorted(os.path.basename(t["path"]) for t in start["traces"].values()))
+            for x in case.benches:
+                x.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
