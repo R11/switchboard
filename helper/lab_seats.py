@@ -507,16 +507,17 @@ class SeatRunner:
             late_first=st["late"][:64])
         run.helper["seats"].update(summary)
         self.lab.log.write("seats", ev="end", step=run.step.name, **summary)
+        run.helper["seats"]["late_all"] = [x[0] for x in st["late"]]    # every late run, for W7's join only
         self.st = None
 
     def on_result(self, run, session):
-        """W7: join the disc's stalls (first 64) with our release times: a stall on a run we released late is the
+        """W7: join the disc's stalls (its first 64) with every run we released late: a stall on a run we released late is the
         internet leg's, one we released in time the modem leg's."""
         r = run.result or {}
         h = run.helper.get("seats")
         if run.step.probe != lw.P_SEAT or not h:
             return
-        late = {x[0]: x for x in h.get("late_first", [])}
+        late = set(h.pop("late_all", None) or [x[0] for x in h.get("late_first", [])])
         legs = collections.Counter()
         for s in r.get("stall_list", []):
             legs["internet" if s["run"] in late else "modem"] += 1
