@@ -12,7 +12,8 @@
 #define LS_SEATS 10
 #define LS_PADW  2
 #define LS_HOST                     /* ls_rd and ls_wr are ours: the call's UART, counted and stamped */
-#define RUN_LOG    150              /* runs per BULK: the log waits in lab_samp, which SEAT does not sample into */
+#define RUN_LOG    120              /* runs per BULK: the log waits in lab_samp (1,280 B), which SEAT does not sample into */
+_Static_assert(RUN_LOG * 10 <= LAB_SAMPLES * 2, "the S5 run log must fit lab_samp");
 #define STALLS     64
 #define HASHES     256
 #define STALL_AT   2048             /* the stall list and hashes wait in lab_body, behind where the body goes */

@@ -105,8 +105,8 @@ void saturn_uart_reg_write(const saturn_uart16550_t* u, int reg, uint8_t v)
 
 /* ---- the clock ---- */
 
-void labclk_on(void) { lab_clk_on = 1; }
-void labclk_off(void) { lab_clk_on = 0; }
+void labclk_on(void) { if (!lab_clk_on) printf("CLK 1\n"); lab_clk_on = 1; }
+void labclk_off(void) { if (lab_clk_on) printf("CLK 0\n"); lab_clk_on = 0; }
 uint16_t labclk_frt(void) { advance(1); return (uint16_t)s_now; }
 void labclk_now(uint32_t* f, uint16_t* t) { advance(1); *f = lab_fields; *t = (uint16_t)(s_now - s_field_at); }
 void labclk_put(uint8_t* b, int* o)

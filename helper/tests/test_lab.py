@@ -529,6 +529,28 @@ class Steps(unittest.TestCase):
                          [(2, "OK", "AT&V1\nOK\n"), (1, "OK", "AT%C0\nOK\n"), (0, "OK", "ATI3\nOK\n")])
         self.assertEqual((r["connect"], r["atd_fields"], r["fallback"]), ("CONNECT 14400/LAPM", 600, False))
 
+    def test_irq_0_runs_one_step_on_the_polled_count_and_turns_the_interrupt_back_on(self):
+        blob = lw.down_stream([bytes(20)] * 4)
+        for probe, params in ((lw.P_XOR, lambda irq: lw.xor_params(4, 8, 5, irq=irq)),
+                              (lw.P_DECODE, lambda irq: lw.decode_params(10, 3, lw.crc32(blob), 1, irq=irq)),
+                              (lw.P_FIFO, lambda irq: lw.fifo_params(1, 0, 48, 1200, 0, 1, 20, irq=irq))):
+            for irq in (1, 0):
+                d = Disc(self.card)
+                self.ident(d)
+                d.ctrl(lw.grant(SES, 1, 0))
+                for p in lw.load(SES, 3, blob):
+                    d.ctrl(p)
+                d.do("mark run")
+                d.ctrl(step(2, probe, params(irq)))
+                d.do("poll 3")
+                d.run()
+                at = d.lines.index(["MARK", "run"])
+                clk = [v for k, v in d.lines[at:] if k == "CLK"]
+                self.assertEqual(clk, ["0", "1"] if irq == 0 else [], (lw.PROBES[probe], irq))
+                acks = [a["status"] for a in d.of(lw.T_ACK)]
+                self.assertEqual(acks[-1], 0, (lw.PROBES[probe], irq))
+                self.assertTrue([w for w in d.results() if w["probe"] == probe], (lw.PROBES[probe], irq))
+
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""
         block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa

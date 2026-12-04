@@ -8,7 +8,7 @@
 #include "labwire.h"
 
 #define LAB_BODY_MAX  4192           /* a result's probe body, all parts */
-#define LAB_SAMPLES   768
+#define LAB_SAMPLES   640          /* 1,280 B: also a control packet's scratch (at most 1,010 B) */
 #define LAB_MAN_AT    96             /* IDENT reads the manifest into lab_body here, then moves it behind its head */
 #define LAB_MAN_MAX   4096
 #define LAB_BLOB_MAX  (32u * 1024u)

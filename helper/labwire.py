@@ -139,16 +139,17 @@ def dial_params(setup, ec, comp, mod, rep, cmds):
     return out
 
 
-def fifo_params(reads, second_at, most, start_bps, step_bps, steps, fields_per_step):
-    return struct.pack(">BHBHHBH", reads, second_at, most, start_bps, step_bps, steps, fields_per_step)
+def fifo_params(reads, second_at, most, start_bps, step_bps, steps, fields_per_step, irq=1):
+    """irq (FIFO, DECODE, XOR): 1 the VBlank-IN interrupt counts fields, 0 the polled count only for this step."""
+    return struct.pack(">BHBHHBHB", reads, second_at, most, start_bps, step_bps, steps, fields_per_step, irq)
 
 
-def decode_params(seats, blob, crc, repeats, wire=WIRE, padw=2):
-    return struct.pack(">BBBBIH", wire, seats, padw, blob, crc, repeats)
+def decode_params(seats, blob, crc, repeats, wire=WIRE, padw=2, irq=1):
+    return struct.pack(">BBBBIHB", wire, seats, padw, blob, crc, repeats, irq)
 
 
-def xor_params(k, bytes_per_frame, groups):
-    return struct.pack(">BBH", k, bytes_per_frame, groups)
+def xor_params(k, bytes_per_frame, groups, irq=1):
+    return struct.pack(">BBHB", k, bytes_per_frame, groups, irq)
 
 
 def seat_params(seat, fields, blob=0, crc=0, seats=10, reads=1, second_at=0, silence=0, period=600, wire=WIRE,

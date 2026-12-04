@@ -370,6 +370,7 @@ static const uint8_t* params(int* n);
 
 static char* dial_text(int i) { return (char*)lab_body + DIAL_AT + i * DIAL_TEXT; }
 
+
 static int dial_check(const uint8_t* p, int n)
 {
     if (n < 6 || p[1] > 2 || p[2] > 1 || p[3] > 4 || p[4] > 1 || p[5] > DIAL_CMDS) return LAB_BAD_PARAMS;
@@ -509,6 +510,10 @@ static void run_step(void)
     const uint8_t* p = params(&n);
     if (T.probe == LAB_P_IDENT) { ident_finish(); return; }
     if (T.flags & LAB_ACK_RAW) wait_tx_idle();
+    /* irq u8 after FIFO's, DECODE's and XOR's params (absent: 1): 0 runs the step on the polled count only */
+    static const uint8_t k_irq_at[LAB_P_N] = { [LAB_P_FIFO] = 11, [LAB_P_DECODE] = 10, [LAB_P_XOR] = 4 };
+    int at = k_irq_at[T.probe];
+    if (at && at < n && !p[at]) labclk_off();
     switch (T.probe) {
     case LAB_P_LINE: st = line_run(p, &len); break;
     case LAB_P_DIAL: st = dial_run(p, &len); break;
@@ -519,6 +524,7 @@ static void run_step(void)
     case LAB_P_END: len = end_body(); st = LAB_OK; R.ended = 1; break;
     default: st = LAB_UNSUPPORTED; break;
     }
+    labclk_on();                        /* back on for the step's end (nothing when it was never off) */
     step_finish(st, len);
 }
 

@@ -28,6 +28,12 @@ static void vblank_in(void)
     else { s_sum += d; s_n++; }
 }
 
+/* The polled field edge: while the interrupt is off (a step's irq 0) it counts the field in the interrupt's place. */
+void labclk_polled(uint16_t t)
+{
+    if (!lab_clk_on) { s_latch = t; lab_fields++; }
+}
+
 static uint32_t sr_get(void) { uint32_t sr; __asm__ volatile("stc sr,%0" : "=r"(sr)); return sr; }
 static void sr_set(uint32_t sr) { __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory"); }
 
