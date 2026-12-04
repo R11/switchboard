@@ -33,6 +33,7 @@ LTD_LAB_SYNC = 0x10         # D_LT kinds between lab helpers (an older helper ig
 LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT = 0x11, 0x12, 0x13, 0x14
 PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
 PEER_RESEND_S = 1.0         # hello, gate and "at" go again this often until the other side has answered (UDP)
+PEER_JOIN_S = 600.0         # IDENT waits this long for the lab peer's helper (labrun2: the first console waits)
 
 
 class LabLog:
@@ -477,12 +478,32 @@ class Lab:
     def _next_ok(self, step):
         """Steps marked sync start on both consoles together; a peer that does not come within PEER_WAIT_S is
         logged and the step runs alone. A game step then waits for its plan (lab_game.py): the host's is sent until
-        the other helper has it, the other helper's comes from the host."""
+        the other helper has it, the other helper's comes from the host. IDENT waits for the lab peer (_peer_here)."""
+        if step.probe == lw.P_IDENT and not self._peer_here():
+            return False
         if not self._barrier(step):
             return False
         if lab_game.is_game(step):
             return self._game_plan_ready(step)
         return True
+
+    def _peer_here(self):
+        """Whichever console starts first waits for the other (labrun2; rehearsal 1, N8: A ran S0 before B's helper
+        had linked, stopped, and B never joined): with a lab peer named (--lab-peer) or one helper linked, IDENT waits
+        for its hello. After PEER_JOIN_S the session goes on, and the gate says why (a named peer not linked)."""
+        if self.peer_state.get("hello") or (not self.opts.peer and self.peer() is None):
+            return True
+        now = self.clock()
+        since = getattr(self, "join_since", None)
+        if since is None:
+            since = self.join_since = now
+            self.log.write("events", ev="waiting_for_peer", peer=self.opts.peer, linked=self.peer() is not None)
+        if now - since >= PEER_JOIN_S:
+            if not getattr(self, "join_gave_up", False):
+                self.join_gave_up = True
+                self.log.write("events", ev="peer_not_joined", peer=self.opts.peer, waited_s=round(now - since, 1))
+            return True
+        return False
 
     def _barrier(self, step):
         if not step.meta.get("sync") or self.peer() is None:

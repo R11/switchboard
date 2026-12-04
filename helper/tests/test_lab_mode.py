@@ -649,14 +649,38 @@ class Peers(LabCase):
         self.assertFalse(json.load(open(os.path.join(a.lab.log.dir, "gate.json")))["ok"])
 
     def test_a_named_lab_peer_resolves_it(self):
-        a = self.trio(peer="BOB")
-        self.assertTrue(self.run_until(lambda: a.lab.gate.passed, 60), a.lab.stopped)
+        a = self.trio(peer="BOB")                # BOB runs no lab mode: no hello, so IDENT waits PEER_JOIN_S first
+        self.assertTrue(self.run_until(lambda: a.lab.gate.passed, lab_mode.PEER_JOIN_S + 60, dt=0.05), a.lab.stopped)
         self.assertEqual(a.lab.peer().name, "BOB")
 
     def test_a_named_lab_peer_that_is_not_linked_fails_the_gate(self):
         a = self.trio(peer="DAVE")
-        self.assertTrue(self.run_until(lambda: a.lab.stopped, 60))
+        self.assertTrue(self.run_until(lambda: a.lab.stopped, lab_mode.PEER_JOIN_S + 60, dt=0.05))
         self.assertEqual(a.lab.stopped, "console A: the lab peer DAVE (--lab-peer) is not linked")
+
+    def test_the_console_that_starts_first_waits_for_the_other(self):
+        """Rehearsal 1, N8 (labrun2: whichever console starts first waits for the other): A ran S0 before B's helper
+        had linked, stopped, and B never joined. IDENT waits until the named lab peer's helper has said hello."""
+        la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        for k, (L, nm) in enumerate(((la, "ALICE"), (lb, "BOB"))):
+            os.makedirs(os.path.join(self.tmp, "B%d" % k), exist_ok=True)
+            with open(os.path.join(self.tmp, "B%d" % k, "player.txt"), "w") as f:
+                f.write(nm + "\n")                       # the helper's player name, as linked
+            L.set_local(name=nm, game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
+                                                                                         groups=10))]
+        a = self.bench(links=la, plan=list(plan), role="A", peer="BOB")
+        b = self.bench(links=lb, plan=list(plan), role="B", peer="ALICE")
+        self.run_until(lambda: False, 30, dt=0.01)                 # B's helper is up, not linked yet
+        self.assertEqual(a.disc.steps, {})                          # A's console is up; no IDENT yet
+        self.assertIn("waiting_for_peer", [e["ev"] for e in a.events()])
+        la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
+        lb.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", la.port))
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 200), (a.outcomes(), b.outcomes()))
+        self.assertEqual(b.lab.sid, SES)                            # B joined A's session
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
 
     def test_a_different_helper_on_the_other_side_stops_both(self):
         plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
