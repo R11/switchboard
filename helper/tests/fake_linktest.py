@@ -110,6 +110,7 @@ class FakeDisc:
         self.after_exit = False
         self.rx_log = []            # (when it arrived, bytes): what reached the disc
         self.win_log = []           # [GRANT arrived, SDDONE sent]: its SD windows
+        self.aborts = []            # (seq, reason) of every LAB_ABORT
 
     # ---- clocks ----
 
@@ -277,6 +278,7 @@ class FakeDisc:
                 b = self.blobs[m["blob"]] = bytearray(m["total"])
             b[m["off"]:m["off"] + len(m["piece"])] = m["piece"]
         elif t == lw.T_ABORT:
+            self.aborts.append((m["seq"], m["reason"]))
             if self.cur is not None and m["seq"] in (self.cur, 0xFFFF):
                 self._complete(self.cur, 1)
 

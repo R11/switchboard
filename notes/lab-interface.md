@@ -35,7 +35,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 | Type | Name | Body after session |
 |---|---|---|
 | 20 | LAB_STEP | seq u16, sstep u8 (0-8 = S0-S8), probe u8, attempt u8, H-stamp, budget s u16, params len u16 + params |
-| 21 | LAB_ABORT | seq u16 (FFFF: whatever runs), reason u8 |
+| 21 | LAB_ABORT | seq u16 (FFFF: whatever runs), reason u8 (1 this step; 2 the session stopped, as the S0 gate does: seq FFFF, and the disc's screen says so. Its pending SDREQ still gets its window, so the record holds what the gate stopped on) |
 | 22 | LAB_PING | n u16, H-stamp |
 | 23 | LAB_GRANT | seq u16 (the result or SDREQ being answered), window ms u16 (0: an ack only, no write now) |
 | 24 | LAB_LOAD | blob u8, total u16, off u16, piece (at most 512 bytes) |

@@ -38,6 +38,7 @@ CALL_BACK_S = 120.0         # a console whose call dropped has this long (DreamP
 FIELD_S = 1 / 60.0
 SESSION_MAX = 0x0FFFFFFF    # R1: the record's name carries the session's low 7 hex digits; we pick sessions that fit
 ST_BUSY, ST_BLOB, ST_UNSUPPORTED = 6, 7, 4
+ABORT_STEP, ABORT_STOPPED = 1, 2   # LAB_ABORT's reason: this step; the session stopped (the disc says so)
 IDENT_BODY_STATUS = (0, 10, 11, 12, 13)     # an IDENT RESULT with these still carries its body (section 9)
 
 DONE, FAILED, INCOMPLETE, SKIPPED, STOPPED = "done", "failed", "incomplete", "skipped", "stopped"
@@ -135,6 +136,7 @@ class Session:
         self.lost = False
         self.dropped_at = None
         self.stopped = None
+        self.stop_told = False      # the console was told the session stopped (ABORT FFFF, reason ABORT_STOPPED)
         self.ended = False
         self.on_done = None         # callable(run)
         self.next_ok = None         # callable(step) -> bool: may it start now (a peer barrier)
@@ -367,11 +369,13 @@ class Session:
     # ---- steps ----
 
     def _next_step(self):
-        if self.stopped or self.run is not None or not self.connected or self.holding():
+        if self.run is not None or not self.connected or self.holding():
             return
         if self.sdreq is not None and self.satiator and self.idented:
-            self.sdreq = None
+            self.sdreq = None               # a stopped session's too: its record is the stop's evidence (N7)
             self._grant(0, self.sd_window_ms)
+            return
+        if self.stopped:
             return
         if self.at_end and (not self.queue or self.queue[0][0].probe == lw.P_END):
             self._log("retries_at_end", steps=[s.name for s, _ in self.at_end])
@@ -480,7 +484,7 @@ class Session:
         r = self.run
         if r is not None:
             if r.state not in ("raw", "over"):
-                self._send(lw.abort(self.session, r.seq, 1))
+                self._send(lw.abort(self.session, r.seq, ABORT_STEP))
             self._finish(r, STOPPED, why)
         self.queue.clear()
         self.at_end = []
@@ -522,6 +526,10 @@ class Session:
     def tick(self):
         now = self.port.now()
         self.holding()
+        if self.stopped and not self.stop_told and self.connected and self.idented:
+            # the console's screen says so (rehearsal 1, N7: it still said "S0 IDENT done: ok"); a raw or SD window
+            # holds it until the window is over
+            self.stop_told = self._send(lw.abort(self.session, 0xFFFF, ABORT_STOPPED))
         r = self.run
         if self.dropped_at is not None and now >= self._back_by() and not self.stopped:
             self._log("console_lost", why="no call back in time")

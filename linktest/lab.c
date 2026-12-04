@@ -608,6 +608,7 @@ void lab_ctrl(uint8_t type, const uint8_t* b, int n)
     switch (type) {
     case LAB_T_ABORT:
         if (n >= 7 && (lw_get16(b + 4) == 0xFFFF || lw_get16(b + 4) == T.seq)) R.abort = 1;
+        if (n >= 7 && b[6] == 2) lt_say(C_RED, "Lab: the helper stopped (see its log)");    /* N7 */
         break;
     case LAB_T_PING:
         if (n < 6) break;

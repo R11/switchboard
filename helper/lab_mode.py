@@ -364,7 +364,7 @@ class Lab:
 
     def next_due(self):
         due = []
-        if self.session is not None and not self.session.stopped:
+        if self.session is not None:            # a stopped one still grants its SDREQ and tells the console
             d = self.session.next_due()
             if d is not None:
                 due.append(d)

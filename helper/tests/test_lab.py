@@ -661,6 +661,20 @@ class Steps(unittest.TestCase):
         self.assertEqual(parts.get("idle", 0), 0)                 # under a second with no byte
         self.assertGreaterEqual(parts.get("quiet", 0), 1)         # a second and more
 
+    def test_a_stopped_session_says_so_on_the_screen(self):
+        """Rehearsal 1, N7: the gate's stop left "S0 IDENT done: ok" on the screen. ABORT FFFF reason 2 says it."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.abort(SES, 0xFFFF, 1))
+        d.do("mark stop")
+        d.ctrl(lw.abort(SES, 0xFFFF, 2))
+        d.do("poll 1")
+        d.run()
+        at = d.lines.index(["MARK", "stop"])
+        said = [v for k, v in d.lines if k == "SAY"]
+        self.assertNotIn("helper stopped", " ".join(v for k, v in d.lines[:at] if k == "SAY"))
+        self.assertIn("5 Lab: the helper stopped (see its log)", said)           # C_RED
+
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""
         block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa

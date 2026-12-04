@@ -15,7 +15,8 @@
  *                             labwire.c's pure functions, one answer line each
  * The interrupt counts a field at its edge; the polled count (g_frames) at the next tick_quiet, as on the Saturn.
  * stdout: "TX hex" (every control head sent), "PKT hex" (lt_queue), "UP hex" (UART writes since the last command),
- * "F field frt", "EXIT", "REDIAL", "PARSER 1" (the stream parser set to lab mode, a packet in progress dropped). */
+ * "F field frt", "EXIT", "REDIAL", "SAY colour text", "PARSER 1" (the stream parser set to lab mode, a packet in
+ * progress dropped). */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -155,7 +156,7 @@ void lt_counts(lt_counts_t* c, int restart)
     c->oe = s_err[0]; c->fe = s_err[1]; c->bad = s_err[2];
 }
 uint16_t lt_presses(void) { uint16_t p = s_press ? 1 : 0; s_press = 0; return p; }
-void lt_say(int colour, const char* m) { (void)colour; (void)m; }
+void lt_say(int colour, const char* m) { printf("SAY %d %s\n", colour, m); }
 void lt_draw(void) {}
 void lt_parser_lab(int on) { printf("PARSER %d\n", on); }
 void lt_on_echo(uint8_t seq, uint16_t t) { (void)seq; (void)t; }

@@ -376,6 +376,18 @@ class Gate(LabCase):
         _, why = self.stop_of(disc_cfg(commit="1111111"))
         self.assertTrue(why.startswith("console A: linktest build 261204/1111111 is not the pinned release's"), why)
 
+    def test_after_a_stop_the_console_is_told_and_its_record_is_written(self):
+        """Rehearsal 1, N7: after the gate stopped, the console still said "S0 IDENT done: ok" and asked for an SD
+        window every 4.5 s that never came, so /aether/LAB stayed empty. A stop tells the console (ABORT FFFF, reason
+        2) and its pending SDREQ still gets its window."""
+        b, why = self.stop_of(disc_cfg(commit="1111111"))
+        self.assertTrue(why)
+        self.run_until(lambda: False, 30)
+        self.assertIn((0xFFFF, 2), b.disc.aborts)
+        recs = [t for t, _ in lw.records(bytes(b.disc.sd))[0]]
+        self.assertIn(lw.R_HEAD, recs)
+        self.assertIn(lw.R_RESULT, recs)                    # IDENT's, with the facts the gate stopped on
+
     def test_a_manifest_over_4096_bytes_is_a_writer_bug(self):
         _, why = self.stop_of(disc_cfg(manifest=good_manifest() + b" " * 4096))
         self.assertEqual(why, "console A: ONLINE.MAN is over 4,096 bytes (status 13): the writer that made it has a "
