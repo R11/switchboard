@@ -613,8 +613,8 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
 | LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
-| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32) and the delay its round trip asks for u8: seat to host on every new pad and every 50 ms |
-| LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
+| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32) and the delay its round trip or loop asks for u8: seat to host on every new pad and every 50 ms |
+| LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added), then n x the seat's lead u16 (ms its pad for that row's pad frame came in before the last played one; FFFF: not known): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to; FFFFFFFF: back to the room) |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
 | ROOM_REQ (16) | rid u32, op u8 (1 join, 2 leave, 3 take seat, 4 watch, 5 request seat, 6 decline invite), arg u8: a member to the host, sent three times |
@@ -694,9 +694,13 @@ longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx erro
 Saturn's waits two ways: the modem's round trip (bundle sent to the wait's end), which paces the line and its go-backs,
 and the loop the delay has to cover (the Saturn's pad reaching its helper to the end of its wait on the bundle that
 plays that pad: to the host, the host's gather, back, then the modem; LS_BUNDLE's trailer, or the host's own relay,
-says which pad frame each bundle plays). A wait on a bundle sent before a load or a go-back measures nothing; one whose
-loop began before one measures only the modem's round trip. It asks the host for loop x frames/s + 3 frames of delay (+4 while a v2 or v3 hook sends an unchanged pad
-only every 5th run); the host raises the session's delay to the largest new ask (one made since it last looked),
+says which pad frame each bundle plays), less its lead on that frame: how long before the last played pad in its own
+pad came in at the host (LS_BUNDLE's leads, or the host's own relay). A console ahead of the session waits at the host
+for the others, and no delay covers that; counted, every console ahead of the pace would ask for the delay it has plus
+the margin, again and again, up to the limit. With an older host (no leads) it asks for its round trip as before.
+A wait on a bundle sent before a load or a go-back measures nothing; one whose loop began before one measures only the
+modem's round trip. It asks the host for loop x frames/s + 3 frames of delay (+4 while a v2 or v3 hook sends an
+unchanged pad only every 5th run); the host raises the session's delay to the largest new ask (one made since it last looked),
 within what every console's hook holds (A5: 6, v2: 30), by bundling the last frame again (a wait 10 s after the one
 before restarts the round trip and the loop from the lower of the two, so a slow spell's does not outlive it). A helper asks its v3 hook for every run once its round trip has been at most 0.3 s, and for every 5th run
 for the rest of the session once it rose past 0.6 s doing so (a line that cannot carry a packet a run). Until a hook
