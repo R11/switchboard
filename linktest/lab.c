@@ -361,9 +361,11 @@ static int line_run(const uint8_t* p, int* len)
 }
 
 static struct {
-    const uint8_t* text[DIAL_CMDS];
+    uint16_t at[DIAL_CMDS];         /* each command's text in the step's params */
     uint8_t flags[DIAL_CMDS], len[DIAL_CMDS], res[DIAL_CMDS], n;
 } D;
+
+static const uint8_t* params(int* n);
 
 static char* dial_text(int i) { return (char*)lab_body + DIAL_AT + i * DIAL_TEXT; }
 
@@ -378,7 +380,7 @@ static int dial_check(const uint8_t* p, int n)
             if (p[o + 2 + k] < 0x20 || p[o + 2 + k] > 0x7E) return LAB_BAD_PARAMS;
         D.flags[i] = p[o];
         D.len[i] = p[o + 1];
-        D.text[i] = p + o + 2;
+        D.at[i] = (uint16_t)(o + 2);
         o += 2 + p[o + 1];
     }
     return LAB_OK;
@@ -387,7 +389,8 @@ static int dial_check(const uint8_t* p, int n)
 static void dial_cmd(int i)
 {
     char cmd[64];
-    memcpy(cmd, D.text[i], D.len[i]);
+    int n;
+    memcpy(cmd, params(&n) + D.at[i], D.len[i]);
     cmd[D.len[i]] = '\0';
     D.res[i] = (uint8_t)nlc_cmd_text(cmd, 0, 0, dial_text(i), DIAL_TEXT);
 }
@@ -734,7 +737,7 @@ void lab_poll(void)
     if (R.grant) grant();
     result_pump();
     int idle = T.phase == PH_IDLE || T.phase == PH_DONE;
-    if (idle && labsd_enabled() && (labsd_pending() || R.get) &&
+    if (idle && labsd_enabled() && (labsd_due() || R.get) &&
         (!R.sdreq_out || fields_up(R.sdreq_field, 3u * g_fps)))
         send_sdreq();
 }

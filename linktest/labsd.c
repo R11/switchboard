@@ -7,7 +7,7 @@
 #include "labint.h"
 #include "ltio.h"
 #include "nlc.h"
-#include "../satcmd.h"
+#include "satcmd.h"
 
 #define REC_MAX      (256u * 1024u)
 #define FILE_MAX     (4u * 1024u * 1024u)
@@ -21,8 +21,8 @@
 lab_card_t lab_card;
 static uint8_t s_rec[REC_MAX];
 static uint32_t s_n, s_written;
-static uint8_t s_dropping;
-static char s_path[24];
+static uint8_t s_dropping, s_due;
+static char s_path[sizeof("/aether/LAB/S0000000.LAB")];
 
 static struct {
     uint16_t cmds, slow_fields, slow_frt;
@@ -39,6 +39,7 @@ void labsd_new_session(void)
 }
 
 uint32_t labsd_pending(void) { return s_n; }
+int labsd_due(void) { return s_due; }
 uint32_t labsd_written(void) { return s_written; }
 const char* labsd_path(void) { return s_path; }
 int labsd_enabled(void) { return lab_card.sat == 1 && s_path[0]; }
@@ -70,6 +71,7 @@ int labsd_add2(uint8_t type, const uint8_t* a, int an, const uint8_t* b, int bn)
     memcpy(s_rec + s_n + 5, a, (size_t)an);
     if (bn) memcpy(s_rec + s_n + 5 + an, b, (size_t)bn);
     s_n += (uint32_t)lw_rec_seal(s_rec + s_n, type, n);
+    if (type != LAB_R_SDW) s_due = 1;
     return 0;
 }
 
@@ -252,6 +254,7 @@ int labsd_window(uint16_t ms, int ident, uint32_t get_off, uint16_t get_len, uin
         if (get_len) st = read_back(get_off, get_len, data, data_len);
         if (st == LAB_OK && ms) st = flush(until);
     }
+    s_due = s_n != 0;
     if (lab_card.sat == 1) satc_cd_mode();
     uint16_t ovr = 0;
     const saturn_uart16550_t* u = lt_uart();

@@ -10,7 +10,7 @@
 /* ---- blobs: up to 4 at once in one arena, each byte marked when it came ---- */
 
 #define BLOBS 4
-#define UNIT 32                      /* bytes marked as one; pieces in order also extend a blob's whole prefix */
+#define UNIT 64                      /* bytes marked as one; pieces in order also extend a blob's whole prefix */
 static uint8_t s_arena[LAB_BLOB_MAX], s_have[LAB_BLOB_MAX / UNIT / 8];
 static struct { uint8_t id; uint16_t total, prefix; uint32_t at; } s_blob[BLOBS];
 static uint32_t s_used;
@@ -127,7 +127,7 @@ static void fifo_read(const saturn_uart16550_t* u, fifo_step_t* s, int most)
 
 int lab_fifo_run(const uint8_t* p, int* len)
 {
-    static fifo_step_t s;
+    fifo_step_t s;
     const saturn_uart16550_t* u = lt_uart();
     uint8_t reads = p[0], most = p[3], steps = p[8];
     uint16_t off = lw_get16(p + 1), per = lw_get16(p + 9);

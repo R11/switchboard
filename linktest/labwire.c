@@ -1,7 +1,7 @@
 /* labwire.c - see labwire.h. */
 
 #include "labwire.h"
-#include "../sbframe.h"
+#include "sbframe.h"
 
 void lw_put16(uint8_t* b, int* o, uint32_t v) { b[(*o)++] = (uint8_t)(v >> 8); b[(*o)++] = (uint8_t)v; }
 

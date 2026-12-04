@@ -63,6 +63,7 @@ int      labsd_add(uint8_t type, const uint8_t* p, int n);
 int      labsd_add2(uint8_t type, const uint8_t* a, int an, const uint8_t* b, int bn);
 void     labsd_note(uint8_t what, uint32_t arg);
 uint32_t labsd_pending(void);
+int      labsd_due(void);           /* records wait that are more than the windows' own SDW notes */
 uint32_t labsd_written(void);
 const char* labsd_path(void);
 int      labsd_enabled(void);

@@ -62,7 +62,7 @@ static void ls_wr(unsigned char v)
 
 static void ls_sysres(void);
 
-#include "../patches/common/lsnet.h"
+#include "patches/common/lsnet.h"
 
 static unsigned long ls_hash(void) { return s_hash; }
 
@@ -131,7 +131,7 @@ int lab_decode_run(const uint8_t* p, int* len)
                 }
                 S.run++;
             }
-            if (!(++k & 63)) { lt_svc_rebase(); status = lab_service(); }
+            if (!(++k & 15)) { lt_svc_rebase(); status = lab_service(); }      /* a ping's bytes fit the FIFO */
         }
     }
     for (int i = 0; i < 8; i++) {

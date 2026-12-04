@@ -14,7 +14,7 @@ volatile uint32_t lab_fields;
 volatile uint8_t lab_clk_on;
 static volatile uint16_t s_latch;
 static volatile uint32_t s_sum, s_n;
-static volatile uint8_t s_skip = 1;
+static volatile uint8_t s_skip = 2;
 static void* s_old;
 
 static uint16_t frt_raw(void) { uint8_t h = FRT_FRCH; return (uint16_t)(h << 8 | FRT_FRCL); }
@@ -24,7 +24,7 @@ static void vblank_in(void)
     uint16_t t = frt_raw(), d = (uint16_t)(t - s_latch);
     s_latch = t;
     lab_fields++;
-    if (s_skip) s_skip = 0;
+    if (s_skip) s_skip--;
     else { s_sum += d; s_n++; }
 }
 
@@ -36,7 +36,7 @@ void labclk_on(void)
     if (lab_clk_on) return;
     sr_set(sr_get() | 0xF0);
     s_old = BIOS_GET_SCU_INT(VBLANK_IN);
-    s_skip = 1;
+    s_skip = 2;                         /* a VBlank-IN latched while masked is taken at once on unmask */
     BIOS_SET_SCU_INT(VBLANK_IN, vblank_in);
     BIOS_CHG_SCU_MASK(~1u, 0);
     lab_clk_on = 1;

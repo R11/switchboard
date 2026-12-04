@@ -47,7 +47,8 @@ class Disc:
         if LABC:
             srcs = [LABC if os.path.basename(s) == os.path.basename(LABC) else s for s in srcs]
         cls.exe = os.path.join(tmp, "clab")
-        subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-Wno-unused-parameter", "-I",
+        san = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] if sys.platform == "darwin" else []
+        subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-Wno-unused-parameter", "-g"] + san + ["-I",
                                os.path.join(HERE, "stub"), "-I", REPO, "-I", os.path.join(REPO, "linktest"), "-o",
                                cls.exe, os.path.join(HERE, "clab_main.c"), os.path.join(REPO, "sbframe.c")] + srcs)
 
