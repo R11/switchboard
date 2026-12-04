@@ -73,6 +73,8 @@ class FakeDisc:
         tpf16={},                   # probe name -> the ticks per field x16 its common block reports
         dial_atd=1500,              # a DIAL's ATD -> CONNECT fields (None: not measured)
         dial_missed=0,              # the fields a DIAL's blocking modem I/O kept from the polled count
+        fps=60.0,                   # the console's fields a second (an emulator under load runs slower): its field
+                                    # count, a LINE's length and a step's budget (budget x 60 fields) go by it
     )
 
     def __init__(self, clock, cfg=None, sb=None):
@@ -114,11 +116,14 @@ class FakeDisc:
 
     # ---- clocks ----
 
+    def fs(self):
+        return 1.0 / self.cfg["fps"]
+
     def field(self):
-        return int((self.clock() - self.t0) / FIELD_S)
+        return int((self.clock() - self.t0) / self.fs())
 
     def stamp(self):
-        return self.field(), int(((self.clock() - self.t0) % FIELD_S) * FRT_HZ) & 0xFFFF
+        return self.field(), int(((self.clock() - self.t0) % self.fs()) / self.fs() * FIELD_S * FRT_HZ) & 0xFFFF
 
     def silent(self):
         s = self.cfg["silent_from"]
@@ -215,7 +220,8 @@ class FakeDisc:
                 return
             if st.get("until") is not None and now >= st["until"]:
                 self._complete(self.cur)
-            elif st.get("budget") and now - st["t"] >= st["budget"] and st.get("until") is not None:
+            elif st.get("budget") and now - st["t"] >= st["budget"] / FIELD_S * self.fs() and \
+                    st.get("until") is not None:
                 self._complete(self.cur, 3)
             elif now - self.last_rx >= 15.0 and self.sd_busy is None:
                 self._note(3)
@@ -337,7 +343,7 @@ class FakeDisc:
             else:
                 st["until"] = now
         elif probe == lw.P_LINE:
-            st["until"] = now + p["fields"] * FIELD_S
+            st["until"] = now + p["fields"] * self.fs()
             self.line = dict(seq=0, sent={}, rtts=[], up=0, down=0, upb=0, downb=0, stamped=p["stamped"],
                              size=p["size"], next=now)
         elif probe == lw.P_DIAL:
@@ -369,6 +375,7 @@ class FakeDisc:
         st["done"] = True
         probe = st["probe"]
         status = self.cfg["status"].get(lw.PROBES[probe], 0) if status is None else status
+        st["status"] = status
         body = self._body(st) if status == 0 or probe == lw.P_IDENT else b""
         if probe == lw.P_IDENT and status == 0:
             status = st.get("ident_status", 0)

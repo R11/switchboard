@@ -7,7 +7,7 @@ The rules it keeps (interface sections 2 and 5, our answers of 15:20Z, section 9
 - LAB_PING after 1 s with nothing else sent (STEP resends do not count), never in a raw or SD window; 3 PINGs in a
   row with no PONG within 3 s each is a lost console.
 - A raw window (ACK flag 01): nothing goes to the console but the probe's own stream; its RESULT is awaited for the
-  window's length + 5 s.
+  window's length + 5 s. A step with no RESULT by then (or by its budget + 10 s) fails and is aborted on the disc.
 - SD windows only between steps: a RESULT's GRANT, a pending SDREQ's before the next step (R4: a seq that is no
   result's or step's, here 0), and an ACK's flag 02 before its step runs (IDENT, EXIT). Everything to the console,
   control and peer packets included, is held for the window + 2 s or until LAB_SDDONE.
@@ -561,6 +561,9 @@ class Session:
                 why = "no RESULT in the raw window + %.0f s" % RAW_GRACE_S
             else:
                 why = "no RESULT by the budget + %.0f s" % RESULT_GRACE_S
+            # the disc may still be running it (its budget is in its own fields): ended there too, so the next step
+            # is not "busy" until it runs out (rehearsal 1, N5); its RESULT, if one comes, is then a stale one
+            self._send(lw.abort(self.session, r.seq, ABORT_STEP))
             self._finish(r, FAILED, why)
         if self.connected and self.idented and not self.in_raw() and not self.holding():
             if self.ping_out and now - self.ping_out[1] >= PONG_WAIT_S:

@@ -484,6 +484,22 @@ class Faults(LabCase):
         self.assertTrue(sd and all(e["overrun"] for e in sd))
         self.assertGreaterEqual(min(done - g for g, done in wins), 4.0)    # the window + 1 s, held throughout
 
+    def test_a_step_past_the_helpers_deadline_is_aborted_on_the_disc(self):
+        """Rehearsal 1, N5: a LINE that ran past its budget + 10 s (the console at 25 fields a second: the disc's
+        budget is in fields) was failed on the helper and left running on the disc, so the next step was "busy" for
+        up to 38 s. The helper aborts it (its RESULT, status 1, is then stale), and the next step runs at once."""
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=1200, stamped=1),
+                       budget=10, retry=False)
+        xor = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30, retry=False)
+        b = self.bench(cfg=disc_cfg(fps=25.0), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line, xor])
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertEqual([x[2] for x in b.outcomes()], ["done", "failed", "done"])
+        lr, xr = b.lab.session.history[1], b.lab.session.history[2]
+        self.assertIn("no RESULT by the budget", lr.why)
+        self.assertIn((lr.seq, 1), b.disc.aborts)
+        self.assertEqual(b.disc.steps[lr.seq]["status"], 1)                     # aborted, not run to its budget
+        self.assertLess(b.disc.steps[xr.seq]["t"] - (lr.started + 20.0), 2.0)   # XOR ran at once, not "busy"
+
     def test_a_dial_with_a_refused_command_fails_with_bad_params(self):
         dial = ls.Step("S2 dial bad", 2, lw.P_DIAL, dict(setup=0, ec=0, comp=0, mod=0, rep=0, cmds=[(1, "AT& W")]),
                        budget=30, expect_drop=True)
