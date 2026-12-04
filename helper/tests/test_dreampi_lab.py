@@ -234,6 +234,12 @@ class Guards(unittest.TestCase):
         self.write(["AT\\N0", "AT%C0"], ["AT&V1"])
         self.assertIsNotNone(lab.read_control(self.ctl, 1000.0, UID))
 
+    def test_no_command_that_changes_the_modem_for_good(self):
+        for bad in ("AT&Y0", "at&z0=123", "AT**", "AT%!0AFF01", "ATS0=1%!0a0f"):
+            self.assertTrue(lab.refused(bad), bad)
+        for ok in ("AT%!0A", "AT%L", "AT%Q", "AT&V1", "AT%C0", "ATZ"):
+            self.assertFalse(lab.refused(ok), ok)
+
     @unittest.skipUnless(hasattr(os, "getuid"), "owners and modes are POSIX")
     def test_a_group_or_world_writable_file_is_refused(self):
         self.write(["AT\\N0"])

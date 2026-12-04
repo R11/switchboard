@@ -11,6 +11,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 import time
 
@@ -34,9 +35,22 @@ def trusted(path, uid=None):
     return st.st_uid in owners and not (st.st_mode & 0o022)
 
 
+_PEEK = re.compile(r"%![0-9a-f]{2}(?![0-9a-f])")
+
+
 def refused(cmd):
-    """Never AT&W: a control file that asks for it (any case, anywhere in the line) is refused whole."""
-    return "&w" in cmd.lower()
+    """Never anything that changes a modem for good (#20): &W (store a profile), &Y (power-up profile), &Z (stored
+    numbers), ** (load code) or a %! write (%!aammvv; only the %!aa peek is allowed). Any case, anywhere in the
+    line; a control file that asks for one is refused whole."""
+    c = cmd.lower()
+    if "&w" in c or "&y" in c or "&z" in c or "**" in c:
+        return True
+    i = c.find("%!")
+    while i >= 0:
+        if not _PEEK.match(c, i):
+            return True
+        i = c.find("%!", i + 2)
+    return False
 
 
 def read_control(path, now, uid=None):
@@ -54,7 +68,7 @@ def read_control(path, now, uid=None):
     except (IOError, OSError, ValueError, TypeError):
         return None
     if any(refused(x) for x in c["answer_at"] + c["stats_at"]):
-        log.warning("lab: %s asks for AT&W; the whole control file is refused", path)
+        log.warning("lab: %s asks for a command that changes the modem for good; the whole file is refused", path)
         return None
     return c
 
