@@ -384,6 +384,7 @@ MUTATIONS = [
      "lead is not None:"),
     (PY, "ls: an older host's bundle starts a loop", "            if pframe is not None and lead is not None and",
      "            if pframe is not None and"),
+    (PY, "ls: a watcher's ask moves the delay", "s not in r.dead and s in played]", "s not in r.dead]"),
     (PY, "ls: the backoff never resets", "                self.backoff = LS_LOWER_BACKOFF_S[0]\n", "                pass\n"),
     (PY, "ls: a full line stays every run", "            if self.every and not self.slow_line and self.slow_n >= LS_SLOW_SAMPLES:",
      "            if False:"),

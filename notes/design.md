@@ -700,7 +700,8 @@ for the others, and no delay covers that; counted, every console ahead of the pa
 the margin, again and again, up to the limit. With an older host (no leads) it asks for its round trip as before.
 A wait on a bundle sent before a load or a go-back measures nothing; one whose loop began before one measures only the
 modem's round trip. It asks the host for loop x frames/s + 3 frames of delay (+4 while a v2 or v3 hook sends an
-unchanged pad only every 5th run); the host raises the session's delay to the largest new ask (one made since it last looked),
+unchanged pad only every 5th run); the host raises the session's delay to the largest new ask (one made since it last looked) of a console a port
+plays (a watcher never delays or affects the players: its asks, waits, LEAD and hook queue move nothing),
 within what every console's hook holds (A5: 6, v2: 30), by bundling the last frame again (a wait 10 s after the one
 before restarts the round trip and the loop from the lower of the two, so a slow spell's does not outlive it). A helper asks its v3 hook for every run once its round trip has been at most 0.3 s, and for every 5th run
 for the rest of the session once it rose past 0.6 s doing so (a line that cannot carry a packet a run). Until a hook

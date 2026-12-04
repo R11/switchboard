@@ -948,6 +948,23 @@ class AdaptDelay(unittest.TestCase):
         ls._adapt_delay()
         self.assertEqual((r.delay_now(), ls.backoff), (2, sb.LS_LOWER_BACKOFF_S[0]))
 
+    def test_a_watchers_ask_never_moves_the_players_delay(self):
+        ls, clock = self.ls(10)
+        r = ls.relay
+        r.consoles = {0, 1, 2}                          # source 2 watches: no port plays it
+        ls.links_of = {0: self.link(9, 1), 1: self.link(9, 1), 2: self.link(18 + sb.LS_DELAY_MARGIN, 1)}   # 300 ms
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 10)
+        ls.links_of[1] = self.link(13, 2)               # a player's ask still raises it
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 13)
+        r.repeat, r.shift, r.changed = 0, 3, 100       # (made)
+        ls.links_of[2] = self.link(25, 2, held=0, held_from=900)   # nor does a watcher's wait or LEAD hold it
+        for s in (0, 1):
+            ls.links_of[s].update(held=8, held_from=900)
+        ls._adapt_delay()
+        self.assertLess(r.delay_now(), 13)
+
     def test_an_older_seat_without_lead_is_never_lowered(self):
         ls, clock = self.ls(12)
         ls.links_of = {0: self.link(9, 1, held=20, held_from=900),

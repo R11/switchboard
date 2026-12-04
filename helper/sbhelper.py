@@ -4113,7 +4113,10 @@ class Lockstep:
         links = dict(self.links_of)
         if f and self.src is not None:
             links[self.src] = f.link()
-        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead]
+        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
+        # queue move nothing; if it cannot keep up it waits on its own)
+        played = set(r._played())
+        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
         if not consoles or any(s not in links for s in consoles):
             return
         if self.fixed is not None:
