@@ -751,7 +751,7 @@ When the start is cancelled, lapses or leaves the console out (ROOM: phase idle 
 it does not start here, or when the call ends, it says LOADING FFFFFFFF, BYE and runs `satret.c` as above.
 A+B+C+Start first sends ROOM_DO END (the host: the start is cancelled for everyone) or LEAVE (anyone else). The
 helper keeps our player's room news from that LOADING until the menu's first ROOM?, then NEWS_S more, so the menu
-can say why ("BOT cancelled the start"). A MiSTer or CD console keeps the full room screen.
+can say why ("BOT cancelled the start"); news told in between (a no-show's "NAME didn't load") is kept the same way. A MiSTer or CD console keeps the full room screen.
 
 A disc whose payload names a save (mkdisc.py --save NAME:ADDR:MAX, payload FDP4) shares the host's: its switchboard
 reads NAME from the internal backup RAM block by block (bupraw.c, never writing it) and sends it with SAVE_PUT after

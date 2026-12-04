@@ -515,12 +515,12 @@ class CancelledStart(test_rooms.Rooms):
     bm_room, on_disc = test_rooms.StartFlow.bm_room, test_rooms.StartFlow.on_disc
     helper = test_rooms.Saturn.helper
 
-    def news_on(self, h, call):
+    def news_on(self, h, call, text=b"A cancelled the start"):
         t, _, body = sb.Decoder().feed(h.handle(call, sb.T_ROOM_Q, 40, b"\0"))[0]
         self.assertEqual(t, sb.T_ROOM)
-        return b"A cancelled the start" in body
+        return text in body
 
-    def cancelled(self, back):
+    def cancelled(self, back, during=None):
         a, b = self.bm_room("A", "B")
         hb, cb = self.helper(b)
         a.rooms.start()
@@ -532,7 +532,10 @@ class CancelledStart(test_rooms.Rooms):
         if back:
             hb.handle(cb, sb.T_LOADING, 41, struct.pack(">IB", sb.LOBBY_PICK, 0))
         hb.call_ended(cb)
-        self.advance(40.0, dt=1.0)                                  # SYSRES, Aether boots and redials
+        self.advance(10.0, dt=1.0)                                  # SYSRES, Aether boots and redials
+        if during:
+            during(a)
+        self.advance(30.0, dt=1.0)
         call = hb.new_call()
         hello = bytes([5]) + struct.pack(">II", MENU, 0) + bytes([2]) + b"AE"
         self.assertEqual(sb.Decoder().feed(hb.handle(call, sb.T_HELLO, 42, hello))[0][0], sb.T_WELCOME)
@@ -544,6 +547,14 @@ class CancelledStart(test_rooms.Rooms):
         self.assertTrue(self.news_on(hb, call))                     # read twice: still there
         self.advance(sb.NEWS_S + 1, dt=1.0)
         self.assertFalse(self.news_on(hb, call))                    # then it lapses as any news does
+
+    def test_news_told_while_the_console_returns_waits_too(self):
+        # the host's no-show line (Lockstep.seat_left) told after B's LOADING of the menu
+        hb, call = self.cancelled(back=True, during=lambda a: a.rooms.game_news(
+            "C didn't load - playing on without them", "C didn't load: playing on"))
+        self.assertTrue(self.news_on(hb, call, b"C didn't load"))
+        self.advance(sb.NEWS_S + 1, dt=1.0)
+        self.assertFalse(self.news_on(hb, call, b"C didn't load"))
 
     def test_without_the_return_the_news_lapses_as_before(self):
         hb, call = self.cancelled(back=False)

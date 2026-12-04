@@ -38,6 +38,8 @@ MUTATIONS = [
     (PY, "leave: returning held 120 s", "(LOAD_HOLD_S if self.loading or self.returning else GONE_LEAVE_S)",
      "(LOAD_HOLD_S if self.loading else GONE_LEAVE_S)"),
     (PY, "leave: the reason is not held for the menu", "            if L:\n                L.rooms.hold_news()\n", ""),
+    (PY, "leave: news told while returning not held", "float(\"inf\") if self.news_held else self.L.clock() + NEWS_S",
+     "self.L.clock() + NEWS_S"),
     (PY, "leave: the held reason never lapses", "            self.news = self.news[:2] + (self.L.clock() + NEWS_S,) + self.news[3:]",
      "            pass"),
     (PY, "leave: returning never lapses", "        if self.returning and now >= self.returning_until:\n            self.set_returning(False)\n", ""),
