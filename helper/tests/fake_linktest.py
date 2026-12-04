@@ -70,6 +70,7 @@ class FakeDisc:
         missed={},                  # probe name -> the fields missed its common block reports
         satiator_unknown=False,     # IDENT says it could not tell whether a Satiator is there (byte 0)
         no_result=(),               # probe names whose RESULT never comes (the step is ACKed, then nothing)
+        tpf16={},                   # probe name -> the ticks per field x16 its common block reports
     )
 
     def __init__(self, clock, cfg=None, sb=None):
@@ -369,7 +370,7 @@ class FakeDisc:
             status = st.get("ident_status", 0)
         irq_off = (st.get("params") or {}).get("irq", 1) == 0
         com = lw.common_block(st.get("start", self.stamp()), self.stamp(), self.cfg["missed"].get(lw.PROBES[probe], 0),
-                              0 if irq_off else TPF * 16, 40, 1200)
+                              self.cfg["tpf16"].get(lw.PROBES[probe], 0 if irq_off else TPF * 16), 40, 1200)
         pkts = lw.result_packets(self.session, seq, st["sstep"], probe, st["attempt"], status, com, body)
         for pk in pkts:
             self.records.append(lw.record(lw.R_RESULT, self.sb.LtParser(lw.LAB_MIN).feed(pk)[0][1]))

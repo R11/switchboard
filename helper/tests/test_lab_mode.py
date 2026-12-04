@@ -257,6 +257,22 @@ class Missed(LabCase):
         self.assertEqual([x["inside"] for x in r.helper["sddone"]], [False])     # its own window, after RESULT
 
 
+class Ticks(LabCase):
+    def test_ticks_per_field_out_of_the_video_range_is_incomplete(self):
+        """The common block's ticks per field x16 must be NTSC's or PAL's; 0 only from a step run with irq 0 (R16)."""
+        for tpf, ok in ((0, False), (90000, False), (49999, False), (71590, True)):
+            b = self.bench(cfg=disc_cfg(tpf16={"XOR": tpf}), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), _xor()])
+            self.assertTrue(self.run_until(ended(b), 60), b.outcomes())
+            r = b.lab.session.history[1]
+            self.assertEqual(r.outcome, "done" if ok else "incomplete", (tpf, r.why))
+            if not ok:
+                self.assertIn("ticks per field x16 %d out of range" % tpf, r.why)
+        off = ls.Step("S4 XOR irq off", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10, irq=0), budget=30)
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), off])
+        self.assertTrue(self.run_until(ended(b), 60), b.outcomes())
+        self.assertEqual(b.lab.session.history[1].outcome, "done", b.lab.session.history[1].why)
+
+
 class Gate(LabCase):
     def stop_of(self, cfg, secs=60, **opt):
         b = self.bench(cfg=cfg, **opt)
@@ -289,6 +305,12 @@ class Gate(LabCase):
                       % PIN["SBWH4"]["track01_md5"], why)
         b, why = self.stop_of(disc_cfg(manifest=good_manifest("switchboard")))
         self.assertIsNone(why)
+
+    def test_a_disc_with_another_match_id(self):
+        md5 = PIN["SBWH4"]["track01_md5_aether"]
+        _, why = self.stop_of(disc_cfg(manifest=good_manifest(SBWH4=("SBXXX", md5))))
+        self.assertEqual(why, "console A: SBWH4 match id SBXXX is not the pinned games.json's %s"
+                         % PIN["SBWH4"]["match_id"])
 
     def test_an_ident_with_no_result_body_stops_and_nothing_after_s0_runs(self):
         line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
@@ -636,6 +658,140 @@ class Grant(unittest.TestCase):
         t[0] += 1.0
         s.on_msg(msg)                                   # sent again: our GRANT crossed it
         self.assertEqual(grants(), 1)
+
+
+class _Port:
+    """A Session's port with nothing behind it: what it sends, on a clock the test moves."""
+
+    def __init__(self, t=100.0):
+        self.t = t
+        self.sent = []
+
+    def send(self, pkt):
+        self.sent.append(pkt)
+        return True
+
+    def now(self):
+        return self.t
+
+    def hstamp(self):
+        return bytes(16)
+
+    def log(self, kind, **kw):
+        pass
+
+    def types(self, since=0):
+        return [sb.LtParser(lw.LAB_MIN).feed(p)[0][1][0] for p in self.sent[since:]]
+
+
+def _xor(name="S4 XOR"):
+    return ls.Step(name, 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
+
+
+def _result_msg(seq, probe=lw.P_XOR):
+    com = lw.common_block((1, 0), (2, 0), 0, 59660, 40, 1200)
+    pkts = lw.result_packets(SES, seq, 4, probe, 0, 0, com, lw.xor_result((1, 1, 1), 0, 10, 10))
+    return lw.parse(lw.T_RESULT, sb.LtParser(lw.LAB_MIN).feed(pkts[0])[0][1][1:])
+
+
+class Holds(unittest.TestCase):
+    """The scheduler's own holds, each by itself (review of #27, low: the SD hold had no direct test, and the raw
+    window's and SDREQ's were covered only by guards elsewhere). Interface section 2: in an SD window, and in a raw
+    window, nothing goes to the console but the window's own bytes."""
+
+    def session(self, plan):
+        port = _Port()
+        s = ls.Session(port, SES, plan)
+        s.call_open()
+        s.idented = True
+        s.tick()
+        return s, port
+
+    def ack(self, s, flags=0, probe=lw.P_XOR):
+        s.on_msg(lw.parse(lw.T_ACK, lw.ack_body(SES, s.run.seq, probe, 0, (0, 0), flags)))
+
+    def test_a_stop_inside_an_sd_window_sends_no_abort_into_it(self):
+        s, port = self.session([_xor()])
+        self.ack(s)
+        s.on_msg(_result_msg(s.run.seq))
+        self.assertEqual((s.run.state, port.types()[-1]), ("sd", lw.T_GRANT))
+        n = len(port.sent)
+        s.stop("the other console stopped")
+        self.assertEqual(port.types(n), [])                 # the window holds the ABORT too
+        self.assertEqual(s.history[-1].outcome, "stopped")
+
+    def test_a_stale_result_inside_a_raw_window_is_not_granted_into_it(self):
+        fifo = ls.Step("S4 FIFO x1", 4, lw.P_FIFO, dict(reads=1, second_at=0, most=48, start_bps=480, step_bps=120,
+                                                        steps=1, fields_per_step=120), budget=30, raw_s=2.0)
+        s, port = self.session([fifo])
+        self.ack(s, lw.ACK_RAW, lw.P_FIFO)
+        self.assertTrue(s.in_raw())
+        n = len(port.sent)
+        s.on_msg(_result_msg((s.run.seq + 100) & 0xFFFF))      # a step long over, sent again
+        self.assertEqual(port.types(n), [])
+
+    def test_an_sdreq_is_granted_before_the_next_step_and_holds_it(self):
+        """R4: a pending SDREQ gets its window (GRANT seq 0) between steps; the next step waits for SDDONE."""
+        port = _Port()
+        s = ls.Session(port, SES, [_xor()])
+        s.call_open()
+        s.idented = True
+        s.on_msg(lw.parse(lw.T_SDREQ, lw.sdreq_body(SES, 300)))
+        s.tick()
+        self.assertEqual(port.types()[-1:], [lw.T_GRANT])     # (a PING may go first: the window is not open yet)
+        n = len(port.sent)
+        g = lw.parse_h2s(lw.T_GRANT, sb.LtParser(lw.LAB_MIN).feed(port.sent[-1])[0][1][1:])
+        self.assertEqual((g["seq"], g["ms"]), (0, ls.SD_WINDOW_MS))
+        port.t += 1.0
+        s.tick()
+        self.assertEqual(port.types(n), [])                   # no STEP, no PING inside the window
+        s.on_msg(lw.parse(lw.T_SDDONE, lw.sddone_body(SES, 0, 300, 2, 30)))
+        s.tick()
+        self.assertIn(lw.T_STEP, port.types(n))
+
+
+class RawWindow(LabCase):
+    """A raw window end to end: only the probe's stream goes down, and the parser restarts at the RESULT's head."""
+
+    def fifo(self, steps):
+        p = dict(reads=1, second_at=0, most=48, start_bps=480, step_bps=120, steps=steps, fields_per_step=120)
+        return ls.Step("S4 FIFO x1", 4, lw.P_FIFO, p, budget=steps * 2 + 20, raw_s=steps * 2.0)
+
+    def test_nothing_but_the_probes_stream_goes_down_in_a_raw_window(self):
+        """The link test's own control (its HREPORT every 4 s) is held too: lab_mode.holding() is raw or SD."""
+        fifo = self.fifo(3)                                 # 6 s: an HREPORT falls due inside it
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), fifo])
+        orig, down = b.lab.lt.deliver, []
+
+        def deliver(data):
+            ok = orig(data)
+            if ok and b.lab.session is not None and b.lab.session.in_raw():
+                down.append(bytes(data))
+            return ok
+        b.lab.lt.deliver = deliver
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertGreater(fifo.raw_s, sb.LT_REPORT_S)
+        r = next(x for x in b.lab.session.history if x.step is fifo)
+        got = b"".join(down)
+        self.assertTrue(got and all(0x30 <= c <= 0x6F for c in got), got[:40])
+        self.assertEqual(len(got), sum(r.helper["fifo_sent"]))
+
+    def test_bytes_that_look_like_a_long_packet_do_not_swallow_the_result(self):
+        """lsnet bytes before the RESULT are not the stream: a parser fed B4 00 03 FF would wait for 1,023 bytes and
+        take the RESULT in with them, so the step would end only once its resends filled that."""
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), self.fifo(1)])
+        self.assertTrue(self.run_until(lambda: b.lab.session is not None and b.lab.session.in_raw(), 60))
+        b.lab.lt.from_saturn(b"\xb4\x00\x03\xff")
+        sent = []
+        orig = b.disc._complete
+
+        def complete(seq, status=None, send=True):
+            sent.append(self.clock.t)
+            return orig(seq, status, send)
+        b.disc._complete = complete
+        self.assertTrue(self.run_until(lambda: not b.lab.session.in_raw(), 30))
+        self.assertIsNotNone(b.lab.session.history[-1].whole if b.lab.session.run is None else b.lab.session.run.whole)
+        self.assertLess(self.clock.t - sent[0], 0.5)          # on its first send, not a resend a second later
 
 
 class Window(unittest.TestCase):
