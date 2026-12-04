@@ -46,7 +46,6 @@ import os
 import queue
 import re
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -57,6 +56,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from modemline import ModemLine, char_s  # noqa: E402
+from padserver import listen  # noqa: E402
 RIG = Path(os.environ["RIG"])
 NLB = Path(os.environ["NLB"])
 PROBE = Path(os.environ.get("PROBE", str(HERE / "beetle_probe.py")))      # worker_probe.py with no cartridge
@@ -586,11 +586,7 @@ class Rig:
         self.wlog.write("%.4f %d %x%s\n" % (time.time(), r.get("frame", -1), mask, "".join(" " + c for c in ch)))
 
     def control_server(self, port):
-        srv = socket.socket()
-        if os.name == "posix":          # on Windows SO_REUSEADDR lets a second process share the port
-            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.1", port))
-        srv.listen(4)
+        srv = listen(port)
         while True:     # a client that keeps its connection (gh6.py, fm2.py) must not shut out a line change
             c, _ = srv.accept()
             threading.Thread(target=self.control_client, args=(c,), daemon=True).start()

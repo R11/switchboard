@@ -3,11 +3,13 @@ to OUT/requests.jsonl (its arguments and environment to OUT/fake.json). FAKE_DLI
 import argparse
 import json
 import os
-import socket
 import sys
 import threading
 import time
 from pathlib import Path
+
+sys.path.insert(0, os.environ.get("SBEMU_UNDER_TEST") or str(Path(__file__).resolve().parent.parent))
+from padserver import listen  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("disc")
@@ -53,9 +55,7 @@ def client(c):
     c.close()
 
 
-srv = socket.socket()
-srv.bind(("127.0.0.1", a.control))
-srv.listen(4)
+srv = listen(a.control)
 print("running; control on 127.0.0.1:%d" % a.control, flush=True)
 while True:
     c, _ = srv.accept()
