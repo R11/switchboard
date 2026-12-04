@@ -6,6 +6,7 @@ defaults before DreamPi's own reset. Every command and reply goes to the results
   SB_LAB_CTL (control, JSON), SB_LAB_OUT (results, JSON lines); helper/lab/dreampi_lab.sh runs it.
 Python 2.7 (DreamPi's python) and 3."""
 
+import inspect
 import io
 import json
 import logging
@@ -61,11 +62,31 @@ def send_alone(ser, cmd, clock, sleep, limit=3.0):
     return "TIMEOUT", lines
 
 
+def check(mod):
+    """None if netlink has what the lab wraps, as wrapped; else why not (the lab then refuses to start)."""
+    cls = getattr(mod, "Netlink", None)
+    if cls is None:
+        return "netlink has no Netlink"
+    for name in ("modem_answer", "reset"):
+        fn = getattr(cls, name, None)
+        if fn is None:
+            return "netlink.Netlink has no %s" % name
+        fn = getattr(fn, "__func__", fn)
+        try:
+            spec = inspect.getfullargspec(fn) if hasattr(inspect, "getfullargspec") else inspect.getargspec(fn)
+        except TypeError:
+            return "netlink.Netlink.%s is not a plain method" % name
+        if spec.args != ["self"] or spec.varargs or getattr(spec, "varkw", getattr(spec, "keywords", None)):
+            return "netlink.Netlink.%s takes (%s), not (self)" % (name, ", ".join(spec.args))
+    return None
+
+
 def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep):
     """The lab wraps, on top of dreampi_answer's. False if netlink lacks what we wrap."""
     cls = getattr(mod, "Netlink", None)
     orig_answer = getattr(cls, "modem_answer", None)
-    if orig_answer is None:
+    orig_reset = getattr(cls, "reset", None)
+    if orig_answer is None or orig_reset is None:
         return False
 
     def modem_answer(self):
@@ -79,4 +100,21 @@ def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep
         return orig_answer(self)
 
     cls.modem_answer = modem_answer
+
+    def reset(self):
+        c = getattr(self, "_sb_lab", None)
+        try:
+            if c is not None:
+                self._sb_lab = None
+                ser = self.modem._serial
+                for cmd in c["stats_at"]:
+                    result, lines = send_alone(ser, cmd, clock, sleep, limit=5.0)
+                    record(out_path, dict(ev="stats", setup=c["setup"], cmd=cmd, result=result, lines=lines), clock())
+                result, lines = send_alone(ser, "ATZ", clock, sleep)
+                record(out_path, dict(ev="restore", setup=c["setup"], cmd="ATZ", result=result, lines=lines), clock())
+        except Exception:
+            log.exception("lab: reading stats or restoring the modem failed")
+        return orig_reset(self)                     # DreamPi's own reset runs whatever happened above
+
+    cls.reset = reset
     return True

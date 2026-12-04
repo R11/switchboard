@@ -133,6 +133,46 @@ class Core(unittest.TestCase):
         self.assertTrue(m.Netlink(port, "1234").modem_answer())
         self.assertEqual(port.tx, [])                       # upstream's own answer (the stand-in writes nothing)
 
+    def test_after_a_lab_call_stats_then_atz_then_dreampi_reset(self):
+        self.write_ctl()
+        m = upstream()
+        self.wrap(m)
+        port = Port({"AT&V1": "TERMINATION REASON.......... LOSS OF CARRIER\r\nOK"})
+        n = m.Netlink(port, "7926")
+        n.modem_answer()
+        port.tx = []
+        n.reset()
+        self.assertEqual([b.strip() for b in port.tx], [b"AT&V1", b"ATZ"])
+        self.assertEqual(n.resets, 1)
+        st = [e for e in self.events() if e["ev"] == "stats"]
+        self.assertEqual(st[0]["cmd"], "AT&V1")
+        self.assertIn("TERMINATION REASON.......... LOSS OF CARRIER", st[0]["lines"])
+        self.assertEqual([e["result"] for e in self.events() if e["ev"] == "restore"], ["OK"])
+        port.tx = []
+        n.reset()                                           # the next reset, with no lab call before it, is DreamPi's
+        self.assertEqual((port.tx, n.resets), ([], 2))
+
+    def test_a_plain_call_resets_as_dreampi_alone(self):
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        n = m.Netlink(port, "7926")
+        n.modem_answer()
+        port.tx = []
+        n.reset()
+        self.assertEqual(port.tx, [])
+        self.assertEqual(n.resets, 1)
+
+    def test_check_fails_closed(self):
+        m = upstream()
+        del m.Netlink.reset
+        self.assertIn("reset", lab.check(m))
+        m = upstream()
+        m.Netlink.modem_answer = lambda self, x: True
+        self.assertIn("modem_answer", lab.check(m))
+        self.assertIn("Netlink", lab.check(types.ModuleType("netlink")))
+        self.assertIsNone(lab.check(upstream()))
+
 
 if __name__ == "__main__":
     unittest.main()
