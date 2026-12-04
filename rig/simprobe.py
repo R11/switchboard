@@ -1,4 +1,4 @@
-"""rig/beetle_probe.py (worker_probe.py, no cartridge) for rig/simtime.py, plus {"modem_set": {attr: value}}: the call's
+"""emu/beetle_probe.py (worker_probe.py, no cartridge) for rig/simtime.py, plus {"modem_set": {attr: value}}: the call's
 UART state a switchboard front stage would have left (divisor, DCD), set on the modem model directly; and each reply's
 "hz", the CPU clock the modem's ticks count."""
 import os

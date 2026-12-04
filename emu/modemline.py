@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Saturn's call as a pair of modems (rig/dlink.py --line, rig/botround.py --line): the phone line between them,
+"""The Saturn's call as a pair of modems (emu/dlink.py --line, rig/botround.py --line): the phone line between them,
 and the Saturn's own modem handing what it receives to the NetLink's 16550 at the call's DTE rate."""
 
 import collections

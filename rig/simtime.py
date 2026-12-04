@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A lockstep room on one virtual clock: headless Beetle consoles (rig/simprobe.py, one process each, stepped a field
 at a time), rig/hookbot.py bots, the real helper code (helper/sbhelper.py: Links, Rooms, Lockstep, Helper, Companion)
-on a simulated network, and every call through rig/modemline.py's line and the Saturn's modem. Nothing waits for the
+on a simulated network, and every call through emu/modemline.py's line and the Saturn's modem. Nothing waits for the
 wall clock, so a run goes as fast as the slowest Beetle and the same scenario gives the same result. README-simtime.md.
 
   /usr/bin/python3 rig/simtime.py quick [OUT]                          the per-change check (~1 min)
@@ -304,10 +304,11 @@ def vt_of(stamp):
 # -- the call: the phone line and the Saturn's own modem --
 
 class Call:
-    """One seat's call: a rig/modemline.py ModemLine between its Saturn's modem and its helper. Pushes come in time
+    """One seat's call: an emu/modemline.py ModemLine between its Saturn's modem and its helper. Pushes come in time
     order per direction; frames are formed up to a horizon and their arrivals scheduled as events."""
 
     def __init__(self, sim, bps, owd, to_helper, to_saturn, direct=False):
+        sys.path.insert(0, str(SWB / "emu"))
         from modemline import ModemLine
         self.sim, self.line = sim, ModemLine(bps, owd)
         self.to_helper, self.to_saturn = to_helper, to_saturn
@@ -624,7 +625,7 @@ class SimBeetle:
         end = self.c + self.F * self.AHEAD
         inc = []
         if self.deliver == "rig":
-            # rig/dlink.py's step: what has reached the modem by the field's start, from max(start, last due) on,
+            # emu/dlink.py's step: what has reached the modem by the field's start, from max(start, last due) on,
             # at most two fields' worth
             t = max(self.c, self.dl_next)
             n = max(0, int((self.c + 2 * self.F - t) / self.char))

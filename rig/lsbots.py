@@ -30,6 +30,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "helper", "tests"))
 import test_e2e  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "..", "emu"))
+from padserver import busy_pad  # noqa: E402,F401
 
 sb = test_e2e.sb
 DIRS = (0x80, 0x20, 0x40, 0x10)         # right, down, left, up
@@ -41,27 +43,6 @@ def bot_pad(seat, run):
     """Walk one way for 64 runs, turn, and drop a bomb (C) for 4 runs in every 128."""
     b = DIRS[((run >> 6) + seat) & 3]
     if ((run + seat * 16) & 127) < 4:
-        b |= 0x02
-    return b
-
-
-_busy = {}
-
-
-def busy_pad(seat, run):
-    """A busy Bomberman player: a new direction (or none) every 4-16 runs and C tapped for 3 runs about once a second,
-    ~8 pad changes a second (a real player's in a real battle: ~2, session 00089677 P1)."""
-    seg, t = _busy.get(seat, (0, 0)) if _busy.get(seat, (0, 0))[1] <= run else (0, 0)
-    while True:
-        h = (seat * 2654435761 + seg * 40503) & 0xFFFFFFFF
-        n = 4 + (h >> 7) % 13
-        if run < t + n:
-            break
-        t += n
-        seg += 1
-    _busy[seat] = (seg, t)
-    b = (0, 0x80, 0x20, 0x40, 0x10)[(h >> 3) % 5]
-    if (run + 7 * seat) % 60 < 3:
         b |= 0x02
     return b
 
