@@ -20,7 +20,7 @@ What differs:
 - Host test: `sh aether/tests/run.sh` (the card hooks, `panel.c` built with `SB_FRONT_AETHER`).
 
 The match id does not cover the switchboard image, so a disc made with `FRONT=aether` plays against the same game's
-disc made with the default build. Its Track 01 differs from the one `games.json` lists, so `mkonline.py` reports
-"no reference" for it.
+disc made with the default build. `games.json` lists its Track 01 md5 as `track01_md5_aether`
+(`mkmanifest.py --check` tells the two fronts apart); `mkonline.py` reports "no reference" for it.
 
 Aether: https://github.com/likeagfeld/Aether (BSD-3-Clause, as switchboard).
