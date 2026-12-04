@@ -6,7 +6,8 @@ IMAGE is the file as it sits in memory (no header), BASE its load address in hex
 tried against every signature. Output, one row per public name: address, sig, name, module length (tab separated,
 sorted). DIR defaults to $SATURN_FLIRT_SIGS; every *.sig in it is used unless --sig names some.
 
-Aether's (BSD-3-Clause, Aether's notice in docs/licences.md). The parser is flirt_parse.py (LGPL-3.0).
+LGPL-3.0, like flirt_parse.py: its matcher (node_match, module_match, walk) follows ApplySig's match_node_pattern,
+match_module and match_node. Licence texts: tools/LICENSE-LGPL-3.0 and tools/LICENSE-GPL-3.0.
 """
 import argparse
 import os

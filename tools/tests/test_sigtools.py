@@ -83,6 +83,10 @@ def lib_image():
     put(buf, B_OFF, fn_bytes(0xEE, BODY_B, TAIL_B))
     put(buf, MISS_OFF, fn_bytes(0x10, bytes([0x11, 0x22, 0x33, 0x45])))   # pattern matches, CRC does not
     put(buf, MISS_OFF + 0x40, fn_bytes(0x10, BODY_B, (3, 0x9D)))          # CRC matches B, tail byte does not
+    decoy = bytearray(fn_bytes(0x10, BODY_A))                             # CRC matches A, a fixed pattern byte does not
+    fixed = next(i for i, p in enumerate(PATTERN) if p is not None)
+    decoy[fixed] ^= 0xFF
+    put(buf, MISS_OFF + 0x80, bytes(decoy))
     return bytes(buf)
 
 
