@@ -203,6 +203,8 @@ class Harness:
         self.dump_at = set()            # runs whose whole work RAM is written beside the screenshots
         self.logic = None               # [logic_hash() at each held step], with --logic
         self.hold_at, self.held = set(), {}
+        self.step_peek, self.stepped = [], []    # --step-peek: those bytes at each held step (--logic)
+        self.poke_at = {}               # --poke-at: run -> [(addr, bytes)] written at that held step (a fault)
 
     def u32(self, a):
         return int.from_bytes(self.s.peek(a, 4), "big")
@@ -294,6 +296,10 @@ class Harness:
         run = self.state()["run"]
         if self.logic is not None:
             self.logic.append(self.logic_hash())
+            if self.step_peek:
+                self.stepped.append([run] + [self.s.peek(a, n).hex() for a, n in self.step_peek])
+            for a, b in self.poke_at.pop(run, ()):
+                self.s.poke(a, b)
             if self.snap is True:
                 if run in self.dump_at:
                     (self.s.out / ("ram%06d.bin" % run)).write_bytes(C_ram(self.s))
@@ -365,6 +371,10 @@ def main():
     ap.add_argument("--local-abcs-at", type=int, help="seat 1 (this console) holds START A B C for 30 runs from this run")
     ap.add_argument("--trap", action="store_true", help="with --abcs-at: SYS_EXECDMP becomes a stub that stores PR at "
                     "0x06002A10 and spins (which call sends the console to the BIOS)")
+    ap.add_argument("--step-peek", action="append", default=[], help="ADDR:N read at each held step (--logic), in the "
+                    "summary's stepped: [run, hex, ...]")
+    ap.add_argument("--poke-at", action="append", default=[], help="RUN:ADDR:HEX written at that held step (--logic), "
+                    "after its hash: a fault one console alone takes")
     ap.add_argument("--hold-at", type=int, action="append", default=[], help="hash the game's state held at this run "
                     "only (HARNESS hooks that hold), in the summary's held")
     a = ap.parse_args()
@@ -378,6 +388,10 @@ def main():
     if a.snap:
         h.snap = open(a.snap, "wb")
     h.hold_at = set(a.hold_at)
+    h.step_peek = [(int(p.split(":")[0], 16), int(p.split(":")[1])) for p in a.step_peek]
+    for p in a.poke_at:
+        r, ad, hx = p.split(":")
+        h.poke_at.setdefault(int(r), []).append((int(ad, 16), bytes.fromhex(hx)))
     if a.logic:
         h.logic = []
         h.snap = h.snap or True
@@ -453,6 +467,8 @@ def main():
                leaving=getattr(f, "leaving", None))
     if h.logic is not None:
         out.update(logic=h.logic, logic_runs=len(h.logic))
+        if h.stepped:
+            out.update(stepped=h.stepped)
     if h.held:
         out.update(held=dict((str(k), v) for k, v in sorted(h.held.items())))
     for p in a.peek:

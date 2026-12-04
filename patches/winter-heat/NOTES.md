@@ -78,6 +78,8 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
   two-field frame. No interrupt touches the cart.
 - The check (lsnet LS_PARTS) comes in four parts by run: slRandom ^ the main loop's frame clock, SGL's fields per
   frame, the field count 0x06061DC4, and the drive's status code with HIRQ's PEND (CR1 and HIRQ read at the step).
+  Each part goes up at one run in 16 (fields per frame at 16k+4), so a change of fields per frame one step off on one
+  console shows as fields first with fpf equal (below, run E).
 - While the step waits for a bundle (lsnet LS_FREEZE) hook_vbl samples port 1 and does not call the game's callback.
 - Built with `-mhitachi` (hook_vbl runs in the vblank-in interrupt).
 
@@ -98,7 +100,66 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
   START on their pad. Events seen with four players: speed skiing (two at a time, 1P/2P then 3P/4P heats), ski jumping,
   downhill and skeleton (one at a time), short track (all four at once), slalom (two at a time), aerial.
 - A+B+C held with a START edge on any player's pad (0x06025228, every main loop frame) goes back to the title.
-- Fields per frame (gbr+18): 1 in menus, 2 in the events.
+- Fields per frame (SGL's SynchConst, gbr+18): 1 in menus, 2 in the events. Only main-loop code writes it: SGL's init
+  (0x0600DC3E, slInitSystem 0x06010340), its TV mode change 0x0600E764 (0x0600E81A-0x0600E822 round it up to even when
+  a 640/704-wide mode starts), slDynamicFrame 0x0600E9C4 (3 while it waits for VDP1's draw end, put back before it
+  returns), and the game: 1 at ten 00EXEC.EXE sites (eight right after TV mode 29), 2 after slDynamicFrame(1) at 13
+  overlay sites (KATA 2, MITS 4, MUTO 5, SAT2 1, SATO 1), 1 after slDynamicFrame(1) at MUTO 0x0609B022 and
+  0x0609B22E. The dynamic frame (gbr+176 bit 7, on in the events) holds SynchCount (gbr+19) in SGL's vblank-in: it
+  changes how many fields a step takes, never the count the step reads.
+- 0x060601EB (the game's 60/s flag, the frame clock's second +0x444): 1 at 13 sites (11 in 00EXEC.EXE, 2 in MUTO), 0
+  at 2 (0x0602D876 and 0x0602F9BA, an event's entry after TV mode 13). It goes to 0 some steps before the overlay sets
+  fields per frame to 2 (9 steps at the first event below, 11 at the second, 3 of them with the dynamic frame on).
+
+## Fields per frame against timing (2026-12-04)
+
+rig/lsharness.py, 4 seats, `--scripted --logic`, 6000 runs (title to the second event), the same bundles in every run.
+Referent: each held step's 0x060FFC12-13, 0x060601EB, gbr+176 and SGL's vblank count gbr+34 (`--step-peek`), and its
+WH_LOGIC hash. `--poke-at` writes fields per frame at one held step of one run: the fault one console alone takes.
+
+| Run | Measured |
+|---|---|
+| A, on time | fields per frame 1 to step 886 (3 vblanks a step in the menus), 2 from 887 (2 a step, 3 on 6 steps), 1 from 4819 (the event's end, the same step 0x060601EB went to 1), 2 from 5615 |
+| B, CPU cache data-only, 40% of fields sent nothing, a queue of 2 (1694 stalls) | vblanks a step differed from A's on 1778 of 5998 steps (up to 9 in an event); fields per frame, 0x060601EB, TV mode and WH_LOGIC equal at every step |
+| C, CPU cache data-only only | vblanks a step differed on 7 steps (loads); the rest as B |
+| D, 2 one step early (step 886, the first event's start) | WH_LOGIC differed at 886-936, equal from 937 to the end |
+| E, 1 one step early (step 4818, the event's end) | WH_LOGIC differed from 4818 to the end (1182 runs). Parts: fields differed at 4824 and every 16 runs after; fpf equal at every run it went up; slRandom and the frame clock equal to the end |
+
+## Per-vblank roots (D5 census, 2026-12-04)
+
+The vblank callback slot (SGL gbr+0x14, 0x060FFC14, called by SGL's vblank-out at 0x06010122) in 00EXEC.EXE and the
+six PRG_*.BIN:
+
+| Writer | What | Covered |
+|---|---|---|
+| 0x0600DC40 | SGL's work area cleared at boot | yes: before the game registers |
+| 0x060103B0 | slInitSystem (0x06010310): SGL's empty callback 0x060103D4 | yes: one call (0x0605038C, the game's init 0x0605031C from 0x06025530), before the game registers |
+| 0x06010B86 | slIntFunction (0x06010B7C) | yes: one call (0x06025568), its function the literal 0x0602559C (`hook_vbl`) |
+
+- No overlay holds 0x06010B7C, 0x060FFC14 or 0x060FFC00; their three `mov.l r0,@(20,gbr)` encodings (MITS 0x06070D2A,
+  MUTO 0x06075936 and 0x0607F14A) sit among words no SH-2 decodes (data). 0x060601B8 also gets the literal 0x0602559C;
+  it is only tested (0x06028266, MUTO 0x0609B63E) to pick the wait-a-frame wrapper. The game registers its callback
+  once and no load path replaces it.
+- SGL's vblank-out also calls gbr+832 (0x060FFF40): only slInitSystem writes it (its empty callback); the overlays'
+  `mov.l r0,@(832,gbr)` encodings (MUTO 2, SAT2 13, SATO 13) are data too. SYS_SETSINT (*0x06000300) is called only by
+  slInitSystem. Not audited: interrupts SBL's GFS/CDC take for themselves.
+
+## Hazards from likeagfeld (R11/switchboard#18, 2026-12-04)
+
+Their tags: [hw] seen on real Saturns, [emu] in emulation, [static] disassembly only. Then where this disc stands.
+
+- Phase change [static + emu]: 60/s menus, 30/s events; 0x060601EB's 15 writers (2 store 0, 13 store 1) across the exe
+  and the overlays; in their speed skiing run it flipped inside the event's load and at its end. They took fields per
+  frame's 0x0600E81A writer for SGL's dynamic-frame adjust, which could differ per console [static, unverified], and
+  named it their first suspect for an event-end split. Here: that writer is the TV mode change and every writer is
+  main-loop code (Game facts), and timing that moved vblanks a step on 1778 steps moved it on none (run B). A one-step
+  skew would split (run E).
+- VBL roots (D5) [static]: W16 re-stores its callback after every wrapped load, which suggested the game re-registers
+  in load paths (inferred). Here: it registers once (the census).
+- CD-DA (D2): 30 audio tracks; whether a screen advances on a track's end: not audited.
+- Non-blocking reads (D3): the NwFread loop 0x06024C56 blocks; per-tick GFS_Nw* polls in the overlays: not audited.
+- D11 [static]: PRG_KATA's 6 slSynch calls W16 never hooked: the step hooks slSynch's entry, so they step.
+- Hardware: they have no Winter Heat hardware run; their rate-2 A/B build was never played.
 
 ## Beetle (no cartridge), one console, rig/lsharness.py
 
@@ -176,5 +237,6 @@ no new file: the game's writes went to the shared save in RAM. R11 had no WINTER
   so the suspect is the core: bytes arriving at the cart UART while the CD block reads (the helper sends bundles to a
   console that stopped reading). Megamix saw a MiSTer stall in a stage load too (its Open item). Not chased: core repo.
 - The MiSTer sessions ran at 13-20 frames/s in events (full speed 30); the rig ran 29-30.
-- Real Saturn: not run.
+- Real Saturn: session 7DCCCA07 (two real Saturns, 2026-12-04, before the check in parts) split at an event's end; its
+  cause is not known.
 - The bobsled heap words (above) are leftovers of uninitialised fields; nothing seen reads them for game state.
