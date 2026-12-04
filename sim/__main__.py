@@ -21,7 +21,7 @@ def _cfg(a):
 def _common(p):
     p.add_argument("--seats", type=int, default=10)
     p.add_argument("--watchers", type=int, default=2)
-    p.add_argument("--minutes", type=float, default=10.0, help="each session's length")
+    p.add_argument("--minutes", type=float, default=Config.minutes, help="each session's length")
     p.add_argument("--width", type=int, default=1, choices=(1, 2), help="bytes per pad")
     p.add_argument("--reads", type=int, default=1, choices=(1, 2), help="FIFO reads a field")
     p.add_argument("--edge-q", type=float, default=Config.edge_q, help="edge budgets' quantile")

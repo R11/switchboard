@@ -109,10 +109,11 @@ class Metrics:
         self.w_stall_s = 0.0
         self.w_lag_max = 0.0
         self.w_skipped = 0
-        self.watcher_delay_s = 0.0              # W4: player time spent waiting on a watcher
+        self.watcher_delay_s = 0.0              # W4: session time every player spent waiting on a watcher
         self.watcher_delay_events = 0
         self.watcher_raise = 0                  # host: delay frames added on a watcher's ask
-        self.holds = 0                          # W5: pacing holds (frames held, session)
+        self.holds = 0                          # W5: frames the schedule held for a late player (session-wide)
+        self.session_s = 0.0
         self.sync_hold_s = 0.0
         self.delay_sum = self.delay_n = 0
         self.delay_min, self.delay_max = 10 ** 9, 0
@@ -240,13 +241,16 @@ class Metrics:
         for c in range(self.n):
             end = min(end_t, sess.drop_at[c])
             self.active_s[c] = max(0.0, end - self.warm)
+        self.session_s = max(0.0, end_t - self.warm)
 
     # -- summary --------------------------------------------------------------------------------------------------
     def summary(self, sess):
         cfg = sess.cfg
         ph = sum(self.active_s[:self.seats]) / 3600.0
         wh = sum(self.active_s[self.seats:]) / 3600.0
+        sh = self.session_s / 3600.0
         per = lambda x: x / ph if ph else 0.0           # noqa: E731
+        per_s = lambda x: x / sh if sh else 0.0         # noqa: E731 - session-wide: every player sees it
         hist = [0] * HIST
         for c in range(self.seats + cfg.watchers):
             for i, v in enumerate(self.hist[c]):
@@ -260,6 +264,7 @@ class Metrics:
         out = {
             "model": self.model,
             "player_hours": ph,
+            "session_hours": sh,
             "watcher_hours": wh,
             "W6_desyncs": self.desyncs,
             "pauses_per_10h": 10 * per(sum(self.pauses.values())),
@@ -269,7 +274,7 @@ class Metrics:
             "W7_stalls_per_h": {k: per(self.stalls[k]) for k in LEGS},
             "stall_s_per_h": per(sum(self.stall_s.values())),
             "sync_waits_per_h": per(self.quiet["sync"]),
-            "W5_pacing_holds_per_h": per(self.holds),
+            "W5_pacing_holds_per_session_h": per_s(self.holds),
             "W5_paced_waits_per_h": per(self.quiet["pacing"]),
             "W3_presses": pr,
             "W3_moved1_per_1000": 1000.0 * self.book.moved1 / pr if pr else 0.0,
@@ -284,7 +289,7 @@ class Metrics:
                                         "mean_Bps": mean * FIELD_HZ, "budget_Bps": budget * FIELD_HZ},
             "overruns": sum(self.overruns), "down_packets_lost": sum(self.lost_pkts),
             "gobacks": sum(self.gobacks), "repairs": sum(self.repairs),
-            "W4_watcher_delay_s_per_h": per(self.watcher_delay_s),
+            "W4_watcher_delay_s_per_session_h": per_s(self.watcher_delay_s),
             "W4_watcher_delay_events": self.watcher_delay_events,
             "W4_watcher_raised_delay_frames": self.watcher_raise,
             "watcher_stalls_per_h": self.w_stalls / wh if wh else 0.0,

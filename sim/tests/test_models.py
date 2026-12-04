@@ -98,7 +98,7 @@ class Models(unittest.TestCase):
         sc = scenario(slow_watchers=(0,))
         h = run.run_one(sc, util.small(minutes=3), 1, "host")
         self.assertGreater(h["sync_points"], 0)
-        self.assertGreater(h["W4_watcher_delay_s_per_h"], 0)
+        self.assertGreater(h["W4_watcher_delay_s_per_session_h"], 0)
 
     def test_todays_delay_climbs_from_ls_delay_and_comes_down(self):
         h = run.run_one(scenario(modem="home"), util.small(minutes=4), 1, "host")
@@ -113,6 +113,15 @@ class Models(unittest.TestCase):
         self.assertEqual(e["delay_frames"]["changes"], 0)
         o = run.run_one(scenarios.by_name("all-good"), cfg, 1, "edge", edge_delay=e["delay_frames"]["fixed"] + 5)
         self.assertEqual(o["delay_frames"]["fixed"], e["delay_frames"]["fixed"] + 5)
+
+    def test_up_repeats_are_what_keeps_every_press(self):
+        sc = scenario(modem="noisy")            # error control off: bursts of corrupted packets both ways
+        cfg = util.small(minutes=3)
+        on = run.run_one(sc, cfg, 1, "edge")
+        off = run.run_one(sc, dataclasses.replace(cfg, edge_up_repeat=False), 1, "edge")
+        self.assertEqual(on["presses_lost"], 0)
+        self.assertGreater(off["presses_lost"], 0)
+        self.assertGreater(off["W3_moved1_per_1000"] + off["W3_moved_more_per_1000"], 0)
 
     def test_wide_pads_and_reading_twice(self):
         for kw in ({"width": 2}, {"reads_per_field": 2}):

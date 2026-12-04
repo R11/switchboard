@@ -79,7 +79,7 @@ def _one(job):
                 worst, same = watcher_effect(sc, cfg, seed, kept[0].players_trace)
                 if worst != 0.0 or not same:
                     raise Broken("%s seed %d: a watcher moved a player by %.6f s" % (name, seed, worst))
-                r["W4_watcher_delay_s_per_h"] = worst
+                r["W4_watcher_delay_s_per_session_h"] = worst
                 r["W4_checked_without_watchers"] = True
             out.append(r)
         elif v == "edge@host":
@@ -121,7 +121,9 @@ def aggregate(results):
     for (sc, v), rs in groups.items():
         ph = sum(r["player_hours"] for r in rs) or 1e-9
         wh = sum(r["watcher_hours"] for r in rs) or 1e-9
+        sh = sum(r["session_hours"] for r in rs) or 1e-9
         rate = lambda k: sum(r[k] * r["player_hours"] for r in rs) / ph     # noqa: E731
+        srate = lambda k: sum(r[k] * r["session_hours"] for r in rs) / sh   # noqa: E731
         sub = lambda k, j: sum(r[k][j] * r["player_hours"] for r in rs) / ph  # noqa: E731
         presses = sum(r["W3_presses"] for r in rs) or 1
         per1000 = lambda k: sum(r[k] * r["W3_presses"] for r in rs) / presses   # noqa: E731
@@ -145,9 +147,10 @@ def aggregate(results):
                    "p99": max(x["p99"] for x in w1), "max": max(x["max"] for x in w1),
                    "budget_mean": w1[0]["budget_mean"]},
             "overruns": sum(r["overruns"] for r in rs),
-            "W4_watcher_delay_s_per_h": rate("W4_watcher_delay_s_per_h"),
+            "session_hours": sh,
+            "W4_watcher_delay_s_per_session_h": srate("W4_watcher_delay_s_per_session_h"),
             "W4_watcher_raised_delay_frames": sum(r["W4_watcher_raised_delay_frames"] for r in rs),
-            "W5_pacing_holds_per_h": rate("W5_pacing_holds_per_h"),
+            "W5_pacing_holds_per_session_h": srate("W5_pacing_holds_per_session_h"),
             "watcher_stalls_per_h": sum(r["watcher_stalls_per_h"] * r["watcher_hours"] for r in rs) / wh,
             "W6_desyncs": sum(r["W6_desyncs"] for r in rs),
             "dropped_consoles": sum(len(r["dropped_consoles"]) for r in rs),
@@ -165,15 +168,15 @@ def _f(x, nd=1):
 def table(agg, cfg, seeds):
     head = ("| scenario | model | pauses / 10 player-h: all (modem, internet, clock) | from another player's line "
             "| stalls / player-h | presses moved per 1000: 1 frame, >1 | presses lost | delay, frames "
-            "| into each Saturn, B/field: mean, p99, max | overruns | watcher-caused player delay, s/h "
-            "| pacing holds / h | watcher stalls / h | desyncs |")
+            "| into each Saturn, B/field: mean, p99, max | overruns | watcher-caused player delay, s per session-h "
+            "| pacing holds per session-h | watcher stalls / watcher-h | desyncs |")
     rows = [head, "|" + "---|" * 14]
     for a in agg:
         w7 = a["W7_pauses_per_10h"]
         d = a["delay"]
         delay = ("%s fixed" % "/".join(str(x) for x in d["fixed"])) if d["fixed"] else \
             "%s avg (%d-%d)" % (_f(d["mean"]), d["min"], d["max"])
-        w4 = a["W4_watcher_delay_s_per_h"]
+        w4 = a["W4_watcher_delay_s_per_session_h"]
         rows.append("| %s | %s | %s (%s, %s, %s) | %s | %s | %s, %s | %d | %s | %s, %d, %d (budget %s) | %d | %s%s "
                     "| %s | %s | %d |" % (
                         a["scenario"], a["variant"], _f(a["pauses_per_10h"]), _f(w7["modem"]), _f(w7["internet"]),
@@ -183,7 +186,7 @@ def table(agg, cfg, seeds):
                         a["W1"]["p99"], a["W1"]["max"], _f(a["W1"]["budget_mean"]), a["overruns"], _f(w4, 2),
                         " (+%d frames raised)" % a["W4_watcher_raised_delay_frames"]
                         if a["W4_watcher_raised_delay_frames"] else "",
-                        _f(a["W5_pacing_holds_per_h"]), _f(a["watcher_stalls_per_h"]), a["W6_desyncs"]))
+                        _f(a["W5_pacing_holds_per_session_h"]), _f(a["watcher_stalls_per_h"]), a["W6_desyncs"]))
     hours = sum(a["player_hours"] for a in agg)
     note = ("**%s.** %d seats + %d watchers, %g min x %d seeds per scenario (%.1f player-hours in all), "
             "%d-byte pads, FIFO read %s a field. A pause is a wait of %g ms or more." % (

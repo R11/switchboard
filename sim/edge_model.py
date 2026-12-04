@@ -98,8 +98,9 @@ class EdgeModel:
         H = inet_q + dn_b
         theta = 0.5 * T0
         d = max(LAG + 1, int(math.ceil((U + H + theta) / T0)))
-        if cfg.edge_delay:              # a delay given (e.g. today's model's, to compare at equal delay)
-            d = max(LAG + 1, int(cfg.edge_delay))
+        if cfg.edge_delay:              # a delay given (e.g. today's model's): the up budget and the deadline's
+            d = max(LAG + 1, int(cfg.edge_delay))      # lead share it in the proportion they asked for
+            H = H * max(0.0, d * T0 - theta) / (U + H)
         m.fixed_delay = d
         m.notes["edge_budgets_ms"] = {"up": round(U * 1000, 1), "internet": round(inet_q * 1000, 1),
                                       "down": round(dn_b * 1000, 1), "H": round(H * 1000, 1)}
@@ -134,11 +135,16 @@ class EdgeModel:
         frames = sess.frames
         idle = tuple([0] * N)
 
+        uplost = None if cfg.edge_up_repeat else [bytearray() for _ in range(n)]
+
         def add_up(c, r, s):
+            """Run r's pad reaches its helper (with up repeats: in the first packet that gets through)."""
             a = s + upser + up[c].eff(s)
             if upa[c] and a < upa[c][-1]:
                 a = upa[c][-1]
             upa[c].append(a)
+            if uplost is not None:
+                uplost[c].append(up[c].peek(s) is None)
 
         def step_start(c, ns):
             r = len(start[c])
@@ -174,7 +180,7 @@ class EdgeModel:
                             hold += T0
                             Sf += T0
                             last_hold = Sf - H
-                            m.holds += 1
+                            m.holds += Dl >= cfg.warm_s
                             if self.debug is not None:
                                 self.debug.append((round(Dl, 2), c, mrow, round((R[c][mrow] - Sarr[mrow]) / T0, 2)))
                             break
@@ -189,6 +195,9 @@ class EdgeModel:
                     ps = pend[s]
                     while nxt[s] <= known and upa[s][nxt[s]] <= Dl and start[s][nxt[s]] < drop_at[s]:
                         r = nxt[s]
+                        if uplost is not None and uplost[s][r]:
+                            nxt[s] += 1                 # no up repeats: a lost up packet's run is never seen
+                            continue
                         pad = K.sent_pad(sess, syncs, s, r)
                         if pad != lastq[s]:
                             ps.append((r, pad))

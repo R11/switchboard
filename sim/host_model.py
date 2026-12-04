@@ -185,8 +185,9 @@ class HostModel:
                 if syncing:
                     t_w = max([min(host_arr(c, rn), dead_t[c]) for c in range(N, n) if alive[c]] or [0.0])
                     if t_w > t_need and t_w < INF:
-                        m.watcher_delay_s += t_w - t_need
-                        m.watcher_delay_events += 1
+                        if t_need >= cfg.warm_s:
+                            m.watcher_delay_s += t_w - t_need
+                            m.watcher_delay_events += 1
                         t_need = t_w
                 row = tuple(pads_)
                 if lower and b and p >= d0 and not syncing and row == rows[-1]:
