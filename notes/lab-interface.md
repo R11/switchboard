@@ -311,5 +311,5 @@ field low 16, up packet's field low 16, frt} (FFFF FFFF: no up packet that run);
 u16, then CRC32 u32 each. SDW: LAB_SDDONE's body after the session. NOTE: what u8 (1 call lost, 2 redial, 3 helper
 silent, 4 B abort, 5 result unacked, 6 BULK dropped, 7 RESET seen in S5, 8 EXIT), arg u32, S-stamp. END: END's body.
 
-**Memory (release build):** image 72,237 B at 0x06010000, RAM ends at 0x0606FF88: the 256 KB record buffer, 32 KB of
+**Memory (release build):** image 72,233 B at 0x06010000, RAM ends at 0x0606FF88: the 256 KB record buffer, 32 KB of
 blobs, and the lab's state fit under 0x06070000 (the Makefile refuses a build that does not).
