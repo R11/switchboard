@@ -514,6 +514,27 @@ class Faults(LabCase):
         self.assertTrue(self.run_until(ended(b), 60))
         self.assertEqual(b.outcomes()[1:], [("S4 XOR", 0, "skipped")])
 
+    def test_s5_logs_the_consoles_field_rate(self):
+        """Rehearsal 1, N4 (logging only): S5 stalled with the emulators at ~25 fields a second against wall-clock
+        deadlines. Each window logs the console's field rate (its common block's fields over the window's time), and
+        once a second the console's run, the runs released and the queue, so "console too slow" can be told from the
+        helper's release logic."""
+        seat = lab_seats.seat_step(None, SES, "good", 600)
+        b = self.bench(cfg=disc_cfg(fps=25.0), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT),
+                                                     ls.Step(seat.name, 5, lw.P_SEAT, seat.params, budget=40,
+                                                             raw_s=seat.raw_s, blobs=seat.blobs, meta=seat.meta,
+                                                             retry=False)])
+        self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
+        h = b.lab.session.history[1].helper["seats"]
+        self.assertAlmostEqual(h["console_fps"], 25.0, delta=2.0)
+        self.assertTrue(h["console_slow"])
+        rates = [e for e in b.events("seats") if e.get("ev") == "rate"]
+        self.assertGreaterEqual(len(rates), 5)
+        self.assertTrue(all({"run", "released", "queue", "runs_per_s"} <= set(e) for e in rates), rates[:2])
+        end = [e for e in b.events("seats") if e.get("ev") == "console_rate"]
+        self.assertEqual(len(end), 1)
+        self.assertEqual(b.lab.session.history[1].why.count("console"), 0)    # logged, never a check
+
     def test_a_wrong_seat_hash_is_incomplete_and_repeats(self):
         seat = lab_seats.seat_step(None, SES, "good", 1300)
         b = self.bench(cfg=disc_cfg(seat_hash_bad=True), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat])

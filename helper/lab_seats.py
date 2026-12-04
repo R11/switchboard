@@ -409,6 +409,7 @@ class SeatRunner:
             st["fifo_t"] += fields * FIELD_S
             st["fifo_room"] = FIFO_READ * p["reads"]
         self._decide_own(st, now)
+        self._log_rate(st, now)
         # release runs whose every player's decided value is in
         while st["next_run"] < p["fields"] and len(st["queue"]) < 64:
             r = st["next_run"]
@@ -478,6 +479,18 @@ class SeatRunner:
                 st["fifo_room"] -= n
                 st["bytes_field"][int((now - st["t0"]) / FIELD_S)] += n
 
+    def _log_rate(self, st, now):
+        """Once a second: the console's run (one a field it plays), the runs released to it and the queue. Rehearsal
+        1, N4: S5 stalled with the emulators at ~25 fields a second against wall-clock deadlines; this tells a console
+        that runs slow from a release that waits."""
+        t, k = st.setdefault("rate_t", st["t0"]), st.setdefault("rate_run", st["sat_run_full"])
+        if now - t < 1.0:
+            return
+        run = st["sat_run_full"]
+        self.lab.log.write("seats", ev="rate", run=run, released=st["next_run"], queue=len(st["queue"]),
+                           runs_per_s=round((run - k) / (now - t), 1), late=len(st["late"]), held=len(st["held"]))
+        st["rate_t"], st["rate_run"] = now, run
+
     def _pace(self, st, r, now):
         if not st["has_peer"] or now - st["last_pace"] < PACE_EVERY_S:
             return False
@@ -527,6 +540,14 @@ class SeatRunner:
                                                  max=round(lag[-1] * 1000, 1)),
             bytes_per_field=dict(mean=round(sum(bf) / max(1, len(bf)), 2), max=bf[-1]),
             late_first=st["late"][:64])
+        com = (run.whole or {}).get("common")
+        if com and now > st["t0"]:              # the console's field rate over the window (N4: logged, not checked)
+            fields = com["end"][0] - com["start"][0]
+            fps = fields / (now - st["t0"])
+            rate = dict(console_fields=fields, window_s=round(now - st["t0"], 3), console_fps=round(fps, 2),
+                        console_slow=fps < 55.0)
+            summary.update(rate)
+            self.lab.log.write("seats", ev="console_rate", step=run.step.name, **rate)
         run.helper["seats"].update(summary)
         self.lab.log.write("seats", ev="end", step=run.step.name, **summary)
         run.helper["seats"]["late_all"] = [x[0] for x in st["late"]]    # every late run, for W7's join only
