@@ -16,6 +16,7 @@ from test_lockstep import pad_of
 sb = test_switch.sb
 BM, GH, GAMES, LEAD = test_switch.BM, test_switch.GH, test_switch.GAMES, test_switch.LEAD
 LEAVE = LEAD | sb.LS_LEAD_LEAVE
+SLOW_LOAD_S = 75.0                                          # a slow but healthy boot to the game's first run
 MENU = 0x5F | sb.CAP_ROOMS | sb.CAP_LOADS_DISCS            # Aether and the Satiator menu: HELLO game 0
 DISC = 0x5F | sb.CAP_ROOMS | sb.CAP_MENU_RETURN             # a game disc's switchboard from this branch on
 
@@ -23,8 +24,8 @@ DISC = 0x5F | sb.CAP_ROOMS | sb.CAP_MENU_RETURN             # a game disc's swit
 class Leave(test_rooms.Rooms):
     play, bundles = test_switch.Switch.play, test_switch.Switch.bundles
 
-    def room3(self, names=("A", "B", "C"), game=BM, launcher=()):
-        ls = test_switch.Switch.room3(self, names, game, launcher)
+    def room3(self, names=("A", "B", "C"), game=BM, launcher=(), count=0.0):
+        ls = test_switch.Switch.room3(self, names, game, launcher, count)
         self.lobby_loads = []
         for l in ls:
             l.leave_to_room = (lambda l: lambda: l.name in launcher and not self.lobby_loads.append(l.name))(l)
@@ -232,6 +233,280 @@ class Method(test_rooms.Rooms):
         self.assertEqual((h.launcher.written, h.launch_lobby != 0), (["/online/SBLOBBY/SBLOBBY.cue"], True))
         h.client_games = dict(GAMES)                                    # serving a Satiator menu: never a MiSTer load
         self.assertFalse(a.leave_to_room())
+
+
+class NoShow(test_rooms.Rooms):
+    """A console whose game never boots after GO: its helper loads the disc again once, and the host plays on
+    without it."""
+    room3, bundles = Leave.room3, Leave.bundles
+
+    def helper(self, l, launcher=None, shelf=None):
+        h = test_switch.Loads.helper(self, l, launcher)
+        if shelf is not None:
+            h.shelf = shelf
+        return h
+
+    def hello_game(self, h, call, game, caps):
+        return Method.hello_game(self, h, call, game, caps)
+
+    def poll(self, h, call):
+        return Method.poll(self, h, call)
+
+    def run_runs(self, ls, n, hashes=None):
+        """n runs on each console, hashes: {name: value} sent on every 4th run."""
+        for _ in range(n):
+            for l in ls:
+                r = self.runs[l.name]
+                info = sb.LS_VALID | hashes[l.name] if hashes and r % 4 == 0 else 0
+                l.ls.from_saturn(sb.ls_up(r, pad_of("ABC".index(l.name))(r), info, v2=True, lead=LEAD))
+                self.runs[l.name] = r + 1
+            self.advance(0.05, dt=0.05)
+
+    def wait(self, secs, *hs):
+        end = self.clock.t + secs
+        while self.clock.t < end:
+            self.step(0.25)
+            for h in hs:
+                h.tick()
+
+    def mister(self):
+        class Shelf:
+            busy, lobby = False, None
+
+            def find(self, game):
+                return {"cue": "/online/BM/BM.cue", "title": "SATURN BOMBERMAN"} if game == BM else None
+
+            def mgl_path(self, cue):
+                return cue
+
+            def refresh(self):
+                pass
+
+            def listing(self):
+                return [(BM, "SATURN BOMBERMAN")]
+
+            def plain(self):
+                return False
+
+        class Launcher:
+            mgl, cmd = "/tmp/x.mgl", "/dev/MiSTer_cmd"
+
+            def __init__(self):
+                self.written, self.loads = [], 0
+
+            def available(self):
+                return True
+
+            def loading(self):
+                return False
+
+            def write_mgl(self, path):
+                self.written.append(path)
+
+            def load(self):
+                self.loads += 1
+        return Launcher(), Shelf()
+
+    def test_the_host_plays_on_without_a_seat_whose_game_never_sent_a_run(self):
+        a, b, c = ls = self.room3()
+        self.run_runs([a, b], 20)                                       # C's game never boots
+        self.advance(SLOW_LOAD_S)
+        self.assertEqual(self.bundles("A"), [])                         # a slow load is still waited for
+        self.advance(sb.LS_NO_SHOW_S + 5 - SLOW_LOAD_S)
+        self.run_runs([a, b], 60)
+        rows = self.bundles("A")
+        self.assertGreater(len(rows), 40)
+        self.assertEqual({row[2] for row in rows}, {0})                 # C's port: an idle pad
+        self.assertEqual(self.bundles("B"), rows[:len(self.bundles("B"))])
+        self.assertIn(2, a.ls.relay.dead)
+        self.assertEqual(a.rooms.room().phase, sb.PH_PLAYING)
+        self.assertIn("C didn't load - playing on without them", a.rooms.news[1])
+        self.assertIn("C didn't load: playing on", b.rooms.news_now()[1])
+
+    def test_the_no_show_clock_starts_with_the_session_not_the_countdown(self):
+        self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
+        sb.START_COUNT_S = 30.0
+        a, b, c = ls = self.room3(count=sb.START_COUNT_S)
+        self.run_runs([a, b], 20)
+        self.advance(sb.LS_NO_SHOW_S - 15)
+        self.run_runs([a, b], 20)
+        self.assertEqual(a.ls.relay.dead, set())                        # Start pressed + 90 s: still waited for
+        self.advance(15)
+        self.run_runs([a, b], 20)
+        self.assertIn(2, a.ls.relay.dead)
+        self.assertIn("C didn't load - playing on without them", a.rooms.news[1])
+
+    def test_a_slow_load_and_a_later_stall_are_never_given_up_on(self):
+        a, b, c = ls = self.room3()
+        self.run_runs([a, b], 20)
+        self.advance(SLOW_LOAD_S)
+        self.run_runs([c], 20)                                          # C's run 0 at last: every console lines up
+        self.run_runs(ls, 20)
+        self.run_runs([a, b], 600)                                      # then C loads for 30 s mid-game
+        self.run_runs(ls, 40)
+        rows = self.bundles("A")
+        self.assertGreater(len(rows), 40)
+        self.assertNotEqual({row[2] for row in rows}, {0})              # C's pads play
+        self.assertEqual(a.ls.relay.dead, set())
+
+    def test_the_hosts_own_console_is_left_to_its_boot_retry(self):
+        a, b, c = ls = self.room3()
+        self.run_runs([b, c], 20)
+        self.advance(sb.LS_NO_SHOW_S + 10)
+        self.assertEqual(a.ls.relay.dead, set())
+
+    def test_nobody_is_given_up_on_while_no_game_has_run(self):
+        a, b, c = ls = self.room3()
+        self.advance(sb.LS_NO_SHOW_S + 10)
+        self.assertEqual(a.ls.relay.dead, set())
+        self.run_runs(ls, 40)
+        self.assertNotEqual({row[2] for row in self.bundles("A")}, {0})
+
+    def test_a_late_game_after_the_give_up_stays_an_idle_pad(self):
+        a, b, c = ls = self.room3()
+        self.run_runs([a, b], 30, hashes={"A": 1, "B": 1})
+        self.advance(sb.LS_NO_SHOW_S + 5)
+        self.run_runs([a, b], 30, hashes={"A": 1, "B": 1})
+        self.assertIn(2, a.ls.relay.dead)
+        self.run_runs([c], 40, hashes={"C": 2})                         # its game boots after all, out of step
+        self.run_runs([a, b], 20, hashes={"A": 1, "B": 1})
+        self.assertEqual({row[2] for row in self.bundles("A")}, {0})
+        self.assertEqual(a.ls.relay.desync, 0)
+        self.assertEqual(self.bundles("C"), [])                         # no bundles: it never joins mid-game
+
+    def test_a_mister_loads_the_disc_again_once_and_the_seat_plays(self):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        h.game = BM                                                     # its switchboard said GO (room3)
+        self.run_runs([a, b], 10)
+        self.wait(sb.LS_BOOT_RETRY_S - 5, h)
+        self.assertEqual(launcher.loads, 0)
+        self.wait(10, h)
+        self.assertEqual((launcher.loads, launcher.written), (1, ["/online/BM/BM.cue"]))
+        call = h.new_call()                                             # the disc's switchboard is back
+        self.assertEqual(self.hello_game(h, call, BM, DISC), sb.T_WELCOME)
+        sid = c.ls.sid
+        t, _, body = self.poll(h, call)
+        self.assertEqual((t, c.ls.sid, body), (sb.T_START, sid, c.ls.start_body))
+        h.handle(call, sb.T_GO, 4, bytes([0]) + struct.pack(">I", BM))
+        self.assertTrue(c.ls.active)
+        self.run_runs([c], 10)
+        self.run_runs(ls, 40)
+        rows = self.bundles("A")
+        self.assertGreater(len(rows), 30)
+        self.assertNotEqual({row[2] for row in rows}, {0})              # C plays
+        self.assertEqual(a.ls.relay.dead, set())
+        self.wait(sb.LS_BOOT_RETRY_S * 2, h)
+        self.assertEqual(launcher.loads, 1)
+
+    def test_the_discs_hello_pair_after_the_retry_still_gets_start(self):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        h.game = BM
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        self.assertEqual(launcher.loads, 1)
+        sid = c.ls.sid
+        call = h.new_call()
+        self.assertEqual(self.hello_game(h, call, BM, DISC), sb.T_WELCOME)
+        self.assertEqual(self.hello_game(h, call, BM, DISC | sb.CAP_LOADS_DISCS), sb.T_WELCOME)   # the probe's HELLO
+        t, _, body = self.poll(h, call)
+        self.assertEqual((t, c.ls.sid, body), (sb.T_START, sid, c.ls.start_body))
+
+    def test_a_satiator_is_sent_load_again_once_its_switchboard_calls_back(self):
+        a, b, c = ls = self.room3()
+        h = self.helper(c)
+        call = h.new_call()
+        call["hello"], h.game, h.saturn_caps = True, BM, DISC | sb.CAP_LOADS_DISCS     # its switchboard said GO
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        sid = c.ls.sid
+        h.call_ended(call)                                              # its player resets the console
+        self.assertEqual(c.ls.sid, sid)                                 # the session waits for it
+        call = h.new_call()
+        self.hello_game(h, call, 0, MENU)                               # the Satiator menu calls back
+        t, _, body = self.poll(h, call)
+        self.assertEqual((t, struct.unpack(">I", body[:4])[0]), (sb.T_LOAD, BM))
+        h.handle(call, sb.T_LOADING, 5, struct.pack(">IB", BM, 0))
+        call = h.new_call()
+        self.hello_game(h, call, 0, MENU)                               # the load failed: not sent round again
+        self.assertEqual(self.poll(h, call)[0], sb.T_STATE)
+        call = h.new_call()
+        self.hello_game(h, call, BM, DISC | sb.CAP_LOADS_DISCS)
+        self.assertEqual(self.poll(h, call)[0], sb.T_START)
+
+    def mister_back_after(self, back):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        call = h.new_call()
+        call["hello"], h.game = True, BM
+        self.run_runs([a, b], 10)
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        self.assertEqual(launcher.loads, 1)
+        sid = c.ls.sid
+        h.call_ended(call)                                              # load_core drops the call
+        self.wait(back, h)                                              # core + disc boot + dial
+        self.assertEqual(c.ls.sid, sid)
+        call = h.new_call()
+        self.hello_game(h, call, BM, DISC)
+        t, _, body = self.poll(h, call)
+        self.assertEqual((t, body), (sb.T_START, c.ls.start_body))
+
+    def test_a_mister_whose_call_drops_on_the_retry_gets_start_25s_later(self):
+        self.mister_back_after(25)
+
+    def test_a_mister_whose_call_drops_on_the_retry_gets_start_40s_later(self):
+        self.mister_back_after(40)
+
+    def satiator_back_after(self, back):
+        a, b, c = ls = self.room3()
+        h = self.helper(c)
+        call = h.new_call()
+        call["hello"], h.game, h.saturn_caps = True, BM, DISC | sb.CAP_LOADS_DISCS
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        sid = c.ls.sid
+        h.call_ended(call)                                              # its player resets the console
+        self.wait(back, h)                                              # menu boot + Online + dial
+        self.assertEqual(c.ls.sid, sid)
+        call = h.new_call()
+        self.hello_game(h, call, 0, MENU)
+        t, _, body = self.poll(h, call)
+        self.assertEqual((t, struct.unpack(">I", body[:4])[0]), (sb.T_LOAD, BM))
+
+    def test_a_satiator_reset_slowly_after_the_retry_gets_load_25s_later(self):
+        self.satiator_back_after(25)
+
+    def test_a_satiator_reset_slowly_after_the_retry_gets_load_40s_later(self):
+        self.satiator_back_after(40)
+
+    def test_a_retried_seat_that_never_comes_back_is_still_let_go(self):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        call = h.new_call()
+        call["hello"], h.game = True, BM
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        h.call_ended(call)
+        self.wait(50, h)
+        call = h.new_call()                                             # back, then gone again before its GO
+        self.hello_game(h, call, BM, DISC)
+        h.call_ended(call)
+        self.wait(sb.LS_NO_SHOW_S - 60, h)
+        self.assertIsNotNone(c.ls.sid)
+        self.wait(15, h)                                                # the wait counts from the retry
+        self.assertIsNone(c.ls.sid)
+
+    def test_a_console_back_without_the_retry_leaves_as_before(self):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        h.game = BM
+        self.run_runs([c], 5)
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        self.assertEqual(launcher.loads, 0)                             # its game ran: no retry
+        self.hello_game(h, h.new_call(), BM, DISC)
+        self.assertIsNone(c.ls.sid)
 
 
 class Feed(unittest.TestCase):
