@@ -3,7 +3,8 @@
 Every player needs one of these:
 
 - a real Saturn with a NetLink modem, a DreamPi on the phone line, and a Satiator or CDs;
-- a MiSTer with the SaturnNetLink core.
+- a MiSTer with the SaturnNetLink core;
+- a computer running the emulator kit ([emulator.md](emulator.md)).
 
 The Saturn's cartridge slot always holds the NetLink modem. Never use a memory, RAM or backup cartridge. Saves live
 in the Saturn's own memory.

@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Break emu/*.py one way at a time (in a copy) and check the named test fails each time (about 4 minutes).
+  python prove_fail.py [LABEL,...]    SBEMU_TEST_NLB=<bridge> also runs the dlink mutations"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+EMU = os.path.dirname(HERE)
+S, D, R = "test_sbemu.Setup.", "test_sbemu.Running.", "test_dlink.Quit."
+
+MUTATIONS = [
+    ("checks.py", "bios: any hash passes", "        if got == want:\n", "        if True:\n",
+     S + "test_a_bad_bios_hash_fails_and_writes_nothing"),
+    ("checks.py", "bios: a misnamed dump not looked for", "        if h == want:", "        if 0:",
+     S + "test_a_misnamed_bios_is_named"),
+    ("checks.py", "sd: no autoboot.iso passes", "if iso and iso.is_file() else", "if True else",
+     S + "test_each_missing_sd_part_is_caught"),
+    ("checks.py", "sd: no aether/ passes", "if ae and ae.is_dir() else", "if True else",
+     S + "test_each_missing_sd_part_is_caught"),
+    ("checks.py", "sd: no games folder passes", "    if not games:\n", "    if False:\n",
+     S + "test_each_missing_sd_part_is_caught"),
+    ("checks.py", "sd: AetherOnlineGames not read", '(find(sd, "AetherOnlineGames"), find(sd, "online"))',
+     '(find(sd, "online"),)', S + "test_aether_online_games_stands_in_for_online"),
+    ("checks.py", "ports: every port free", "def port_free(port, udp=False):\n",
+     "def port_free(port, udp=False):\n    return True\n", S + "test_a_busy_port_is_caught"),
+    ("checks.py", "stun: the answer ignored", "            if got and got[0] == txid:", "            if False:",
+     S + "test_the_stun_probe_reads_the_helpers_answer"),
+    ("checks.py", "setup: the line model off by default", 'DEFAULT_LINE = "14400,15"', 'DEFAULT_LINE = "off"',
+     S + "test_a_good_kit_passes_and_writes_the_ini"),
+    ("sbemu.py", "setup: a BIOS file kept as the folder", '        cfg["bios"] = str(Path(cfg["bios"]).parent)',
+     "        pass", S + "test_a_good_kit_passes_and_writes_the_ini"),
+    ("sbemu.py", "setup: written despite problems", "    if bad and not a.force:", "    if False:",
+     S + "test_a_bad_bios_hash_fails_and_writes_nothing"),
+    ("sbemu.py", "run: BIOS folder not passed", 'SIM_BIOS=cfg["bios"], ', "",
+     D + "test_the_console_gets_the_configs_bios_sd_line_and_discs"),
+    ("sbemu.py", "run: line model dropped", "    if checks.line(cfg):\n        cmd +=", "    if False:\n        cmd +=",
+     D + "test_the_console_gets_the_configs_bios_sd_line_and_discs"),
+    ("sbemu.py", "run: a second run allowed",
+     '        return 1\n    Path(cfg["data"]).mkdir', '        pass\n    Path(cfg["data"]).mkdir',
+     D + "test_run_then_stop_round_trips_by_pid_file"),
+    ("sbemu.py", "quit: a deaf dlink left running", "waiting\n        procs.end(p)", "waiting\n        pass",
+     D + "test_quit_ends_a_console_that_ignores_quit"),
+    ("sbemu.py", "stop: unanswering pids ended unasked", "    if left and not (answered or a.force):",
+     "    if False:", D + "test_stop_ends_unanswering_pids_only_when_forced"),
+    ("sbemu.py", "status: a stale pid file reads running",
+     'alive(pids.get("sbemu")):\n        print("starting', 'alive(1):\n        print("starting',
+     D + "test_a_stale_pid_file_reads_as_stopped"),
+    ("procs.py", "kill: never kills", "def kill(pid, grace=5.0):\n", "def kill(pid, grace=5.0):\n    return\n",
+     D + "test_stop_ends_unanswering_pids_only_when_forced"),
+    ("procs.py", "alive: an exited child never reaped", "        if os.waitpid(int(pid), os.WNOHANG)[0]:",
+     "        if False:", D + "test_run_then_stop_round_trips_by_pid_file"),
+    ("padserver.py", "quit: not a command", 'if line and quit_ok and line[0] == "quit":', "if False:",
+     D + "test_run_then_stop_round_trips_by_pid_file"),
+    ("padserver.py", "tap: nothing held", "            pad.do(dict(frames=held, buttons=ids))",
+     "            pad.do(dict(frames=held, buttons=[]))", D + "test_ctl_speaks_the_pad_protocol"),
+    ("padserver.py", "hold: its length ignored", "int(w[2]) if len(w) > 2 else 30", "30",
+     D + "test_ctl_speaks_the_pad_protocol"),
+    ("padserver.py", "busy: no buttons", "buttons = [BTN[n] for bit, n in PAD_BITS if b & bit]", "buttons = []",
+     D + "test_ctl_speaks_the_pad_protocol"),
+    ("dlink.py", "dlink: quit ignored", '            elif req.get("quit"):', "            elif False:",
+     R + "test_quit_ends_the_worker_and_dlink"),
+    ("dlink.py", "dlink: SIM_BIOS ignored", 'os.environ.get("SIM_BIOS") or str(RIG / "local/bios")',
+     'str(RIG / "local/bios")', R + "test_quit_ends_the_worker_and_dlink"),
+]
+
+
+def run(tmp, test):
+    env = dict(os.environ, SBEMU_UNDER_TEST=tmp, PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.run([sys.executable, "-m", "unittest"] + test.split(), cwd=HERE, env=env,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode
+
+
+def copy():
+    tmp = tempfile.mkdtemp(prefix="sbemu-mut-")
+    for f in os.listdir(EMU):
+        if f.endswith(".py"):
+            shutil.copy(os.path.join(EMU, f), tmp)
+    return tmp
+
+
+def main():
+    only = sys.argv[1] if len(sys.argv) > 1 else ""
+    caught = total = 0
+    tmp = copy()
+    try:
+        if run(tmp, "test_sbemu test_dlink"):
+            print("the unbroken copy fails its tests: nothing to prove")
+            return 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    for name, what, old, new, test in MUTATIONS:
+        if only and not any(o in what for o in only.split(",")):
+            continue
+        if test.startswith("test_dlink") and not os.environ.get("SBEMU_TEST_NLB"):
+            print("SKIP   %s (no SBEMU_TEST_NLB)" % what)
+            continue
+        total += 1
+        src = open(os.path.join(EMU, name)).read()
+        if src.count(old) != 1:
+            print("STALE  %s: pattern found %d times" % (what, src.count(old)))
+            continue
+        tmp = copy()
+        try:
+            with open(os.path.join(tmp, name), "w") as f:
+                f.write(src.replace(old, new))
+            rc = run(tmp, test)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        caught += rc != 0
+        print("%s  %s" % ("caught" if rc else "MISSED", what))
+    print("%d of %d mutations caught" % (caught, total))
+    return 0 if caught == total else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
