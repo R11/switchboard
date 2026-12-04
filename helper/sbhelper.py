@@ -2685,6 +2685,56 @@ def ls_session_seed(sid):
     return zlib.crc32(struct.pack(">I", sid)) or 1
 
 
+class LsRecorder:
+    """The bundles a host sends, as an lsrec file (notes/design.md, *Recorded inputs*): "lsrec 1 seats S width W", then
+    "FRAME HEX" whenever the bundle differs from the one before (it holds until the next line), and "end N"."""
+
+    def __init__(self, path, seats, width):
+        self.f = open(path, "w")
+        self.f.write("lsrec 1 seats %d width %d\n" % (seats, width))
+        self.prev, self.n = None, 0
+
+    def add(self, frame, row):
+        if frame != self.n:
+            return
+        self.n += 1
+        if row != self.prev or not self.n % LS_DIGEST_EVERY:      # a checkpoint line: a file cut short ends there
+            self.f.write("%d %s\n" % (frame, row.hex()))
+            self.prev = row
+        if not self.n % LS_DIGEST_EVERY:
+            self.f.flush()
+
+    def close(self):
+        if self.f.closed:
+            return
+        self.f.write("end %d\n" % self.n)
+        self.f.close()
+
+
+def ls_rec_load(path):
+    """(seats, width, [bundle per frame]) of an lsrec file; one with no end line holds the frames to its last line."""
+    with open(path) as f:
+        head = f.readline().split()
+        if head[:2] != ["lsrec", "1"] or head[2] != "seats" or head[4] != "width":
+            raise ValueError("%s: not an lsrec 1 file" % path)
+        seats, width = int(head[3]), int(head[5])
+        rows, row = [], None
+        for line in f:
+            w = line.split()
+            if not w or w[0].startswith("#"):
+                continue
+            if w[0] == "end":
+                rows += [row] * (int(w[1]) - len(rows))
+                break
+            frame, b = int(w[0]), bytes.fromhex(w[1])
+            if len(b) != seats * width or frame < len(rows) or row is None and frame:
+                raise ValueError("%s: bad line %r" % (path, line.strip()))
+            rows += [row] * (frame - len(rows))
+            rows.append(b)
+            row = b
+    return seats, width, rows
+
+
 class LsUpParser:
     """Up packets from the Saturn's byte stream, (run low byte, pad, info, LEAD or None); resyncs on the next sync after
     a bad one (v2: an A6 or A4 seen)."""
@@ -2831,6 +2881,8 @@ class LsRelay:
         self.late_sum, self.late_n, self.last_mark = [0.0] * self.nsrc, [0] * self.nsrc, [0] * self.nsrc
         self.lined_up = False           # every seat has reached its first run: bundle 0 goes out
         self.t_start = clock()
+        self.record = None              # an LsRecorder: every bundle goes to it too
+        self.replay = None              # [bundle per frame]: sent in place of the pads, paced by the consoles' runs
 
     def remap(self, ports):
         """Ports play these sources from the next frame bundled on (absent ports stay unplugged). Returns that frame,
@@ -2907,7 +2959,21 @@ class LsRelay:
         out = []
         while self.hold is None or self.next < self.hold:
             at_break = self.quiet >= self.breaks
+            if self.replay is not None:
+                if self.next >= len(self.replay):
+                    self.hold = self.next       # the recording ends: every console stops at the same run
+                    break
+                if self.missing():
+                    break
+                self.pads.pop(self.pnext, None)
+                self.first_t.pop(self.pnext, None)
+                self.pnext += 1
+                self._bundle(self.replay[self.next])
+                out.append(self.next - 1)
+                continue
             if self.repeat and self.next and self.pnext >= self.delay and at_break:
+                if self.record:
+                    self.record.add(self.next, self.bundles[self.next - 1])
                 self.bundles[self.next] = self.bundles[self.next - 1]
                 self.repeat -= 1
                 self.shift += 1
@@ -2947,13 +3013,18 @@ class LsRelay:
                 self.pnext += 1
                 continue
             self.quiet = max(self.quiet + 1, self.breaks) if syncing else self.quiet + 1 if same else 0
-            self.bundles[self.next] = b
-            while len(self.bundles) > LS_KEEP:
-                self.bundles.popitem(last=False)
-            self.next += 1
+            self._bundle(b)
             self.pnext += 1
             out.append(self.next - 1)
         return out
+
+    def _bundle(self, b):
+        if self.record:
+            self.record.add(self.next, b)
+        self.bundles[self.next] = b
+        while len(self.bundles) > LS_KEEP:
+            self.bundles.popitem(last=False)
+        self.next += 1
 
     def heard_from(self, src):
         self.heard[src] = self.clock()
@@ -3036,6 +3107,7 @@ class LsFeed:
         self.hashes = []                # (frame, hash) not yet passed on
         self.digest = hashlib.sha1()
         self.digests = []               # (frames, hex) at each LS_DIGEST_EVERY
+        self.hash_log = None            # a bench's file: "run hash" for each state hash our console sent
         self.last_rx = clock()
         self.keepalive = False          # its hook sends an old run when it has sent nothing for a few fields
         self.max_quiet = 0.0            # the longest silence from our Saturn since its first keepalive
@@ -3128,6 +3200,8 @@ class LsFeed:
                 kind, v = r % 4, info & 0x3F
                 if kind == 0:
                     self.hashes.append((r, v))
+                    if self.hash_log:
+                        self.hash_log.write("%d %02x\n" % (r, v))
                 else:
                     k = LS_AUX[kind]
                     if k in self.aux_raw:
@@ -3429,7 +3503,8 @@ class Lockstep:
                 raw = json.load(f)
             seats = [str(s).strip().upper() for s in raw["seats"]]
             cfg = {"game": int(str(raw["game"]), 16), "seats": seats, "delay": int(raw.get("delay", LS_DELAY)),
-                   "pad": int(raw.get("pad", 1)), "dmode": DELAY_MODES.index(raw.get("mode", "adaptive"))}
+                   "pad": int(raw.get("pad", 1)), "dmode": DELAY_MODES.index(raw.get("mode", "adaptive")),
+                   "record": raw.get("record"), "replay": raw.get("replay"), "hashes": raw.get("hashes")}
             if not 1 <= len(seats) <= LS_SEATS_MAX or len(set(seats)) != len(seats) or not 1 <= cfg["delay"] <= 60:
                 raise ValueError("1-8 distinct seats and a delay of 1-60 frames")
             if cfg["pad"] not in LS_WIDTHS:
@@ -3534,6 +3609,8 @@ class Lockstep:
             self.shared = self.L.my_save
         self.feed = LsFeed(src, seats, delay, self.L.clock, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
+        if self.relay and not self.rcfg and self.cfg:
+            self._bench_inputs(sid, seats, width)
         nm = ("%d PLAYERS" % seats).encode()
         # after the name: the session seed, the same on every seat (a switchboard that predates it ignores it)
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
@@ -3543,6 +3620,26 @@ class Lockstep:
         log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
                  "POLL", sid, "seat %d" % (src + 1) if src < seats else "watching", seats, delay, game, width,
                  "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
+
+    def _bench_inputs(self, sid, seats, width):
+        """A session file's "replay": every seat's bundles from an lsrec file (notes/design.md, *Recorded inputs*), so
+        a match plays again identically; "record": this session's bundles to one; "hashes": our console's state hashes
+        to a file ("%08X" in a name: the session)."""
+        try:
+            if self.cfg.get("replay"):
+                n, w, rows = ls_rec_load(self.cfg["replay"])
+                if (n, w) != (seats, width):
+                    raise ValueError("it has %d seats of %d bytes; the session %d of %d" % (n, w, seats, width))
+                self.relay.replay = rows
+                log.info("lockstep %08X: every seat replays %s (%d bundles)", sid, self.cfg["replay"], len(rows))
+            if self.cfg.get("record"):
+                path = self.cfg["record"].replace("%08X", "%08X" % sid)
+                self.relay.record = LsRecorder(path, seats, width)
+                log.info("lockstep %08X: bundles recorded to %s", sid, path)
+            if self.cfg.get("hashes"):
+                self.feed.hash_log = open(self.cfg["hashes"].replace("%08X", "%08X" % sid), "w", buffering=1)
+        except (OSError, ValueError, IndexError) as e:
+            log.warning("lockstep %08X: session file's record / replay: %s", sid, e)
 
     def go(self, game):
         if not self.pending or game != self.game:
@@ -3587,6 +3684,8 @@ class Lockstep:
             return
         sid, stop = self.sid, self.stop
         log.info("lockstep %08X ended (%s): %s", self.sid, why, self.summary())
+        if self.relay and self.relay.record:
+            self.relay.record.close()
         if self.feed and self.feed.keepalive:
             log.info("lockstep %08X: our Saturn's longest silence %.2f s", self.sid, self.feed.max_quiet)
         if stop is not None:
@@ -4035,6 +4134,8 @@ class Lockstep:
         then waited on; lowered when every console's hook held more bundles than it needed for LS_LOWER_RUNS runs.
         Every change is made in the bundles, so every console makes it at the same frame."""
         r, f = self.relay, self.feed
+        if r.replay is not None:
+            return                      # the recording carries the delay it played with
         now = self.L.clock()
         mode = self.delay_mode()
         if mode != self.dmode:
