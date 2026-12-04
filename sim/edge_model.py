@@ -1,0 +1,367 @@
+"""The edge-decided model (#20, agreed with R11 at 14:44Z):
+
+- Each seat's own helper is the only authority for that seat. At frame f's deadline it fixes the seat's input:
+  the next change its Saturn sent in time, else the pad it last decided (an idle pad once its Saturn has been
+  silent LS_QUIET_S: a dropped call). A late change takes the next open frame, in order, one change a frame, so no
+  press is lost.
+- The decided value goes from each seat's helper straight to every other helper, repeated in every packet until it
+  gets through. Consoles wait only on that internet leg; a slow modem leg moves only its own player's presses.
+- Pace, don't pause: a player console more than half a field behind the schedule makes every helper hold one frame,
+  at most one a second (W5). Held frames are counted, not called pauses.
+- Watchers are receive-only, play 1-2 s behind, and are never a wait-point: nothing a watcher does reaches a
+  decision, the schedule or a player's bundle.
+
+Choices #20 leaves open, modelled one way and named in README.md's open questions:
+- The deadline is anchored to a schedule every helper shares (NTP-synced), S(f) = S0 + f/59.94 + holds; deadline
+  D(f) = S(f) - H. Anchoring it to the deciding console's own runs would let its slow modem stall everyone again.
+- At a sync point (a round end and its load) the schedule waits for the slowest player's load: those holds are
+  free, since every player is on a load or wait screen. Watchers never move it; a late watcher skips the wait frames
+  (LS_FREEZE proof pending) to catch up.
+- The fixed delay comes from a calibration window (the first calib_s seconds): d = ceil((U + H + 1/2 field) / field),
+  U the modem-up budget, H the internet budget plus the modem-down budget, each the edge_q quantile. The modem
+  budgets are the median seat's (modem_budget "median"): a worse line moves its own player's presses or stalls its
+  own console instead of raising everyone's delay. The internet budget is the worst pair's, since every console
+  waits on it.
+- A down packet repeats the last edge_k frames' changes; a longer burst is repaired by going back on the Saturn's
+  stall report."""
+
+import math
+from array import array
+
+import numpy as np
+
+from . import common as K
+from . import lines as Lmod
+from . import wire
+from .metrics import Downlink, Metrics, ceil_fields
+from .pads import SYNC
+from .session import T0
+
+INF = math.inf
+
+
+class EdgeModel:
+    name = "edge"
+
+    def __init__(self, sess, keep_players=False):
+        self.sess = sess
+        self.keep_players = keep_players
+        self.players_trace = None
+        self.debug = None
+
+    def budgets(self, up, down, net):
+        """(U, inet budget, down budgets per console, per-console latest-arrival arrays, their seat)."""
+        sess, cfg = self.sess, self.sess.cfg
+        N, n = cfg.seats, sess.n
+        cal = min(cfg.calib_s, sess.seconds)
+        q = cfg.edge_q
+        upser = K.up_ser(cfg.width)
+        up_q = [up[s].eff_quantile(q, 0.0, cal) + upser for s in range(N)]
+        U = max(up_q) if cfg.modem_budget == "max" else float(np.median(up_q))
+        mx, arg = [], []
+        for c in range(n):
+            cols = [np.frombuffer(net[s][c].e, dtype=np.float32) for s in range(N) if s != c]
+            if cols:
+                a = np.vstack(cols)
+                mx.append(array("f", a.max(axis=0).tobytes()))
+                srcs = [s for s in range(N) if s != c]
+                arg.append(srcs)
+            else:
+                mx.append(array("f", np.zeros(sess.slots, dtype=np.float32).tobytes()))
+                arg.append([])
+        k = int(cal * Lmod.GRID_HZ)
+        inet = 0.0
+        for c in range(N):
+            a = np.frombuffer(mx[c], dtype=np.float32)[:k]
+            a = a[np.isfinite(a)]
+            if len(a):
+                inet = max(inet, float(np.quantile(a, q)))
+        # down: the line, a full FIFO window's wait (16 bytes a 1.5 fields), the packet's own bytes, and the read
+        dn = [down[c].quantile(q, 0.0, cal) + (wire.WINDOW_FIELDS * T0 + T0) / cfg.reads_per_field +
+              wire.FIFO / Lmod.MODEM_RATE for c in range(n)]
+        return U, inet, dn, mx, arg, up_q
+
+    def run(self):
+        sess, cfg = self.sess, self.sess.cfg
+        N, n, w = cfg.seats, sess.n, cfg.width
+        up, down, net = sess.lines()
+        m = Metrics(sess, self.name)
+        T = sess.period
+        SY = SYNC[w]
+        upser = K.up_ser(w)
+        syncs = K.Syncs(sess.rounds)
+        dl = [Downlink(down[c], c, m, cfg.reads_per_field, sess.boot[c], T[c]) for c in range(n)]
+        kk = max(0, cfg.edge_k) if cfg.edge_wire == "change" else 0
+        LAG = kk + 1
+        U, inet_q, dn_q, mx, mx_src, up_q = self.budgets(up, down, net)
+        dn_b = max(dn_q[:N]) if cfg.modem_budget == "max" else float(np.median(dn_q[:N]))
+        H = inet_q + dn_b
+        theta = 0.5 * T0
+        d = max(LAG + 1, int(math.ceil((U + H + theta) / T0)))
+        if cfg.edge_delay:              # a delay given (e.g. today's model's, to compare at equal delay)
+            d = max(LAG + 1, int(cfg.edge_delay))
+        m.fixed_delay = d
+        m.notes["edge_budgets_ms"] = {"up": round(U * 1000, 1), "internet": round(inet_q * 1000, 1),
+                                      "down": round(dn_b * 1000, 1), "H": round(H * 1000, 1)}
+        drop_at = sess.drop_at
+        quiet_at = [a + K.LS_QUIET_S for a in drop_at]
+        S0 = max(sess.boot[:N]) + H + 2 * T0
+        hold = 0.0
+        last_hold = -INF
+        Sarr, Dls = array("d"), array("d")
+        slots, hz = sess.slots, Lmod.GRID_HZ
+
+        start = [array("d", [sess.boot[c]]) for c in range(n)]
+        upa = [array("d") for _ in range(n)]
+        R = [array("d") for _ in range(n)]
+        alive = [True] * n
+        sync_i = [0] * n
+        avail = [array("d") for _ in range(n)]
+        sent = [array("d") for _ in range(n)]
+        rdyA = [array("d") for _ in range(n)]
+        self_hold = [-INF] * n
+        base_dn = [K.med(down[c], min(cfg.calib_s, sess.seconds), 8.0 / Lmod.MODEM_RATE) for c in range(n)]
+        rdy_prev = [0.0] * n
+        last = [None] * n
+        lostq = [[] for _ in range(n)]
+        nxt = [0] * N
+        lastq = [0] * N
+        last_dec = [0] * N
+        pend = [[] for _ in range(N)]
+        pend_i = [0] * N
+        rows, rowb, changes = [], [], []
+        sync_done = set()
+        frames = sess.frames
+        idle = tuple([0] * N)
+
+        def add_up(c, r, s):
+            a = s + upser + up[c].eff(s)
+            if upa[c] and a < upa[c][-1]:
+                a = upa[c][-1]
+            upa[c].append(a)
+
+        def step_start(c, ns):
+            r = len(start[c])
+            start[c].append(ns)
+            if c < N:
+                add_up(c, r, ns)
+                if ns < drop_at[c]:
+                    m.book.source(c, r, K.sent_pad(sess, syncs, c, r))
+
+        for c in range(N):
+            add_up(c, 0, start[c][0])
+            m.book.source(c, 0, K.sent_pad(sess, syncs, c, 0))
+
+        for f in range(frames + LAG):
+            if f < frames:
+                Sf = S0 + f * T0 + hold
+                mrow = f - LAG - 1
+                # -- the schedule: a sync point's load (free), then drift and stalls (one frame a second)
+                k = syncs.open_k()
+                if k is not None and k not in sync_done and mrow >= syncs.F[k]:
+                    sync_done.add(k)
+                    fk = syncs.F[k]
+                    res = [start[c][fk + 1] for c in range(N) if alive[c] and len(start[c]) > fk + 1]
+                    if res:
+                        need = max(res) + (f - fk - 1) * T0
+                        if need > Sf:
+                            hold += need - Sf
+                            m.sync_hold_s += need - Sf
+                            Sf = need
+                if mrow >= 0 and Sf - H - last_hold >= cfg.hold_every_s and not syncs.in_wait(mrow):
+                    for c in range(N):
+                        if alive[c] and len(R[c]) > mrow and R[c][mrow] - Sarr[mrow] > theta:
+                            hold += T0
+                            Sf += T0
+                            last_hold = Sf - H
+                            m.holds += 1
+                            if self.debug is not None:
+                                self.debug.append((round(Dl, 2), c, mrow, round((R[c][mrow] - Sarr[mrow]) / T0, 2)))
+                            break
+                Dl = Sf - H
+                Sarr.append(Sf)
+                Dls.append(Dl)
+                # -- every seat's helper decides frame f
+                row = []
+                intended = f - d
+                for s in range(N):
+                    known = len(start[s]) - 1
+                    ps = pend[s]
+                    while nxt[s] <= known and upa[s][nxt[s]] <= Dl and start[s][nxt[s]] < drop_at[s]:
+                        r = nxt[s]
+                        pad = K.sent_pad(sess, syncs, s, r)
+                        if pad != lastq[s]:
+                            ps.append((r, pad))
+                            lastq[s] = pad
+                        nxt[s] += 1
+                    i = pend_i[s]
+                    if i < len(ps) and ps[i][0] + d <= f:
+                        dec = ps[i][1]
+                        m.book.decided(s, intended, dec, ps[i][0])
+                        pend_i[s] = i + 1
+                        if pend_i[s] > 256:
+                            del ps[:pend_i[s]]
+                            pend_i[s] = 0
+                    elif Dl >= quiet_at[s]:
+                        dec = 0
+                        if last_dec[s]:
+                            m.book.decided(s, intended, 0, intended)
+                    else:
+                        dec = last_dec[s]
+                    last_dec[s] = dec
+                    row.append(dec)
+                row = tuple(row)
+                prev = rows[-1] if rows else idle
+                rows.append(row)
+                rowb.append(K.row_bytes(row, w))
+                ch = wire.toggles(prev, row)
+                changes.append(ch)
+                m.delay(d)
+                k = syncs.open_k()
+                if k is not None and f > syncs.F[k] + d and \
+                        all(row[s] == SY for s in range(N) if Dl < quiet_at[s]):
+                    syncs.release(f)
+                    m.syncs += 1
+                # -- every console's helper: the latest seat's value in, then down its modem
+                slot = int(Dl * hz) % slots
+                for c in range(n):
+                    if not alive[c]:
+                        avail[c].append(INF)
+                        sent[c].append(INF)
+                        rdyA[c].append(INF)
+                        continue
+                    rdy = Dl + mx[c][slot]
+                    if rdy < rdy_prev[c]:
+                        rdy = rdy_prev[c]
+                    rdy_prev[c] = rdy
+                    t0 = rdy
+                    lp = last[c]
+                    same = ch == 0
+                    if same and lp and t0 <= lp[0] and lp[2] < wire.SPAN_MAX and \
+                            (cfg.edge_wire == "change" or lp[3]):
+                        ts, arr = lp[0], lp[1]
+                        last[c] = (lp[0], lp[1], lp[2] + 1, lp[3])
+                    else:
+                        if cfg.edge_wire == "change":
+                            size = wire.change_size(ch, tuple(changes[-1 - j] for j in range(1, kk + 1)
+                                                              if len(changes) > j))
+                        else:
+                            size = wire.SPAN if same else wire.ls_down_size(prev, row, w)
+                        ts, arr = dl[c].send(t0, size)
+                        last[c] = (ts, arr, 1, same)
+                    if arr is None:
+                        lostq[c].append(f)
+                        avail[c].append(INF)
+                    else:
+                        avail[c].append(arr)
+                        if lostq[c]:
+                            keep = []
+                            for u in lostq[c]:
+                                if f - u <= kk:
+                                    avail[c][u] = arr
+                                    m.repairs[c] += 1
+                                else:
+                                    keep.append(u)
+                            lostq[c] = keep
+                    sent[c].append(ts)
+                    rdyA[c].append(rdy)
+                if f % 600 == 0:
+                    for c in range(n):
+                        if alive[c]:
+                            for s in range(N):
+                                if s != c and Dl + net[s][c].eff(Dl) > rdyA[c][f] + 1e-6:
+                                    m.violations += 1
+            # -- every console steps frame g (LAG behind, so a lost packet's repair is known)
+            g = f - LAG
+            if g < 0 or g >= frames:
+                continue
+            for c in range(n):
+                if not alive[c]:
+                    continue
+                s = start[c][g]
+                if s >= drop_at[c]:
+                    alive[c] = False
+                    m.dropped.append(c)
+                    continue
+                a = avail[c][g]
+                if a == INF:
+                    a = self._goback(c, g, s, sent, avail, lostq, dl, up, down, base_dn, upser, m, drop_at, f)
+                    if a == INF:
+                        alive[c] = False
+                        m.dropped.append(c)
+                        continue
+                prevR = R[c][-1] if R[c] else None
+                target = Sarr[g] + (cfg.watcher_buffer_s if c >= N else 0.0)
+                waiting = syncs.in_wait(g)
+                if c >= N and cfg.watcher_skip_waits and prevR is not None and waiting and s > target + T0:
+                    rt = a if a > prevR else prevR      # a late watcher passes a wait frame at once (FREEZE)
+                    m.w_skipped += 1
+                    R[c].append(rt)
+                    m.apply(c, g, rowb[g])
+                    self._next(c, g, rt, 0.0, T, sync_i, syncs, sess, step_start)
+                    continue
+                # pacing: a console ahead of the schedule waits a field (at most one a second; any number while
+                # every player is on a load or wait screen, at the start, or for a watcher)
+                hold_to = s
+                if target - s > theta:
+                    if c >= N or waiting or s < cfg.warm_s:
+                        hold_to = s + ceil_fields(target - theta - s, T[c])
+                    elif s - self_hold[c] >= cfg.hold_every_s:
+                        hold_to = s + T[c]
+                        self_hold[c] = s
+                rt0 = s if a <= s else s + ceil_fields(a - s, T[c])
+                rt = rt0 if rt0 > hold_to else hold_to
+                if rt0 > s and rt0 >= hold_to:
+                    if waiting:
+                        leg, other = "sync", False
+                    elif rdyA[c][g] + base_dn[c] <= s:
+                        leg, other = "modem", False     # it would not have waited on a typical modem leg
+                    else:
+                        leg, other = "internet", True
+                    m.stall(c, s, rt0 - s, leg, other)
+                elif rt > s and c < N:
+                    m.stall(c, s, rt - s, "sync" if waiting else "pacing")
+                if rt < a - 1e-9:
+                    m.violations += 1
+                R[c].append(rt)
+                m.apply(c, g, rowb[g])
+                if c >= N:
+                    lag = rt - target
+                    if lag > m.w_lag_max and rt >= cfg.warm_s:
+                        m.w_lag_max = lag
+                self._next(c, g, rt, T[c], T, sync_i, syncs, sess, step_start)
+        t_end = max(R[c][-1] for c in range(n) if len(R[c]))
+        m.finish(sess, t_end, frames - d)
+        if self.keep_players:
+            self.players_trace = ([bytes(R[c]) for c in range(N)], rowb[:])
+        return m.summary(sess)
+
+    @staticmethod
+    def _next(c, g, rt, step, T, sync_i, syncs, sess, step_start):
+        """Console c's next step: a field on, plus its load after a sync point's frame."""
+        ns = rt + step
+        if sync_i[c] < len(syncs.F) and g == syncs.F[sync_i[c]]:
+            ns += ceil_fields(sess.loads[sync_i[c]][c], T[c])
+            sync_i[c] += 1
+        step_start(c, ns)
+
+    @staticmethod
+    def _goback(c, g, s, sent, avail, lostq, dl, up, down, base_dn, upser, m, drop_at, f):
+        """More than edge_k packets in a row lost: the hook sees the bad bytes (a check or an overrun) at its next
+        FIFO read and says so in its next up packet; its helper resends from there at once."""
+        ts = sent[c][g]
+        seen = ts + base_dn[c] + 2 * T0
+        if seen < s:
+            seen = s
+        if seen >= drop_at[c]:
+            return INF
+        tj = seen + upser + up[c].eff(seen)
+        m.gobacks[c] += 1
+        arr = tj + wire.FIFO / Lmod.MODEM_RATE + down[c].eff(tj)
+        if dl[c].floor < tj:
+            dl[c].floor = tj
+        for u in range(g, f + 1):
+            if avail[c][u] < arr or avail[c][u] == INF:
+                avail[c][u] = arr
+        lostq[c] = [u for u in lostq[c] if u > f]
+        return arr
