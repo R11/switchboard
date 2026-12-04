@@ -42,14 +42,27 @@ void nlc_escape(void)
     quiet(g_fps * 13u / 10u);
 }
 
+static void keep(char* text, int text_max, int* at, const char* line)
+{
+    for (const char* p = line; *p && *at < text_max - 2; ) text[(*at)++] = *p++;
+    if (*at < text_max - 1) text[(*at)++] = '\n';
+    text[*at] = '\0';
+}
+
 nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max)
 {
+    return nlc_cmd_text(cmd, info, info_max, 0, 0);
+}
+
+nlc_result_t nlc_cmd_text(const char* cmd, char* info, int info_max, char* text, int text_max)
+{
     char line[200];
-    int n = 0;
+    int n = 0, at = 0;
     uint8_t buf[32];
     uint32_t deadline;
 
     if (info && info_max > 0) info[0] = '\0';
+    if (text && text_max > 0) text[0] = '\0';
     nlc_saw_no_carrier = false;
     nlc_drain();
     saturn_io_write_raw((const uint8_t*)cmd, (int)strlen(cmd));
@@ -67,6 +80,7 @@ nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max)
             if (n == 0) continue;
             line[n] = '\0';
             n = 0;
+            if (text && text_max > 1) keep(text, text_max, &at, line);
             const char* colon = strstr(line, ": ");
             if (strncmp(line, "*NL", 3) == 0 && colon) {
                 if (info && info_max > 0) {

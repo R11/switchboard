@@ -59,14 +59,15 @@ int satc_call(uint8_t op, uint8_t fd, uint16_t flags, uint32_t len, uint32_t *ou
     return status(out);
 }
 
-static int buf_write(const char *s, int len)
+int satc_buf_write(const void *p, uint32_t len)
 {
-    uint32_t w, n = ((uint32_t)len + 3u) / 4u;
+    const uint8_t *s = p;
+    uint32_t w, n = (len + 3u) / 4u;
     if (satc_cmd(0x9100, 0, 0, (uint16_t)len, SATC_EHST, SATC_SPINS) || SATC_CR(0) || wait_bits(SATC_DRDY, SATC_SPINS))
         return SATC_TIMEOUT;
     for (uint32_t i = 0; i < n; i++) {
         w = 0;
-        for (int k = 0; k < 4; k++) w = (w << 8) | (i * 4u + (uint32_t)k < (uint32_t)len ? (uint8_t)s[i * 4 + k] : 0);
+        for (uint32_t k = 0; k < 4; k++) w = (w << 8) | (i * 4u + k < len ? s[i * 4u + k] : 0);
         DATA = w;
     }
     DATA = 0; DATA = 0;
@@ -85,7 +86,7 @@ int satc_buf_read(void *out, uint32_t len)
 int satc_str_call(uint8_t op, const char *s, uint16_t flags, uint32_t *out)
 {
     int len = (int)strlen(s);
-    if (buf_write(s, len)) return SATC_TIMEOUT;
+    if (satc_buf_write(s, (uint32_t)len)) return SATC_TIMEOUT;
     return satc_call(op, 0, flags, (uint32_t)len, out);
 }
 

@@ -27,6 +27,8 @@ void satc_cd_mode(void);
 int satc_call(uint8_t op, uint8_t fd, uint16_t flags, uint32_t len, uint32_t *out);
 int satc_str_call(uint8_t op, const char *s, uint16_t flags, uint32_t *out);
 int satc_buf_read(void *out, uint32_t len);
+/* Bytes to the Satiator's buffer (at most 2048) for the next call; 0 or SATC_TIMEOUT. */
+int satc_buf_write(const void *p, uint32_t len);
 
 /* Waits for the next V-blank-in edge (bounded). */
 void satc_vblank(void);
