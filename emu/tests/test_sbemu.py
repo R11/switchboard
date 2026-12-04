@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -178,7 +179,20 @@ class Running(Base):
         self.pad = checks.ports(self.cfg)["pad"]
 
     def tearDown(self):
+        pids = procs.read_pids(sbemu.pidfile(self.cfg))
         cli("--config", str(self.kit.ini), "stop", "--force")
+        left = [pids.get("sbemu"), pids.get("dlink")]   # killed without the code under test: a mutant may leave them
+        for f in Path(self.cfg["data"]).glob("run-*/mac/fake.json"):
+            try:
+                left.append(json.loads(f.read_text())["pid"])
+            except (OSError, ValueError, KeyError):
+                pass
+        for pid in {int(p) for p in left if p} - {os.getpid()}:
+            try:
+                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                os.waitpid(pid, os.WNOHANG)
+            except (OSError, ChildProcessError):
+                pass
         os.environ.pop("FAKE_DLINK_DEAF", None)
         super().tearDown()
 
