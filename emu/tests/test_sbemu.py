@@ -110,6 +110,23 @@ class Setup(Base):
         self.assertTrue(os.path.samefile(cfg["bios"], self.kit.bios))
         self.assertTrue(os.path.samefile(cfg["core"], self.kit.worker / checks.core_name()))
 
+    def test_relative_paths_are_from_the_cwd_not_the_ini(self):
+        (self.kit.root / "sp ace").mkdir()
+        rel = ["--config", "sp ace/rel.ini", "setup", "--quick"]
+        cwd = os.getcwd()
+        os.chdir(self.kit.root)
+        try:
+            args = self.kit.args()[3:]
+            for k, v in (("--sd", "sd"), ("--bios", "bios"), ("--worker", "kit/beetle-modem")):
+                args[args.index(k) + 1] = v
+            rc, out = cli(*rel + args)
+            self.assertEqual(rc, 0, out)
+            rc, out = cli(*rel)                         # the written ini checks again
+            self.assertEqual(rc, 0, out)
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(os.path.samefile(checks.load(self.kit.root / "sp ace" / "rel.ini")["sd"], self.kit.sd))
+
     def test_a_bad_bios_hash_fails_and_writes_nothing(self):
         (self.kit.bios / "mpr-17933.bin").write_bytes(os.urandom(checks.BIOS_SIZE))
         bios = self.errors(checks.check_bios(self.kit.bios), "bios")

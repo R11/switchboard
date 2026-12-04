@@ -47,7 +47,7 @@ def setup(a):
         if v is None:
             continue
         if k in checks.PATH_KEYS:
-            v = checks.abspath(v)
+            v = checks.abspath(v, os.getcwd())
         cfg[k] = v
     if cfg.get("bios") and Path(cfg["bios"]).is_file():
         cfg["bios"] = str(Path(cfg["bios"]).parent)
