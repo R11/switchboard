@@ -80,7 +80,8 @@ class Gate:
         self.mine = dict(op="gate", md5=self.lab.helper_md5, commit=self.lab.commit(),
                          linktest="%s/%s" % (_s(r.get("version")), _s(r.get("commit"))),
                          front=self.report.get("front"), console=self.lab.label)
-        self.lab._peer_send(self.mine)
+        # the peer's gate may be in already: say so, or it resends its own for the whole session (N10)
+        self.lab._peer_send(dict(self.mine, have_yours=bool(self.lab.peer_state.get("gate"))))
         self.peer_changed()
         self.write_report()
         self.lab.log.write("events", ev="gate_pass", console=X)

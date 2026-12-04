@@ -682,6 +682,19 @@ class Peers(LabCase):
         for x in (a, b):
             self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
 
+    def test_the_gate_handshake_settles_when_the_other_gate_comes_first(self):
+        """Rehearsal 1, N10: B resent its gate every second for the whole session (A got 497 in 529 s). A's own
+        gate went out after B's had come in, but without have_yours, and A never sent another."""
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
+                                                                                         groups=10))]
+        a, b = self.pair(plan)
+        a.disc.cfg["sd_write_s"] = 4.0                            # A's IDENT window is slow: B's gate comes first
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 120), (a.outcomes(), b.outcomes()))
+        self.run_until(lambda: False, 30)
+        got = [len([e for e in x.events() if e.get("ev") == "peer" and e.get("op") == "gate"]) for x in (a, b)]
+        self.assertLess(max(got), 6, got)
+        self.assertTrue(a.lab.peer_state["gate"].get("have_yours") and b.lab.peer_state["gate"].get("have_yours"))
+
     def test_a_different_helper_on_the_other_side_stops_both(self):
         plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
                                                                                          groups=10))]
