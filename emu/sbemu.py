@@ -212,14 +212,17 @@ def stop(a, cfg):
     if not pids:
         print("not running")
         return 0
-    answered = padserver.ctl(checks.ports(cfg)["pad"], ["quit"], timeout=10) is not None
+    r = padserver.ctl(checks.ports(cfg)["pad"], ["quit"], timeout=10)
+    answered = r not in (None, padserver.BUSY)
     end = time.monotonic() + 30
     while answered and procs.alive(pids.get("sbemu")) and time.monotonic() < end:
         time.sleep(0.2)
     left = [k for k in ("dlink", "sbemu") if procs.alive(pids.get(k))]
     if left and not (answered or a.force):
-        print("pid file %s names live pids %s but nothing answers on the pad port; if they are sbemu's, run "
-              "stop --force" % (pf, ", ".join("%s %s" % (k, pids[k]) for k in left)))
+        print("pid file %s names live pids %s but %s; if they are sbemu's, run stop --force"
+              % (pf, ", ".join("%s %s" % (k, pids[k]) for k in left),
+                 "the pad server is busy and did not answer quit" if r == padserver.BUSY else
+                 "nothing answers on the pad port"))
         return 1
     for k in left:
         procs.kill(pids[k])
@@ -296,7 +299,7 @@ def main(argv=None):
         return page(cfg)
     got = padserver.ctl(checks.ports(cfg)["pad"], a.words)
     print("not running" if got is None else got)
-    return 1 if got is None else 0
+    return 1 if got in (None, padserver.BUSY) or got.startswith("error") else 0
 
 
 if __name__ == "__main__":

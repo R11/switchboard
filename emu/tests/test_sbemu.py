@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -27,6 +28,7 @@ sys.path.insert(0, str(REPO / "helper" / "tests"))
 checks = importlib.import_module("checks")
 procs = importlib.import_module("procs")
 sbemu = importlib.import_module("sbemu")
+padserver = importlib.import_module("padserver")
 
 
 def free_ports(n):
@@ -185,6 +187,22 @@ class Setup(Base):
         self.assertEqual(got[0], "203.0.113.9")
 
 
+class PadErrors(unittest.TestCase):
+    def test_a_console_that_is_gone_answers_error_not_ok(self):
+        dl, port = free_ports(2)                        # nothing listens on dl: dlink is gone
+        pad = padserver.Pad(dl)
+        threading.Thread(target=pad.run, daemon=True).start()
+        srv, stop = padserver.listen(port), threading.Event()
+        threading.Thread(target=padserver.serve_ctl, args=(srv, pad, ["a/x.cue"], stop), daemon=True).start()
+        try:
+            for w in (["tap", "A"], ["hold", "A", "3"], ["disc", "0"], ["shot"], ["status"]):
+                got = padserver.ctl(port, w, timeout=30)
+                self.assertTrue(got.startswith("error"), (w, got))
+        finally:
+            stop.set()
+            srv.close()
+
+
 class Running(Base):
     def setUp(self):
         super().setUp()
@@ -286,6 +304,25 @@ class Running(Base):
             self.assertTrue(self.wait_dead(p.pid, secs=10))
         finally:
             procs.end(p)
+
+    def test_stop_during_a_long_hold_is_prompt(self):
+        pids = self.start()
+        held = []
+        t = threading.Thread(target=lambda: held.append(padserver.ctl(self.pad, ["hold", "A", "12000"])))
+        t.start()                                       # 20 s in the fake
+        end = time.monotonic() + 10
+        while not any(r.get("frames") == 12000 for r in self.requests()):
+            self.assertLess(time.monotonic(), end, "the hold never reached the console")
+            time.sleep(0.1)
+        rc, out = cli("--config", str(self.kit.ini), "status")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("busy", out)
+        t0 = time.monotonic()
+        rc, out = cli("--config", str(self.kit.ini), "stop")
+        self.assertEqual(rc, 0, out)
+        self.assertLess(time.monotonic() - t0, 5, out)
+        self.assertTrue(self.wait_dead(pids["sbemu"], pids["dlink"], secs=5), pids)
+        t.join(30)
 
     def test_ctl_speaks_the_pad_protocol(self):
         self.start()

@@ -404,6 +404,7 @@ class Rig:
             threading.Thread(target=self.line_loop, daemon=True).start()
         self.stderr_log, self.stderr_pos, self.stderr_at = self.out / "worker-stderr.log", 0, 0.0
         self.force_off = False
+        self.quitting = threading.Event()
         self.watch, self.watched, self.wlog = [], {}, None
 
     def say(self, msg):
@@ -597,7 +598,10 @@ class Rig:
             for line in f:
                 done = threading.Event()
                 box = {}
-                self.ctl.put((json.loads(line), done, box))
+                req = json.loads(line)
+                if req.get("quit"):
+                    self.quitting.set()
+                self.ctl.put((req, done, box))
                 done.wait()
                 f.write(json.dumps(box) + "\n")
                 f.flush()
@@ -666,6 +670,8 @@ class Rig:
             else:
                 n = int(req.get("frames", 1))
                 for i in range(n):
+                    if self.quitting.is_set():      # a long hold must not keep quit waiting
+                        break
                     shot = req.get("shot") if i == n - 1 else None
                     self.step(1, req.get("buttons", []), shot)
                     next_t = max(next_t + 1 / FPS, time.time() - 0.1)

@@ -121,14 +121,22 @@ class Pad:
         box, done = {}, threading.Event()
         with self.lock:
             self.jobs.append((req, box, done))
-        done.wait(120)
+        if not done.wait(120 + int(req.get("frames", 0)) / FPS):
+            box.setdefault("error", "the console did not answer")
+        return box
+
+    def must(self, req):
+        """do(), raising the console's error (dlink gone, no answer) instead of returning it."""
+        box = self.do(req)
+        if box.get("error"):
+            raise RuntimeError(box["error"])
         return box
 
 
 def swap(pad, n, name):
     for raw in (dict(eject=True), dict(disc=n), dict(eject=False), dict(reset=True)):
-        pad.do(dict(raw=raw))
-        pad.do(dict(frames=10))
+        pad.must(dict(raw=raw))
+        pad.must(dict(frames=10))
     say("disc %d (%s) in, reset" % (n, name))
 
 
@@ -169,17 +177,17 @@ def handle(pad, w, ds):
         for b in w[1:]:
             ids = [BTN[x.upper()] for x in b.split("+")]
             held = 6 if b.upper() in ("UP", "DOWN", "LEFT", "RIGHT") else 14
-            pad.do(dict(frames=held, buttons=ids))
-            pad.do(dict(frames=12))
+            pad.must(dict(frames=held, buttons=ids))
+            pad.must(dict(frames=12))
         return "tapped %s" % " ".join(w[1:])
     if w[0] == "hold":
-        pad.do(dict(frames=int(w[2]) if len(w) > 2 else 30, buttons=[BTN[x.upper()] for x in w[1].split("+")]))
+        pad.must(dict(frames=int(w[2]) if len(w) > 2 else 30, buttons=[BTN[x.upper()] for x in w[1].split("+")]))
         return "held %s" % w[1]
     if w[0] == "shot":
         label = w[1] if len(w) > 1 else "shot"
-        return pad.do(dict(frames=1, shot="%s_%s.png" % (time.strftime("%H%M%S"), label))).get("shot")
+        return pad.must(dict(frames=1, shot="%s_%s.png" % (time.strftime("%H%M%S"), label))).get("shot")
     if w[0] == "status":
-        return json.dumps(dict(pad.do(dict(status=True)), mode=pad.mode))
+        return json.dumps(dict(pad.must(dict(status=True)), mode=pad.mode))
     if w[0] == "disc":
         n = int(w[1])
         swap(pad, n, Path(ds[n]).parent.name)
@@ -215,44 +223,62 @@ def listen(port):
 
 
 def serve_ctl(srv, pad, ds, stop=None, quit_ok=False):
-    """Answer commands until `stop` is set (or, with quit_ok, a client sends quit)."""
+    """Answer commands until `stop` is set (or, with quit_ok, a client sends quit). Commands run one at a time, each
+    client on its own thread, so quit is answered while a long one runs."""
     stop = stop or threading.Event()
+    one = threading.Lock()
     srv.settimeout(0.5)
     while not stop.is_set():
         try:
             c, _ = srv.accept()
         except socket.timeout:
             continue
-        c.settimeout(None)
-        f = c.makefile("rw")
-        try:
-            line = f.readline().split()
-            if line and quit_ok and line[0] == "quit":
-                r = "stopping"
-                stop.set()
-            elif line:
-                r = handle(pad, line, ds)
-            if line:
-                say("ctl %s -> %s" % (" ".join(line), r))
-                f.write("%s\n" % r)
-                f.flush()
-        except Exception as e:
-            try:
-                f.write("error %s\n" % e)
-                f.flush()
-            except OSError:
-                pass
-        c.close()
+        threading.Thread(target=answer, args=(c, pad, ds, stop, quit_ok, one), daemon=True).start()
 
 
-def ctl(port, words, timeout=130):
-    """The pad server's answer to one command, or None when nothing listens on the port."""
+def answer(c, pad, ds, stop, quit_ok, one):
+    c.settimeout(None)
+    f = c.makefile("rw")
     try:
-        s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        line = f.readline().split()
+        if line and quit_ok and line[0] == "quit":
+            r = "stopping"
+            stop.set()
+        elif line:
+            with one:
+                r = handle(pad, line, ds)
+        if line:
+            say("ctl %s -> %s" % (" ".join(line), r))
+            f.write("%s\n" % r)
+            f.flush()
+    except Exception as e:
+        try:
+            f.write("error %s\n" % e)
+            f.flush()
+        except OSError:
+            pass
+    c.close()
+
+
+BUSY = "busy: no answer in time"
+
+
+def ctl(port, words, timeout=None):
+    """The pad server's answer to one command: None when nothing listens on the port, BUSY when it does not answer in
+    `timeout` seconds (default 130, plus a hold's frames)."""
+    if timeout is None:
+        n = words[2] if words[:1] == ["hold"] and len(words) > 2 else ""
+        timeout = 130 + (int(n) / FPS if n.isdigit() else 0)
+    try:
+        s = socket.create_connection(("127.0.0.1", port), timeout=5)
     except OSError:
         return None
     with s:
+        s.settimeout(timeout)
         f = s.makefile("rw")
-        f.write(" ".join(words) + "\n")
-        f.flush()
-        return f.readline().strip()
+        try:
+            f.write(" ".join(words) + "\n")
+            f.flush()
+            return f.readline().strip()
+        except OSError:
+            return BUSY
