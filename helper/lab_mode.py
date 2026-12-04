@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import random
+import struct
 import time
 
 import lab_check
@@ -289,7 +290,22 @@ class Lab:
         runner = s.runners.get(r.step.probe)
         if runner is not None and hasattr(runner, "raw_in"):
             runner.raw_in(r, s, data)
+        # the window ends with the disc's RESULT back on the stream: B4, its length, 29, our session. lsnet's bytes
+        # before it are not the stream, so the parser starts at that head (a parser fed them could sit inside a
+        # false long packet until the RESULT's resends fill it)
         if self.raw_ctl is None:
+            self.raw_tail = getattr(self, "raw_tail", b"")[-8:] + bytes(data)
+            sig = struct.pack(">BI", 0x29, s.session)
+            at = -1
+            for k in range(len(self.raw_tail)):
+                if self.raw_tail[k] == self.sb.LT_CTRL and (self.raw_tail[k + 2:k + 7] == sig or
+                                                            (self.raw_tail[k + 1:k + 2] == b"\x00" and
+                                                             self.raw_tail[k + 4:k + 9] == sig)):
+                    at = k
+                    break
+            if at < 0:
+                return True
+            data, self.raw_tail = self.raw_tail[at:], b""
             self.raw_ctl = self.sb.LtParser({self.sb.LT_CTRL: 4})
         for sync, head, total in self.raw_ctl.feed(data):
             if head and 0x28 <= head[0] <= 0x2D:
@@ -297,7 +313,7 @@ class Lab:
                 if m is not None and m.get("session") == s.session:
                     s.on_msg(m)
         if not s.in_raw():
-            self.raw_ctl = None
+            self.raw_ctl, self.raw_tail = None, b""
         return True
 
     def on_packet(self, sync, head, total):

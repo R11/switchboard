@@ -399,11 +399,12 @@ class Window(unittest.TestCase):
             h.lt.deliver = lambda b: out.append(b) or True
             h.saturn_caps = lw.CAP_LAB
             h.lt.begin(lw.go_body(b"CONNECT 2400", b"", build=b"x"))         # 240 B/s: a 512-byte window
-            for k in range(80):
+            for k in range(150):
                 lab.stamps.on_up(sb.LtParser(lw.LAB_MIN).feed(lw.b5(k, (k, 0), total=16))[0][1], 16)
             echoes = [p for p in out if p[0] == lw.B6]
-            self.assertLess(len(echoes), 40)
-            self.assertGreater(h.lt.tot["dropped"], 0)
+            self.assertEqual(len(echoes[0]), 5)                    # B6 is the 5-byte minimum
+            self.assertLessEqual(len(echoes), sb.LT_WIN_PKTS)      # nothing unacknowledged past the window
+            self.assertEqual(h.lt.tot["dropped"], 150 - len(echoes))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

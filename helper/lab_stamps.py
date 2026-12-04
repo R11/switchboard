@@ -67,10 +67,9 @@ class Stamps:
             ln["last"] = v["seq"]
         lab.log.write("stamps", ev="up", seq=v["seq"], tx=list(v["tx"]), size=total,
                       rx=[v["src"], v["rx_seq"], v["rx"][0], v["rx"][1]], h2=h2, w2=w2)
-        size = total if (ln is None or ln["dir"] in (1, 2)) else 5
         s = lab.session
         if s is not None and not s.holding():
-            echo = lab.sb.lt_pack(lw.B6, struct.pack(">H", v["seq"]), size)
+            echo = lw.b6(v["seq"])          # 5 bytes, as labdrive: B5 + B6 + B7 at a field each fit 1440 B/s
             if lab.port.data(echo) and ln is not None:
                 ln["echoes"] += 1
         p = lab.peer()
@@ -93,8 +92,7 @@ class Stamps:
             delivered = False
             if s is not None and s.run is not None and s.run.step.probe == lw.P_LINE and s.run.state == "running" \
                     and not s.holding():
-                b7 = lab.sb.lt_pack(lw.B7, struct.pack(">BHHHB", p.idx & 0xFF, seq, f, frt, 0),
-                                    max(11, min(total, lab.sb.LT_MAX)))
+                b7 = lw.b7(p.idx & 0xFF, seq, f, frt)     # 11 bytes
                 delivered = lab.port.data(b7)
                 if delivered and self.line is not None:
                     self.line["peer_out"] += 1

@@ -588,6 +588,7 @@ class Client:
         now = d.clock()
         if self.sock is None and d.connect_at is not None and now >= d.connect_at and not d.silent():
             self.sock = socket.create_connection(self.addr)
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)    # as the helper's side: no Nagle wait
             self.sock.setblocking(False)
             d.on_connected()
             hello, go = d.hello_frames()
