@@ -288,6 +288,11 @@ class Ticks(LabCase):
             self.assertEqual(r.outcome, "done" if ok else "incomplete", (tpf, r.why))
             if not ok:
                 self.assertIn("ticks per field x16 %d out of range" % tpf, r.why)
+        # rehearsal 1, N2: END has no field inside it, so no tick to measure; only END may say 0 for that
+        b = self.bench(cfg=disc_cfg(tpf16={"END": 0}), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT),
+                                                             ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 60), b.outcomes())
+        self.assertEqual(b.lab.session.history[1].outcome, "done", b.lab.session.history[1].why)
         off = ls.Step("S4 XOR irq off", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10, irq=0), budget=30)
         b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), off])
         self.assertTrue(self.run_until(ended(b), 60), b.outcomes())

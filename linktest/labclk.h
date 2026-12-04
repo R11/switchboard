@@ -18,7 +18,7 @@ void labclk_now(uint32_t* field, uint16_t* frt);
 void labclk_put(uint8_t* b, int* o);
 /* FRT ticks per field x16 over the clean fields since the last restart (0: none yet). */
 uint32_t labclk_tpf16(int restart);
-/* phi/8 (on) or back to phi/128 for a timed span: the field's ticks across it are left out. */
+/* phi/8 (on) or back to phi/128 for a timed span: the span's extra ticks are taken off its field's. */
 void labclk_fast(int on);
 /* Waits for the next field: the interrupt's, or with it off the polled edge's (tick_quiet), bounded. */
 void labclk_next_field(void);

@@ -17,15 +17,18 @@ volatile uint32_t lab_fields;
 volatile uint8_t lab_clk_on;
 static volatile uint16_t s_latch;
 static volatile uint32_t s_sum, s_n;
+static volatile uint16_t s_fast_extra;  /* ticks the timed phi/8 spans added to this field past its phi/128 ones */
 static volatile uint8_t s_skip = 2;
+static uint16_t s_fast_at;
 static void* s_old;
 
 static uint16_t frt_raw(void) { uint8_t h = FRT_FRCH; return (uint16_t)(h << 8 | FRT_FRCL); }
 
 static void vblank_in(void)
 {
-    uint16_t t = frt_raw(), d = (uint16_t)(t - s_latch);
+    uint16_t t = frt_raw(), d = (uint16_t)(t - s_latch - s_fast_extra);
     s_latch = t;
+    s_fast_extra = 0;
     lab_fields++;
     if (s_skip) s_skip--;
     else { s_sum += d; s_n++; }
@@ -113,10 +116,21 @@ void labclk_fast(int on)
 {
     uint32_t sr = sr_get();
     sr_set(sr | 0xF0);
+    /* the span's ticks counted 16 a phi/128 tick: 15 of each 16 come off the field's, which stays a sample (a timed
+     * group every few microseconds left none: rehearsal 1, N2). A span is microseconds to milliseconds; one near a
+     * whole field would wrap the u16 field ticks. */
+    if (on) s_fast_at = frt_raw();
     FRT_TCR = on ? 0x00 : 0x02;
-    s_skip = 1;
+    if (!on) {
+        uint16_t n = (uint16_t)(frt_raw() - s_fast_at);
+        s_fast_extra = (uint16_t)(s_fast_extra + n - n / 16u);
+    }
     sr_set(sr);
 }
+
+#ifdef LAB_HOST_TEST
+void labclk_test_vblank(void) { vblank_in(); }
+#endif
 
 void labclk_next_field(void)
 {

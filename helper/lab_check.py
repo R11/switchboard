@@ -3,8 +3,9 @@ should have made is there and in range. A step that fails it repeats once at onc
 scheduler does that); every check, passed or not, goes to check.jsonl.
 
 What each probe must give (the disc's result, section 9's layouts as labwire decodes them, and the helper's own):
-  every step  the common block: end after start, ticks per field x16 in a video range, fields missed 0 (a DIAL: no
-              more than its own modem I/O kept from the polled count), the parts' common blocks all the same
+  every step  the common block: end after start, ticks per field x16 in a video range (0 only with irq 0, or END,
+              which has no field in it), fields missed 0 (a DIAL: no more than its own modem I/O kept from the
+              polled count), the parts' common blocks all the same
   IDENT       version, commit, LT_GO v2, lab ver 1 (the gate judges the rest)
   LINE        packets both ways; round trips (n > 0, min <= median <= p90 <= p99 <= max); stamped: B5s came, and
               each was echoed (and forwarded, with a lab peer)
@@ -48,7 +49,8 @@ class Checker:
             if com["end"][0] < com["start"][0]:
                 p.append("the common block ends before it starts")
             irq_off = run.params.get("irq", 1) == 0           # R16: no interrupt, so no ticks per field
-            if not (irq_off and com["tpf16"] == 0) and not TPF16_RANGE[0] <= com["tpf16"] <= TPF16_RANGE[1]:
+            no_field = probe == lw.P_END                        # END runs inside one field: nothing to measure
+            if not ((irq_off or no_field) and com["tpf16"] == 0) and                     not TPF16_RANGE[0] <= com["tpf16"] <= TPF16_RANGE[1]:
                 p.append("ticks per field x16 %d out of range" % com["tpf16"])
             sd = [x for x in run.helper.get("sddone", []) if x.get("inside")]     # windows within the block only
             # a DIAL's blocking modem I/O (saturn-io waits on the UART) keeps the polled count still while the

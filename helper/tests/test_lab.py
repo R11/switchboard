@@ -610,24 +610,33 @@ class Steps(unittest.TestCase):
 
 
 class LabClk(unittest.TestCase):
-    def test_with_the_interrupt_off_the_next_field_is_the_polled_edge(self):
-        """irq 0 (R16): labclk_next_field polls tick_quiet, so it ends on the polled field edge, not after its whole
-        bound with nothing read (review of #27, finding 5)."""
+    def clk(self, *args):
         cc = shutil.which("cc")
         if not cc:
             raise unittest.SkipTest("no host cc")
         tmp = tempfile.mkdtemp()
         try:
             exe = os.path.join(tmp, "clabclk")
-            subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-O1", "-I", REPO, "-I",
+            subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-O1", "-DLAB_HOST_TEST", "-I", REPO, "-I",
                                    os.path.join(REPO, "linktest"), "-include",
                                    os.path.join(HERE, "stub", "labclk_io.h"), "-o", exe,
                                    os.path.join(HERE, "clabclk_main.c"), os.path.join(REPO, "linktest", "labclk.c")])
-            out = subprocess.run([exe], stdout=subprocess.PIPE, universal_newlines=True, check=True,
-                                 timeout=60).stdout.split()
+            return subprocess.run([exe] + list(args), stdout=subprocess.PIPE, universal_newlines=True, check=True,
+                                  timeout=60).stdout.split()
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        self.assertEqual(out, ["40", "1"])
+
+    def test_with_the_interrupt_off_the_next_field_is_the_polled_edge(self):
+        """irq 0 (R16): labclk_next_field polls tick_quiet, so it ends on the polled field edge, not after its whole
+        bound with nothing read (review of #27, finding 5)."""
+        self.assertEqual(self.clk(), ["40", "1"])
+
+    def test_ticks_per_field_survive_timed_spans_in_every_field(self):
+        """Rehearsal 1, N2: XOR and DECODE time a span at phi/8 every few microseconds, and each span dropped the next
+        field's sample, so their ticks per field read 0 with the interrupt on. A span's extra ticks (15 of every 16
+        counted at phi/8) come off the field's instead, so every field is a sample and the rate is the field's."""
+        for spans in ("0", "1", "30"):
+            self.assertEqual(self.clk("tpf", spans), [str(3730 * 16)], spans)
 
 
 if __name__ == "__main__":
