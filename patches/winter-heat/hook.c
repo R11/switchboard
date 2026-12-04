@@ -19,6 +19,8 @@
 #define FIELDS     0x06061DC4                       /* +1 a field (the callback): the events' clock */
 #define FIELDS109  0x06061DD0                       /* +109 a field */
 #define MAILBOX    ((volatile unsigned long *)0x06003FF8)      /* [0] session seed, [1] START seed 4C53 <seats> 02 */
+#define CD_HIRQ    0x25890008
+#define CD_CR1     0x25890018
 
 #define PLAYERS 4
 #define PER_N   30
@@ -30,6 +32,8 @@
 #define LS_SEATS   PLAYERS
 #define LS_PADW    2
 #define LS_RX_ATTR T2 __attribute__((noinline))
+#define LS_PARTS
+#define LS_FREEZE
 #ifdef HARNESS
 #define LS_MB      0x26003E00       /* rig/lsharness.py's mailbox, past the hook in the IP tail */
 #define LS_PADLOG
@@ -66,11 +70,13 @@ const unsigned long MB_HARNESS = 0x06003E00;         /* hook.ld: the hook must e
 
 static unsigned long ls_hash(void)
 {
-    unsigned long v = L(0x060FFF3C) ^ L(0x06061DC8);   /* slRandom's state and the main loop's frame clock */
+    return ls_fold(L(0x060FFF3C) ^ L(0x06061DC8));     /* slRandom's state and the main loop's frame clock */
+}
 
-    v ^= v >> 16;
-    v ^= v >> 8;
-    return v ^ v >> 6;
+/* The drive's status code, and HIRQ's PEND (a CD-DA play ended): read in main-loop context, as the game's CDC calls. */
+static unsigned long ls_part(int p)
+{
+    return p == 1 ? B(FPF) : p == 2 ? L(FIELDS) : (W(CD_CR1) >> 8 & 0x0F) | (W(CD_HIRQ) & 0x10);
 }
 
 /* SGL's idle callback (gbr+972, called in slSynch's wait for the vblank): the 16-byte FIFO is read through the frame,
@@ -237,7 +243,8 @@ void hook_vbl(void)
         G.f_last = digital(p);
         G.f_any |= G.f_last;
     }
-    VBL_CB();
+    if (!ls_waiting())
+        VBL_CB();
 }
 
 /* The shared save (a lockstep session): the switchboard leaves the host's WINTER_HEAT at SAVE_STAGE, hook_boot moves

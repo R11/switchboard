@@ -247,6 +247,73 @@ class Relay(unittest.TestCase):
         self.assertEqual((self.r.desync, self.r.first_desync), (2, (8, {0: 5, 1: 5, 2: 6})))
 
 
+class CheckParts(unittest.TestCase):
+    """A hook built with LS_PARTS sends its check in four parts by run (state, fields per frame, a field count, the CD
+    status) and says so in a wait's packets; the host's report names the part that differed first."""
+
+    def test_a_waits_packet_says_parts_and_a_checks_value_never_does(self):
+        f = sb.LsFeed(0, 2, 3, Clock(), 2)
+        f.feed(sb.ls_up(0, 0, sb.LS_VALID | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertFalse(f.parts)                       # a check of 1 at run 0
+        f.feed(sb.ls_up(1, 0, sb.LS_STALL, 2, True, sb.LS_LEAD_NONE))
+        self.assertFalse(f.parts)                       # an older hook's wait
+        f.feed(sb.ls_up(1, 0, sb.LS_STALL | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertTrue(f.parts)
+        self.assertIn("checks in parts", f.hook_text())
+
+    def relay(self):
+        r = sb.LsRelay(2, 2, Clock())
+        r.parts = True
+        return r
+
+    def both(self, r, frame, a, b):
+        r.put_hash(0, frame, a)
+        r.put_hash(1, frame, b)
+
+    def test_the_first_differing_part_and_the_last_equal_check_before_it(self):
+        r = self.relay()
+        for f in (0, 4, 8, 12, 16, 20):                 # state fpf fields cd state fpf
+            self.both(r, f, 3, 3)
+        self.both(r, 24, 5, 6)                          # fields
+        self.both(r, 32, 7, 8)                          # state
+        self.assertEqual(r.desync, 2)
+        self.assertEqual(r.first_desync, (24, {0: 5, 1: 6}))
+        self.assertEqual(r.part_first, {"fields": (24, 8), "state": (32, 16)})
+        self.assertIn("checks first differed: state 32 (equal at 16), fpf -, fields 24 (equal at 8); cd differed 0 "
+                      "times", r.parts_text())
+
+    def test_a_cd_status_that_differs_is_a_hint_not_a_desync(self):
+        r = self.relay()
+        self.both(r, 12, 1, 3)                          # cd
+        self.both(r, 28, 1, 2)
+        self.assertEqual((r.desync, r.first_desync, r.hints), (0, None, 2))
+        self.assertIn("cd differed 2 times (first cd 12)", r.parts_text())
+        old = sb.LsRelay(2, 2, Clock())                 # a hook with one check: run 12 is the state's
+        self.both(old, 12, 1, 3)
+        self.assertEqual((old.desync, old.hints, old.parts_text()), (1, 0, ""))
+
+    def test_a_check_is_equal_only_once_every_console_has_sent_it(self):
+        r = sb.LsRelay(3, 2, Clock())
+        r.parts = True
+        for s in range(3):
+            r.put_hash(s, 0, 1)
+        r.put_hash(0, 16, 1)
+        r.put_hash(1, 16, 1)                            # the third console's check for 16 is not in yet
+        r.put_hash(2, 32, 2)
+        r.put_hash(0, 32, 1)
+        self.assertEqual(r.part_first, {"state": (32, 0)})
+
+    def test_the_host_takes_parts_from_its_own_saturn(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.feed = sb.LsFeed(0, 2, 3, Clock(), 2)
+        ls.relay = self.relay()
+        ls.relay.parts = False
+        ls.host, ls.src, ls.left, ls.stats, ls.inputs = True, 0, False, {}, {}
+        ls.pump = ls._emit = lambda: None
+        ls.from_saturn(sb.ls_up(0, 0, sb.LS_STALL | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertTrue(ls.relay.parts)
+
+
 class LiveSeats(unittest.TestCase):
     """A port plays whichever console the host says, from the next frame it bundles; bundles already made never change."""
 
