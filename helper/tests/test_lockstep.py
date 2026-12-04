@@ -1129,23 +1129,41 @@ class DelayLoop(unittest.TestCase):
         self.assertEqual(f.need, 4 + sb.LS_DELAY_MARGIN)
         self.assertIsNone(f.loop)
 
-    def test_a_slow_spells_loop_does_not_outlive_it(self):
-        clock = Clock()
-        f = sb.LsFeed(1, 2, 4, clock)
-        f.fps, f.fps_mark = 60.0, (clock.t + 1e6, 0)
+    def play(self, f, clock, runs, legs, sched, delay=20):
+        """Runs `runs` at 60 a second at `delay`: each run's pad in, and the bundle that plays it back legs(r) s later
+        with no lead (the host's last pad in)."""
+        for r in runs:
+            f.feed(sb.ls_up(r, 0x10, 0))
+            sched[r + delay] = clock.t + legs(r)
+            for fr in sorted(k for k, t in sched.items() if t <= clock.t):
+                f.add(fr, bytes([0, 0x10]), fr, 0.0)
+                del sched[fr]
+            f.out()
+            clock.t += 1 / 60.0
 
-        def wait(r, leg):
-            f.pframe[r], f.lead[r], f.pad_t[r] = r, 0.0, clock.t - leg
-            f.sent_at[r], f.waiting = clock.t, r
-            clock.t += 0.05
-            f._waited(clock.t)
-        for r in range(10, 15):
-            wait(r, 0.5)
-        self.assertGreater(f.loop, 0.4)
-        clock.t += sb.LS_RTT_STALE_S                    # the spell is over: the next loop is 155 ms again
-        wait(20, 0.105)
-        self.assertAlmostEqual(f.loop, 0.155, places=6)
-        self.assertEqual(f.need, 10 + sb.LS_DELAY_MARGIN)   # 9.3 frames
+    def test_a_wait_does_not_ratchet_the_ask_past_the_loop(self):
+        """A wait happens only on a bundle later than the delay covers, so a loop timed on waits alone is always the
+        delay or more: each wait asked for the delay plus the margin and the delay climbed to the cap. The ask takes
+        a high share of every bundle's loop instead."""
+        clock = Clock()
+        f = sb.LsFeed(1, 2, 20, clock)
+        f.fps, f.fps_mark = 60.0, (clock.t + 1e6, 0)
+        f.credit, f.burst_max = 10 ** 6, 10 ** 6
+        for fr in range(20):
+            f.add(fr, bytes(2), fr, 0.0)
+        f.rtt = 0.05
+        sched = {}
+        self.play(f, clock, range(0, 300), lambda r: 0.095, sched)     # 95 ms back from the host, every bundle
+        self.play(f, clock, [300], lambda r: 0.500, sched)             # then one 500 ms spike: the Saturn waits on 320
+        self.play(f, clock, range(301, 320), lambda r: 0.095, sched)
+        f.feed(sb.ls_up(320, 0x10, sb.LS_STALL))
+        clock.t = sched.pop(320)
+        f.add(320, bytes([0, 0x10]), 320, 0.0)
+        f.out()
+        clock.t += 0.05
+        f.feed(sb.ls_up(321, 0x10, 0))
+        self.assertEqual(f.waits, 1)
+        self.assertEqual(f.need, 9 + sb.LS_DELAY_MARGIN)   # (0.095 + 0.05) x 60 = 8.7 frames, not the spike's 33
 
     def test_the_host_knows_the_pad_frame_each_bundle_plays(self):
         r = sb.LsRelay(2, 1, Clock())

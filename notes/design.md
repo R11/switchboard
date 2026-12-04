@@ -691,19 +691,21 @@ pieces a window apart. A packet that ends in A9 is followed by 00: the hooks tak
 a packet as RESET's second byte, so a skipped packet ending in A9 would cost the next packet its sync. A repeat for a
 bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trips ago (a modem line holds bundles
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
-Saturn's waits two ways: the modem's round trip (bundle sent to the wait's end), which paces the line and its go-backs,
-and the loop the delay has to cover (the Saturn's pad reaching its helper to the end of its wait on the bundle that
-plays that pad: to the host, the host's gather, back, then the modem; LS_BUNDLE's trailer, or the host's own relay,
-says which pad frame each bundle plays), less its lead on that frame: how long before the last played pad in its own
-pad came in at the host (LS_BUNDLE's leads, or the host's own relay). A console ahead of the session waits at the host
-for the others, and no delay covers that; counted, every console ahead of the pace would ask for the delay it has plus
-the margin, again and again, up to the limit. With an older host (no leads) it asks for its round trip as before.
-A wait on a bundle sent before a load or a go-back measures nothing; one whose loop began before one measures only the
-modem's round trip. It asks the host for loop x frames/s + 3 frames of delay (+4 while a v2 or v3 hook sends an
-unchanged pad only every 5th run); the host raises the session's delay to the largest new ask (one made since it last looked) of a console a port
-plays (a watcher never delays or affects the players: its asks, waits, LEAD and hook queue move nothing),
-within what every console's hook holds (A5: 6, v2: 30), by bundling the last frame again (a wait 10 s after the one
-before restarts the round trip and the loop from the lower of the two, so a slow spell's does not outlive it). A helper asks its v3 hook for every run once its round trip has been at most 0.3 s, and for every 5th run
+Saturn's waits from the bundle's send to the wait's end: the modem's round trip, which paces the line and its
+go-backs (a wait on a bundle sent before a load or a go-back measures nothing; a wait 10 s after the one before restarts
+the round trip from the lower of the two, so a slow spell's does not outlive it). It also times every bundle's loop
+outside the modem: its Saturn's pad reaching it to the bundle that plays that pad coming back from the host (to the
+host, the host's gather, back), less its lead on that frame: how long before the last played pad in its own pad came in
+at the host. LS_BUNDLE's trailer says which pad frame each bundle plays and the seat's lead (the host's own seat reads
+both from its relay). A console ahead of the session waits at the host for the others, and no delay covers that. A pad
+that came in before a load or a go-back gives no loop. On each wait it asks the host for (the 95th percentile of its
+last 600 bundles' loops + the round trip) x frames/s + 3 frames of delay (+4 while a v2 or v3 hook sends an unchanged
+pad only every 5th run). Every bundle counts, not only those it waited on: a wait happens only on a bundle later than
+the delay covers, so a loop timed on waits alone is the delay or more, and the delay would climb to the limit. With an
+older host (no leads) it asks for its round trip as before. The host raises the session's delay to the largest new ask
+(one made since it last looked) of a console a port plays (a watcher never delays or affects the players: its asks,
+waits, LEAD and hook queue move nothing), within what every console's hook holds (A5: 6, v2: 30), by bundling the last
+frame again. A helper asks its v3 hook for every run once its round trip has been at most 0.3 s, and for every 5th run
 for the rest of the session once it rose past 0.6 s doing so (a line that cannot carry a packet a run). Until a hook
 answers with A4 the helper sends A8 every 0.5 s eight times, then every 5 s (an A8 lost to the FIFO while the game boots
 must not leave a v3 hook on every 5th run; an older v2 hook ignores A8). Each helper keeps

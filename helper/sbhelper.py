@@ -274,6 +274,8 @@ LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for wa
 LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
 LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
 LS_RTT_STALE_S = 10.0       # a wait this long after the last: the round trip restarts from the lower of the two
+LS_LOOP_RUNS = 600          # a seat's loop: its last this many bundles' times from its pad in to the bundle back ...
+LS_LOOP_Q = 0.95            # ... this share of them, plus its modem's round trip
 LS_DELAY_MIN = 2
 LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches before it lowers the delay
 LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
@@ -3064,8 +3066,8 @@ class LsFeed:
         self.waiting = None             # the run our Saturn said it waits for
         self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it (the modem)
         self.rtt_t = 0.0                # when the last wait was measured
-        self.loop = None                # smoothed: its pad in to the end of the wait on the bundle that plays it
-        self.loop_t = 0.0
+        self.loops = collections.deque(maxlen=LS_LOOP_RUNS)   # each bundle: our pad in to it back, less our lead
+        self.loop = None                # at the last wait: LS_LOOP_Q of those plus the modem's round trip
         self.need = 0                   # frames of input delay its loop asks for (0: it has not waited)
         self.waits = 0                  # waits measured: the host takes `need` afresh when this changes
         self.wait_run = 0               # the run of the last one
@@ -3170,6 +3172,9 @@ class LsFeed:
             self.bundles[frame] = bytes(row)
             if pframe is not None and lead is not None and frame not in self.pframe:
                 self.pframe[frame], self.lead[frame] = pframe, lead
+                pad = self.pad_t.get(pframe)
+                if pad is not None and (self.load_t is None or pad > self.load_t):
+                    self.loops.append(max(0.0, self.clock() - pad - lead))
         while self.have in self.bundles:
             b = self.bundles[self.have]
             if self.p1_start is None and self.have >= self.delay and b and self.width != LS_TRANSPORT and \
@@ -3236,9 +3241,10 @@ class LsFeed:
 
     def _waited(self, now):
         """Our Saturn's wait for a bundle ended (an A5 hook says so only with its next run, so the game's own time is in
-        it). Two times: the modem's round trip, from when we sent the bundle, which paces the line; and the loop the
-        input delay must cover, from when our Saturn's pad that the bundle plays reached us (to the host, its gather,
-        back, then the modem), which is what it asks for. A wait, or a loop, that spans a load measures neither."""
+        it): the modem's round trip, from when we sent the bundle, which paces the line. The ask is the loop the input
+        delay must cover: our pad in to the bundle that plays it back from the host (less our lead on the last pad in
+        there), LS_LOOP_Q of the last LS_LOOP_RUNS bundles' (`add`), plus that round trip. A wait that spans a load
+        measures nothing, and a pad in before a load is no loop."""
         sent = self.sent_at.get(self.waiting)
         if sent is not None and self.load_t is not None and sent <= self.load_t:
             log.info("lockstep: a wait on run %d spans a load (%.0f ms): not a round trip", self.waiting,
@@ -3252,20 +3258,11 @@ class LsFeed:
             self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
             self.rtt_t = now
             self.fast = self.fast or self.rtt <= LS_FAST_RTT
-            pad = self.pad_t.get(self.pframe.get(self.waiting))
-            start = sent if pad is None else min(sent, pad)
-            if pad is None:
-                pass                            # an older host says neither which pad frame nor our lead
-            elif self.load_t is not None and start <= self.load_t:
-                log.info("lockstep: the loop for run %d spans a load (%.0f ms): only its modem leg counts",
-                         self.waiting, (now - start) * 1000)
-            else:
-                # less our lead: a console ahead of the session waited at the host, and no delay covers that
-                y = max(x, now - start - self.lead[self.waiting])
-                if self.loop is not None and now - self.loop_t >= LS_RTT_STALE_S:
-                    self.loop = min(self.loop, y)
-                self.loop = y if self.loop is None else 0.8 * self.loop + 0.2 * y
-                self.loop_t = now
+            if self.loops:
+                # every bundle's time back, not this wait's: a wait happens only on a bundle later than the delay
+                # covers, so a loop timed on waits alone is the delay or more and the ask would climb to the cap
+                q = sorted(self.loops)
+                self.loop = q[min(len(q) - 1, int(LS_LOOP_Q * len(q)))] + self.rtt
             rare = self.v2 and not self.every
             # a rare hook's pad reaches us up to LS_UPK - 1 runs after its run: the loop misses that much
             ask = max(self.loop or 0.0, self.rtt)
