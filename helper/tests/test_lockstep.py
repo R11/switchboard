@@ -948,6 +948,23 @@ class AdaptDelay(unittest.TestCase):
         ls._adapt_delay()
         self.assertEqual((r.delay_now(), ls.backoff), (2, sb.LS_LOWER_BACKOFF_S[0]))
 
+    def test_a_watchers_ask_never_moves_the_players_delay(self):
+        ls, clock = self.ls(10)
+        r = ls.relay
+        r.consoles = {0, 1, 2}                          # source 2 watches: no port plays it
+        ls.links_of = {0: self.link(9, 1), 1: self.link(9, 1), 2: self.link(18 + sb.LS_DELAY_MARGIN, 1)}   # 300 ms
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 10)
+        ls.links_of[1] = self.link(13, 2)               # a player's ask still raises it
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 13)
+        r.repeat, r.shift, r.changed = 0, 3, 100       # (made)
+        ls.links_of[2] = self.link(25, 2, held=0, held_from=900)   # nor does a watcher's wait or LEAD hold it
+        for s in (0, 1):
+            ls.links_of[s].update(held=8, held_from=900)
+        ls._adapt_delay()
+        self.assertLess(r.delay_now(), 13)
+
     def test_an_older_seat_without_lead_is_never_lowered(self):
         ls, clock = self.ls(12)
         ls.links_of = {0: self.link(9, 1, held=20, held_from=900),
@@ -1017,6 +1034,199 @@ class DelayTuning(unittest.TestCase):
         self.assertEqual(f.need, need)
 
 
+class DelayLoop(unittest.TestCase):
+    """A seat's ask covers the whole loop its pad makes: from its helper getting its pad for run n, through the host and
+    back, to the end of its Saturn's wait on the bundle that plays it (n + delay). Timed from the bundle's send alone it
+    covered only the modem leg, so a long internet path rode on the margin (#20)."""
+
+    def seat(self):
+        """Seat 2 of 2 at delay 4, 60 runs a second, an A5 hook: frames 0-3 are idle pads (none of ours in them)."""
+        clock = Clock()
+        f = sb.LsFeed(1, 2, 4, clock)
+        f.fps, f.fps_mark = 60.0, (clock.t + 1e6, 0)   # held at 60 runs a second
+        for fr in range(4):
+            f.add(fr, bytes(2), fr, 0.0)
+        return f, clock
+
+    def run_to_wait(self, f, clock, load=False):
+        """Runs 0-3 (run 0's pad plays at frame 4), then the Saturn waits on frame 4. load: it loaded meanwhile (an old
+        run's keepalive)."""
+        for r in range(4):
+            f.feed(sb.ls_up(r, 0x10, 0))
+            f.out()
+            clock.t += 1 / 60.0
+        if load:
+            f.feed(sb.ls_up(1, 0, 0))                   # an old run: the hook keeps the line alive through a load
+        f.feed(sb.ls_up(4, 0x10, sb.LS_STALL))
+        self.assertEqual(f.waiting, 4)
+
+    def end_wait(self, f, clock, modem):
+        clock.t = f.sent_at[4] + modem
+        f.feed(sb.ls_up(5, 0x10, 0))                    # an A5 hook says the wait ended with its next run
+        self.assertEqual(f.waits, 1)
+
+    def test_a_long_internet_leg_is_in_the_ask(self):
+        f, clock = self.seat()
+        t_pad = clock.t
+        self.run_to_wait(f, clock)
+        clock.t = t_pad + 0.150                         # the bundle playing run 0's pad comes back 150 ms on
+        f.add(4, bytes([0, 0x10]), 4, 0.0)
+        f.out()
+        self.end_wait(f, clock, 0.055)                  # a short modem leg
+        self.assertAlmostEqual(f.rtt, 0.055, places=6)  # the modem's own round trip is still the modem's ...
+        self.assertTrue(f.fast and not f.slow_line)     # ... so the line's pace and go-backs are as before
+        self.assertAlmostEqual(f.nak_after(), sb.LS_NAK_S)
+        # 0.205 s x 60 = 12.3 frames: 13 + 3. Timed from the send alone: 0.055 x 60 = 3.3: 4 + 3
+        self.assertEqual(f.need, 13 + sb.LS_DELAY_MARGIN)
+
+    def test_its_lead_on_the_session_is_not_in_the_ask(self):
+        f, clock = self.seat()
+        t_pad = clock.t
+        self.run_to_wait(f, clock)
+        clock.t = t_pad + 0.150                         # 100 ms of the 150 its pad waited at the host for the others'
+        f.add(4, bytes([0, 0x10]), 4, 0.100)
+        f.out()
+        self.end_wait(f, clock, 0.055)
+        self.assertEqual(f.need, 7 + sb.LS_DELAY_MARGIN)    # 0.105 s x 60 = 6.3 frames
+
+    def test_with_an_older_host_it_asks_for_its_modem_leg_as_before(self):
+        f, clock = self.seat()
+        t_pad = clock.t
+        self.run_to_wait(f, clock)
+        clock.t = t_pad + 0.150
+        f.add(4, bytes([0, 0x10]))                      # no pad frame, no lead
+        f.out()
+        self.end_wait(f, clock, 0.055)
+        self.assertIsNone(f.loop)
+        self.assertEqual(f.need, 4 + sb.LS_DELAY_MARGIN)
+
+    def test_a_short_path_asks_what_it_did(self):
+        f, clock = self.seat()
+        f.feed(sb.ls_up(0, 0x10, 0))
+        f.add(4, bytes([0, 0x10]), 4, 0.0)              # the bundle playing run 0's pad is back at once ...
+        f.credit = 64
+        f.out()                                         # ... and sent at once
+        sent = f.sent_at[4]
+        clock.t += 1 / 60.0
+        for r in range(1, 4):
+            f.feed(sb.ls_up(r, 0x10, 0))
+            f.out()
+            clock.t += 1 / 60.0
+        f.feed(sb.ls_up(4, 0x10, sb.LS_STALL))
+        self.assertEqual(f.sent_at[4], sent)
+        self.end_wait(f, clock, 0.105)                  # the modem alone makes it wait
+        self.assertEqual(f.need, int(-(-f.rtt * 60.0 // 1)) + sb.LS_DELAY_MARGIN)
+        self.assertEqual(f.need, 7 + sb.LS_DELAY_MARGIN)    # 0.105 s x 60 = 6.3 frames
+
+    def test_a_loop_that_spans_a_load_asks_only_for_its_modem_leg(self):
+        f, clock = self.seat()
+        t_pad = clock.t
+        self.run_to_wait(f, clock, load=True)
+        clock.t = t_pad + 2.0                           # the bundle comes 2 s on: the Saturn was loading, not the line
+        f.add(4, bytes([0, 0x10]), 4, 0.0)
+        f.out()
+        self.end_wait(f, clock, 0.055)
+        self.assertEqual(f.need, 4 + sb.LS_DELAY_MARGIN)
+        self.assertIsNone(f.loop)
+
+    def play(self, f, clock, runs, legs, sched, delay=20):
+        """Runs `runs` at 60 a second at `delay`: each run's pad in, and the bundle that plays it back legs(r) s later
+        with no lead (the host's last pad in)."""
+        for r in runs:
+            f.feed(sb.ls_up(r, 0x10, 0))
+            sched[r + delay] = clock.t + legs(r)
+            for fr in sorted(k for k, t in sched.items() if t <= clock.t):
+                f.add(fr, bytes([0, 0x10]), fr, 0.0)
+                del sched[fr]
+            f.out()
+            clock.t += 1 / 60.0
+
+    def test_a_wait_does_not_ratchet_the_ask_past_the_loop(self):
+        """A wait happens only on a bundle later than the delay covers, so a loop timed on waits alone is always the
+        delay or more: each wait asked for the delay plus the margin and the delay climbed to the cap. The ask takes
+        a high share of every bundle's loop instead."""
+        clock = Clock()
+        f = sb.LsFeed(1, 2, 20, clock)
+        f.fps, f.fps_mark = 60.0, (clock.t + 1e6, 0)
+        f.credit, f.burst_max = 10 ** 6, 10 ** 6
+        for fr in range(20):
+            f.add(fr, bytes(2), fr, 0.0)
+        f.rtt = 0.05
+        sched = {}
+        self.play(f, clock, range(0, 300), lambda r: 0.095, sched)     # 95 ms back from the host, every bundle
+        self.play(f, clock, [300], lambda r: 0.500, sched)             # then one 500 ms spike: the Saturn waits on 320
+        self.play(f, clock, range(301, 320), lambda r: 0.095, sched)
+        f.feed(sb.ls_up(320, 0x10, sb.LS_STALL))
+        clock.t = sched.pop(320)
+        f.add(320, bytes([0, 0x10]), 320, 0.0)
+        f.out()
+        clock.t += 0.05
+        f.feed(sb.ls_up(321, 0x10, 0))
+        self.assertEqual(f.waits, 1)
+        self.assertEqual(f.need, 9 + sb.LS_DELAY_MARGIN)   # (0.095 + 0.05) x 60 = 8.7 frames, not the spike's 33
+
+    def test_the_host_knows_the_pad_frame_each_bundle_plays(self):
+        r = sb.LsRelay(2, 1, Clock())
+        r.lined_up = True
+        r.emit()
+        for fr in range(1, 4):
+            r.put(0, fr, fr)
+            r.put(1, fr, 0x10 + fr)
+        r.emit()
+        r.add_delay(2)
+        r.put(0, 4, 4)
+        r.put(1, 4, 0x14)
+        r.emit()                                        # frames 4 and 5 repeat 3, whose pads are pad frame 3's
+        self.assertEqual([r.pframes[f] for f in range(7)], [0, 1, 2, 3, 3, 3, 4])
+
+    def test_a_seat_takes_the_pad_frames_and_its_lead_from_the_bundles_trailer(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.host, ls.host_hid, ls.sid, ls.seats, ls.width = False, "H", 7, 2, 1
+        ls.host_next, ls.host_pnext = 0, None
+        ls.feed = sb.LsFeed(1, 2, 4, Clock())
+        ls.pump = lambda: None
+        p = type("P", (), {"hid": "H"})()
+
+        def bundle(first, n, pnext, leads):
+            return struct.pack(">IIBB", 7, first, n, 2) + bytes(2 * n) + struct.pack(">I", pnext) + b"".join(
+                struct.pack(">H", x) for x in leads)
+        ls._on_bundle(p, bundle(0, 6, 4, [0xFFFF, 0xFFFF, 0, 5, 10, 15]))     # 2 frames of delay added
+        self.assertEqual([ls.feed.pframe[f] for f in range(2, 6)], [0, 1, 2, 3])
+        self.assertEqual([ls.feed.lead[f] for f in range(2, 6)], [0.0, 0.005, 0.01, 0.015])
+        self.assertNotIn(0, ls.feed.pframe)             # no lead known: no loop on it
+        ls._on_bundle(p, bundle(4, 3, 4, [99, 99, 20]))     # a third frame added
+        self.assertEqual([ls.feed.pframe[f] for f in range(4, 7)], [2, 3, 3])   # 4 and 5 kept from their first copy
+        ls._on_bundle(p, bundle(9, 2, 8, [30, 31]))     # 7 and 8 lost
+        ls._on_bundle(p, bundle(9, 2, 7, [40, 41]))     # a later copy
+        self.assertEqual((ls.feed.have, ls.feed.pframe[9], ls.feed.lead[10]), (7, 6, 0.031))
+        ls._on_bundle(p, struct.pack(">IIBB", 7, 11, 1, 2) + bytes(2) + struct.pack(">I", 9))   # an older host
+        self.assertNotIn(11, ls.feed.pframe)
+
+    def test_the_host_sends_each_seat_its_own_lead(self):
+        sent = []
+        peer = type("P", (), {"sess": True, "hid": "S"})()
+        L = type("L", (), {"peers": {"S": peer}, "_send": lambda self, t, body, p: sent.append(body)})()
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.L, ls.sid, ls.recv = L, 7, {"S": 1}
+        clock = Clock()
+        ls.relay = r = sb.LsRelay(2, 1, clock)
+        r.lined_up = True
+        r.emit()
+        r.put(1, 1, 5)
+        clock.t += 0.1
+        r.put(0, 1, 6)
+        r.emit()
+        ls._send_bundles("S", 0)
+        seat = sb.Lockstep.__new__(sb.Lockstep)
+        seat.host, seat.host_hid, seat.sid, seat.seats, seat.width = False, "H", 7, 2, 1
+        seat.host_next, seat.host_pnext = 0, None
+        seat.feed = sb.LsFeed(1, 2, 1, Clock())
+        seat.pump = lambda: None
+        seat._on_bundle(type("P", (), {"hid": "H"})(), sent[-1])
+        self.assertEqual((seat.feed.pframe[1], seat.feed.lead[1]), (1, 0.1))   # seat 2's pad was in 100 ms early
+        self.assertNotIn(0, seat.feed.pframe)           # bundle 0 plays no pad
+
+
 class PaceDelay(AdaptDelay):
     """Proposal A on the host: who sets the pace."""
 
@@ -1053,6 +1263,21 @@ class PaceDelay(AdaptDelay):
         ls.links_of = {0: self.link(5, held=12, held_from=100), 1: self.link(12, held=0, held_from=100)}
         ls._adapt_delay()                               # B held nothing (it is faster): its LEAD does not hold it
         self.assertEqual(r.delay_now(), 12 - sb.LS_DELAY_MARGIN)   # ... but its round trip is the floor
+
+
+class RelayLead(unittest.TestCase):
+    def test_the_relay_keeps_each_sources_lead_on_the_last_pad_in(self):
+        clock = Clock()
+        r = sb.LsRelay(2, 1, clock)
+        r.lined_up = True
+        r.emit()
+        r.put(0, 1, 5)
+        clock.t += 0.1
+        r.put(1, 1, 6)
+        self.assertEqual(r.emit(), [1])
+        self.assertAlmostEqual(r.lead_of(1, 0), 0.1)
+        self.assertEqual(r.lead_of(1, 1), 0.0)
+        self.assertIsNone(r.lead_of(0, 0))              # frame 0 plays no pad
 
 
 class DelayModes(AdaptDelay):

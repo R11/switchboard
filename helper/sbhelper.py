@@ -274,6 +274,8 @@ LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for wa
 LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
 LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
 LS_RTT_STALE_S = 10.0       # a wait this long after the last: the round trip restarts from the lower of the two
+LS_LOOP_RUNS = 600          # a seat's loop: its last this many bundles' times from its pad in to the bundle back ...
+LS_LOOP_Q = 0.95            # ... this share of them, plus its modem's round trip
 LS_DELAY_MIN = 2
 LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches before it lowers the delay
 LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
@@ -2817,6 +2819,9 @@ class LsRelay:
         self.breaks = 0                 # a change waits for this many bundles in a row equal to the last (0: never)
         self.quiet = 0                  # bundles in a row equal to the one before (a sync point counts as a break)
         self.bundles = collections.OrderedDict()
+        self.pframes = {}               # frame bundled -> the pad frame it plays (a repeat: the one it repeats)
+        self.arrived = {}               # pad frame -> when each source's pad for it came in
+        self.leads = {}                 # pad frame bundled -> each source's lead, s, on the last played pad in
         self.dead = set()               # sources given up on (they never hold a frame)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
         self.hashes = {}                # frame -> {source: hash}
@@ -2856,6 +2861,7 @@ class LsRelay:
             self.first_t[frame] = now
         if row[src] is None:
             row[src] = ls_pad(pad, self.width)
+            self.arrived.setdefault(frame, [None] * self.nsrc)[src] = now
             self.late_sum[src] += now - self.first_t[frame]
             self.late_n[src] += 1
             if frame == self.pnext and not self.missing():
@@ -2909,6 +2915,7 @@ class LsRelay:
             at_break = self.quiet >= self.breaks
             if self.repeat and self.next and self.pnext >= self.delay and at_break:
                 self.bundles[self.next] = self.bundles[self.next - 1]
+                self.pframes[self.next] = self.pframes.get(self.next - 1)
                 self.repeat -= 1
                 self.shift += 1
                 self.changed = self.next
@@ -2921,6 +2928,7 @@ class LsRelay:
             f = self.pnext
             row = self.pads.pop(f, [None] * self.nsrc)
             self.first_t.pop(f, None)
+            arr = self.arrived.pop(f, None)
             sync = LS_SYNC[self.width]
             pads = []
             for p, s in enumerate(self.ports):
@@ -2948,12 +2956,22 @@ class LsRelay:
                 continue
             self.quiet = max(self.quiet + 1, self.breaks) if syncing else self.quiet + 1 if same else 0
             self.bundles[self.next] = b
+            self.pframes[self.next] = f
+            last = max([arr[s] for s in self._played() if arr[s] is not None] or [None]) if arr else None
+            if last is not None:
+                self.leads[f] = [None if t is None else max(0.0, last - t) for t in arr]
             while len(self.bundles) > LS_KEEP:
-                self.bundles.popitem(last=False)
+                self.leads.pop(self.pframes.pop(self.bundles.popitem(last=False)[0], None), None)
             self.next += 1
             self.pnext += 1
             out.append(self.next - 1)
         return out
+
+    def lead_of(self, frame, src):
+        """How long before the last played pad in for the pad frame bundle `frame` plays this source's came in, s
+        (None: not known). A console ahead of the session waits that long at the host, and no delay covers it."""
+        ld = self.leads.get(self.pframes.get(frame))
+        return ld[src] if ld is not None and isinstance(src, int) and src < len(ld) else None
 
     def heard_from(self, src):
         self.heard[src] = self.clock()
@@ -3029,6 +3047,9 @@ class LsFeed:
         self.sent = 0                   # the next bundle to send the Saturn
         self.credit = 0
         self.sent_at = {}
+        self.pframe = {}                # bundle frame -> the pad frame it plays, as the host said (the delay moves)
+        self.lead = {}                  # bundle frame -> how long our pad for it waited at the host for the last one
+        self.pad_t = {}                 # pad frame -> when our Saturn's pad for it reached us
         self.lead_sum = self.lead_n = self.unsent = 0    # bundles already sent past each run when it began
         self.up_bytes = self.down_bytes = self.packets = self.naks = self.gaps = self.resent = 0
         self.aux_raw = {}
@@ -3043,9 +3064,11 @@ class LsFeed:
         self.v2, self.queue, self.queue_v2 = False, LS_QUEUE, LS_QUEUE2
         self.probe_t = None
         self.waiting = None             # the run our Saturn said it waits for
-        self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it
+        self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it (the modem)
         self.rtt_t = 0.0                # when the last wait was measured
-        self.need = 0                   # frames of input delay its round trip asks for (0: it has not waited)
+        self.loops = collections.deque(maxlen=LS_LOOP_RUNS)   # each bundle: our pad in to it back, less our lead
+        self.loop = None                # at the last wait: LS_LOOP_Q of those plus the modem's round trip
+        self.need = 0                   # frames of input delay its loop asks for (0: it has not waited)
         self.waits = 0                  # waits measured: the host takes `need` afresh when this changes
         self.wait_run = 0               # the run of the last one
         self.v3 = False                 # its hook took a LS_RATE: its packets carry LEAD
@@ -3116,11 +3139,14 @@ class LsFeed:
             if self.run >= 0 and r > self.run + 1:
                 self.gaps += r - self.run - 1
                 out += [(q + self.delay, self.pad) for q in range(self.run + 1, r)]
+                for q in range(self.run + 1, r):
+                    self._pad_in(q + self.delay, now)
             self.run, self.pad = r, pad
             if now - self.fps_mark[0] >= 1.0:
                 self.fps = (r - self.fps_mark[1]) / (now - self.fps_mark[0])
                 self.fps_mark = (now, r)
             out.append((r + self.delay, pad))
+            self._pad_in(r + self.delay, now)
             self.lead_sum += max(0, self.sent - r)
             self.lead_n += 1
             self.unsent += self.sent <= r
@@ -3135,9 +3161,20 @@ class LsFeed:
                     self.aux_raw[k] = v
         return out
 
-    def add(self, frame, row):
+    def _pad_in(self, pf, now):
+        self.pad_t.setdefault(pf, now)
+        self.pad_t.pop(pf - LS_KEEP, None)
+
+    def add(self, frame, row, pframe=None, lead=None):
+        """Bundle `frame`, which plays pad frame `pframe`; our pad for it waited `lead` s at the host for the last one
+        in (None: not known; its first copy says)."""
         if frame >= self.have:
             self.bundles[frame] = bytes(row)
+            if pframe is not None and lead is not None and frame not in self.pframe:
+                self.pframe[frame], self.lead[frame] = pframe, lead
+                pad = self.pad_t.get(pframe)
+                if pad is not None and (self.load_t is None or pad > self.load_t):
+                    self.loops.append(max(0.0, self.clock() - pad - lead))
         while self.have in self.bundles:
             b = self.bundles[self.have]
             if self.p1_start is None and self.have >= self.delay and b and self.width != LS_TRANSPORT and \
@@ -3150,6 +3187,8 @@ class LsFeed:
                 self.digests.append((self.have, self.digest.hexdigest()[:16]))
         for f in [f for f in self.bundles if f < self.sent - LS_KEEP]:
             del self.bundles[f]
+            self.pframe.pop(f, None)
+            self.lead.pop(f, None)
 
     def _lead(self, run, lead, now, current):
         if not self.v3:
@@ -3201,8 +3240,11 @@ class LsFeed:
         return self.fast and not self.slow_line
 
     def _waited(self, now):
-        """Our Saturn's wait for a bundle ended: a round trip from when we sent it (an A5 hook says so only with its next
-        run, so the game's own time is in it)."""
+        """Our Saturn's wait for a bundle ended (an A5 hook says so only with its next run, so the game's own time is in
+        it): the modem's round trip, from when we sent the bundle, which paces the line. The ask is the loop the input
+        delay must cover: our pad in to the bundle that plays it back from the host (less our lead on the last pad in
+        there), LS_LOOP_Q of the last LS_LOOP_RUNS bundles' (`add`), plus that round trip. A wait that spans a load
+        measures nothing, and a pad in before a load is no loop."""
         sent = self.sent_at.get(self.waiting)
         if sent is not None and self.load_t is not None and sent <= self.load_t:
             log.info("lockstep: a wait on run %d spans a load (%.0f ms): not a round trip", self.waiting,
@@ -3216,8 +3258,15 @@ class LsFeed:
             self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
             self.rtt_t = now
             self.fast = self.fast or self.rtt <= LS_FAST_RTT
+            if self.loops:
+                # every bundle's time back, not this wait's: a wait happens only on a bundle later than the delay
+                # covers, so a loop timed on waits alone is the delay or more and the ask would climb to the cap
+                q = sorted(self.loops)
+                self.loop = q[min(len(q) - 1, int(LS_LOOP_Q * len(q)))] + self.rtt
             rare = self.v2 and not self.every
-            self.need = int(math.ceil(self.rtt * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * rare
+            # a rare hook's pad reaches us up to LS_UPK - 1 runs after its run: the loop misses that much
+            ask = max(self.loop or 0.0, self.rtt)
+            self.need = int(math.ceil(ask * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * rare
             self.waits += 1
             self.wait_run = self.waiting
             self.slow_n = self.slow_n + 1 if x > LS_SLOW_RTT else 0
@@ -3757,11 +3806,11 @@ class Lockstep:
             s += ", delay %d" % self.health["delay"]
         if f:
             s += "; our Saturn: run %d, %d packets, %d B up, %d B down, lead %.1f, %d runs began before their " \
-                 "bundle was sent, %d go-backs (%d bundles resent), %d runs filled, %d bad packets, round trip %s, hook %s; its " \
+                 "bundle was sent, %d go-backs (%d bundles resent), %d runs filled, %d bad packets, round trip %s, loop %s, hook %s; its " \
                  "counts: stalls %d, drops %d, rx errors %d" % (
                      f.run, f.packets, f.up_bytes, f.down_bytes, f.lead_sum / max(1, f.lead_n), f.unsent, f.naks,
                      f.resent, f.gaps, f.parser.bad, "%.0f ms" % (f.rtt * 1000) if f.rtt else "unknown",
-                     f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
+                     "%.0f ms" % (f.loop * 1000) if f.loop else "unknown", f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
         if self.relay:
             r = self.relay
             s += "; desyncs %d%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
@@ -3824,7 +3873,7 @@ class Lockstep:
         if self.t_first is None:
             self.t_first = self.L.clock()
         for fr in frames:
-            self.feed.add(fr, self.relay.bundles[fr])
+            self.feed.add(fr, self.relay.bundles[fr], self.relay.pframes.get(fr), self.relay.lead_of(fr, self.src))
         for hid in self.recv:
             self._send_bundles(hid, max(self.have.get(hid, 0), self.relay.next - LS_REDUNDANT))
         self.pump()
@@ -3838,9 +3887,12 @@ class Lockstep:
         if p is None or not p.sess or first < 0 or src in r.dead:
             return
         rows = [r.bundles[f] for f in range(first, min(r.next, first + 32))]
-        # after the rows: the next pad frame, which runs behind the bundles once the host has added delay
+        # after the rows: the next pad frame, which runs behind the bundles once the host has added delay; then the
+        # seat's lead on each row, ms (FFFF: not known)
+        lead = lambda f: r.lead_of(f, src)      # noqa: E731
         self.L._send(D_LS_BUNDLE, struct.pack(">IIBB", self.sid, first, len(rows), r.seats) + b"".join(rows) +
-                     struct.pack(">I", r.pnext), p)
+                     struct.pack(">I", r.pnext) + b"".join(struct.pack(">H", 0xFFFF if lead(f) is None else min(
+                         int(lead(f) * 1000), 0xFFFE)) for f in range(first, first + len(rows))), p)
 
     def _on_in(self, p, body):
         if not self.host or len(body) < 18:
@@ -3911,11 +3963,19 @@ class Lockstep:
         row = seats * self.width
         if sid != self.sid or seats != self.seats or len(body) < 10 + n * row:
             return
+        # the trailer is the pad frame after the host's newest bundle; with fewer than 32 rows that is our last row, so
+        # each row plays that less the rows after it (a row before a change made within this packet is out by the
+        # change: each frame keeps its first copy's, and that is mostly the one sent as it was bundled)
+        pnext = struct.unpack(">I", body[10 + n * row:14 + n * row])[0] if len(body) >= 14 + n * row else None
+        shift = first + n - pnext if pnext is not None and n < 32 else None
+        off = 14 + n * row             # then our lead on each row (an older host: none)
+        leads = struct.unpack(">%dH" % n, body[off:off + 2 * n]) if len(body) >= off + 2 * n else (0xFFFF,) * n
         for i in range(n):
-            self.feed.add(first + i, body[10 + i * row:10 + (i + 1) * row])
+            self.feed.add(first + i, body[10 + i * row:10 + (i + 1) * row], None if shift is None else first + i - shift,
+                          None if leads[i] == 0xFFFF else leads[i] / 1000.0)
         self.host_next = max(self.host_next, first + n)
-        if len(body) >= 14 + n * row:
-            self.host_pnext = max(self.host_pnext or 0, struct.unpack(">I", body[10 + n * row:14 + n * row])[0])
+        if pnext is not None:
+            self.host_pnext = max(self.host_pnext or 0, pnext)
         self.pump()
 
     def _solo(self):
@@ -4050,7 +4110,10 @@ class Lockstep:
         links = dict(self.links_of)
         if f and self.src is not None:
             links[self.src] = f.link()
-        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead]
+        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
+        # queue move nothing; if it cannot keep up it waits on its own)
+        played = set(r._played())
+        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
         if not consoles or any(s not in links for s in consoles):
             return
         if self.fixed is not None:
