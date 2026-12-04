@@ -310,8 +310,11 @@ class Session:
             self._grant(m["seq"], 0)    # a step already over (our GRANT was lost): no second window
             return
         if r.whole is not None:
-            if r.state == "sd":         # sent again inside its window: our GRANT was lost, grant it again
-                self._grant(r.seq, self.sd_window_ms)
+            if r.state == "sd":
+                # sent again while its window is open: the RESULT crossed our GRANT, and the disc may be inside an SD
+                # command with its UART unpolled, so no byte goes now. A window that lapsed without SDDONE is over
+                # (holding() judges the step), so a lost GRANT shows up as no SDDONE, not as a second window.
+                self._log("result_again_in_window", seq=r.seq)
             elif r.state == "over":
                 self._grant(r.seq, 0)
             return

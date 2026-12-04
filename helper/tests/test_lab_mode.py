@@ -557,6 +557,47 @@ class _LinksOnly:
         self.links.close()
 
 
+class Grant(unittest.TestCase):
+    """Review of #27 (low): a RESULT sent again while its SD window is open gets no second GRANT (the disc is inside
+    an SD command with its UART unpolled)."""
+
+    def test_no_second_grant_inside_an_open_window(self):
+        t = [100.0]
+        sent = []
+
+        class P:
+            def send(self, pkt):
+                sent.append(pkt)
+                return True
+
+            def now(self):
+                return t[0]
+
+            def hstamp(self):
+                return bytes(16)
+
+            def log(self, kind, **kw):
+                pass
+        step = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
+        s = ls.Session(P(), SES, [step])
+        s.call_open()
+        s.idented = True
+        s.tick()
+        seq = s.run.seq
+        s.on_msg(lw.parse(lw.T_ACK, lw.ack_body(SES, seq, lw.P_XOR, 0, (0, 0))))
+        com = lw.common_block((1, 0), (2, 0), 0, 59660, 40, 1200)
+        pkts = lw.result_packets(SES, seq, 4, lw.P_XOR, 0, 0, com, lw.xor_result((1, 1, 1), 0, 10, 10))
+        msg = lw.parse(lw.T_RESULT, sb.LtParser(lw.LAB_MIN).feed(pkts[0])[0][1][1:])
+
+        def grants():
+            return sum(1 for p in sent if sb.LtParser(lw.LAB_MIN).feed(p)[0][1][0] == lw.T_GRANT)
+        s.on_msg(msg)
+        self.assertEqual((s.run.state, grants()), ("sd", 1))
+        t[0] += 1.0
+        s.on_msg(msg)                                   # sent again: our GRANT crossed it
+        self.assertEqual(grants(), 1)
+
+
 class Window(unittest.TestCase):
     """B6 and B7 go through the link test's own line window: a stamped line over the CONNECT rate is cut back, not
     queued without end in a DreamPi's netlink.py (design.md, Link test)."""
