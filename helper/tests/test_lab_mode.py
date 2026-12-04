@@ -503,6 +503,21 @@ class Peers(LabCase):
         self.assertEqual(sa["crcs"], sbb["crcs"])                   # W6: both consoles got the same runs
         self.assertEqual(sa["watcher_waits"], 0)                    # W4
 
+    def test_a_release_that_waits_for_the_watcher_is_measured_and_fails_w4(self):
+        """Review of #27 (low): W4 was a hard-coded 0. Make the release wait for the watcher's value (the bug W4
+        guards against) and the measured count must catch it."""
+        orig = getattr(lab_seats.SeatRunner, "_watcher_val", None)
+        lab_seats.SeatRunner._watcher_val = lambda self, st, r, w, now: w if w[1] <= now else None
+        try:
+            seat = lab_seats.seat_step(None, SES, "good", 1300)
+            b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat])
+            self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
+        finally:
+            lab_seats.SeatRunner._watcher_val = orig
+        r = b.lab.session.history[1]
+        self.assertGreater(r.helper["seats"]["watcher_waits"], 0)
+        self.assertIn("W4", r.why)
+
     def test_a_line_with_no_hop_4_to_6_data_from_the_lab_peer_is_incomplete(self):
         """Review of #27 (medium): a session must not pass the checker with no hop 5-6 data for a setup."""
         line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=600, stamped=1),

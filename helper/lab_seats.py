@@ -262,7 +262,8 @@ class SeatRunner:
                        last_pace=now - PACE_EVERY_S, held=[], late=[], fifo_t=now, fifo_room=FIFO_READ * p["reads"],
                        queue=bytearray(), bytes_field=collections.Counter(), watcher_lag=[], profile=prof,
                        released_at={}, sent_seat=0, has_peer=has_peer, delay=run.step.meta.get("delay", DELAY),
-                       rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[])
+                       rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
+                       watcher_waits=0)
         run.helper["seats"] = dict(profile=prof, traces=traces, has_peer=has_peer, my_seat=my)
         self.lab.log.write("seats", ev="start", step=run.step.name, profile=prof, traces=traces, has_peer=has_peer,
                            my_seat=my, delay=DELAY)
@@ -298,6 +299,10 @@ class SeatRunner:
             st["anchor"] = anchor
             # our own seat: the pad sampled at run `full`, to play at full + DELAY, reached its owner (us) now
             self._arrive(st["seats"][st["my"]], full + st["delay"], pad, now, own=True)
+
+    def _watcher_val(self, st, r, w, now):
+        """The watcher's entry in run r's row: idle, at once, whatever its line (W4: nothing waits for it)."""
+        return (IDLE, st["t0"])
 
     def _deadline(self, st, r):
         """The owner's deadline for run r: its sample's time on the console's timeline (whose anchor already carries
@@ -409,9 +414,14 @@ class SeatRunner:
                 elif kind == "peer":
                     val = self.peer_runs.get(r)
                 elif kind == "watcher":
-                    val = (IDLE, st["t0"])          # never waited on
                     w = self._virtual(seat, s, r, now)
-                    st["watcher_lag"].append(w[1] - self._deadline(st, r))
+                    val = self._watcher_val(st, r, w, now)      # never waited on: its pad is idle
+                    if val is None:                             # W4, measured: the release stopped for the watcher
+                        if st.get("watcher_wait_run") != r:
+                            st["watcher_wait_run"] = r
+                            st["watcher_waits"] += 1
+                    else:
+                        st["watcher_lag"].append(w[1] - self._deadline(st, r))
                 else:
                     val = seat.get("cache", {}).get(r)
                     if val is None:
@@ -501,7 +511,7 @@ class SeatRunner:
             late_by_leg=dict(collections.Counter(x[3] for x in st["late"])),
             held=len(st["held"]), held_runs=[h[0] for h in st["held"]][:64], slips=st["slips"][:64],
             delay=st["delay"], rtt_ms=round(st["rtt"] * 1000, 1),
-            watcher_waits=0, watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
+            watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
                                                  max=round(lag[-1] * 1000, 1)),
             bytes_per_field=dict(mean=round(sum(bf) / max(1, len(bf)), 2), max=bf[-1]),
             late_first=st["late"][:64])
