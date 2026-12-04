@@ -132,8 +132,19 @@ def quit_dlink(port, p, wait=15.0):
         pass
     try:
         p.wait(wait)
-    except Exception:          # TimeoutExpired, or a Ctrl-C while waiting
+    except BaseException:      # TimeoutExpired, or a second Ctrl-C while waiting
         procs.end(p)
+
+
+def track(pf, base, kids, stop, lock):
+    """Copies dlink's helper and worker pids (`kids`, its pids.json) into the pid file until `stop`."""
+    seen = {}
+    while not stop.wait(1):
+        got = procs.read_pids(kids)
+        with lock:
+            if got != seen and not stop.is_set():
+                seen = got
+                procs.write_pids(pf, **dict(base, **got))
 
 
 def supervise(cfg):
@@ -150,11 +161,13 @@ def supervise(cfg):
         return 1
     r = prepare(cfg)
     ps = r["ports"]
-    p = procs.spawn(r["cmd"], r["mac"] / "stdout.log", env=r["env"])
-    procs.write_pids(pf, sbemu=os.getpid(), dlink=p.pid, run=str(r["run"]))
-    stop = threading.Event()
+    stop, lock = threading.Event(), threading.Lock()
     if os.name == "posix":
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    p = procs.spawn(r["cmd"], r["mac"] / "stdout.log", env=r["env"])
+    base = dict(sbemu=os.getpid(), dlink=p.pid, run=str(r["run"]))
+    procs.write_pids(pf, **base)
+    threading.Thread(target=track, args=(pf, base, r["mac"] / "pids.json", stop, lock), daemon=True).start()
     padserver.say("dlink %d; discs: %s" % (p.pid, ", ".join(Path(d).parent.name for d in r["ds"])))
     try:
         if not padserver.wait_port(ps["dlink"], 120, alive=lambda: p.poll() is None and not stop.is_set()):
@@ -174,6 +187,8 @@ def supervise(cfg):
     except KeyboardInterrupt:
         pass
     finally:
+        with lock:
+            stop.set()
         quit_dlink(ps["dlink"], p)
         try:
             pf.unlink()
@@ -192,6 +207,7 @@ def run(a, cfg):
         return 1
     Path(cfg["data"]).mkdir(parents=True, exist_ok=True)
     log = Path(cfg["data"]) / "sbemu.log"
+    start = log.stat().st_size if log.exists() else 0
     q = procs.spawn([sys.executable, str(Path(__file__).resolve()), "--config", str(config_path(a)), "run", "--fg"],
                     log, detach=True)
     pad = checks.ports(cfg)["pad"]
@@ -201,12 +217,21 @@ def run(a, cfg):
             print("running (log %s); stop with: sbemu.py stop" % log)
             return 0
         time.sleep(0.5)
-    print("did not start (exit %s); the end of %s:" % (q.poll(), log))
-    print("".join(open(log, errors="replace").readlines()[-15:]))
+    print("did not start in %g s (exit %s); this run's end of %s:" % (a.wait, q.poll(), log))
+    with open(log, "rb") as f:
+        f.seek(start)
+        print("".join(f.read().decode(errors="replace").splitlines(True)[-15:]))
+    if q.poll() is None:
+        halt(cfg, force=True)
+        procs.end(q)
     return 1
 
 
-def stop(a, cfg):
+KIDS = ("dlink", "helper", "worker")
+
+
+def halt(cfg, force=False):
+    """quit through the pad server; with force, or no answer, the pid file's processes by pid."""
     pf = pidfile(cfg)
     pids = procs.read_pids(pf)
     if not pids:
@@ -217,8 +242,11 @@ def stop(a, cfg):
     end = time.monotonic() + 30
     while answered and procs.alive(pids.get("sbemu")) and time.monotonic() < end:
         time.sleep(0.2)
-    left = [k for k in ("dlink", "sbemu") if procs.alive(pids.get(k))]
-    if left and not (answered or a.force):
+    if answered and not pf.exists():    # the supervisor ended its own; old pids may be reused by now
+        print("stopped")
+        return 0
+    left = [k for k in KIDS + ("sbemu",) if procs.alive(pids.get(k))]
+    if left and not (answered or force):
         print("pid file %s names live pids %s but %s; if they are sbemu's, run stop --force"
               % (pf, ", ".join("%s %s" % (k, pids[k]) for k in left),
                  "the pad server is busy and did not answer quit" if r == padserver.BUSY else
@@ -246,6 +274,10 @@ def status(cfg):
         return 0
     if procs.alive(pids.get("sbemu")):
         print("starting, or not answering (sbemu pid %s)" % pids["sbemu"])
+        return 1
+    left = ["%s %s" % (k, pids[k]) for k in KIDS if procs.alive(pids.get(k))]
+    if left:
+        print("console left running without its supervisor (%s); end it with: sbemu.py stop --force" % ", ".join(left))
         return 1
     print("not running")
     return 3
@@ -292,7 +324,7 @@ def main(argv=None):
     if a.cmd == "run":
         return run(a, cfg)
     if a.cmd == "stop":
-        return stop(a, cfg)
+        return halt(cfg, a.force)
     if a.cmd == "status":
         return status(cfg)
     if a.cmd == "page":

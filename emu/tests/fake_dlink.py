@@ -1,8 +1,10 @@
 """A stand-in for emu/dlink.py: takes its arguments, answers its control protocol on --control, and logs every request
-to OUT/requests.jsonl (its arguments and environment to OUT/fake.json). FAKE_DLINK_DEAF=1: it ignores quit."""
+to OUT/requests.jsonl (its arguments and environment to OUT/fake.json). Its helper and worker are sleepers, named in
+OUT/pids.json as dlink names them and ended on quit. FAKE_DLINK_DEAF=1: it ignores quit."""
 import argparse
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -10,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ.get("SBEMU_UNDER_TEST") or str(Path(__file__).resolve().parent.parent))
 from padserver import listen  # noqa: E402
+import procs  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("disc")
@@ -25,6 +28,8 @@ keys = ("RIG", "NLB", "PROBE_SRC", "SIM_CORE", "SIM_BIOS", "SS_SATIATOR_DIR", "S
         "SBHELPER_STATE_FILE", "SBHELPER_UDP_PORT", "SBHELPER_WEB_PORT")
 (out / "fake.json").write_text(json.dumps(dict(argv=sys.argv[1:], env={k: os.environ.get(k) for k in keys},
                                                discs=Path(a.disc).read_text().splitlines(), pid=os.getpid())))
+kids = {k: subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"]) for k in ("helper", "worker")}
+procs.write_pids(out / "pids.json", **{k: p.pid for k, p in kids.items()})
 log = open(out / "requests.jsonl", "a", buffering=1)
 lock = threading.Lock()
 threading.Timer(300, os._exit, (1,)).start()       # never outlive a broken test run
@@ -40,6 +45,8 @@ def client(c):
             if req.get("quit") and not os.environ.get("FAKE_DLINK_DEAF"):
                 f.write('{"quit": true}\n')
                 f.flush()
+                for p in kids.values():
+                    p.kill()
                 os._exit(0)
             if req.get("status"):
                 r = dict(dcd=False, name="FAKE", game="00000000", mode=0, status="")

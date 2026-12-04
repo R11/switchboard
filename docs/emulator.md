@@ -35,8 +35,8 @@ Windows. On Windows the emulated Satiator is not in the core yet, so this guide 
 | Command | What it does |
 |---|---|
 | `sbemu.py run` / `run --fg` | start, in the background or in this window (Ctrl-C stops) |
-| `sbemu.py stop` | stop |
-| `sbemu.py status` | running or not, the modem's state |
+| `sbemu.py stop` | stop; `stop --force` ends the emulator, lobby helper and console by their recorded pids when nothing answers |
+| `sbemu.py status` | running or not, the modem's state; also says when a console was left running without sbemu |
 | `sbemu.py page` | the companion page's address: open it on a phone or laptop on your home network |
 | `sbemu.py ctl tap A` | press buttons: `tap A`, `tap DOWN DOWN A`, `hold DOWN 9`, `hold A+B+C+START 90` |
 | `sbemu.py ctl shot NAME` | a screenshot; prints where it went |

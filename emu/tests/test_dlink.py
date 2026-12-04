@@ -68,6 +68,7 @@ class Quit(unittest.TestCase):
         w = json.loads((self.tmp / "out" / "fake_worker.json").read_text())
         self.assertEqual(Path(w["env"]["SIM_BIOS"]), self.tmp / "bios")
         self.assertTrue(procs.alive(w["pid"]))
+        self.assertEqual(procs.read_pids(self.tmp / "out" / "pids.json").get("worker"), w["pid"])
         self.send(f, dict(quit=True))
         self.assertEqual(self.p.wait(15), 0)
         self.assertTrue(self.worker_ends(w["pid"]))

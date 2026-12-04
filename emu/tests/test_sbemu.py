@@ -187,6 +187,27 @@ class Setup(Base):
         self.assertEqual(got[0], "203.0.113.9")
 
 
+class QuitDlink(unittest.TestCase):
+    def test_a_second_ctrl_c_still_ends_dlink(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        waits = []
+
+        def wait(timeout=None):
+            waits.append(timeout)
+            if len(waits) == 1:
+                raise KeyboardInterrupt
+            return subprocess.Popen.wait(p, timeout)
+        p.wait = wait
+        try:
+            try:
+                sbemu.quit_dlink(free_ports(1)[0], p, wait=5)
+            except KeyboardInterrupt:
+                self.fail("the second Ctrl-C escaped quit_dlink")
+            self.assertIsNotNone(p.poll())
+        finally:
+            procs.end(p)
+
+
 class PadErrors(unittest.TestCase):
     def test_a_console_that_is_gone_answers_error_not_ok(self):
         dl, port = free_ports(2)                        # nothing listens on dl: dlink is gone
@@ -201,6 +222,7 @@ class PadErrors(unittest.TestCase):
         finally:
             stop.set()
             srv.close()
+            pad.ask = lambda req: time.sleep(3600)      # park the pad thread
 
 
 class Running(Base):
@@ -216,12 +238,10 @@ class Running(Base):
     def tearDown(self):
         pids = procs.read_pids(sbemu.pidfile(self.cfg))
         cli("--config", str(self.kit.ini), "stop", "--force")
-        left = [pids.get("sbemu"), pids.get("dlink")]   # killed without the code under test: a mutant may leave them
-        for f in Path(self.cfg["data"]).glob("run-*/mac/fake.json"):
-            try:
-                left.append(json.loads(f.read_text())["pid"])
-            except (OSError, ValueError, KeyError):
-                pass
+        left = [pids.get(k) for k in ("sbemu", "dlink", "helper", "worker")]   # killed without the code under test
+        for f in Path(self.cfg["data"]).glob("run-*/mac/*.json"):
+            got = procs.read_pids(f)
+            left += [got.get("pid"), got.get("helper"), got.get("worker")]
         for pid in {int(p) for p in left if p} - {os.getpid()}:
             try:
                 os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
@@ -244,6 +264,16 @@ class Running(Base):
         run = Path(procs.read_pids(sbemu.pidfile(self.cfg))["run"])
         return [json.loads(x) for x in (run / "mac" / "requests.jsonl").read_text().splitlines()]
 
+    def kids(self):
+        """The fake's helper and worker, once the supervisor has them in the pid file."""
+        end = time.monotonic() + 10
+        while "worker" not in procs.read_pids(sbemu.pidfile(self.cfg)):
+            self.assertLess(time.monotonic(), end, "the pid file never named the helper and worker")
+            time.sleep(0.1)
+        pids = procs.read_pids(sbemu.pidfile(self.cfg))
+        self.assertTrue(procs.alive(pids["helper"]) and procs.alive(pids["worker"]), pids)
+        return pids
+
     def wait_dead(self, *pids, secs=20):
         end = time.monotonic() + secs
         while time.monotonic() < end and any(procs.alive(p) for p in pids):
@@ -251,7 +281,8 @@ class Running(Base):
         return not any(procs.alive(p) for p in pids)
 
     def test_run_then_stop_round_trips_by_pid_file(self):
-        pids = self.start()
+        self.start()
+        pids = self.kids()
         self.assertTrue(procs.alive(pids["sbemu"]) and procs.alive(pids["dlink"]), pids)
         self.assertEqual(cli("--config", str(self.kit.ini), "run")[0], 1)       # one at a time
         rc, out = cli("--config", str(self.kit.ini), "status")
@@ -260,7 +291,7 @@ class Running(Base):
         rc, out = cli("--config", str(self.kit.ini), "stop")
         self.assertEqual(rc, 0, out)
         self.assertLess(time.monotonic() - t, 10, "quit is not graceful")
-        self.assertTrue(self.wait_dead(pids["sbemu"], pids["dlink"]), pids)
+        self.assertTrue(self.wait_dead(pids["sbemu"], pids["dlink"], pids["helper"], pids["worker"]), pids)
         self.assertFalse(sbemu.pidfile(self.cfg).exists())
         self.assertEqual(cli("--config", str(self.kit.ini), "status")[0], 3)
         self.assertEqual(self.errors(checks.check_ports(self.cfg), "ports"), [])     # free again at once
@@ -304,6 +335,44 @@ class Running(Base):
             self.assertTrue(self.wait_dead(p.pid, secs=10))
         finally:
             procs.end(p)
+
+    def test_a_console_without_its_supervisor_is_seen_and_ended_by_force(self):
+        self.start()
+        pids = self.kids()
+        os.kill(pids["sbemu"], signal.SIGKILL)          # as taskkill /F: no cleanup
+        self.assertTrue(self.wait_dead(pids["sbemu"], secs=5))
+        rc, out = cli("--config", str(self.kit.ini), "status")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("without its supervisor", out)
+        self.assertEqual(cli("--config", str(self.kit.ini), "stop")[0], 1)
+        rc, out = cli("--config", str(self.kit.ini), "stop", "--force")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.wait_dead(pids["dlink"], pids["helper"], pids["worker"], secs=10), pids)
+
+    def test_a_graceful_stop_kills_no_pid_it_no_longer_owns(self):
+        self.start()
+        pids = self.kids()
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:            # the pid file's worker pid, reused by an unrelated process
+            procs.write_pids(sbemu.pidfile(self.cfg), **dict(pids, worker=other.pid))
+            rc, out = cli("--config", str(self.kit.ini), "stop")
+            self.assertEqual(rc, 0, out)
+            self.assertTrue(self.wait_dead(pids["sbemu"], pids["dlink"], pids["helper"], pids["worker"]), pids)
+            self.assertIsNone(other.poll())
+        finally:
+            procs.end(other)
+
+    def test_a_run_that_times_out_ends_what_it_started(self):
+        Path(self.cfg["data"]).mkdir(parents=True, exist_ok=True)
+        (Path(self.cfg["data"]) / "sbemu.log").write_text("A-PREVIOUS-RUN\n")
+        rc, out = cli("--config", str(self.kit.ini), "run", "--wait", "0")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("A-PREVIOUS-RUN", out)
+        time.sleep(3)                                   # the fake console is up within a second when left alone
+        self.assertEqual(cli("--config", str(self.kit.ini), "status")[0], 3)
+        fakes = [procs.read_pids(f) for f in Path(self.cfg["data"]).glob("run-*/mac/*.json")]
+        self.assertTrue(self.wait_dead(*[f.get(k) for f in fakes for k in ("pid", "helper", "worker")], secs=10),
+                        fakes)
 
     def test_stop_during_a_long_hold_is_prompt(self):
         pids = self.start()

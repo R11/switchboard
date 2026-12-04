@@ -57,6 +57,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from modemline import ModemLine, char_s  # noqa: E402
 from padserver import listen  # noqa: E402
+import procs  # noqa: E402
 RIG = Path(os.environ["RIG"])
 NLB = Path(os.environ["NLB"])
 PROBE = Path(os.environ.get("PROBE", str(HERE / "beetle_probe.py")))      # worker_probe.py with no cartridge
@@ -371,6 +372,7 @@ class Rig:
         self.modem.netlink = MisterNetlink(port, front_end=self.modem, verbose=False, xbos_interop=True,
                                            session=self.session, helper=helper_cfg)
         self.helper.start()
+        self.noted = None
         atexit.register(self.helper.stop)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         threading.Thread(target=self.daemon, daemon=True).start()
@@ -418,9 +420,18 @@ class Rig:
             try:
                 self.modem.tick()
                 self.helper.tick()
+                self.note_pids()
             except Exception:
                 logging.getLogger("dlink").exception("daemon tick")
             time.sleep(0.001)
+
+    def note_pids(self):
+        """The helper's and worker's pids in OUT/pids.json: sbemu's stop --force ends them when dlink cannot."""
+        w = getattr(self, "w", None)
+        got = dict(helper=getattr(self.helper.proc, "pid", None), worker=w.p.pid if w else None)
+        if got != self.noted:
+            self.noted = got
+            procs.write_pids(self.out / "pids.json", **got)
 
     def online(self):
         return self.modem.port._online and not (self.dp and self.dp.cut)
