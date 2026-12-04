@@ -509,6 +509,47 @@ class NoShow(test_rooms.Rooms):
         self.assertIsNone(c.ls.sid)
 
 
+class CancelledStart(test_rooms.Rooms):
+    """A Satiator disc booted for a room start that was cancelled goes back to the menu (LOADING of LOBBY_PICK); the
+    reason waits for the menu's first ROOM? instead of lapsing while the console resets and redials."""
+    bm_room, on_disc = test_rooms.StartFlow.bm_room, test_rooms.StartFlow.on_disc
+    helper = test_rooms.Saturn.helper
+
+    def news_on(self, h, call):
+        t, _, body = sb.Decoder().feed(h.handle(call, sb.T_ROOM_Q, 40, b"\0"))[0]
+        self.assertEqual(t, sb.T_ROOM)
+        return b"A cancelled the start" in body
+
+    def cancelled(self, back):
+        a, b = self.bm_room("A", "B")
+        hb, cb = self.helper(b)
+        a.rooms.start()
+        self.on_disc(a, b)
+        self.advance(1.0)
+        self.assertEqual(a.rooms.decide(sb.DEC_CANCEL), (0, 0))
+        self.advance(1.0)
+        self.assertTrue(self.news_on(hb, cb))                       # what B's disc reads before it leaves
+        if back:
+            hb.handle(cb, sb.T_LOADING, 41, struct.pack(">IB", sb.LOBBY_PICK, 0))
+        hb.call_ended(cb)
+        self.advance(40.0, dt=1.0)                                  # SYSRES, Aether boots and redials
+        call = hb.new_call()
+        hello = bytes([5]) + struct.pack(">II", MENU, 0) + bytes([2]) + b"AE"
+        self.assertEqual(sb.Decoder().feed(hb.handle(call, sb.T_HELLO, 42, hello))[0][0], sb.T_WELCOME)
+        return hb, call
+
+    def test_the_reason_reaches_the_menu_the_disc_went_back_to(self):
+        hb, call = self.cancelled(back=True)
+        self.assertTrue(self.news_on(hb, call))
+        self.assertTrue(self.news_on(hb, call))                     # read twice: still there
+        self.advance(sb.NEWS_S + 1, dt=1.0)
+        self.assertFalse(self.news_on(hb, call))                    # then it lapses as any news does
+
+    def test_without_the_return_the_news_lapses_as_before(self):
+        hb, call = self.cancelled(back=False)
+        self.assertFalse(self.news_on(hb, call))
+
+
 class Feed(unittest.TestCase):
     def test_the_leave_pad_never_goes_on_and_the_rest_are_idle(self):
         f = sb.LsFeed(0, 2, 4)

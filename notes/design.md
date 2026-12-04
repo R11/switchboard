@@ -745,6 +745,14 @@ session (one player's press would reset everyone). Instead A+B+C+Start on this c
   lobby place LOAD_HOLD_S (240 s) instead of the 120 s away rule, and peers show it as returning (INFO flags 01, STATE
   where 10).
 
+**A disc booted for a room's start on a Satiator.** WELCOME names a pending start for this disc and a Satiator
+answered: the switchboard shows one wait line ("Waiting for NAME to load", A+B+C+Start), never the room or the lobby.
+When the start is cancelled, lapses or leaves the console out (ROOM: phase idle without a countdown, or no room), when
+it does not start here, or when the call ends, it says LOADING FFFFFFFF, BYE and runs `satret.c` as above.
+A+B+C+Start first sends ROOM_DO END (the host: the start is cancelled for everyone) or LEAVE (anyone else). The
+helper keeps our player's room news from that LOADING until the menu's first ROOM?, then NEWS_S more, so the menu
+can say why ("BOT cancelled the start"). A MiSTer or CD console keeps the full room screen.
+
 A disc whose payload names a save (mkdisc.py --save NAME:ADDR:MAX, payload FDP4) shares the host's: its switchboard
 reads NAME from the internal backup RAM block by block (bupraw.c, never writing it) and sends it with SAVE_PUT after
 WELCOME; the lockstep host's helper starts only once its Saturn's has come, and sends it with LS_START and LS_SAVE;

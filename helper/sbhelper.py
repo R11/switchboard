@@ -4700,6 +4700,12 @@ class Rooms:
         seq, text, until, brief = self.news
         return (seq, brief if short else text) if seq and self.L.clock() < until else (0, "")
 
+    def hold_news(self):
+        """Our Saturn goes back to its menu: what just happened waits for the menu's first ROOM?, then NEWS_S more."""
+        seq, text, until, brief = self.news
+        if seq and self.L.clock() < until:
+            self.news = (seq, text, float("inf"), brief)
+
     def _flags(self, r):
         now = self.L.clock()
         r.line = [h for h in r.line if h in r.members and not self._in_game_seat(r, h)]
@@ -5895,6 +5901,8 @@ class Rooms:
         rows = self.room_rows()
         head, tail = self.room_head(), self.room_tail()
         gen = self.gen("room", (head, rows, tail))
+        if self.news[2] == float("inf"):
+            self.news = self.news[:2] + (self.L.clock() + NEWS_S,) + self.news[3:]
         if start:
             tail = tail[:2]
         room = MAX_LEN - 2 - 1 - len(head) - 3 - len(tail)
@@ -7422,6 +7430,8 @@ class Helper:
             self.load = None
         L = self.links
         if game == LOBBY_PICK:
+            if L:
+                L.rooms.hold_news()
             self.return_sent = call["returning"] = True
             log.info("LOADING the menu: our Saturn goes back to the menu that launched its disc (%s)",
                      "it cannot" if status == LD_FAILED else "returning")
