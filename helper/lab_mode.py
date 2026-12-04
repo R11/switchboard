@@ -29,6 +29,7 @@ import labwire as lw
 LTD_LAB_SYNC = 0x10         # D_LT kinds between lab helpers (an older helper ignores them)
 LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT = 0x11, 0x12, 0x13, 0x14
 PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
+PEER_RESEND_S = 1.0         # hello, gate and "at" go again this often until the other side has answered (UDP)
 
 
 class LabLog:
@@ -165,6 +166,7 @@ class Lab:
         self.peer_hid = None
         self.peer_state = {}        # what the lab peer said: hello, gate, at (step name), stop
         self.at_since = {}
+        self.at_sent = {}
         self.raw_ctl = None         # in a raw window: a parser for the RESULT that ends it
         self.helper_md5 = _md5_file(self.opts.helper_file or getattr(sb, "__file__", None))
         self.capture_stop = None
@@ -233,8 +235,7 @@ class Lab:
                 self.log.write("events", ev="capture", error=str(e))
         if self.stopped:
             self.session.stop(self.stopped)
-        self._peer_send(dict(op="hello", role=self.label, session="%07X" % self.sid, md5=self.helper_md5,
-                             commit=self.commit(), lab=lw.LAB_VER))
+        self._peer_send(self._hello())
 
     def call_closed(self, why):
         """LinkTest.end: the local call ended (or the Saturn re-attached)."""
@@ -314,6 +315,9 @@ class Lab:
             d = part.next_due()
             if d is not None:
                 due.append(d)
+        waiting = (self.sid is not None and not self.peer_state.get("hello")) or             (self.gate.mine and not (self.peer_state.get("gate") or {}).get("have_yours"))
+        if waiting and not self.stopped and self.helper.links:
+            due.append(max(0.0, getattr(self, "peer_sent_t", -1e9) + PEER_RESEND_S - self.clock()))
         return min(due) if due else None
 
     def tick(self):
@@ -321,6 +325,19 @@ class Lab:
             self.session.tick()
         self.stamps.tick()
         self.seats.tick()
+        self._peer_resend()
+
+    def _peer_resend(self):
+        """The lab peer's messages are datagrams: hello until its hello came, our gate until it says it has it."""
+        now = self.clock()
+        if now - getattr(self, "peer_sent_t", -1e9) < PEER_RESEND_S or self.stopped or self.peer() is None:
+            return
+        self.peer_sent_t = now
+        if self.sid is not None and not self.peer_state.get("hello"):
+            self._peer_send(self._hello())
+        mine = self.gate.mine
+        if mine and not (self.peer_state.get("gate") or {}).get("have_yours"):
+            self._peer_send(dict(mine, have_yours=bool(self.peer_state.get("gate"))))
 
     # ---- the lab peer ----
 
@@ -363,15 +380,18 @@ class Lab:
                     if self.session is not None:
                         self.session.call_open(self.ltgo)
             if not m.get("reply"):
-                self._peer_send(dict(op="hello", role=self.label, reply=True,
-                                     session=None if self.sid is None else "%07X" % self.sid, md5=self.helper_md5,
-                                     commit=self.commit(), lab=lw.LAB_VER))
+                self._peer_send(dict(self._hello(), reply=True))
             self.gate.peer_changed()
         elif op == "gate":
+            first = not self.peer_state.get("gate")
             self.peer_state["gate"] = m
+            if self.gate.mine and (first or not m.get("have_yours")):
+                self._peer_send(dict(self.gate.mine, have_yours=True))
             self.gate.peer_changed()
         elif op == "at":
             self.peer_state.setdefault("at", set()).add(m.get("step"))
+            if m.get("step") in self.at_since and not m.get("reply"):
+                self._peer_send(dict(op="at", step=m.get("step"), reply=True))     # ours may have been lost
         elif op == "stop":
             self._stop("the other console's helper stopped: %s" % m.get("why"), tell=False)
 
@@ -381,8 +401,11 @@ class Lab:
         if not step.meta.get("sync") or self.peer() is None:
             return True
         name = step.name
+        now = self.clock()
         if name not in self.at_since:
-            self.at_since[name] = self.clock()
+            self.at_since[name] = now
+        if now - self.at_sent.get(name, -1e9) >= PEER_RESEND_S:
+            self.at_sent[name] = now
             self._peer_send(dict(op="at", step=name))
         if name in self.peer_state.get("at", set()):
             return True
@@ -390,6 +413,10 @@ class Lab:
             self.log.write("events", ev="peer_not_there", step=name)
             return True
         return False
+
+    def _hello(self):
+        return dict(op="hello", role=self.label, session=None if self.sid is None else "%07X" % self.sid,
+                    md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER)
 
     def _step_done(self, run):
         self.log.write("results", step=run.step.name, sstep=run.step.sstep, probe=lw.PROBES[run.step.probe],
