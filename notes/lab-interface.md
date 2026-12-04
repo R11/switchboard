@@ -74,7 +74,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 | 05 XOR | C3 | k u8 (frames per group), bytes per frame u8, groups u16 | ticks per repair (min, median, max; φ/8), empty-loop ticks, repaired-correctly count |
 | 06 SEAT | W1-W3, W6 (Saturn side), C4 | §3 | §3 |
 | 07 EXIT | S6/S7 hand-off | why u8 | none (the disc sends BYE, then goes back to the front, as Exit does today) |
-| 08 END | S8 | none | the totals; the disc then shows the summary screen |
+| 08 END | S8 | done u16, steps u16: the helper's checker, steps done of all it ran (absent: none) | the totals; the disc then shows the summary screen, the helper's count under its own (its "ok" is status 0) |
 
 C5 is not a step; it comes from the stamps of every step (§4). The disc's own pads in DECODE, XOR and SEAT come from the helper (LAB_LOAD, checked by CRC32), so the helper's encoder is the reference. The disc's CRC32 of what it decoded is the independent second path.
 

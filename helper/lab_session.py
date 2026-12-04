@@ -63,6 +63,8 @@ def encode_params(probe, p):
                               p["silence"], p["period"], p.get("wire", lw.WIRE), p.get("padw", 2))
     if probe == lw.P_EXIT:
         return bytes([p.get("why", 0)])
+    if probe == lw.P_END and p:
+        return struct.pack(">HH", min(p["done"], 0xFFFF), min(p["steps"], 0xFFFF))
     return b""
 
 
@@ -398,6 +400,8 @@ class Session:
         self.queue.popleft()
         self.seq = (self.seq + 1) & 0xFFFF or 1
         r = Run(step, self.seq, attempt, self.port.now())
+        if step.probe == lw.P_END:              # the summary screen shows the checker's count (rehearsal 1, N12)
+            r.params = dict(done=sum(1 for x in self.history if x.outcome == DONE), steps=len(self.history))
         if step.lead is not None:
             last = self.history[-1] if self.history else None
             bad = None

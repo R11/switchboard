@@ -675,6 +675,21 @@ class Steps(unittest.TestCase):
         self.assertNotIn("helper stopped", " ".join(v for k, v in d.lines[:at] if k == "SAY"))
         self.assertIn("5 Lab: the helper stopped (see its log)", said)           # C_RED
 
+    def test_the_summary_screen_shows_the_helpers_verdict(self):
+        """Rehearsal 1, N12: the summary said "steps 37 ok 37" (status 0 each) while the checker passed 3. END's
+        params carry the helper's count, and the screen shows it under the disc's."""
+        for done, steps, colour in ((3, 37, 5), (37, 37, 4)):
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            d.ctrl(step(2, lw.P_END, struct.pack(">HH", done, steps)))
+            d.do("poll 2", "draw")
+            d.run()
+            rows = [v for k, v in d.lines if k == "ROW"]
+            self.assertTrue(any(r.startswith("SUMMARY") or " SUMMARY" in r for r in rows), rows)
+            self.assertIn("%d HELPER CHECK: %d of %d steps complete" % (colour, done, steps),
+                          [r.split(" ", 1)[1] for r in rows])
+
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""
         block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa

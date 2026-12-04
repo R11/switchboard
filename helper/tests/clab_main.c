@@ -10,6 +10,7 @@
  *   atd N | dialblock N        lt_redial's ATD -> CONNECT fields (4294967295: not measured), and the fields its
  *                             blocking modem I/O keeps from the polled count
  *   errors O F B NO NF NB      the link test's overruns, framing errors and bad packets now, and after a redial
+ *   draw                      lab_draw: "ROW row colour text" each
  *   press | dcd 0/1 | now | mark NAME (prints "MARK NAME") | exists PATH (in the card: "EXISTS 0/1")
  *   crc HEX | seal TYPE HEX | stats V... | hist V... | span FA TA FB TB TPF16 | padat RUN HEX | rand SEED N
  *                             labwire.c's pure functions, one answer line each
@@ -179,7 +180,12 @@ int lt_redial(uint8_t ec, uint8_t comp, uint8_t mod, uint8_t rep, uint32_t* atd,
 const char* lt_connect_line(void) { return "CONNECT 14400/LAPM"; }
 int lt_modem_open(void) { return 1; }
 void lt_exit(void) { printf("EXIT\n"); }
-void scr_row(int row, int col, int colour, const char* s) { (void)row; (void)col; (void)colour; (void)s; }
+static int s_rows;                  /* "draw": scr_row prints its rows */
+void scr_row(int row, int col, int colour, const char* s)
+{
+    (void)col;
+    if (s_rows) printf("ROW %d %d %s\n", row, colour, s);
+}
 nlc_result_t nlc_cmd_text(const char* cmd, char* info, int info_max, char* text, int text_max)
 {
     (void)info; (void)info_max;
@@ -331,6 +337,7 @@ int main(void)
             int f = atoi(a), n = unhex(strchr(a, ' ') + 1, b);
             line_add(s_field_at + (uint64_t)f * FIELD, b, n);
         } else if (!strncmp(line, "press", 5)) s_press = 1;
+        else if (!strncmp(line, "draw", 4)) { s_rows = 1; (void)lab_draw(4); s_rows = 0; }
         else if (!strncmp(line, "atd ", 4)) s_atd = (uint32_t)strtoul(a, 0, 10);
         else if (!strncmp(line, "dialblock ", 10)) s_dial_block = (uint32_t)atoi(a);
         else if (!strncmp(line, "errors ", 7))

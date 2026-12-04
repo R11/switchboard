@@ -216,6 +216,17 @@ class Retries(LabCase):
         summary = json.load(open(os.path.join(b.lab.log.dir, "summary.json")))
         self.assertEqual([x["attempt"] for x in summary["steps"]["S3 A/A line"]], [0, 1, 2])
 
+    def test_end_carries_the_checkers_count_to_the_summary_screen(self):
+        """Rehearsal 1, N12: the disc's summary counted status 0 as ok (37 of 37) while the checker passed 3; END's
+        params now carry the helper's count of steps done, of all it ran."""
+        line = ls.Step("S3 A/A line", 3, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                       budget=30, retry=False)
+        b = self.bench(cfg=disc_cfg(status={"LINE": 3}),
+                       plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line, ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        end = [st for st in b.disc.steps.values() if st["probe"] == lw.P_END][0]
+        self.assertEqual(end["params"], dict(done=1, steps=2))
+
     def test_a_retried_line_dials_its_setup_again_first(self):
         dial, line = self.unit()
         b = self.bench(cfg=disc_cfg(status={"LINE": 3}),

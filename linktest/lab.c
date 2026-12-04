@@ -829,6 +829,12 @@ int lab_draw(int r)
         lt_fmt(b, sizeof(b), "SUMMARY steps %u ok %u unacked %u", (unsigned)TOT.steps, (unsigned)TOT.ok,
                (unsigned)TOT.unacked);
         scr_row(r++, 0, C_YELLOW, b);
+        int n;                          /* END's params: the helper's checker, done of all (N12: "ok" is status 0) */
+        const uint8_t* p = params(&n);
+        if (T.probe == LAB_P_END && n >= 4) {
+            lt_fmt(b, sizeof(b), "HELPER CHECK: %u of %u steps complete", lw_get16(p), lw_get16(p + 2));
+            scr_row(r++, 0, lw_get16(p) == lw_get16(p + 2) ? C_GREEN : C_RED, b);
+        }
     } else {
         scr_row(r++, 0, C_DIM, "B aborts a running step");
     }

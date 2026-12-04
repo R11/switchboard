@@ -472,7 +472,7 @@ PARAMS = {P_LINE: (">HBBBHB", ("size", "rate", "dir", "mode", "fields", "stamped
           P_XOR: (">BBHB", ("k", "bytes_per_frame", "groups", "irq")),
           P_SEAT: (">BBBBBHIHBIH", ("wire", "seats", "seat", "padw", "reads", "second_at", "fields", "silence",
                                     "blob", "crc", "period")),
-          P_EXIT: (">B", ("why",))}
+          P_EXIT: (">B", ("why",)), P_END: (">HH", ("done", "steps"))}
 
 
 def parse_params(probe, b):
@@ -489,6 +489,8 @@ def parse_params(probe, b):
                 text, o = _str(b, o + 1)
                 cmds.append((fl, text))
             return dict(setup=setup, ec=ec, comp=comp, mod=mod, rep=rep, cmds=cmds)
+        if probe == P_END and not b:
+            return {}                       # END without the helper's count (an older helper)
         if probe in PARAMS:
             fmt, keys = PARAMS[probe]
             return dict(zip(keys, struct.unpack_from(fmt, b)))
