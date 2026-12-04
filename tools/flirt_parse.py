@@ -5,8 +5,8 @@ Origin: the parser in NWMonster's ApplySig.py for Ghidra (LGPL-3.0), which takes
 fixed, its two diagnostics sent to stderr. The parser body is otherwise unchanged. The matcher is not here; it is
 flirt_scan.py.
 
-This file stays under the GNU Lesser General Public License 3.0, as ApplySig.py is
-(https://www.gnu.org/licenses/lgpl-3.0.txt). The other files in tools/ are BSD-3-Clause.
+This file stays under the GNU Lesser General Public License 3.0, as ApplySig.py is: see LICENSE-LGPL-3.0 here,
+ApplySig's own copy. The other files in tools/ are BSD-3-Clause.
 """
 import struct, sys, zlib
 from io import BytesIO as StringIO

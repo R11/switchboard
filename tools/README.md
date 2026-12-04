@@ -76,5 +76,5 @@ They write a tiny `.sig` and synthetic SH-2 images, so they need neither the sig
 ## Licence
 
 `flirt_parse.py` is LGPL-3.0: it is the parser from NWMonster's ApplySig (LGPL-3.0), which comes from thebabush's
-nampa and radare2, ported to Python 3. The rest of `tools/` is Aether's, BSD-3-Clause (see
-[docs/licences.md](../docs/licences.md)).
+nampa and radare2, ported to Python 3. The licence text is `LICENSE-LGPL-3.0`, ApplySig's copy. The rest of
+`tools/` is Aether's, BSD-3-Clause (see [docs/licences.md](../docs/licences.md)).
