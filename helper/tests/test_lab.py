@@ -529,6 +529,12 @@ class Steps(unittest.TestCase):
                          [(2, "OK", "AT&V1\nOK\n"), (1, "OK", "AT%C0\nOK\n"), (0, "OK", "ATI3\nOK\n")])
         self.assertEqual((r["connect"], r["atd_fields"], r["fallback"]), ("CONNECT 14400/LAPM", 600, False))
 
+    def test_fields_missed_is_signed(self):
+        """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""
+        block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa
+        self.assertEqual(lw.common(block(-3))["missed"], -3)
+        self.assertEqual(lw.common(block(7))["missed"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()

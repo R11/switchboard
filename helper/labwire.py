@@ -218,7 +218,7 @@ def _str(b, off):
 
 def common(b, off=0):
     s0, s1 = sstamp(b, off), sstamp(b, off + 6)
-    missed, tpf16, gap, draw, ovr, frm, bad = struct.unpack_from(">HIHIHHH", b, off + 12)
+    missed, tpf16, gap, draw, ovr, frm, bad = struct.unpack_from(">hIHIHHH", b, off + 12)     # R13: signed
     return dict(start=s0, end=s1, missed=missed, tpf16=tpf16, gap=gap, draw=draw, overruns=ovr, framing=frm, bad=bad)
 
 

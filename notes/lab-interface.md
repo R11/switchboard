@@ -280,7 +280,7 @@ Where sections 1-7 left a choice open, the disc does the following. Each is a re
 | R10 | LAB_LOAD piece offsets | any; a piece in order extends the blob's whole prefix, other pieces mark the 64-byte units they cover in full |
 | R11 | The interrupt's cost "with it on and off" (S4) | no message switches it off: once IDENT has started lab mode it stays on until the disc resets. Not built |
 | R12 | PONG states 2 and 3 | never sent: no PING is answered inside a window, as the helper sends none |
-| R13 | "fields missed" when the polled count is ahead | 0 (the difference is clamped) |
+| R13 | "fields missed" when the polled count is ahead | signed: the interrupt's count less the polled count as an i16 (saturating), negative when the polled count is ahead |
 | R14 | CRC16 coverage of a record | `'L' 'R'`, type, length and payload |
 | R15 | DIAL's 02 commands | run after the old call's hang-up, before ATZ and the dial; 01 and 00 run after ATZ, in list order |
 

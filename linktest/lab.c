@@ -202,7 +202,8 @@ static void step_finish(int status, int len)
     memcpy(T.common, T.start, LAB_STAMP);
     o = LAB_STAMP;
     labclk_put(T.common, &o);
-    lw_put16(T.common, &o, irq > polled ? (irq - polled > 0xFFFFu ? 0xFFFFu : irq - polled) : 0);
+    int32_t miss = (int32_t)(irq - polled);         /* R13: signed; the polled count ahead is negative */
+    lw_put16(T.common, &o, (uint16_t)(miss > 32767 ? 32767 : miss < -32768 ? -32768 : miss));
     lw_put32(T.common, &o, labclk_tpf16(0));
     lw_put16(T.common, &o, c.gap_max > lab_probe_gap ? c.gap_max : lab_probe_gap);
     lw_put32(T.common, &o, c.draw_ticks - T.c0.draw_ticks);
