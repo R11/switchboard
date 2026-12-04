@@ -622,6 +622,31 @@ class Pieces(unittest.TestCase):
         self.assertIsNone(lab_stamps.parse_chronyc("nothing"))
 
 
+class Medium(LabCase):
+    """The review of #27's medium findings."""
+
+    def test_w_is_the_realtime_clock_not_monotonic_plus_an_offset(self):
+        b = self.bench()                    # the helper's clock is virtual (5000 s), as monotonic is unrelated to W
+        w = b.lab.real_ns() / 1e9
+        self.assertLess(abs(w - time.time()), 2.0)
+        real = time.time_ns
+        try:
+            time.time_ns = lambda: real() + 3600 * 10 ** 9      # chrony steps the clock after the helper started
+            self.assertLess(abs(b.lab.real_ns() / 1e9 - time.time() - 3600), 2.0)
+        finally:
+            time.time_ns = real
+
+    def test_every_late_run_joins_the_stalls_not_only_the_first_64(self):
+        b = self.bench()
+        late = [(r, 5.0, 1, "internet") for r in range(0, 200, 2)]
+        run = ls.Run(lab_seats.seat_step(None, SES, "good", 1300), 1, 0, 0.0)
+        run.helper["seats"] = dict(late_first=late[:64], late_all=[x[0] for x in late])
+        run.result = dict(stall_list=[dict(run=150, field=0, fields=1), dict(run=151, field=0, fields=1)])
+        b.lab.seats.on_result(run, None)
+        self.assertEqual(run.helper["seats"]["stall_legs"], {"internet": 1, "modem": 1})
+        self.assertNotIn("late_all", run.helper["seats"])        # used for the join, not logged
+
+
 class Bundle(unittest.TestCase):
     def test_one_archive_with_a_file_list_and_sha256s(self):
         d = tempfile.mkdtemp()

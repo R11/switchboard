@@ -175,7 +175,7 @@ class Lab:
         self.opts = opts or Options()
         self.clock = clock or helper.clock
         self.mono_ns = mono_ns or (lambda: int(self.clock() * 1e9))
-        self.real_ns = real_ns or (lambda: int((self.clock() - _MONO0 + _REAL0) * 1e9))
+        self.real_ns = real_ns or (lambda: time.time_ns())   # W: CLOCK_REALTIME, as NTP steps and slews it (s. 4)
         self.lt = helper.lt
         self.lt.lab = self
         self.log = LabLog(self.opts.dir, self.clock, self.mono_ns, self.real_ns)
@@ -570,9 +570,6 @@ class Lab:
             self.log.put_json("summary.json", dict(session="%07X" % self.sid, console=self.label,
                                                    steps=self.session.summary(), stopped=self.stopped,
                                                    counts=self.log.counts))
-
-
-_MONO0, _REAL0 = time.monotonic(), time.time()
 
 
 def _md5_file(path):
