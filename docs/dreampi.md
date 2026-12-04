@@ -148,3 +148,40 @@ It restarts DreamPi only when it is idle.
 | The call drops when the Satiator boots a disc | expected: a real NetLink's call does not survive a disc boot. The helper hangs up its side at once and the disc calls back in | nothing, unless the disc then fails to connect (row 2) |
 | `dreampi has a call up: NOT restarting it` from the installer | a call was up | hang up and run the installer again, or reboot the DreamPi |
 | `[server:7926] ... points elsewhere` | someone else's entry uses 7926 | remove or rename that section by hand, then run the installer again |
+
+## 9. Lab answer wrapper (#20)
+
+For the #20 measurement session only; a normal install never uses it. `helper/dreampi_lab.py` runs DreamPi's own
+`dreampi.py` unchanged, with `dreampi_answer.py`'s answer, and adds two wraps in memory:
+
+- before `ATA` on a switchboard code (`SB_ANSWER_CODES`, default 7926), it sends the current setup's commands to
+  the modem one at a time and records each reply;
+- after that call, before DreamPi's own `reset()`, it reads the modem's stats and sends `ATZ`. DreamPi's `reset()`
+  only reopens the port and does not reset the modem, so without the `ATZ` a setup would carry into the next call.
+
+It edits no DreamPi file (`netlink.py`, `dreampi.py`, `netlink_config.ini`, service files) and never sends `AT&W`.
+If `netlink.Netlink` lacks `modem_answer()` or `reset()`, or either takes more than `self`, it prints `lab: ...` and
+exits 3 before DreamPi starts. `helper/tests/py27_dreampi.sh NETLINK_PY` checks that against your netlink.py.
+
+The lab helper writes the control file `/tmp/sb_lab_ctl.json`:
+
+```json
+{"setup": "ec_off", "answer_at": ["AT\N0", "AT%C0"], "stats_at": ["AT&V1"], "deadline": 1796400000}
+```
+
+With no control file, or once `deadline` (Unix time) has passed, the answer is the plain one. Every command and
+reply goes to `/tmp/sb_lab_out.jsonl`, one JSON object per line (`ev` is `answer_at`, `stats` or `restore`).
+
+To run it, copy `helper/dreampi_lab.py` next to `dreampi_answer.py` in `/home/pi/sbhelper/`, and
+`helper/lab/dreampi_lab.sh` to `/home/pi/sbhelper/lab/`. Then, on the Pi:
+
+```sh
+sudo sh /home/pi/sbhelper/lab/dreampi_lab.sh start 3600    # at most an hour; the default is 7200 s
+sudo sh /home/pi/sbhelper/lab/dreampi_lab.sh status
+sudo sh /home/pi/sbhelper/lab/dreampi_lab.sh stop
+```
+
+`start` stops `dreampi.service` and runs the wrapper as the transient unit `sb-lab-dreampi`. That unit has
+`RuntimeMaxSec` set to the limit, and `ExecStopPost=/bin/systemctl start dreampi.service`. So `dreampi.service`
+comes back however the run ends: `stop`, the time limit, or a crash. If the unit does not start at all, the script
+starts `dreampi.service` again itself.

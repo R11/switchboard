@@ -221,5 +221,42 @@ class Entry(unittest.TestCase):
         self.assertNotIn("PLAIN", out)
 
 
+class Runner(unittest.TestCase):
+    """lab/dreampi_lab.sh with systemctl and systemd-run stubbed on PATH."""
+
+    def run_sh(self, *args, **fail):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        log = os.path.join(d, "calls").replace(os.sep, "/")
+        for tool in ("systemctl", "systemd-run"):
+            p = os.path.join(d, tool)
+            with open(p, "wb") as f:
+                f.write(('#!/bin/sh\necho "%s $*" >> \'%s\'\nexit %d\n'
+                         % (tool, log, fail.get(tool.replace("-", "_"), 0))).encode("ascii"))
+            os.chmod(p, 0o755)
+        import subprocess
+        sh = os.path.join(os.path.dirname(HERE), "lab", "dreampi_lab.sh")
+        rc = subprocess.call(["sh", sh] + list(args), env=dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"]))
+        with open(log) as f:
+            return rc, f.read().splitlines()
+
+    def test_start_stops_dreampi_and_runs_a_bounded_unit_that_restarts_it(self):
+        rc, calls = self.run_sh("start", "600")
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls[0], "systemctl stop dreampi.service")
+        self.assertTrue(calls[1].startswith("systemd-run --unit=sb-lab-dreampi"))
+        self.assertIn("RuntimeMaxSec=600", calls[1])
+        self.assertIn("ExecStopPost=/bin/systemctl start dreampi.service", calls[1])
+        self.assertIn("dreampi_lab.py --no-daemon", calls[1])
+        self.assertIn("--collect", calls[1])             # a timed-out unit does not block the next start
+        self.assertEqual(len(calls), 2)
+
+    def test_a_unit_that_does_not_start_starts_dreampi_again(self):
+        rc, calls = self.run_sh("start", systemd_run=1)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("RuntimeMaxSec=7200", calls[1])
+        self.assertEqual(calls[-1], "systemctl start dreampi.service")
+
+
 if __name__ == "__main__":
     unittest.main()
