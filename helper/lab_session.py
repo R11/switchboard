@@ -352,7 +352,10 @@ class Session:
 
     def _grant(self, seq, window_ms):
         held = self.hold_until
-        self.hold_until = None          # the GRANT itself goes out
+        # the GRANT that opens a window goes out; one with no window (an older step's RESULT sent again, crossing
+        # our GRANT) is a byte like any other and waits out an open window: the disc sends that RESULT again
+        if window_ms:
+            self.hold_until = None
         ok = self._send(lw.grant(self.session, seq, window_ms))
         self.hold_until = held
         if window_ms and ok:

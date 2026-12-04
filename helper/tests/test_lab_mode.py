@@ -730,6 +730,20 @@ class Holds(unittest.TestCase):
         s.on_msg(_result_msg((s.run.seq + 100) & 0xFFFF))      # a step long over, sent again
         self.assertEqual(port.types(n), [])
 
+    def test_a_stale_result_inside_an_sd_window_is_not_granted_into_it(self):
+        s, port = self.session([_xor()])
+        self.ack(s)
+        seq = s.run.seq
+        s.on_msg(_result_msg(seq))
+        self.assertEqual(s.run.state, "sd")
+        n = len(port.sent)
+        port.t += 0.5
+        s.on_msg(_result_msg((seq + 100) & 0xFFFF))          # an older step's RESULT, crossing our GRANT
+        self.assertEqual(port.types(n), [])
+        s.on_msg(lw.parse(lw.T_SDDONE, lw.sddone_body(SES, 0, 100, 2, 20)))
+        s.on_msg(_result_msg((seq + 100) & 0xFFFF))          # sent again after the window: granted then
+        self.assertEqual(port.types(n), [lw.T_GRANT])
+
     def test_an_sdreq_is_granted_before_the_next_step_and_holds_it(self):
         """R4: a pending SDREQ gets its window (GRANT seq 0) between steps; the next step waits for SDDONE."""
         port = _Port()
