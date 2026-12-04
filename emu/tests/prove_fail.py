@@ -43,6 +43,8 @@ MUTATIONS = [
      "        pass", S + "test_a_good_kit_passes_and_writes_the_ini"),
     ("sbemu.py", "setup: paths from the ini's folder", "checks.abspath(v, os.getcwd())", "checks.abspath(v)",
      S + "test_relative_paths_are_from_the_cwd_not_the_ini"),
+    ("checks.py", "setup: the ini's folder not made", "    Path(path).parent.mkdir(parents=True, exist_ok=True)\n",
+     "", S + "test_relative_paths_are_from_the_cwd_not_the_ini"),
     ("sbemu.py", "setup: written despite problems", "    if bad and not a.force:", "    if False:",
      S + "test_a_bad_bios_hash_fails_and_writes_nothing"),
     ("sbemu.py", "run: BIOS folder not passed", 'SIM_BIOS=cfg["bios"], ', "",

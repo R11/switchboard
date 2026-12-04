@@ -69,6 +69,7 @@ def abspath(p, base="."):
 def save(path, cfg):
     cp = configparser.ConfigParser(interpolation=None)
     cp[SECTION] = {k: str(v) for k, v in cfg.items() if v is not None}
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         cp.write(f)
 

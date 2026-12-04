@@ -114,7 +114,6 @@ class Setup(Base):
         self.assertTrue(os.path.samefile(cfg["core"], self.kit.worker / checks.core_name()))
 
     def test_relative_paths_are_from_the_cwd_not_the_ini(self):
-        (self.kit.root / "sp ace").mkdir()
         rel = ["--config", "sp ace/rel.ini", "setup", "--quick"]
         cwd = os.getcwd()
         os.chdir(self.kit.root)
