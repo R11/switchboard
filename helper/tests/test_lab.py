@@ -602,6 +602,25 @@ class Steps(unittest.TestCase):
                 self.assertEqual(acks[-1], 0, (lw.PROBES[probe], irq))
                 self.assertTrue([w for w in d.results() if w["probe"] == probe], (lw.PROBES[probe], irq))
 
+    def test_a_step_that_ends_on_a_field_edge_misses_no_field(self):
+        """Rehearsal 1, N3: the interrupt counts a field at its edge, the polled count at the next tick_quiet; a probe
+        that ends the moment the interrupt counted (labclk_next_field, FIFO's last field) froze its block one polled
+        field short, "1 field missed". The block's ends take both counts after a poll."""
+        blob = lw.down_stream([bytes(20)] * 4)
+        for probe, params in ((lw.P_XOR, lw.xor_params(4, 8, 5)), (lw.P_DECODE, lw.decode_params(10, 3, lw.crc32(blob), 1)),
+                              (lw.P_FIFO, lw.fifo_params(1, 0, 48, 1200, 0, 1, 20))):
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            for p in lw.load(SES, 3, blob):
+                d.ctrl(p)
+            d.ctrl(step(2, probe, params))
+            d.do("poll 3")
+            d.run()
+            w = [w for w in d.results() if w["probe"] == probe]
+            self.assertTrue(w, lw.PROBES[probe])
+            self.assertEqual(w[0]["common"]["missed"], 0, lw.PROBES[probe])
+
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""
         block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa
@@ -637,6 +656,11 @@ class LabClk(unittest.TestCase):
         counted at phi/8) come off the field's instead, so every field is a sample and the rate is the field's."""
         for spans in ("0", "1", "30"):
             self.assertEqual(self.clk("tpf", spans), [str(3730 * 16)], spans)
+
+    def test_the_interrupt_back_on_does_not_count_the_field_the_polled_edge_did(self):
+        """Rehearsal 1, N3: every irq 0 step said "1 field missed". The VBlank-IN latched while it was masked is taken
+        at once on unmask, a field the polled edge had already counted; labclk_on clears that latch first."""
+        self.assertEqual(self.clk("offon"), ["9", "9"])
 
 
 if __name__ == "__main__":

@@ -179,6 +179,7 @@ static void result_pump(void)
 static void step_start(void)
 {
     int o = 0;
+    tick_quiet();                       /* the polled count sees an edge the interrupt already counted (N3) */
     labclk_put(T.start, &o);
     T.start_irq = lab_fields;
     T.start_polled = g_frames;
@@ -197,6 +198,7 @@ static void step_finish(int status, int len)
 {
     lt_counts_t c;
     int o = 0;
+    tick_quiet();                       /* a probe ends the moment the interrupt counted: poll that edge first */
     uint32_t irq = lab_fields - T.start_irq, polled = g_frames - T.start_polled;
     lt_counts(&c, 1);
     memcpy(T.common, T.start, LAB_STAMP);

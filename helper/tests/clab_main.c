@@ -4,7 +4,7 @@
  *   card DIR | nocard         the Satiator's SD folder, or none
  *   ctrl HEX                  an LT_CTRL head (type, body) for lab_ctrl, as svc() passes it
  *   stamped HEX               a B6 or B7 packet's sync then head, for lab_stamped_rx
- *   poll [N]                  lab_poll() N times, a field apart
+ *   poll [N]                  lab_poll() N times, a field apart (a tick_quiet before each, as the main loop)
  *   line N                    the line brings N bytes a field from now on
  *   send HEX / sendat F HEX   bytes on the line, now or from F fields from now
  *   atd N | dialblock N        lt_redial's ATD -> CONNECT fields (4294967295: not measured), and the fields its
@@ -12,6 +12,7 @@
  *   press | dcd 0/1 | now | mark NAME (prints "MARK NAME") | exists PATH (in the card: "EXISTS 0/1")
  *   crc HEX | seal TYPE HEX | stats V... | hist V... | span FA TA FB TB TPF16 | padat RUN HEX | rand SEED N
  *                             labwire.c's pure functions, one answer line each
+ * The interrupt counts a field at its edge; the polled count (g_frames) at the next tick_quiet, as on the Saturn.
  * stdout: "TX hex" (every control head sent), "PKT hex" (lt_queue), "UP hex" (UART writes since the last command),
  * "F field frt", "EXIT", "REDIAL". */
 #include <stdarg.h>
@@ -35,6 +36,7 @@
 
 uint32_t g_frames, g_fps = 60;
 volatile uint32_t lab_fields;
+static uint32_t s_edges;            /* field edges the polled count has not seen yet: tick_quiet sees them */
 volatile uint8_t lab_clk_on;
 static uint64_t s_now, s_field_at;
 static uint8_t s_fifo[16], s_fn, s_oe, s_dcd = 1, s_press;
@@ -62,8 +64,8 @@ static void advance(uint32_t ticks)
     }
     while (s_now - s_field_at >= FIELD) {
         s_field_at += FIELD;
-        lab_fields++;
-        g_frames++;
+        lab_fields++;               /* the interrupt counts the field at once */
+        s_edges++;
     }
 }
 
@@ -122,7 +124,7 @@ void labclk_put(uint8_t* b, int* o)
 uint32_t labclk_tpf16(int restart) { (void)restart; return FIELD * 16u; }
 void labclk_fast(int on) { (void)on; }
 void labclk_next_field(void) { uint32_t f = lab_fields; while (lab_fields == f) advance(16); }
-void tick_quiet(void) { advance(40); }
+void tick_quiet(void) { advance(40); g_frames += s_edges; s_edges = 0; }
 void tick(void) { tick_quiet(); }
 bool before(uint32_t d) { return (int32_t)(g_frames - d) < 0; }
 
@@ -313,7 +315,7 @@ int main(void)
         else if (!strncmp(line, "stamped ", 8)) { int n = unhex(a, b); lab_stamped_rx(b[0], b + 1, n - 1); }
         else if (!strncmp(line, "poll", 4)) {
             int n = atoi(a) > 0 ? atoi(a) : 1;
-            for (int i = 0; i < n; i++) { lab_poll(); labclk_next_field(); }
+            for (int i = 0; i < n; i++) { tick_quiet(); lab_poll(); labclk_next_field(); }
         } else if (!strncmp(line, "line ", 5)) s_per_field = (uint32_t)atoi(a);
         else if (!strncmp(line, "send ", 5)) { int n = unhex(a, b); line_add(s_now, b, n); }
         else if (!strncmp(line, "sendat ", 7)) {

@@ -8,9 +8,12 @@
 #define FRT_FRCH LAB_IO(0xFFFFFE12u)
 #define FRT_FRCL LAB_IO(0xFFFFFE13u)
 #define FRT_TCR  LAB_IO(0xFFFFFE16u)
+#ifndef LAB_BIOS                       /* the host build (clabclk_main.c) brings its own SCU */
 #define BIOS_SET_SCU_INT  (*(void (**)(uint32_t, void (*)(void)))0x06000300u)
 #define BIOS_GET_SCU_INT  (*(void* (**)(uint32_t))0x06000304u)
 #define BIOS_CHG_SCU_MASK (*(void (**)(uint32_t, uint32_t))0x06000344u)
+#define SCU_IST_KEEP(m)   (*(volatile uint32_t*)0x25FE00A4u = (m))      /* IST: a 0 written clears, a 1 keeps */
+#endif
 #define VBLANK_IN 0x40
 
 volatile uint32_t lab_fields;
@@ -56,8 +59,12 @@ void labclk_on(void)
     if (lab_clk_on) return;
     sr_set(sr_get() | 0xF0);
     s_old = BIOS_GET_SCU_INT(VBLANK_IN);
-    s_skip = 2;                         /* a VBlank-IN latched while masked is taken at once on unmask */
+    s_skip = 2;
     BIOS_SET_SCU_INT(VBLANK_IN, vblank_in);
+    /* A VBlank-IN latched while it was masked (a step's irq 0) would be taken at once on unmask, a field the polled
+     * edge already counted (rehearsal 1, N3: every irq 0 step "missed" 1): poll the edge once more, then clear it. */
+    tick_quiet();
+    SCU_IST_KEEP(~1u);
     BIOS_CHG_SCU_MASK(~1u, 0);
     lab_clk_on = 1;
     sr_set((sr_get() & ~0xF0u) | 0xE0);
