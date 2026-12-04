@@ -100,6 +100,14 @@ class Models(unittest.TestCase):
         self.assertGreater(h["sync_points"], 0)
         self.assertGreater(h["W4_watcher_delay_s_per_session_h"], 0)
 
+    def test_host_loop_a_slow_watcher_is_detached_and_never_holds_a_player(self):
+        sc = scenario(slow_watchers=(0,))
+        r = run.run_one(sc, util.small(minutes=3), 1, "host+loop")
+        self.assertGreater(r["sync_points"], 0)
+        self.assertEqual(r["W4_watcher_delay_s_per_session_h"], 0)
+        self.assertGreater(r["watchers_detached"], 0)
+        self.assertEqual(r["W6_desyncs"], 0)
+
     def test_todays_delay_climbs_from_ls_delay_and_comes_down(self):
         h = run.run_one(scenario(modem="home"), util.small(minutes=4), 1, "host")
         self.assertEqual(h["delay_frames"]["min"], 4)

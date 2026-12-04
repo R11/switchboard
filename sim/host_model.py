@@ -37,6 +37,8 @@ INF = math.inf
 class HostModel:
     name = "host"
     loop = False    # True: the ask covers the whole loop (switchboard aether-delay-ask), not the modem's round trip
+    detach = False  # True: no wait for a watcher at a sync point; one not ready at the release is detached for the rest
+                    # of the session (switchboard aether-watcher-detach)
 
     def __init__(self, sess, keep_players=False):
         self.sess = sess
@@ -188,7 +190,13 @@ class HostModel:
                     if a > t_need:
                         t_need, cs = a, s
                 syncing = run >= 0 and syncs.in_wait(run)
-                if syncing:
+                if syncing and self.detach:
+                    if syncs.open_k() is not None and run == syncs.F[syncs.open_k()] + 1:     # the release
+                        for c in range(N, n):
+                            if alive[c] and t_need < min(host_arr(c, rn), dead_t[c]) < INF:
+                                alive[c] = False        # it gets no more bundles: it never steps this one
+                                m.watchers_detached += 1
+                elif syncing:
                     t_w = max([min(host_arr(c, rn), dead_t[c]) for c in range(N, n) if alive[c]] or [0.0])
                     if t_w > t_need and t_w < INF:
                         if t_need >= cfg.warm_s:
@@ -432,3 +440,4 @@ class HostLoopModel(HostModel):
     its lead on the last player's pad in at the host, plus its modem round trip."""
     name = "host+loop"
     loop = True     # and watchers never move the delay (neither their asks nor their LEAD): switchboard #28
+    detach = True   # and never hold a sync point: a late one is detached (switchboard aether-watcher-detach)

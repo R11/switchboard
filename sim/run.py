@@ -155,6 +155,7 @@ def aggregate(results):
             "session_hours": sh,
             "W4_watcher_delay_s_per_session_h": srate("W4_watcher_delay_s_per_session_h"),
             "W4_watcher_raised_delay_frames": sum(r["W4_watcher_raised_delay_frames"] for r in rs),
+            "watchers_detached": sum(r.get("watchers_detached", 0) for r in rs),
             "W5_pacing_holds_per_session_h": srate("W5_pacing_holds_per_session_h"),
             "watcher_stalls_per_h": sum(r["watcher_stalls_per_h"] * r["watcher_hours"] for r in rs) / wh,
             "W6_desyncs": sum(r["W6_desyncs"] for r in rs),

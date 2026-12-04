@@ -112,6 +112,7 @@ class Metrics:
         self.watcher_delay_s = 0.0              # W4: session time every player spent waiting on a watcher
         self.watcher_delay_events = 0
         self.watcher_raise = 0                  # host: delay frames added on a watcher's ask
+        self.watchers_detached = 0              # host+loop: watchers not ready at a sync point's release
         self.holds = 0                          # W5: frames the schedule held for a late player (session-wide)
         self.session_s = 0.0
         self.sync_hold_s = 0.0
@@ -292,6 +293,7 @@ class Metrics:
             "W4_watcher_delay_s_per_session_h": per_s(self.watcher_delay_s),
             "W4_watcher_delay_events": self.watcher_delay_events,
             "W4_watcher_raised_delay_frames": self.watcher_raise,
+            "watchers_detached": self.watchers_detached,
             "watcher_stalls_per_h": self.w_stalls / wh if wh else 0.0,
             "watcher_pauses_per_h": self.w_pauses / wh if wh else 0.0,
             "watcher_lag_max_s": self.w_lag_max,

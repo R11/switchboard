@@ -56,6 +56,9 @@ loop, as in switchboard's `aether-delay-ask`: `ceil((q + rtt) x fps) + 3`, where
 console's last 600 bundles' times from its pad reaching its helper to the bundle that plays it coming back (less its
 lead on the last player's pad in at the host; a pad in before a load counts no loop). A watcher never moves the
 delay: neither its asks nor its LEAD count. `--delay-cap N` stops today's delay at N frames.
+Nor does a watcher hold a sync point (switchboard aether-watcher-detach): the release is decided from the players
+alone, and a watcher whose pad for the release frame is not in by then is detached for the rest of the session
+(`watchers_detached`).
 
 **Edge-decided** (`edge_model.py`, #20 as agreed at 14:44Z):
 - each seat's helper fixes its seat's input at the frame's deadline: the next change its Saturn sent in time, else
