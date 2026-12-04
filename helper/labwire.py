@@ -152,6 +152,28 @@ def xor_params(k, bytes_per_frame, groups, irq=1):
     return struct.pack(">BBHB", k, bytes_per_frame, groups, irq)
 
 
+_PEEK_HEX = "0123456789abcdef"
+
+
+def dial_refused(cmd):
+    """True for a DIAL command the disc refuses (status 5), as the lab answer wrapper's refused(): anything that
+    changes a modem for good, &W, &Y, &Z, ** or a %! write (%!aammvv), in any case and anywhere in the line; only the
+    %!aa peek (exactly two hex digits) is allowed. Spaces and tabs are dropped first: a modem ignores them (V.250), so
+    AT& W is AT&W."""
+    c = "".join(cmd.split()).lower()
+    if "&w" in c or "&y" in c or "&z" in c or "**" in c:
+        return True
+    i = c.find("%!")
+    while i >= 0:
+        h = 0
+        while i + 2 + h < len(c) and c[i + 2 + h] in _PEEK_HEX:
+            h += 1
+        if h != 2:
+            return True
+        i = c.find("%!", i + 2)
+    return False
+
+
 def seat_params(seat, fields, blob=0, crc=0, seats=10, reads=1, second_at=0, silence=0, period=600, wire=WIRE,
                 padw=2):
     return struct.pack(">BBBBBHIHBIH", wire, seats, seat, padw, reads, second_at, fields, silence, blob, crc, period)

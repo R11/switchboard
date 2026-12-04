@@ -284,6 +284,7 @@ Where sections 1-7 left a choice open, the disc does the following. Each is a re
 | R14 | CRC16 coverage of a record | `'L' 'R'`, type, length and payload |
 | R15 | DIAL's 02 commands | run after the old call's hang-up, before ATZ and the dial; 01 and 00 run after ATZ, in list order |
 | R16 | S4's interrupt cost "with it on and off" (R11) | FIFO, DECODE and XOR take one more params byte, **irq** u8: 1 (or absent) the VBlank-IN interrupt counts fields as usual; 0 the step runs on the polled count only (the polled field edge counts lab mode's field and latches the FRT in the interrupt's place), and the interrupt is back on at the step's end. Ticks per field is 0 for a step run wholly with it off |
+| R17 | Commands that change a modem for good | DIAL refuses (status 5) any command with `&W`, `&Y`, `&Z`, `**` or a `%!` write (`%!aammvv`), in any case and anywhere in the line, spaces and tabs dropped first (a modem ignores them, V.250: `AT& W` is `AT&W`); only the `%!aa` peek (exactly two hex digits) is allowed. As the lab answer wrapper's `refused()` (helper/dreampi_lab.py) and `labwire.dial_refused` |
 
 **LT_GO v2 tail:** lab ver u8 (1), lab caps u32 (0x7FF: every cap), lsnet wire u8 (1), build id len u8 + bytes.
 
@@ -312,6 +313,6 @@ field low 16, up packet's field low 16, frt} (FFFF FFFF: no up packet that run);
 u16, then CRC32 u32 each. SDW: LAB_SDDONE's body after the session. NOTE: what u8 (1 call lost, 2 redial, 3 helper
 silent, 4 B abort, 5 result unacked, 6 BULK dropped, 7 RESET seen in S5, 8 EXIT), arg u32, S-stamp. END: END's body.
 
-**Memory (release build):** image 72,525 B at 0x06010000, RAM ends at 0x0606FFAC: the 256 KB record buffer, 32 KB of
+**Memory (release build):** image 72,569 B at 0x06010000, RAM ends at 0x0606FFD8: the 256 KB record buffer, 32 KB of
 blobs, and the lab's state fit under 0x06070000 (the Makefile refuses a build that does not). R16 and R17 fit by
-keeping 640 timing samples (1,280 B, was 768) and logging S5's runs in BULKs of 120 (was 150).
+keeping 640 timing samples (1,280 B, was 768) and logging S5's runs in BULKs of 120 (was 150): 40 B are left.

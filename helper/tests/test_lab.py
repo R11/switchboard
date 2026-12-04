@@ -529,6 +529,30 @@ class Steps(unittest.TestCase):
                          [(2, "OK", "AT&V1\nOK\n"), (1, "OK", "AT%C0\nOK\n"), (0, "OK", "ATI3\nOK\n")])
         self.assertEqual((r["connect"], r["atd_fields"], r["fallback"]), ("CONNECT 14400/LAPM", 600, False))
 
+    def test_dial_refuses_a_command_that_changes_a_modem_for_good(self):
+        bad = ["AT&W", "at&w0", "ATZ&Y1", "AT&Z0=5551212", "AT**", "AT%!0102FF", "ATI3%!1", "at%!zz",
+               "AT& W", "AT* *", "AT%!0A 1234", "AT&\tW"]      # a modem ignores spaces (V.250); a tab is no better
+        good = ["AT%!0A", "at%!ff", "AT&V1", "AT\\N0", "AT%C0", "ATS7=60", "AT*5"]
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        for i, cmd in enumerate(bad):
+            d.ctrl(step(10 + i, lw.P_DIAL, lw.dial_params(1, 0, 0, 0, 0, [(1, "ATI3"), (2, cmd)])))
+            d.do("poll 1")
+        d.run()
+        self.assertEqual([a["status"] for a in d.of(lw.T_ACK)][1:], [5] * len(bad))
+        for cmd in bad:
+            self.assertTrue(lw.dial_refused(cmd), cmd)
+        for cmd in good:
+            self.assertFalse(lw.dial_refused(cmd), cmd)
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_DIAL, lw.dial_params(1, 0, 0, 0, 0, [(0, "AT%!0A"), (0, "AT*5")])))
+        d.do("poll 3")
+        d.run()
+        self.assertEqual([a["status"] for a in d.of(lw.T_ACK)][1:], [0])
+
     def test_irq_0_runs_one_step_on_the_polled_count_and_turns_the_interrupt_back_on(self):
         blob = lw.down_stream([bytes(20)] * 4)
         for probe, params in ((lw.P_XOR, lambda irq: lw.xor_params(4, 8, 5, irq=irq)),

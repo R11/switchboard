@@ -371,6 +371,27 @@ static const uint8_t* params(int* n);
 static char* dial_text(int i) { return (char*)lab_body + DIAL_AT + i * DIAL_TEXT; }
 
 
+/* A command that changes a modem for good is refused, in any case and anywhere in the line (#20, as the lab answer
+ * wrapper's refused()): &W, &Y, &Z, ** and a %! write; only the %!aa peek (two hex digits) is allowed. A modem
+ * ignores spaces in a command line (V.250), so they are dropped first: AT& W is AT&W. */
+static __attribute__((noinline, optimize("Os"))) int refused(const uint8_t* p, int len)
+{
+    uint8_t s[64];                      /* the command without spaces or tabs, lower case (& * % ! digits keep 0x20) */
+    int n = 0;
+    for (int i = 0; i < len && n < (int)sizeof(s); i++)
+        if (p[i] != ' ' && p[i] != '\t') s[n++] = (uint8_t)(p[i] | 0x20);
+    for (int i = 0; i + 1 < n; i++) {
+        uint8_t a = s[i], b = s[i + 1];
+        if ((a == '&' && (b == 'w' || b == 'y' || b == 'z')) || (a == '*' && b == '*')) return 1;
+        if (a == '%' && b == '!') {
+            int h = 0;
+            while (i + 2 + h < n && ((uint8_t)(s[i + 2 + h] - '0') < 10 || (uint8_t)(s[i + 2 + h] - 'a') < 6)) h++;
+            if (h != 2) return 1;
+        }
+    }
+    return 0;
+}
+
 static int dial_check(const uint8_t* p, int n)
 {
     if (n < 6 || p[1] > 2 || p[2] > 1 || p[3] > 4 || p[4] > 1 || p[5] > DIAL_CMDS) return LAB_BAD_PARAMS;
@@ -380,6 +401,7 @@ static int dial_check(const uint8_t* p, int n)
         if (o + 2 > n || o + 2 + p[o + 1] > n || p[o + 1] > 60 || p[o] > 2) return LAB_BAD_PARAMS;
         for (int k = 0; k < p[o + 1]; k++)
             if (p[o + 2 + k] < 0x20 || p[o + 2 + k] > 0x7E) return LAB_BAD_PARAMS;
+        if (refused(p + o + 2, p[o + 1])) return LAB_BAD_PARAMS;
         D.flags[i] = p[o];
         D.len[i] = p[o + 1];
         D.at[i] = (uint16_t)(o + 2);
