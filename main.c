@@ -9,7 +9,18 @@
 #include <saturn_io/at.h>
 #include <saturn_io/net.h>
 
+#ifdef SB_FRONT_AETHER                 /* FRONT=aether: Aether's look (aether/README.md) */
+#include "aether/screen.h"
+#define FRONT_NAME "Aether Online"
+#define FRONT_JOINING "Joining Aether Online..."
+#else
 #include "lobby/screen.h"
+#define screen_live(game) ((void)0)     /* FRONT=aether's card animation: nothing here */
+#define screen_vblank() ((void)0)
+#define screen_fade_out() ((void)0)
+#define FRONT_NAME "Switchboard"
+#define FRONT_JOINING "Connecting..."
+#endif
 #include "nlc.h"
 #include "panel.h"
 #include "sbc.h"
@@ -119,6 +130,7 @@ void tick(void)
     bool vb = (TVSTAT & 0x0008) != 0;
     if (vb && !g_last_vb) {
         g_frames++;
+        screen_vblank();
         if (g_pad_tick) pad_edges(pad_read());   /* INTBACK early in VBLANK */
     }
     g_last_vb = vb;
@@ -130,6 +142,7 @@ void tick_quiet(void)
     bool vb = (TVSTAT & 0x0008) != 0;
     if (vb && !g_last_vb) {
         g_frames++;
+        screen_vblank();
         if (g_pad_tick && !g_pad_busy && !(REG8(SMPC_SF) & 1)) pad_begin();
     }
     g_last_vb = vb;
@@ -606,7 +619,7 @@ static uint32_t dial_clock(void* u)
 {
     (void)u;
     bool vb = (TVSTAT & 0x0008) != 0;
-    if (vb && !g_dial_vb) g_dial_fields++;
+    if (vb && !g_dial_vb) { g_dial_fields++; screen_vblank(); }
     g_dial_vb = vb;
     return g_dial_fields * 1000u / g_fps;
 }
@@ -754,8 +767,15 @@ static void pn_online(void)
 static void pn_start(const sb_start_t* s)
 {
     char cap[PANEL_CAPTION_MAX];
+#ifdef SB_FRONT_AETHER                      /* the card shows the game above: the step and who with */
+    line_t l = { .n = 0 };
+    ls(&l, "Starting with "); ls(&l, s->name[0] ? s->name : "PLAYER");
+    lout(&l, cap, PANEL_CAPTION_MAX);
+#else
     pn_caption(cap, "Starting ", s->game, " with ", s->name[0] ? s->name : "PLAYER");
+#endif
     say(cap);
+    screen_fade_out();                      /* over GO's round trip and the launch */
     helper_start(s);
     panel_busy(&PN, 0);
     pn_online();
@@ -951,15 +971,16 @@ int main(void)
         ls(&l, "v" LOBBY_VERSION);
         lout(&l, g_pn_footer, 37);
     }
+    screen_live(my_title());                /* FRONT=aether: the card fades and pulses from the frame clock */
     screen_init();
     panel_init(&PN, &g_pn_host);
     if (!payload_ok()) {
-        panel_message(&PN, "Switchboard", "No payload: run mkdisc.py");
+        panel_message(&PN, FRONT_NAME, "No payload: run mkdisc.py");
         pn_show();
         for (;;) tick_quiet();
     }
     offline_rows();
-    say("Connecting...");
+    say(FRONT_JOINING);
     bool on = helper_call();
     g_pad_tick = true;
     if (!on && g_helper_expected) (void)helper_call_again(4);
