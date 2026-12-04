@@ -54,9 +54,7 @@ class PressBook:
             return
         up = pad & ~self.prev_dec[seat]
         self.prev_dec[seat] = pad
-        if not up:
-            return
-        for i, b in enumerate(self.bits):
+        for i, b in enumerate(self.bits) if up else ():
             if up & b:
                 q = q_all[i]
                 if not q or q[0] > src:
@@ -71,10 +69,16 @@ class PressBook:
                         self.moved1 += 1
                     else:
                         self.moved_more += 1
-                while q and q[0] <= src:    # two presses of one button played as one
-                    q.popleft()
-                    self.presses += 1
-                    self.lost += 1
+        self._drop_upto(q_all, src)
+
+    def _drop_upto(self, q_all, src):
+        """Presses at or before src that this state did not play (two of one button played as one, or pressed and
+        released between two states the decided stream carries) can never be played: lost."""
+        for q in q_all:
+            while q and q[0] <= src:
+                q.popleft()
+                self.presses += 1
+                self.lost += 1
 
     def close(self, last_run):
         """Presses sent at least 120 runs before the last run played and never played: lost."""

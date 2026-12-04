@@ -37,8 +37,10 @@ INF = math.inf
 class HostModel:
     name = "host"
 
-    def __init__(self, sess):
+    def __init__(self, sess, keep_players=False):
         self.sess = sess
+        self.keep_players = keep_players
+        self.players_trace = None
 
     def run(self):
         sess, cfg = self.sess, self.sess.cfg
@@ -305,6 +307,8 @@ class HostModel:
         t_end = min(end_t, max(R[c][-1] for c in range(n) if len(R[c])))
         m.finish(sess, t_end, last_b - d0 - shift)
         m.notes["host_seat"] = host
+        if self.keep_players:
+            self.players_trace = ([bytes(R[c]) for c in range(N)], rowb[:])
         return m.summary(sess)
 
     # -- pieces ---------------------------------------------------------------------------------------------------
