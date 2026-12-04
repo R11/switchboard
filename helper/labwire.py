@@ -401,3 +401,212 @@ def bulk(payload):
         period = struct.unpack_from(">H", payload, 4)[0]
         return probe, part, kind, dict(period=period, hashes=[h for (h,) in struct.iter_unpack(">I", payload[6:])])
     return probe, part, kind, dict(raw=payload[4:])
+
+
+# ---- the disc's side, for fake discs and tests (helper/tests/fake_linktest.py, test_lab_mode) ----
+# Builders of what the disc sends and parsers of what it receives, to section 9's layouts. linktest/lab*.c is the
+# disc; these are its stand-in in Python, checked against the parsers above.
+
+def go_body(connect=b"", dial=b"", caps=0x7FF, build=b"", go_ver=GO_VER, lab_ver=LAB_VER, wire=WIRE):
+    """LT_GO's body: v2 with the lab tail (go_ver 1: today's, no tail)."""
+    out = bytes([go_ver, len(connect)]) + connect + bytes([len(dial)]) + dial
+    if go_ver >= GO_VER:
+        out += struct.pack(">BIB", lab_ver, caps, wire) + bytes([len(build)]) + build
+    return out
+
+
+def parse_go(body):
+    """LT_GO: dict(ver, connect, dial, lab_ver, caps, wire, build); lab_ver 0 for v1 or a tail cut short."""
+    b = bytes(body)
+    d = dict(ver=b[0] if b else 0, connect="", dial="", lab_ver=0, caps=0, wire=0, build="")
+    try:
+        d["connect"], o = _str(b, 1)
+        d["dial"], o = _str(b, o)
+        if d["ver"] >= GO_VER:
+            lab_ver, caps, wire = struct.unpack_from(">BIB", b, o)
+            build, _ = _str(b, o + 6)
+            d.update(lab_ver=lab_ver, caps=caps, wire=wire, build=build)
+    except (IndexError, struct.error):
+        pass
+    return d
+
+
+def parse_h2s(typ, body):
+    """A lab control body from the helper (types 20-25) as a dict; None if short or another type."""
+    if len(body) < 4:
+        return None
+    d = dict(type=typ, session=struct.unpack_from(">I", body)[0])
+    try:
+        if typ == T_STEP:
+            seq, sstep, probe, attempt = struct.unpack_from(">HBBB", body, 4)
+            budget, n = struct.unpack_from(">HH", body, 25)
+            if len(body) < 29 + n:
+                return None
+            d.update(seq=seq, sstep=sstep, probe=probe, attempt=attempt, hs=struct.unpack_from(">QQ", body, 9),
+                     budget=budget, params=bytes(body[29:29 + n]))
+        elif typ == T_ABORT:
+            d.update(zip(("seq", "reason"), struct.unpack_from(">HB", body, 4)))
+        elif typ == T_PING:
+            d.update(n=struct.unpack_from(">H", body, 4)[0], hs=struct.unpack_from(">QQ", body, 6))
+        elif typ == T_GRANT:
+            d.update(zip(("seq", "ms"), struct.unpack_from(">HH", body, 4)))
+        elif typ == T_LOAD:
+            blob, total, off = struct.unpack_from(">BHH", body, 4)
+            d.update(blob=blob, total=total, off=off, piece=bytes(body[9:]))
+        elif typ == T_GET:
+            d.update(zip(("off", "n"), struct.unpack_from(">IH", body, 4)))
+        else:
+            return None
+    except struct.error:
+        return None
+    return d
+
+
+PARAMS = {P_LINE: (">HBBBHB", ("size", "rate", "dir", "mode", "fields", "stamped")),
+          P_FIFO: (">BHBHHBH", ("reads", "second_at", "most", "start_bps", "step_bps", "steps", "fields_per_step")),
+          P_DECODE: (">BBBBIH", ("wire", "seats", "padw", "blob", "crc", "repeats")),
+          P_XOR: (">BBH", ("k", "bytes_per_frame", "groups")),
+          P_SEAT: (">BBBBBHIHBIH", ("wire", "seats", "seat", "padw", "reads", "second_at", "fields", "silence",
+                                    "blob", "crc", "period")),
+          P_EXIT: (">B", ("why",))}
+
+
+def parse_params(probe, b):
+    """A LAB_STEP's params as a dict (the *_params builders make them); ValueError when short."""
+    try:
+        if probe == P_DIAL:
+            setup, ec, comp, mod, rep, n = struct.unpack_from(">6B", b)
+            o, cmds = 6, []
+            for _ in range(n):
+                fl = b[o]
+                text, o = _str(b, o + 1)
+                cmds.append((fl, text))
+            return dict(setup=setup, ec=ec, comp=comp, mod=mod, rep=rep, cmds=cmds)
+        if probe in PARAMS:
+            fmt, keys = PARAMS[probe]
+            return dict(zip(keys, struct.unpack_from(fmt, b)))
+        return {}
+    except (struct.error, IndexError) as e:
+        raise ValueError("params of %s: %s" % (PROBES[probe] if probe < len(PROBES) else probe, e))
+
+
+def ack_body(session, seq, probe, status, at, flags=0, arg=0):
+    return struct.pack(">IHBB", session, seq, probe, status) + struct.pack(">IH", *at) + struct.pack(">BH", flags, arg)
+
+
+def pong_body(session, n, got, sent, state=0, seq=0):
+    return struct.pack(">IH", session, n) + struct.pack(">IH", *got) + struct.pack(">IH", *sent) + \
+        struct.pack(">BH", state, seq)
+
+
+def sdreq_body(session, pending):
+    return struct.pack(">II", session, pending)
+
+
+def sddone_body(session, status, nbytes, commands, fields, slowest=(0, 0), overruns=0):
+    return struct.pack(">IBIHHHHH", session, status, nbytes, commands, fields, slowest[0], slowest[1], overruns)
+
+
+def data_body(session, off, data):
+    return struct.pack(">II", session, off) + data
+
+
+def common_block(start=(0, 0), end=(0, 0), missed=0, tpf16=0, gap=0, draw=0, overruns=0, framing=0, bad=0):
+    return struct.pack(">IHIH", start[0], start[1], end[0], end[1]) + \
+        struct.pack(">HIHIHHH", missed, tpf16, gap, draw, overruns, framing, bad)
+
+
+SLICE = 700                     # section 9 R3: a result's body in 700-byte slices, the head and common block in each
+
+
+def result_packets(session, seq, sstep, probe, attempt, status, com, body):
+    """LAB_RESULT packets (R3)."""
+    slices = [body[i:i + SLICE] for i in range(0, len(body), SLICE)] or [b""]
+    return [ctrl(T_RESULT, struct.pack(">IHBBBBBB", session, seq, sstep, probe, attempt, status, i, len(slices)) +
+                 com + s) for i, s in enumerate(slices)]
+
+
+def _lstr(s, limit=255):
+    s = s.encode("ascii") if isinstance(s, str) else bytes(s)
+    return bytes([len(s[:limit])]) + s[:limit]
+
+
+def ident_result(version, commit, caps=0x7FF, satiator=1, firmware="", aether=1, manifest=None, status=None,
+                 go_ver=GO_VER, lab_ver=LAB_VER, wire=WIRE):
+    """IDENT's body; satiator 1 present, 2 none, 0 unknown; manifest None: absent (status 12)."""
+    man = manifest or b""
+    mst = 0 if manifest is not None else 12 if status is None else status
+    return _lstr(version) + _lstr(commit) + struct.pack(">BBIBB", go_ver, lab_ver, caps, wire, satiator) + \
+        _lstr(firmware) + struct.pack(">BBHI", aether, mst, len(man), crc32(man)) + man
+
+
+def line_result(up_bytes=0, down_bytes=0, up_packets=0, down_packets=0, lost=0, resent=0, not_sent=0, cts_low=0,
+                rtt_n=0, rtt256=(NONE16,) * 5):
+    return struct.pack(">IIIIIIIIH5H", up_bytes, down_bytes, up_packets, down_packets, lost, resent, not_sent,
+                       0xFFFFFFFF if cts_low is None else cts_low, rtt_n, *rtt256)
+
+
+DIAL_RESULTS = ("none", "OK", "ERROR", "CONNECT", "NO CARRIER")
+
+
+def dial_result(setup, cmds, connect, atd_fields, fallback=0):
+    """cmds: (flags, result name, response text)."""
+    out = bytes([setup, len(cmds)])
+    for fl, res, text in cmds:
+        out += bytes([fl, DIAL_RESULTS.index(res)]) + _lstr(text, 200)
+    return out + _lstr(connect) + struct.pack(">HB", atd_fields, fallback)
+
+
+def fifo_result(steps):
+    """steps: dict(taken, lost, overruns, overrun_fields, most, hist[49])."""
+    out = bytes([len(steps)])
+    for s in steps:
+        out += struct.pack(">IIHHB", s["taken"], s["lost"], s["overruns"], s["overrun_fields"], s["most"]) + \
+            struct.pack(">49H", *s["hist"])
+    return out
+
+
+def decode_result_body(frames, ticks, total, empty, crc):
+    return struct.pack(">HHHHIHI", frames, ticks[0], ticks[1], ticks[2], total, empty, crc)
+
+
+def xor_result(ticks, empty, correct, groups):
+    return struct.pack(">6H", ticks[0], ticks[1], ticks[2], empty, correct, groups)
+
+
+def seat_result(hist, overruns=0, overrun_fields=0, rx_bad=0, stall_fields=0, stall_list=(), longest=0, stalls=None,
+                runs=0, last_run=None, presses=(), sent_presses=0, hashes=(), gap=0, draw=0, resets=0, ended=0):
+    mean, p99, mx = hist_stats(hist)
+    listed = list(stall_list)[:64]
+    out = struct.pack(">64H", *hist) + struct.pack(">6HIHHB", mean, p99, mx, overruns, overrun_fields, rx_bad,
+                                                   stall_fields, len(stall_list) if stalls is None else stalls,
+                                                   longest, len(listed))
+    out += b"".join(struct.pack(">IIH", r, f, n) for r, f, n in listed)
+    out += struct.pack(">IIB", runs, 0xFFFFFFFF if last_run is None else last_run, len(presses))
+    out += struct.pack(">%dI" % len(presses), *presses)
+    last = list(hashes)[-8:]
+    out += struct.pack(">IHB", sent_presses, min(0xFFFF, len(hashes)), len(last)) + \
+        struct.pack(">%dI" % len(last), *last)
+    return out + struct.pack(">HIBB", gap, draw, resets, ended)
+
+
+def end_result(steps, ok, unacked, written, windows, errors=0, pending=0):
+    return struct.pack(">HHHIHHI", steps, ok, unacked, written, windows, errors, pending)
+
+
+def b5(seq, tx, src=None, rx_seq=0, rx=(0, 0), total=16):
+    """A stamped up packet; tx and rx are (field, frt), the field sent as its low 16 bits."""
+    head = struct.pack(">HHHBHHH", seq, tx[0] & 0xFFFF, tx[1], 0xFF if src is None else src, rx_seq, rx[0] & 0xFFFF,
+                       rx[1])
+    return sb.lt_pack(B5, head, max(16, total))
+
+
+def parse_b7(head):
+    idx, seq, f, frt, flags = struct.unpack(">BHHHB", head[:8])
+    return dict(idx=idx, seq=seq, tx=(f, frt), flags=flags)
+
+
+def record(rtype, payload):
+    """One SD record (R14: its CRC covers the magic, type, length and payload)."""
+    core = b"LR" + bytes([rtype]) + struct.pack(">H", len(payload)) + payload
+    return core + struct.pack(">H", sb.crc16(core))
