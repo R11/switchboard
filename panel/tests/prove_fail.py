@@ -196,6 +196,15 @@ MUTANTS = [
     ("countdown: not shown", "    else if (counting(p)) { s = add(p, R_INFO, 0);", "    else if (0) { s = add(p, R_INFO, 0);"),
     ("countdown: no cancel for the host", '        else if (counting(p)) line(p, R_DCANCEL, 0, "Cancel the start");\n', ""),
     ("countdown: shown in any idle room", " && sbc_room_secs != 0xFF;\n}", ";\n}"),
+    ("start only: the room is drawn", "    if (p->start_only && p->screen != PANEL_S_BUSY) {", "    if (0) {"),
+    ("start only: a cancelled start keeps waiting", "        if (start_over(p)) p->start_only = 2;", "        if (start_over(p) && 0) p->start_only = 2;"),
+    ("start only: a countdown is the end", "(p->room.phase == SB_PH_IDLE && !counting(p))", "(p->room.phase == SB_PH_IDLE)"),
+    ("start only: out of the room keeps waiting", "    return p->have_room && (!p->room.handle ||", "    return p->have_room && (0 ||"),
+    ("start only: asks pop up", "        if (start_over(p)) p->start_only = 2;\n        return 1;", "        if (start_over(p)) p->start_only = 2;"),
+    ("start only: A+B+C+Start does nothing", "    if (p->start_only == 1 && (pressed & PANEL_QUIT)) {", "    if (0) {"),
+    ("start only: the host leaves instead of cancelling", "i_host(p) ? SB_RO_END : SB_RO_LEAVE", "SB_RO_LEAVE"),
+    ("start only: the return fires every frame", "    p->start_only = 0;\n    p->dirty = 1;\n    return PANEL_EV_RETURN;", "    p->dirty = 1;\n    return PANEL_EV_RETURN;"),
+    ("start only: we wait for ourselves", "if (m->idx && m->seat != SB_SEAT_INVITED", "if (m->seat != SB_SEAT_INVITED"),
 ]
 
 
