@@ -152,7 +152,7 @@ class HostModel:
                 lowered, backoff = None, LS_LOWER_BACKOFF_S[0]
             have = d0 + shift + repeat - lower
             if b % 60 == 0 and not repeat and not lower and e_prev >= lower_after and b - changed >= LS_QUEUE2:
-                k = self._lower_k(held, alive, changed, have)
+                k = self._lower_k(held[:N] if self.loop else held, alive, changed, have)
                 if k > 0:
                     lower += k
                     lowered, changed = (b, k), b
@@ -318,7 +318,8 @@ class HostModel:
                             ask = max(loop[c] or 0.0, rtt[c])
                         need = int(math.ceil(ask / T[c])) + LS_DELAY_MARGIN
                         t_ask = t_end if c == host else t_end + net[c][host].eff(t_end)
-                        heapq.heappush(asks, (t_ask, c, need, b))
+                        if not (self.loop and c >= N):      # host+loop: a watcher never moves the delay
+                            heapq.heappush(asks, (t_ask, c, need, b))
                 R[c].append(rb_t)
                 m.apply(c, b, rowb[b])
                 ns = rb_t + T[c]
@@ -433,4 +434,4 @@ class HostLoopModel(HostModel):
     gather, back, then the modem, to the end of its wait on the bundle that plays that pad (switchboard
     aether-delay-ask, #20)."""
     name = "host+loop"
-    loop = True
+    loop = True     # and watchers never move the delay (neither their asks nor their LEAD): switchboard #28

@@ -55,7 +55,7 @@ fixed and breaks delay modes. Asks reach the host in one batch per bundle.
 whole loop, as in switchboard's `aether-delay-ask`: from a console's pad for the run a bundle plays reaching its
 helper to the end of its wait on that bundle, `ceil(max(loop, rtt) x fps) + 3`, each loop less the console's lead
 on the last player's pad in for that run at the host (it waited there for the others; no delay covers that). A loop that began before a load counts only
-the modem's round trip.
+the modem's round trip. In host+loop a watcher never moves the delay: neither its asks nor its LEAD count.
 
 **Edge-decided** (`edge_model.py`, #20 as agreed at 14:44Z):
 - each seat's helper fixes its seat's input at the frame's deadline: the next change its Saturn sent in time, else

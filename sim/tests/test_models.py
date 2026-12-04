@@ -115,6 +115,11 @@ class Models(unittest.TestCase):
         self.assertGreater(f["delay_frames"]["mean"], h["delay_frames"]["mean"])
         self.assertLess(f["W2_stalls_per_h"], h["W2_stalls_per_h"] / 2)
 
+    def test_host_loop_a_watcher_never_raises_the_delay(self):
+        sc = scenario(watcher_access="bloat", watcher_modem="bad")
+        r = run.run_one(sc, util.small(minutes=3), 1, "host+loop")
+        self.assertEqual(r["W4_watcher_raised_delay_frames"], 0)
+
     def test_edge_fixed_delay_and_override(self):
         cfg = util.small()
         e = run.run_one(scenarios.by_name("all-good"), cfg, 1, "edge")
