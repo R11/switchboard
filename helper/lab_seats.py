@@ -511,8 +511,8 @@ class SeatRunner:
         self.st = None
 
     def on_result(self, run, session):
-        """W7: join the disc's stalls (its first 64) with every run we released late: a stall on a run we released late is the
-        internet leg's, one we released in time the modem leg's."""
+        """W7: join the disc's stalls (its first 64) with every run we released late: a stall on a run we released
+        late is the internet leg's, one we released in time the modem leg's."""
         r = run.result or {}
         h = run.helper.get("seats")
         if run.step.probe != lw.P_SEAT or not h:

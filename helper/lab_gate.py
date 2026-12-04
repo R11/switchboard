@@ -69,6 +69,9 @@ class Gate:
                            status=run.whole["status"] if run.whole else None)
         session.satiator = r.get("satiator") is True
         why = self.check_ident(r)
+        if why is None:
+            why = self.lab.peer_problem()
+            self._check("lab peer", why is None, why=why or "")
         self.record_clock()
         if why is not None:
             self.lab._stop(why)

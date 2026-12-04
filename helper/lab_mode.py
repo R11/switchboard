@@ -372,7 +372,8 @@ class Lab:
             d = part.next_due()
             if d is not None:
                 due.append(d)
-        waiting = (self.sid is not None and not self.peer_state.get("hello")) or             (self.gate.mine and not (self.peer_state.get("gate") or {}).get("have_yours"))
+        waiting = (self.sid is not None and not self.peer_state.get("hello")) or \
+            (self.gate.mine and not (self.peer_state.get("gate") or {}).get("have_yours"))
         if waiting and not self.stopped and self.helper.links:
             due.append(max(0.0, getattr(self, "peer_sent_t", -1e9) + PEER_RESEND_S - self.clock()))
         return min(due) if due else None
@@ -405,12 +406,28 @@ class Lab:
             return None
         live = [p for p in L.peers.values() if p.state == "linked"]
         if self.opts.peer:
-            live = [p for p in live if (p.name or "") == self.opts.peer]
+            live = [p for p in live if (p.name or "").upper() == self.opts.peer.upper()]
         if self.peer_hid is not None:
             mine = [p for p in live if p.hid == self.peer_hid]
             if mine:
                 return mine[0]
         return live[0] if len(live) == 1 else None
+
+    def peer_problem(self):
+        """Why the lab peer cannot be told, or None (S0 stops on it): a --lab-peer that is not linked, or several
+        helpers linked and none named. No helper linked at all is one console's session."""
+        L = self.helper.links
+        if not L:
+            return None
+        live = [p for p in L.peers.values() if p.state == "linked"]
+        if self.opts.peer:
+            if not any((p.name or "").upper() == self.opts.peer.upper() for p in live):
+                return "console %s: the lab peer %s (--lab-peer) is not linked" % (self.label, self.opts.peer)
+            return None
+        if len(live) > 1:
+            return "console %s: %d helpers are linked and --lab-peer names none of them: the lab peer is not " \
+                   "known" % (self.label, len(live))
+        return None
 
     def _peer_send(self, m):
         p = self.peer()
@@ -541,7 +558,8 @@ class Lab:
                        common=run.whole["common"] if run.whole else None,
                        status=run.whole["status"] if run.whole else None, helper=lab_session._jsonable(run.helper),
                        meta=run.step.meta)
-        if run.step.probe == lw.P_IDENT and run.outcome != lab_session.DONE and not self.gate.passed and                 run.attempt >= 1:
+        if run.step.probe == lw.P_IDENT and run.outcome != lab_session.DONE and not self.gate.passed and \
+                run.attempt >= 1:
             self._stop("console %s: IDENT failed twice (%s): the gate cannot pass" % (self.label, run.why))
         if run.step.probe == lw.P_END:
             self.finish()

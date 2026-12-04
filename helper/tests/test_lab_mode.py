@@ -496,6 +496,41 @@ class Peers(LabCase):
         self.assertIn("no B5 from the lab peer's Saturn reached this helper", r.why)
         self.assertNotIn("hop 6", r.why)                         # its own echoes still say what it read
 
+    def trio(self, peer=None):
+        links = []
+        for nm in ("ALICE", "BOB", "CAROL"):
+            L = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+            L.set_local(name=nm, game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+            links.append(L)
+        a = self.bench(links=links[0], plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT)], role="A", peer=peer)
+        a.client.disc.connect_at = self.clock() + 1e9           # its console calls once both peers are linked
+        for k, L in enumerate(links[1:], 1):                    # one direct find at a time
+            self.benches.append(_LinksOnly(L))
+            links[0].start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", L.port))
+            L.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", links[0].port))
+            self.run_until(lambda: sum(1 for p in links[0].peers.values() if p.state == "linked" and p.name) == k,
+                           20, dt=0.01)
+        a.client.disc.connect_at = self.clock()
+        return a
+
+    def test_an_ambiguous_lab_peer_fails_the_gate(self):
+        """Review of #27 (medium): with two helpers linked and no --lab-peer, the lab peer is not silently none."""
+        a = self.trio()
+        self.assertTrue(self.run_until(lambda: a.lab.stopped, 60))
+        self.assertEqual(a.lab.stopped, "console A: 2 helpers are linked and --lab-peer names none of them: "
+                                        "the lab peer is not known")
+        self.assertFalse(json.load(open(os.path.join(a.lab.log.dir, "gate.json")))["ok"])
+
+    def test_a_named_lab_peer_resolves_it(self):
+        a = self.trio(peer="BOB")
+        self.assertTrue(self.run_until(lambda: a.lab.gate.passed, 60), a.lab.stopped)
+        self.assertEqual(a.lab.peer().name, "BOB")
+
+    def test_a_named_lab_peer_that_is_not_linked_fails_the_gate(self):
+        a = self.trio(peer="DAVE")
+        self.assertTrue(self.run_until(lambda: a.lab.stopped, 60))
+        self.assertEqual(a.lab.stopped, "console A: the lab peer DAVE (--lab-peer) is not linked")
+
     def test_a_different_helper_on_the_other_side_stops_both(self):
         plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
                                                                                          groups=10))]
@@ -503,6 +538,23 @@ class Peers(LabCase):
         self.run_until(lambda: a.lab.stopped and b.lab.stopped, 60)
         self.assertIn("the two consoles differ: sbhelper.py md5", a.lab.stopped)
         self.assertTrue(b.lab.stopped)
+
+
+class _LinksOnly:
+    """A linked helper with no console: its Links stepped by run_until."""
+
+    def __init__(self, links):
+        self.links = links
+
+    def step(self):
+        import select
+        L = self.links
+        if select.select([L.udp], [], [], 0)[0]:
+            L.on_readable(L.udp)
+        L.tick()
+
+    def close(self):
+        self.links.close()
 
 
 class Window(unittest.TestCase):
