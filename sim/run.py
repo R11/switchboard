@@ -7,11 +7,12 @@ import time
 
 from . import scenarios as SC
 from .edge_model import EdgeModel
-from .host_model import HostModel
+from .host_model import HostLoopModel, HostModel
 from .session import Config, Session
 
-MODELS = {"host": HostModel, "edge": EdgeModel}
+MODELS = {"host": HostModel, "host+loop": HostLoopModel, "edge": EdgeModel}
 VARIANTS = ("host", "edge", "edge@host")    # edge@host: edge-decided at today's model's mean delay (same seed)
+ORDER = ("host", "host+loop", "edge", "edge@host")  # host+loop: today's, the ask timed over the whole loop (--variants)
 LABEL = "synthetic, not measured"
 
 
@@ -71,6 +72,10 @@ def _one(job):
             host = run_one(sc, cfg, seed, "host")
             host["variant"] = "host"
             out.append(host)
+        elif v == "host+loop":
+            r = run_one(sc, cfg, seed, "host+loop")
+            r["variant"] = "host+loop"
+            out.append(r)
         elif v == "edge":
             kept = []
             r = run_one(sc, cfg, seed, "edge", keep=kept)
@@ -156,8 +161,8 @@ def aggregate(results):
             "dropped_consoles": sum(len(r["dropped_consoles"]) for r in rs),
         })
     order = {s.name: i for i, s in enumerate(SC.matrix())}
-    out.sort(key=lambda a: (order.get(a["scenario"], 99), VARIANTS.index(a["variant"])
-                            if a["variant"] in VARIANTS else 9))
+    out.sort(key=lambda a: (order.get(a["scenario"], 99), ORDER.index(a["variant"])
+                            if a["variant"] in ORDER else 9))
     return out
 
 

@@ -36,6 +36,7 @@ INF = math.inf
 
 class HostModel:
     name = "host"
+    loop = False    # True: the ask covers the whole loop (switchboard aether-delay-ask), not the modem's round trip
 
     def __init__(self, sess, keep_players=False):
         self.sess = sess
@@ -76,6 +77,7 @@ class HostModel:
         rdy_prev = [0.0] * n
         last = [None] * n            # (kind, sent, arr, count) of the last packet to each Saturn
         rtt, rtt_t = [None] * n, [0.0] * n
+        loop, loop_t = [None] * n, [0.0] * n
         pend = [deque([0]) for _ in range(n)]       # runs whose LEAD (bundles held at the step) is not known yet
         held = [deque() for _ in range(n)]
         last_leg = [None] * n
@@ -107,6 +109,8 @@ class HostModel:
             return a if c == host else a + net[c][host].eff(a)
 
         rows, rowb = [], []
+        brun = []                   # bundle -> the run whose pads it plays (a repeat: the one it repeats)
+        lastin = []                 # bundle -> when the last player's pad for that run reached the host
         E = array("d")
         crit = array("i")
         crit_run = array("i")
@@ -166,6 +170,7 @@ class HostModel:
                 run = p - d0
                 rn = max(run, 0)
                 t_need, cs, cr = e_prev, -1, rn
+                t_last = -INF
                 pads_ = list(idle)
                 for s in range(N):
                     a = host_arr(s, rn)
@@ -179,6 +184,7 @@ class HostModel:
                     if a == INF:
                         continue
                     pads_[s] = pad
+                    t_last = max(t_last, a)
                     if a > t_need:
                         t_need, cs = a, s
                 syncing = run >= 0 and syncs.in_wait(run)
@@ -210,6 +216,8 @@ class HostModel:
                 m.notes["ended"] = "no console left to bundle for"
                 break
             rows.append(row)
+            brun.append(run if run is not None else brun[-1])
+            lastin.append(t_last if run is not None else lastin[-1])
             rb = K.row_bytes(row, w)
             rowb.append(rb)
             E.append(eb)
@@ -291,7 +299,24 @@ class HostModel:
                             rtt[c] = min(rtt[c], x)
                         rtt[c] = x if rtt[c] is None else 0.8 * rtt[c] + 0.2 * x
                         rtt_t[c] = t_end
-                        need = int(math.ceil(rtt[c] / T[c])) + LS_DELAY_MARGIN
+                        ask = rtt[c]
+                        if self.loop:
+                            # from its pad for the run this bundle plays reaching its helper; a loop that began
+                            # before a load counts only the modem's round trip
+                            st, r0 = sent_at[c][b], brun[b]
+                            if 0 <= r0 < len(upa[c]):
+                                st = min(st, upa[c][r0])
+                            if st > load_end[c]:
+                                # less its lead on the last player's pad in for that run (it waited at the host)
+                                a_c = host_arr(c, r0) if r0 >= 0 else INF
+                                lead = lastin[b] - a_c if a_c < lastin[b] < INF else 0.0
+                                y = max(x, t_end - st - lead)
+                                if loop[c] is not None and t_end - loop_t[c] >= LS_RTT_STALE_S:
+                                    loop[c] = min(loop[c], y)
+                                loop[c] = y if loop[c] is None else 0.8 * loop[c] + 0.2 * y
+                                loop_t[c] = t_end
+                            ask = max(loop[c] or 0.0, rtt[c])
+                        need = int(math.ceil(ask / T[c])) + LS_DELAY_MARGIN
                         t_ask = t_end if c == host else t_end + net[c][host].eff(t_end)
                         heapq.heappush(asks, (t_ask, c, need, b))
                 R[c].append(rb_t)
@@ -401,3 +426,11 @@ class HostModel:
         if up_x >= to_x:
             return "modem", s != c
         return "internet", s != c
+
+
+class HostLoopModel(HostModel):
+    """Today's model with the ask timed over the whole loop: a console's pad reaching its helper, to the host, its
+    gather, back, then the modem, to the end of its wait on the bundle that plays that pad (switchboard
+    aether-delay-ask, #20)."""
+    name = "host+loop"
+    loop = True

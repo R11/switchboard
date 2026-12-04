@@ -106,6 +106,15 @@ class Models(unittest.TestCase):
         self.assertGreater(h["delay_frames"]["max"], 6)
         self.assertGreaterEqual(h["delay_frames"]["changes"], 2)
 
+    def test_an_ask_over_the_whole_loop_covers_a_long_internet_path(self):
+        sc = scenarios.by_name("transcontinental")
+        cfg = util.small(minutes=4)
+        h = run.run_one(sc, cfg, 1, "host")
+        f = run.run_one(sc, cfg, 1, "host+loop")
+        self.assertEqual(f["W6_desyncs"], 0)
+        self.assertGreater(f["delay_frames"]["mean"], h["delay_frames"]["mean"])
+        self.assertLess(f["W2_stalls_per_h"], h["W2_stalls_per_h"] / 2)
+
     def test_edge_fixed_delay_and_override(self):
         cfg = util.small()
         e = run.run_one(scenarios.by_name("all-good"), cfg, 1, "edge")

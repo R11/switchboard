@@ -51,6 +51,12 @@ until the helper sees its Saturn silent for 1.5 s. The constants are checked aga
 Left out: the pace-setter rule (`LS_PACE_STALLS`), the floor from quick consoles' asks, every-5th-run hooks, and the
 fixed and breaks delay modes. Asks reach the host in one batch per bundle.
 
+`host+loop` (not in the default matrix: `--variants host,host+loop`) is today's model with the ask timed over the
+whole loop, as in switchboard's `aether-delay-ask`: from a console's pad for the run a bundle plays reaching its
+helper to the end of its wait on that bundle, `ceil(max(loop, rtt) x fps) + 3`, each loop less the console's lead
+on the last player's pad in for that run at the host (it waited there for the others; no delay covers that). A loop that began before a load counts only
+the modem's round trip.
+
 **Edge-decided** (`edge_model.py`, #20 as agreed at 14:44Z):
 - each seat's helper fixes its seat's input at the frame's deadline: the next change its Saturn sent in time, else
   the pad it last decided (an idle pad once its Saturn has been silent 1.5 s). A late change takes the next open
