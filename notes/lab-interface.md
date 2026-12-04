@@ -52,7 +52,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 | 2C | LAB_SDDONE | status u8, bytes u32, commands u16, fields during u16, slowest command (fields u16, frt u16), overruns during u16 |
 | 2D | LAB_DATA | off u32, bytes: LAB_GET's answer |
 
-**Status codes (ACK and RESULT):** 0 ok, 1 aborted (helper), 2 aborted (button B on the console), 3 budget spent, 4 unsupported probe, 5 bad params, 6 busy, 7 blob missing or bad CRC (arg: the first missing offset), 8 call lost, 9 helper silent, 10 SD error, 11 no Satiator, 12 manifest absent.
+**Status codes (ACK and RESULT):** 0 ok, 1 aborted (helper), 2 aborted (button B on the console), 3 budget spent, 4 unsupported probe, 5 bad params, 6 busy, 7 blob missing or bad CRC (arg: the first missing offset), 8 call lost, 9 helper silent, 10 SD error, 11 no Satiator, 12 manifest absent, 13 manifest too big (over 4,096 B: a writer bug).
 
 **Common result block (30 bytes):**
 - the step's start and end S-stamps;

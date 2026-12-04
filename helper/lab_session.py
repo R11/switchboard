@@ -38,7 +38,7 @@ CALL_BACK_S = 120.0         # a console whose call dropped has this long (DreamP
 FIELD_S = 1 / 60.0
 SESSION_MAX = 0x0FFFFFFF    # R1: the record's name carries the session's low 7 hex digits; we pick sessions that fit
 ST_BUSY, ST_BLOB, ST_UNSUPPORTED = 6, 7, 4
-IDENT_BODY_STATUS = (0, 10, 11, 12)     # an IDENT RESULT with these still carries its body (section 9)
+IDENT_BODY_STATUS = (0, 10, 11, 12, 13)     # an IDENT RESULT with these still carries its body (section 9)
 
 DONE, FAILED, INCOMPLETE, SKIPPED, STOPPED = "done", "failed", "incomplete", "skipped", "stopped"
 

@@ -229,6 +229,16 @@ class Steps(unittest.TestCase):
         res = d.results()[0]
         self.assertEqual((res["status"], res["result"]["satiator"]), (11, False))
 
+    def test_a_manifest_over_4096_bytes_is_status_13(self):
+        """Agreed on #20 (17:10Z, 17:23Z): over 4,096 B is 13, "manifest too big" (a writer bug), not 10."""
+        with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:
+            f.write(b"x" * 4097)
+        d = Disc(self.card)
+        self.ident(d)
+        d.run()
+        res = d.results()[0]
+        self.assertEqual((res["status"], res["result"]["manifest_status"], res["result"]["manifest"]), (13, 13, b""))
+
     def test_a_big_manifest_comes_in_parts(self):
         self.man = bytes(range(256)) * 16
         with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:

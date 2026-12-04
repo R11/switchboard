@@ -18,7 +18,8 @@ LAB_MIN.update({B5: 16, B6: 5, B7: 11})
 PROBES = ("IDENT", "LINE", "DIAL", "FIFO", "DECODE", "XOR", "SEAT", "EXIT", "END")
 (P_IDENT, P_LINE, P_DIAL, P_FIFO, P_DECODE, P_XOR, P_SEAT, P_EXIT, P_END) = range(9)
 STATUS = ("ok", "aborted (helper)", "aborted (button B)", "budget spent", "unsupported probe", "bad params", "busy",
-          "blob missing or bad CRC", "call lost", "helper silent", "SD error", "no Satiator", "manifest absent")
+          "blob missing or bad CRC", "call lost", "helper silent", "SD error", "no Satiator", "manifest absent",
+          "manifest too big")
 ACK_RAW, ACK_SD = 0x01, 0x02
 CAPS = dict(ident=0x01, stamped=0x02, dial=0x04, fifo=0x08, decode=0x10, xor=0x20, seat=0x40, sd=0x80,
             field_irq=0x100, load=0x200, exit=0x400)
