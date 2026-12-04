@@ -7,6 +7,8 @@
  *   poll [N]                  lab_poll() N times, a field apart
  *   line N                    the line brings N bytes a field from now on
  *   send HEX / sendat F HEX   bytes on the line, now or from F fields from now
+ *   atd N | dialblock N        lt_redial's ATD -> CONNECT fields (4294967295: not measured), and the fields its
+ *                             blocking modem I/O keeps from the polled count
  *   press | dcd 0/1 | now | mark NAME (prints "MARK NAME") | exists PATH (in the card: "EXISTS 0/1")
  *   crc HEX | seal TYPE HEX | stats V... | hist V... | span FA TA FB TB TPF16 | padat RUN HEX | rand SEED N
  *                             labwire.c's pure functions, one answer line each
@@ -38,7 +40,7 @@ static uint64_t s_now, s_field_at;
 static uint8_t s_fifo[16], s_fn, s_oe, s_dcd = 1, s_press;
 static uint8_t s_line[1 << 16];
 static uint64_t s_line_t[1 << 16], s_line_last;
-static uint32_t s_ln, s_lh, s_per_field = 24, s_rx_bytes;
+static uint32_t s_ln, s_lh, s_per_field = 24, s_rx_bytes, s_atd = 600, s_dial_block;
 static uint8_t s_up[1 << 16];
 static uint32_t s_upn;
 static saturn_uart16550_t s_uart;
@@ -158,7 +160,8 @@ int lt_redial(uint8_t ec, uint8_t comp, uint8_t mod, uint8_t rep, uint32_t* atd,
     (void)ec; (void)comp; (void)mod; (void)rep;
     printf("REDIAL\n");
     if (lab_dial_hook) lab_dial_hook();
-    *atd = 600;
+    lab_fields += s_dial_block;         /* the interrupt counts on while the polled count waits in the dial */
+    *atd = s_atd;
     *fell = 0;
     return 1;
 }
@@ -317,6 +320,8 @@ int main(void)
             int f = atoi(a), n = unhex(strchr(a, ' ') + 1, b);
             line_add(s_field_at + (uint64_t)f * FIELD, b, n);
         } else if (!strncmp(line, "press", 5)) s_press = 1;
+        else if (!strncmp(line, "atd ", 4)) s_atd = (uint32_t)strtoul(a, 0, 10);
+        else if (!strncmp(line, "dialblock ", 10)) s_dial_block = (uint32_t)atoi(a);
         else if (!strncmp(line, "dcd ", 4)) s_dcd = (uint8_t)atoi(a);
         else if (!strncmp(line, "mark ", 5)) printf("MARK %s", a);
         else if (!strncmp(line, "exists ", 7)) {

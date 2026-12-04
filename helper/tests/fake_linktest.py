@@ -71,6 +71,8 @@ class FakeDisc:
         satiator_unknown=False,     # IDENT says it could not tell whether a Satiator is there (byte 0)
         no_result=(),               # probe names whose RESULT never comes (the step is ACKed, then nothing)
         tpf16={},                   # probe name -> the ticks per field x16 its common block reports
+        dial_atd=1500,              # a DIAL's ATD -> CONNECT fields (None: not measured)
+        dial_missed=0,              # the fields a DIAL's blocking modem I/O kept from the polled count
     )
 
     def __init__(self, clock, cfg=None, sb=None):
@@ -406,7 +408,7 @@ class FakeDisc:
             ans = cfg["dial_answer"] or ["OK"] * len(p["cmds"])
             return lw.dial_result(p["setup"], [(fl, ans[i] if i < len(ans) else "OK", "%s\n" % (
                 ans[i] if i < len(ans) else "OK")) for i, (fl, _) in enumerate(p["cmds"])],
-                cfg["connect"].decode(), 1500, 1 if cfg["dial_fallback"] else 0)
+                cfg["connect"].decode(), cfg["dial_atd"], 1 if cfg["dial_fallback"] else 0, cfg["dial_missed"])
         if probe == lw.P_FIFO:
             per = st.get("per_step") or [0] * p["steps"]
             return lw.fifo_result([dict(taken=n, lost=0, overruns=0, overrun_fields=0, most=16,

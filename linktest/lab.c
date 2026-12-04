@@ -430,6 +430,7 @@ static int dial_run(const uint8_t* p, int* len)
     uint32_t atd = 0;
     uint8_t fell = 0;
     int o = 0;
+    int32_t m0 = (int32_t)(lab_fields - g_frames);      /* the dial's blocking modem I/O stops the polled count */
     for (int i = 0; i < D.n; i++) { D.res[i] = 0; dial_text(i)[0] = '\0'; }
     lt_hang_up();
     if (lt_modem_open())
@@ -440,6 +441,7 @@ static int dial_run(const uint8_t* p, int* len)
     lab_dial_hook = dial_hook;
     int up = lt_redial(p[1], p[2], p[3], p[4], &atd, &fell);
     lab_dial_hook = 0;
+    m0 = (int32_t)(lab_fields - g_frames) - m0;
     lab_body[o++] = p[0];
     lab_body[o++] = D.n;
     for (int i = 0; i < D.n; i++) {
@@ -451,8 +453,9 @@ static int dial_run(const uint8_t* p, int* len)
         o += n;
     }
     o = put_str(lab_body, o, lt_connect_line(), 40);
-    lw_put16(lab_body, &o, atd > 0xFFFF ? 0xFFFF : atd);
+    lw_put16(lab_body, &o, atd == 0xFFFFFFFFu ? 0xFFFF : atd > 0xFFFE ? 0xFFFE : atd);
     lab_body[o++] = fell;
+    lw_put16(lab_body, &o, (uint16_t)(m0 > 32767 ? 32767 : m0));
     *len = o;
     if (!up) R.redial_at = g_frames + 20u * g_fps;
     return up ? LAB_OK : LAB_CALL_LOST;

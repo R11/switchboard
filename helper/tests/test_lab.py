@@ -539,6 +539,23 @@ class Steps(unittest.TestCase):
                          [(2, "OK", "AT&V1\nOK\n"), (1, "OK", "AT%C0\nOK\n"), (0, "OK", "ATI3\nOK\n")])
         self.assertEqual((r["connect"], r["atd_fields"], r["fallback"]), ("CONNECT 14400/LAPM", 600, False))
 
+    def test_dial_reports_the_fields_its_modem_io_kept_from_the_polled_count(self):
+        """Rehearsal 1, N1: the polled count stops inside saturn-io's blocking dial (its UART writes wait on THRE at
+        14,400 bps) while the interrupt counts on, so every DIAL read as "fields missed". The disc says how many of
+        them the dial's own span holds (the checker exempts exactly those), and ATD -> CONNECT is the interrupt's
+        count: 0 is a time, FFFF is "not measured"."""
+        for atd, want in ((600, 600), (0, 0), (0xFFFFFFFF, None)):
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            d.do("atd %d" % atd, "dialblock 15")
+            d.ctrl(step(2, lw.P_DIAL, lw.dial_params(7, 0, 0, 0, 0, [])))
+            d.do("poll 3")
+            d.run()
+            w = [w for w in d.results() if w["probe"] == lw.P_DIAL][0]
+            self.assertEqual((w["result"]["atd_fields"], w["result"]["dial_missed"]), (want, 15), atd)
+            self.assertEqual(w["common"]["missed"], 15)
+
     def test_dial_refuses_a_command_that_changes_a_modem_for_good(self):
         bad = ["AT&W", "at&w0", "ATZ&Y1", "AT&Z0=5551212", "AT**", "AT%!0102FF", "ATI3%!1", "at%!zz",
                "AT& W", "AT* *", "AT%!0A 1234", "AT&\tW"]      # a modem ignores spaces (V.250); a tab is no better

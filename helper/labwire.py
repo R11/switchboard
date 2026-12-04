@@ -326,7 +326,9 @@ def decode_result(probe, b):
             cmds.append(dict(flags=fl, result=("none", "OK", "ERROR", "CONNECT", "NO CARRIER")[res], text=text))
         connect, o = _str(b, o)
         atd, fell = struct.unpack_from(">HB", b, o)
-        return dict(setup=setup, commands=cmds, connect=connect, atd_fields=atd, fallback=bool(fell))
+        missed = struct.unpack_from(">h", b, o + 3)[0] if len(b) >= o + 5 else None
+        return dict(setup=setup, commands=cmds, connect=connect, atd_fields=None if atd == NONE16 else atd,
+                    fallback=bool(fell), dial_missed=missed)
     if probe == P_FIFO:
         out, o = [], 1
         for _ in range(b[0]):
@@ -554,12 +556,13 @@ def line_result(up_bytes=0, down_bytes=0, up_packets=0, down_packets=0, lost=0, 
 DIAL_RESULTS = ("none", "OK", "ERROR", "CONNECT", "NO CARRIER")
 
 
-def dial_result(setup, cmds, connect, atd_fields, fallback=0):
-    """cmds: (flags, result name, response text)."""
+def dial_result(setup, cmds, connect, atd_fields, fallback=0, dial_missed=0):
+    """cmds: (flags, result name, response text); atd_fields None: not measured (FFFF)."""
     out = bytes([setup, len(cmds)])
     for fl, res, text in cmds:
         out += bytes([fl, DIAL_RESULTS.index(res)]) + _lstr(text, 200)
-    return out + _lstr(connect) + struct.pack(">HB", atd_fields, fallback)
+    return out + _lstr(connect) + struct.pack(">HBh", NONE16 if atd_fields is None else min(atd_fields, 0xFFFE),
+                                              fallback, dial_missed)
 
 
 def fifo_result(steps):

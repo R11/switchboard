@@ -302,9 +302,9 @@ static bool dial(void)
     if (K.mod) probe(k_mod_cmd[K.mod][0], k_mod_cmd[K.mod][1], &o);
     if (K.rep) probe("AT\\V1", 0, &o);
     if (lab_dial_hook) lab_dial_hook();
-    s_atd_at = g_frames;
+    s_atd_at = lab_fields;              /* the interrupt's count: the polled one stops inside saturn-io's dial */
     bool up = saturn_io_connect() == SATURN_IO_OK;
-    s_atd_fields = g_frames - s_atd_at;
+    s_atd_fields = lab_fields - s_atd_at;
     if (!up) {
         int n = saturn_io_last_modem_response(s_connect, sizeof(s_connect));
         if (!n) fmt(s_connect, sizeof(s_connect), "no answer");
@@ -1394,7 +1394,7 @@ int lt_redial(uint8_t ec, uint8_t comp, uint8_t mod, uint8_t rep, uint32_t* atd,
     link_close();
     wait_fields(2u * g_fps);
     K.ec = ec < 3 ? ec : 0; K.comp = comp < 2 ? comp : 0; K.mod = mod < 5 ? mod : 0; K.rep = rep < 2 ? rep : 0;
-    s_atd_fields = 0;
+    s_atd_fields = 0xFFFFFFFFu;         /* not measured: no dial reached ATD */
     bool ok = call_helper();
     *atd = s_atd_fields;
     *fell_back = s_fell_back;

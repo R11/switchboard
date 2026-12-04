@@ -3,8 +3,8 @@ should have made is there and in range. A step that fails it repeats once at onc
 scheduler does that); every check, passed or not, goes to check.jsonl.
 
 What each probe must give (the disc's result, section 9's layouts as labwire decodes them, and the helper's own):
-  every step  the common block: end after start, ticks per field x16 in a video range, fields missed 0, the parts'
-              common blocks all the same
+  every step  the common block: end after start, ticks per field x16 in a video range, fields missed 0 (a DIAL: no
+              more than its own modem I/O kept from the polled count), the parts' common blocks all the same
   IDENT       version, commit, LT_GO v2, lab ver 1 (the gate judges the rest)
   LINE        packets both ways; round trips (n > 0, min <= median <= p90 <= p99 <= max); stamped: B5s came, and
               each was echoed (and forwarded, with a lab peer)
@@ -51,8 +51,11 @@ class Checker:
             if not (irq_off and com["tpf16"] == 0) and not TPF16_RANGE[0] <= com["tpf16"] <= TPF16_RANGE[1]:
                 p.append("ticks per field x16 %d out of range" % com["tpf16"])
             sd = [x for x in run.helper.get("sddone", []) if x.get("inside")]     # windows within the block only
-            if com["missed"] and not sd:                        # R13: signed, either way is a wrong readout
-                p.append("%d fields missed outside an SD window: the readout is wrong" % com["missed"])
+            # a DIAL's blocking modem I/O (saturn-io waits on the UART) keeps the polled count still while the
+            # interrupt counts on: the disc reports that span, and only a miss beyond it is a wrong readout
+            dial = (r.get("dial_missed") or 0) if probe == lw.P_DIAL else 0
+            if com["missed"] != dial and not sd:                # R13: signed, either way is a wrong readout
+                p.append("%d fields missed outside an SD window: the readout is wrong" % (com["missed"] - dial))
             if not run.helper.get("commons_agree", True):
                 p.append("the parts' common blocks differ")
         if probe == lw.P_IDENT:
@@ -89,7 +92,7 @@ class Checker:
         elif probe == lw.P_DIAL:
             if not r.get("connect"):
                 p.append("no CONNECT line")
-            if not r.get("atd_fields"):
+            if r.get("atd_fields") is None:                    # 0 is a time (FFFF on the wire: not measured)
                 p.append("no ATD -> CONNECT time")
             if len(r.get("commands", [])) != len(run.params.get("cmds", [])):
                 p.append("%d command answers for %d commands" % (len(r.get("commands", [])),

@@ -257,6 +257,27 @@ class Missed(LabCase):
         self.assertEqual([x["inside"] for x in r.helper["sddone"]], [False])     # its own window, after RESULT
 
 
+    def test_a_dials_own_modem_io_is_exempt_and_nothing_else(self):
+        """Rehearsal 1, N1: every DIAL was incomplete for 13-17 fields missed, the polled count stopped inside the
+        blocking dial. The disc reports that span (dial_missed) and only a miss beyond it counts; ATD -> CONNECT 0 is
+        a time, not "missing"."""
+        def dial_out(**cfg):
+            dial = ls.Step("S2 dial default", 2, lw.P_DIAL, dict(setup=0, ec=0, comp=0, mod=0, rep=0, cmds=[]),
+                           budget=30, expect_drop=True, retry=False)
+            b = self.bench(cfg=disc_cfg(**cfg), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), dial])
+            self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+            r = b.lab.session.history[1]
+            return r.outcome, r.why
+        self.assertEqual(dial_out(missed={"DIAL": 14}, dial_missed=14), ("done", ""))
+        out, why = dial_out(missed={"DIAL": 15}, dial_missed=14)
+        self.assertEqual(out, "incomplete")
+        self.assertIn("1 fields missed outside an SD window", why)
+        self.assertEqual(dial_out(dial_atd=0), ("done", ""))
+        out, why = dial_out(dial_atd=None)
+        self.assertEqual(out, "incomplete")
+        self.assertIn("no ATD -> CONNECT time", why)
+
+
 class Ticks(LabCase):
     def test_ticks_per_field_out_of_the_video_range_is_incomplete(self):
         """The common block's ticks per field x16 must be NTSC's or PAL's; 0 only from a step run with irq 0 (R16)."""
