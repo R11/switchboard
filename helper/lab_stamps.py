@@ -71,7 +71,7 @@ class Stamps:
         s = lab.session
         if s is not None and not s.holding():
             echo = lab.sb.lt_pack(lw.B6, struct.pack(">H", v["seq"]), size)
-            if lab.port.send(echo) and ln is not None:
+            if lab.port.data(echo) and ln is not None:
                 ln["echoes"] += 1
         p = lab.peer()
         if p is not None:
@@ -95,7 +95,7 @@ class Stamps:
                     and not s.holding():
                 b7 = lab.sb.lt_pack(lw.B7, struct.pack(">BHHHB", p.idx & 0xFF, seq, f, frt, 0),
                                     max(11, min(total, lab.sb.LT_MAX)))
-                delivered = lab.port.send(b7)
+                delivered = lab.port.data(b7)
                 if delivered and self.line is not None:
                     self.line["peer_out"] += 1
             if self.line is not None:
@@ -132,7 +132,8 @@ class Stamps:
         if not self.active():
             return None
         now = self.lab.clock()
-        due = [t for t in (self.next_probe, self.next_ntp, self.next_cpu) if t is not None]
+        between = self.lab.session.run is None          # NTP is read between steps only
+        due = [t for t in (self.next_probe, self.next_ntp if between else None, self.next_cpu) if t is not None]
         if not due:
             return 0.0
         return max(0.0, min(due) - now)
@@ -141,8 +142,9 @@ class Stamps:
         if not self.active():
             return
         now = self.lab.clock()
-        if self.next_ntp is None or now >= self.next_ntp:
-            self.next_ntp = now + NTP_EVERY_S
+        s = self.lab.session
+        if (self.next_ntp is None or now >= self.next_ntp) and s is not None and s.run is None:
+            self.next_ntp = now + NTP_EVERY_S       # between steps only: its subprocesses must not stall a step
             self.sample_ntp("minute")
         if self.next_cpu is None or now >= self.next_cpu:
             self.next_cpu = now + CPU_EVERY_S

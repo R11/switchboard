@@ -40,6 +40,7 @@ class LabLog:
         self.dir = None
         self.pending = []
         self.counts = {}
+        self.files = {}             # stream -> an open, line-buffered file (hundreds of lines a second in LINE)
 
     def open(self, session):
         if not self.root:
@@ -64,10 +65,27 @@ class LabLog:
         if not self.root:
             return
         try:
-            with open(os.path.join(self.dir, stream + ".jsonl"), "a") as f:
-                f.write(json.dumps(rec, sort_keys=True, default=_default) + "\n")
+            f = self.files.get(stream)
+            if f is None:
+                f = self.files[stream] = open(os.path.join(self.dir, stream + ".jsonl"), "a", buffering=1)
+            f.write(json.dumps(rec, sort_keys=True, default=_default) + "\n")
         except OSError:
             pass
+
+    def flush(self):
+        for f in self.files.values():
+            try:
+                f.flush()
+            except OSError:
+                pass
+
+    def close(self):
+        for f in self.files.values():
+            try:
+                f.close()
+            except OSError:
+                pass
+        self.files = {}
 
     def put_json(self, name, obj):
         if self.dir is None:
@@ -126,6 +144,12 @@ class Port:
 
     def raw(self, data):
         return self.send(data)
+
+    def data(self, pkt):
+        """A data packet (B6, B7) through the link test's own line window, as its echoes go: past 1.5 s of the
+        CONNECT rate it is not sent, so a DreamPi's netlink.py never queues without end (design.md, Link test)."""
+        lt = self.lab.lt
+        return bool(lt and lt._to_saturn(pkt))
 
     def now(self):
         return self.lab.clock()
@@ -447,6 +471,7 @@ class Lab:
                 pass
             self.capture_stop = None
         self.stamps.sample_ntp("end")
+        self.log.flush()
         if self.session is not None:
             self.log.put_json("summary.json", dict(session="%07X" % self.sid, console=self.label,
                                                    steps=self.session.summary(), stopped=self.stopped,

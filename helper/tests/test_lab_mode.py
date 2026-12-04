@@ -87,6 +87,7 @@ class Bench:
     def close(self):
         self.client.close()
         self.srv.close()
+        self.lab.log.close()
 
     def events(self, stream="events"):
         d = self.lab.log.dir
@@ -382,6 +383,29 @@ class Peers(LabCase):
         self.run_until(lambda: a.lab.stopped and b.lab.stopped, 60)
         self.assertIn("the two consoles differ: sbhelper.py md5", a.lab.stopped)
         self.assertTrue(b.lab.stopped)
+
+
+class Window(unittest.TestCase):
+    """B6 and B7 go through the link test's own line window: a stamped line over the CONNECT rate is cut back, not
+    queued without end in a DreamPi's netlink.py (design.md, Link test)."""
+
+    def test_echoes_past_the_window_are_not_sent(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            clock = Clock()
+            h = sb.Helper(os.path.join(tmp, "p.txt"), clock=clock)
+            lab = lab_mode.attach(sb, h, lab_mode.Options(dir=None, session=SES, plan=[]))
+            out = []
+            h.lt.deliver = lambda b: out.append(b) or True
+            h.saturn_caps = lw.CAP_LAB
+            h.lt.begin(lw.go_body(b"CONNECT 2400", b"", build=b"x"))         # 240 B/s: a 512-byte window
+            for k in range(80):
+                lab.stamps.on_up(sb.LtParser(lw.LAB_MIN).feed(lw.b5(k, (k, 0), total=16))[0][1], 16)
+            echoes = [p for p in out if p[0] == lw.B6]
+            self.assertLess(len(echoes), 40)
+            self.assertGreater(h.lt.tot["dropped"], 0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Off(unittest.TestCase):
