@@ -56,8 +56,9 @@ class CReset(unittest.TestCase):
             raise unittest.SkipTest("no host cc")
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, "cnlc")
+        nlc = os.environ.get("NLC_UNDER_TEST") or os.path.join(REPO, "nlc.c")     # prove_fail.py
         subprocess.check_call([cc, "-std=c99", "-Wall", "-Werror", "-I", os.path.join(HERE, "stub"), "-I", REPO,
-                               "-o", cls.exe, os.path.join(HERE, "cnlc_main.c"), os.path.join(REPO, "nlc.c")])
+                               "-o", cls.exe, os.path.join(HERE, "cnlc_main.c"), nlc])
 
     @classmethod
     def tearDownClass(cls):
@@ -74,6 +75,21 @@ class CReset(unittest.TestCase):
 
     def test_atz_goes_out_even_when_at_is_not_answered(self):
         self.assertEqual(self.run_mode("silent-at")[:3], ["AT", "ATZ", "atz 1 at_ok 0"])
+
+    def text(self, mode, cmd, cap):
+        return subprocess.run([self.exe, "text", mode, cmd, str(cap)], stdout=subprocess.PIPE,
+                              check=True).stdout.decode().split("\n")
+
+    def test_the_whole_response_is_kept_for_lab_mode(self):
+        """nlc_cmd_text (a DIAL step's L7): every line the modem sent, *NL lines too; info as nlc_cmd gives it."""
+        out = self.text("stats", "AT&V1", 256)
+        self.assertEqual(out[0], "AT&V1")
+        self.assertEqual(out[1], "1 info 14400 LAPM")
+        self.assertEqual(out[2:6], ["TX 1234 RX 5678", "*NL1: 14400 LAPM", "RETRAINS 2", "OK"])
+
+    def test_the_kept_text_is_cut_to_its_buffer(self):
+        out = self.text("stats", "AT&V1", 12)
+        self.assertEqual(out[1:3], ["1 info 14400 LAPM", "TX 1234 RX"])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,8 @@
 #include <stdint.h>
 
 #define LT_MAX 1024                 /* bytes in one packet, all of it: sync to check */
-enum { LT_UP = 0xB1, LT_ECHO = 0xB2, LT_PEER = 0xB3, LT_CTRL = 0xB4 };
+enum { LT_UP = 0xB1, LT_ECHO = 0xB2, LT_PEER = 0xB3, LT_CTRL = 0xB4,
+       LT_STAMPED_UP = 0xB5, LT_STAMPED_ECHO = 0xB6, LT_STAMPED_PEER = 0xB7 };
 enum { LTC_CFG = 0x01, LTC_REPORT = 0x02, LTC_INFO = 0x03, LTC_BYE = 0x04, LTC_SWEEP = 0x05,
        LTC_PEERS = 0x10, LTC_HREPORT = 0x11, LTC_SET = 0x12 };
 #define LT_UNKNOWN 0xFFFFu
@@ -19,7 +20,7 @@ int lt_pack(uint8_t* out, uint8_t sync, const uint8_t* head, int hl, int total);
 typedef struct {
     uint8_t  buf[LT_MAX];
     int      n, len;
-    uint8_t  done;
+    uint8_t  done, lab;                     /* lab: B5-B7 are packets too (lab mode only) */
     uint32_t bad, junk;
 } lt_parser_t;
 

@@ -79,6 +79,16 @@ steps the size, then the players, and records where the link breaks. The helper 
 (`sbhelper_linktest.csv` beside its state file) and its companion page shows them and drives the knobs.
 `rig/linktest.py` runs it in the Mac rig behind modelled lines. notes/design.md, *Link test*.
 
+The disc also has lab mode's probes (notes/lab-interface.md: IDENT, LINE, DIAL, FIFO, DECODE, XOR, SEAT, EXIT, END,
+the SD record), idle until a helper's IDENT. `helper/labwire.py` is the helper's codec for them; `test_lab` builds the
+disc's lab code for the host against a fake clock, UART and Satiator. `rig/labdrive.py run OUT` runs them end to end
+in Beetle behind a modelled line with a stand-in helper and the kit's fake Satiator on a copy of an SD folder, then
+reads the record back (OUT/report.json).
+
+`rig/lsreplay.py run OUT` records a lockstep game (default SBBOMB) on one Beetle console and replays the recording
+twice (notes/design.md, *Recorded inputs*), comparing bundle and state-hash digests, a screenshot and work RAM at the
+same held run (OUT/report.json).
+
 Rooms (a host, a game picked in the room, seats, invites, watchers; notes/design.md, *Rooms*) live in the helper and
 show in the panel when the helper has cap 0x200. `rig/roombots.py` runs headless room players (they join, watch, and
 play a lockstep start like `rig/lsbots.py`); `rig/roombench.py` steps the MiSTer and Mac panels by screenshot.

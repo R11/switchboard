@@ -1,0 +1,108 @@
+/* labclk.c - see labclk.h. */
+
+#include "labclk.h"
+
+#define FRT_FRCH (*(volatile uint8_t*)0xFFFFFE12u)
+#define FRT_FRCL (*(volatile uint8_t*)0xFFFFFE13u)
+#define FRT_TCR  (*(volatile uint8_t*)0xFFFFFE16u)
+#define BIOS_SET_SCU_INT  (*(void (**)(uint32_t, void (*)(void)))0x06000300u)
+#define BIOS_GET_SCU_INT  (*(void* (**)(uint32_t))0x06000304u)
+#define BIOS_CHG_SCU_MASK (*(void (**)(uint32_t, uint32_t))0x06000344u)
+#define VBLANK_IN 0x40
+
+volatile uint32_t lab_fields;
+volatile uint8_t lab_clk_on;
+static volatile uint16_t s_latch;
+static volatile uint32_t s_sum, s_n;
+static volatile uint8_t s_skip = 2;
+static void* s_old;
+
+static uint16_t frt_raw(void) { uint8_t h = FRT_FRCH; return (uint16_t)(h << 8 | FRT_FRCL); }
+
+static void vblank_in(void)
+{
+    uint16_t t = frt_raw(), d = (uint16_t)(t - s_latch);
+    s_latch = t;
+    lab_fields++;
+    if (s_skip) s_skip--;
+    else { s_sum += d; s_n++; }
+}
+
+static uint32_t sr_get(void) { uint32_t sr; __asm__ volatile("stc sr,%0" : "=r"(sr)); return sr; }
+static void sr_set(uint32_t sr) { __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory"); }
+
+void labclk_on(void)
+{
+    if (lab_clk_on) return;
+    sr_set(sr_get() | 0xF0);
+    s_old = BIOS_GET_SCU_INT(VBLANK_IN);
+    s_skip = 2;                         /* a VBlank-IN latched while masked is taken at once on unmask */
+    BIOS_SET_SCU_INT(VBLANK_IN, vblank_in);
+    BIOS_CHG_SCU_MASK(~1u, 0);
+    lab_clk_on = 1;
+    sr_set((sr_get() & ~0xF0u) | 0xE0);
+}
+
+void labclk_off(void)
+{
+    if (!lab_clk_on) return;
+    sr_set(sr_get() | 0xF0);
+    BIOS_CHG_SCU_MASK(~0u, 1);
+    BIOS_SET_SCU_INT(VBLANK_IN, (void (*)(void))s_old);
+    lab_clk_on = 0;
+}
+
+uint16_t labclk_frt(void)
+{
+    if (!lab_clk_on) return frt_raw();
+    uint32_t sr = sr_get();
+    sr_set(sr | 0xF0);
+    uint16_t t = frt_raw();
+    sr_set(sr);
+    return t;
+}
+
+void labclk_now(uint32_t* field, uint16_t* frt)
+{
+    uint32_t sr = sr_get();
+    sr_set(sr | 0xF0);
+    uint16_t t = frt_raw();
+    *field = lab_fields;
+    *frt = (uint16_t)(t - s_latch);
+    sr_set(sr);
+}
+
+void labclk_put(uint8_t* b, int* o)
+{
+    uint32_t f;
+    uint16_t t;
+    labclk_now(&f, &t);
+    for (int s = 24; s >= 0; s -= 8) b[(*o)++] = (uint8_t)(f >> s);
+    b[(*o)++] = (uint8_t)(t >> 8);
+    b[(*o)++] = (uint8_t)t;
+}
+
+uint32_t labclk_tpf16(int restart)
+{
+    uint32_t sr = sr_get();
+    sr_set(sr | 0xF0);
+    uint32_t sum = s_sum, n = s_n;
+    if (restart) s_sum = s_n = 0;
+    sr_set(sr);
+    return n ? sum * 16u / n : 0;
+}
+
+void labclk_fast(int on)
+{
+    uint32_t sr = sr_get();
+    sr_set(sr | 0xF0);
+    FRT_TCR = on ? 0x00 : 0x02;
+    s_skip = 1;
+    sr_set(sr);
+}
+
+void labclk_next_field(void)
+{
+    uint32_t f = lab_fields;
+    for (uint32_t i = 0; i < 4000000u && lab_fields == f; i++) {}
+}

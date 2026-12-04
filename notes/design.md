@@ -763,6 +763,17 @@ plays every backup RAM call of the session against that copy (patches/megamix/NO
 For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
 every console stops at the same run (each waits for that bundle) until the file goes.
 
+*Recorded inputs.* A session file's `"record": "PATH"` makes the host write every bundle it sends to PATH (`%08X` in
+it becomes the session id); `"replay": "PATH"` makes the host send that file's bundles to every seat in place of the
+consoles' pads, frame for frame, still paced by every console reaching each run, and stop at the file's last frame as
+`.hold` does. So a match, menus included, plays again identically, and every console stops at the same run for its
+screenshot. A replay takes no input delay change: the recording carries the delay it played with. The file (lsrec)
+is text: `lsrec 1 seats S width W`, then `FRAME HEX` whenever the bundle differs from the one before (it holds until
+the next line) and at every 600th bundle, then `end N`, the number of bundles. A file with no end line (its helper
+stopped) holds the frames to its last line. `"hashes": "PATH"` writes each state hash the helper's own console sends
+(`RUN HASH`, the low 6 bits of the hook's ls_hash, every 4th run whose packet went up), so two replays compare at the
+runs both sent.
+
 ### The Satiator launch (a game disc's switchboard)
 
 A game disc's switchboard whose helper has no launcher (caps 20 clear) knocks once for a Satiator after WELCOME
