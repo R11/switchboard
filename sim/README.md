@@ -58,7 +58,8 @@ lead on the last player's pad in at the host; a pad in before a load counts no l
 delay: neither its asks nor its LEAD count. `--delay-cap N` stops today's delay at N frames.
 Nor does a watcher hold a sync point (switchboard aether-watcher-detach): the release is decided from the players
 alone, and a watcher whose pad for the release frame is not in by then is detached for the rest of the session
-(`watchers_detached`).
+(`watchers_detached`). `host+loop/wait` is host+loop without the detach (a sync point still waits for every
+watcher), so the two on the same seeds isolate it: `--variants host+loop,host+loop/wait`.
 
 **Edge-decided** (`edge_model.py`, #20 as agreed at 14:44Z):
 - each seat's helper fixes its seat's input at the frame's deadline: the next change its Saturn sent in time, else

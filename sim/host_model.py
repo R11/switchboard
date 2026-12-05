@@ -441,3 +441,11 @@ class HostLoopModel(HostModel):
     name = "host+loop"
     loop = True     # and watchers never move the delay (neither their asks nor their LEAD): switchboard #28
     detach = True   # and never hold a sync point: a late one is detached (switchboard aether-watcher-detach)
+
+
+class HostLoopWaitModel(HostLoopModel):
+    """host+loop as it was before switchboard aether-watcher-detach: the same delay ask over the whole loop and no
+    watcher in the delay (#28), but a sync point still waits for every watching console. Paired with host+loop on
+    the same seed, it isolates the detach's effect."""
+    name = "host+loop/wait"
+    detach = False

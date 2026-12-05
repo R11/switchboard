@@ -7,14 +7,15 @@ import time
 
 from . import scenarios as SC
 from .edge_model import EdgeModel
-from .host_model import HostLoopModel, HostModel
+from .host_model import HostLoopModel, HostLoopWaitModel, HostModel
 from .session import Config, Session
 
-MODELS = {"host": HostModel, "host+loop": HostLoopModel, "edge": EdgeModel}
+MODELS = {"host": HostModel, "host+loop": HostLoopModel, "host+loop/wait": HostLoopWaitModel, "edge": EdgeModel}
 VARIANTS = ("host", "edge", "edge@host")    # edge@host: edge-decided at today's model's mean delay (same seed)
 # host+loop: today's, the ask timed over the whole loop; edge@loop: edge-decided at host+loop's mean delay;
 # edge+pp: edge-decided with each seat's own delay (delays.py); edge+pp/med: the same with the median modem budgets.
-ORDER = ("host", "host+loop", "edge", "edge@host", "edge@loop", "edge+pp", "edge+pp/med")
+# host+loop/wait: host+loop with a sync point still waiting for every watcher (before aether-watcher-detach).
+ORDER = ("host", "host+loop", "host+loop/wait", "edge", "edge@host", "edge@loop", "edge+pp", "edge+pp/med")
 LABEL = "synthetic, not measured"
 
 
@@ -78,6 +79,10 @@ def _one(job):
             loop = run_one(sc, cfg, seed, "host+loop")
             loop["variant"] = "host+loop"
             out.append(loop)
+        elif v == "host+loop/wait":
+            r = run_one(sc, cfg, seed, "host+loop/wait")
+            r["variant"] = v
+            out.append(r)
         elif v == "edge@loop":
             if loop is None:
                 loop = run_one(sc, cfg, seed, "host+loop")
