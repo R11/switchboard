@@ -338,6 +338,8 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
                                                                     # disc WARCRAFT II XBAND takes the default)
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
+# input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
+ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 10}
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x885D2558: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
                  0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0x8C1C1872: "WINTER HEAT 4P"}
@@ -3441,6 +3443,8 @@ class Lockstep:
         self.need_hist = {}             # source -> deque of (frame, its ask) over the last window (host)
         self.dmode = DM_ADAPTIVE        # the delay mode acted on (host)
         self.fixed = None               # fixed: the delay it froze at (host)
+        self.game_fixed = None          # the game's own delay, which no mode moves (host; ROOM_FIXED_DELAY)
+        self.game_capped = False        # ... checked against every played console's hook queue
         self.t_first = None             # when bundle 0 went out (host)
         self.host_pnext = None          # the host's next pad frame, when it says (a seat)
         self.inputs = collections.OrderedDict()     # frame -> our pad, until the host's bundles cover it
@@ -4128,7 +4132,9 @@ class Lockstep:
         in frames and a margin), within what every console's hook holds; put back after a lowering that a console
         then waited on; lowered when every console's hook held more bundles than it needed for LS_LOWER_RUNS runs.
         Every change is made in the bundles, so every console makes it at the same frame."""
-        r, f = self.relay, self.feed
+        if self.game_fixed is not None:
+            return self._hold_game_delay()
+        r = self.relay
         now = self.L.clock()
         mode = self.delay_mode()
         if mode != self.dmode:
@@ -4141,14 +4147,8 @@ class Lockstep:
         if mode == DM_FIXED and self.fixed is None and self.t_first is not None and \
                 now - self.t_first >= LS_FIX_MAX_S:
             self._fix(now)
-        links = dict(self.links_of)
-        if f and self.src is not None:
-            links[self.src] = f.link()
-        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
-        # queue move nothing; if it cannot keep up it waits on its own)
-        played = set(r._played())
-        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
-        if not consoles or any(s not in links for s in consoles):
+        consoles, links = self._console_links()
+        if consoles is None:
             return
         if self.fixed is not None:
             for s in consoles:
@@ -4220,6 +4220,41 @@ class Lockstep:
             log.info("lockstep %08X: input delay %d -> %d frames from frame %d (fewest bundles held over %d runs: %s)",
                      self.sid, have, have - k, r.next, LS_LOWER_RUNS,
                      ", ".join("%s %s" % (self._src_name(s), links[s]["held"]) for s in judged))
+
+    def _console_links(self):
+        """(consoles a port plays, source -> its link), or (None, links) while one of them has not reported."""
+        r, f = self.relay, self.feed
+        links = dict(self.links_of)
+        if f and self.src is not None:
+            links[self.src] = f.link()
+        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
+        # queue move nothing; if it cannot keep up it waits on its own)
+        played = set(r._played())
+        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
+        if not consoles or any(s not in links for s in consoles):
+            return None, links
+        return consoles, links
+
+    def _hold_game_delay(self):
+        """Host: the game's own delay from frame 0, whatever the room's mode. Only a hook queue too short for it lowers
+        it, once: when every played console says its queue, or LS_FIX_MIN_S in (an A5 hook never says)."""
+        r = self.relay
+        consoles, links = self._console_links()
+        if not self.game_capped and consoles is not None and (
+                all(links[s]["queue"] >= LS_QUEUE2 for s in consoles) or
+                self.t_first is not None and self.L.clock() - self.t_first >= LS_FIX_MIN_S):
+            self.game_capped = True
+            cap = min(links[s]["queue"] for s in consoles) - 2
+            if self.game_fixed > cap:
+                log.warning("lockstep %08X: the game's input delay %d is past what a hook's queue holds (%s): "
+                            "%d from frame %d", self.sid, self.game_fixed, ", ".join(
+                                "%s %d" % (self._src_name(s), links[s]["queue"]) for s in consoles), cap, r.next)
+                self.game_fixed = cap
+        have = r.delay_now()
+        if have != self.game_fixed:
+            r.add_delay(self.game_fixed - have)
+            log.info("lockstep %08X: input delay %d -> %d frames at frame %d (the game's own)", self.sid, have,
+                     self.game_fixed, r.next)
 
     def _fix(self, now):
         self.fixed = self.relay.delay_now()
@@ -4351,8 +4386,14 @@ class Lockstep:
         if waiting:
             log.info("lockstep: room session %08X starts without %s (not on the disc)", c["sid"],
                      ", ".join(L.rooms.name_of(h) for h in waiting))
+        r = L.rooms.room()
+        fixed = game_fixed_delay(r.title if r is not None and r.game == c["game"] else "", c["game"])
         self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_src(), L.hid, c["pad"], srcs)
         self.recv = ready
+        if fixed is not None:
+            self.game_fixed = fixed
+            log.info("lockstep %08X: this game plays at input delay %d from its first frame, whatever the room's "
+                     "mode", self.sid, fixed)
         for i, h in enumerate(srcs):
             if h is None or (h != L.hid and h not in ready):
                 self.relay.dead.add(i)
@@ -4486,13 +4527,24 @@ class Lockstep:
 
 # -- rooms: a host, a game picked in the room, and seats; the host's helper holds the room (notes/design.md) --
 
+def _room_game(title, game=0):
+    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
+    return next((g for g in ROOM_GAMES if g[0] in t), None)
+
+
 def game_seats(title, game=0):
     """(seats, kind, bytes per pad, lockstep delay) for a game, by its match id, else by its title."""
-    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
-    for key, seats, kind, pad, delay in ROOM_GAMES:
-        if key in t:
-            return seats, kind, pad, delay
-    return 2, K_RELAY, 1, 0
+    g = _room_game(title, game)
+    if g is None:
+        return 2, K_RELAY, 1, 0
+    key, seats, kind, pad, delay = g
+    return seats, kind, pad, ROOM_FIXED_DELAY.get(key, delay)
+
+
+def game_fixed_delay(title, game=0):
+    """The input delay this game always plays at, or None: the room's delay mode decides."""
+    g = _room_game(title, game)
+    return ROOM_FIXED_DELAY.get(g[0]) if g else None
 
 
 class Room:

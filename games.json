@@ -238,6 +238,7 @@
       "seats": 4,
       "min_players": 2,
       "players_per_saturn": 1,
+      "fixed_delay": 10,
       "source": {
         "image": "Winter Heat (USA), retail",
         "track01_md5": "3a10f37b8fec880a0981868242809b28"

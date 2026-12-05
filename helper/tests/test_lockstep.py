@@ -503,8 +503,11 @@ class Feed(unittest.TestCase):
         self.assertEqual(sb.game_seats("DEATH TANK ZWEI"), (7, sb.K_LOCKSTEP, 2, 6))
 
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
-        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 10))   # starts at its fixed delay
+        self.assertEqual(sb.game_seats("", 0x8C1C1872), (4, sb.K_LOCKSTEP, 2, 10))
+        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x8C1C1872)), (10, 10))
         self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
+        self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
         self.assertFalse(any(k in "WINTER HEAT" for k in sb.TITLE_START))
 
@@ -966,6 +969,7 @@ class AdaptDelay(unittest.TestCase):
         ls.lower_after, ls.backoff = 0.0, sb.LS_LOWER_BACKOFF_S[0]
         ls.rcfg, ls.cfg = None, None
         ls.dmode, ls.fixed, ls.t_first = sb.DM_ADAPTIVE, None, clock.t
+        ls.game_fixed, ls.game_capped = None, False
         ls.stats, ls.stall_hist, ls.paced, ls.need_hist = {}, {}, None, {}
         return ls, clock
 
@@ -1430,6 +1434,83 @@ class DelayModes(AdaptDelay):
         self.mode(ls, sb.DM_ADAPTIVE)
         ls._adapt_delay()
         self.assertEqual((ls.dmode, ls.relay.breaks), (sb.DM_ADAPTIVE, 0))
+
+    def wait(self, ls, s, need, run):
+        ls.links_of[s].update(waits=ls.links_of[s]["waits"] + 1, wait_run=run, need=need)
+
+    def test_a_game_with_its_own_delay_plays_at_it_from_frame_0_and_nothing_moves_it(self):
+        for m in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):
+            ls, clock = self.ls(sb.game_seats("WINTER HEAT 4P")[3])
+            ls.game_fixed = sb.game_fixed_delay("WINTER HEAT 4P")
+            self.mode(ls, m)
+            r = ls.relay
+            self.assertEqual(r.delay_now(), 10, m)          # the start's delay is the game's
+            ls._adapt_delay()                               # no console has reported: nothing to do
+            ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
+            seen = set()
+            for step in range(40):
+                clock.t += 5
+                if step % 3 == 0:
+                    self.wait(ls, step % 2, 20 + step, 100 * step)  # waits asking far past it
+                if step % 3 == 1:
+                    self.settle(ls, held_from=100 * step + 1000, held=25)   # LEAD: bundles to spare
+                if step % 3 == 2:
+                    self.settle(ls, held_from=100 * step + 1000, held=0)
+                ls._adapt_delay()
+                r.changed = r.next = 100 * step
+                seen.add(r.delay_now())
+            self.assertEqual(seen, {10}, m)
+            self.assertEqual((r.repeat, r.lower, r.breaks, ls.fixed), (0, 0, 0, None), m)
+            for m2 in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):     # the host changes the mode mid-game
+                self.mode(ls, m2)
+                self.wait(ls, 0, 25, 9000)
+                ls._adapt_delay()
+                self.assertEqual((r.delay_now(), r.breaks), (10, 0), (m, m2))
+
+    def test_a_game_delay_a_start_disagrees_with_is_made_the_games_at_once(self):
+        ls, clock = self.ls(6)                          # an older room host's start
+        ls.game_fixed = 10
+        ls._adapt_delay()
+        self.assertEqual((ls.relay.delay_now(), ls.relay.repeat), (10, 4))
+
+    def test_a_game_delay_past_a_hook_queue_is_clamped_once(self):
+        ls, clock = self.ls(10)
+        ls.game_fixed = 10
+        r = ls.relay
+        a5 = lambda: dict(self.link(9, 1), queue=sb.LS_QUEUE)
+        ls.links_of = {0: self.link(9, 1), 1: a5()}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.game_capped), (10, False))    # B may yet say A6: not judged
+        clock.t += sb.LS_FIX_MIN_S
+        with self.assertLogs(sb.log, "WARNING"):
+            ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.game_fixed), (sb.LS_QUEUE - 2, sb.LS_QUEUE - 2))
+        ls.links_of[1] = self.link(9, 1)                # it says A6 later: the clamp stands
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), sb.LS_QUEUE - 2)
+        ls, clock = self.ls(10)
+        ls.game_fixed = 10
+        ls.links_of = {0: self.link(9, 1), 1: self.link(9, 1)}
+        ls._adapt_delay()                               # every queue known and big enough: judged, kept
+        self.assertEqual((ls.relay.delay_now(), ls.game_capped), (10, True))
+
+    def test_a_game_without_its_own_delay_still_follows_the_rooms_mode(self):
+        self.assertIsNone(sb.game_fixed_delay("FIGHTERS MEGAMIX"))
+        for m, want in ((sb.DM_ADAPTIVE, 14), (sb.DM_FIXED, 14), (sb.DM_BREAKS, 14)):
+            ls, clock = self.ls(sb.game_seats("FIGHTERS MEGAMIX")[3])
+            self.mode(ls, m)
+            r = ls.relay
+            ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
+            ls._adapt_delay()
+            self.assertEqual((r.delay_now(), r.breaks), (want, sb.LS_BREAK_RUNS if m == sb.DM_BREAKS else 0), m)
+            r.repeat, r.shift, r.changed = 0, 8, 100
+            clock.t += sb.LS_FIX_MIN_S
+            self.settle(ls)
+            ls._adapt_delay()
+            self.assertEqual(ls.fixed, 14 if m == sb.DM_FIXED else None, m)
+            self.wait(ls, 1, 20, 2000)
+            ls._adapt_delay()
+            self.assertEqual(r.delay_now(), 14 if m == sb.DM_FIXED else 20, m)   # fixed froze; the others raise
 
     def test_the_health_report_says_the_delay_in_play_not_one_waiting_for_a_break(self):
         ls, clock = self.ls(6)
