@@ -964,6 +964,76 @@ class Peers(LabCase):
                 x.close()
             self.benches = []
 
+    def test_s5_adaptive_change_takes_effect_at_the_same_run_when_b_runs_ahead(self):
+        """Our pair (run27, S5 10 seats adaptive): A's and B's hashes differed from hash 1 on, both "done". A lowered
+        the delay from sample 715 (its console at 655 + DELAY_AHEAD); B's console was already at 728, 73 runs ahead,
+        and B had released the rows from 728 with the old delay (delay_late). As the game's host does (LsRelay: a change
+        is made at the next frame it bundles, and no console plays a frame it has not bundled), B never releases a run
+        the lab host's schedule is not fixed for: A says how far it is fixed with its pads. Here A's console runs at
+        30 fields a second, so B runs ahead of it."""
+        seat = lab_seats.seat_step(None, SES, "typical", 2400, mode="adaptive", name="S5 10 seats adaptive")
+        m = seat.meta
+        seat_b = lab_seats.seat_step(Lab_B, SES, m["profile"], 2400, seats=m["seats"], mode=m["mode"],
+                                     delay=lab_seats.DELAY, name=seat.name)
+        old = sb.LS_DELAY
+        sb.LS_DELAY = 20
+        try:
+            a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat],
+                             plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b], cfg_a=disc_cfg(fps=30.0))
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        finally:
+            sb.LS_DELAY = old
+        ha = a.lab.session.history[1].helper["seats"]
+        hb = b.lab.session.history[1].helper["seats"]
+        self.assertTrue(ha["delay_changes"])
+        self.assertEqual([(c["sample"], c["delay"]) for c in hb["delay_changes"]],
+                         [(c["sample"], c["delay"]) for c in ha["delay_changes"]])
+        n = min(len(ha["crcs"]), len(hb["crcs"]))
+        self.assertGreater(n, 0)
+        self.assertEqual(ha["crcs"][:n], hb["crcs"][:n])            # the same rows on both, every hash
+        self.assertFalse([e for e in b.events("seats") if e["ev"] == "delay_late"])
+        self.assertGreater(hb["horizon_held"], 0)                   # B waited for the host's schedule
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], [r.why for r in x.lab.session.history])
+
+    def test_a_late_delay_change_is_one_whose_first_row_was_released(self):
+        """The late test compared the change's sample with B's console run, so it fired when no row had changed yet
+        (and B's console run is not what B released). A change from sample N with the delay at d first changes row
+        N + d: it is late when B released that row already, and the step cannot be done."""
+        rows = []
+
+        class Log:
+            def write(self, stream, **rec):
+                rows.append(rec)
+
+        class Lab:
+            label = "B"
+            log = Log()
+            clock = staticmethod(lambda: 1.0)
+
+            class sb:
+                class log:
+                    info = staticmethod(lambda *k: None)
+        r = lab_seats.SeatRunner(Lab())
+        r.tag = b"\x00\x01"
+        r.peer_runs = r.peer_by_tag[r.tag] = {}
+
+        def dgram(entries, horizon=None):
+            body = r.tag + struct.pack(">IB", 50, 0) + struct.pack(">BB", 0xFF, len(entries)) + \
+                b"".join(struct.pack(">IBB", *e) for e in entries)
+            if horizon is not None:
+                body += struct.pack(">IH", horizon, len(entries))
+            return body
+        for sat, released, late in ((310, 315, False), (300, 321, True)):
+            rows.clear()
+            r.st = dict(sched=[(0, 20, 0)], decider=False, sat_run_full=sat, next_run=released, peer_ask=None,
+                        ask=None, delay=20, changes=[], nseats=10, mode="adaptive", step="S5 x", delay_late=[],
+                        peer_horizon=0, delay0=20)
+            r.on_datagram(None, dgram([(0, 20, 0), (300, 12, 8)]))      # first row changed: 300 + 20 = 320
+            self.assertEqual(bool([x for x in rows if x["ev"] == "delay_late"]), late, (sat, released, rows))
+            self.assertEqual(len(r.st["delay_late"]), int(late))
+            self.assertEqual(r.st["sched"][-1], (300, 12, 8))
+
     def test_s5_adaptive_says_its_delay_changes_in_the_helper_log(self):
         """R11's rerun (#20, 11:32Z): no "input delay N -> M" line in any lab sbhelper.log. S5's adaptive delay is the
         lab's model of #28's ask (lab_seats), not the lockstep's, so its changes were only seats.jsonl's delay rows;

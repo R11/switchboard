@@ -18,7 +18,11 @@ spare or more lowers it by the spare past LS_LOWER_SPARE (never under LS_DELAY_M
 a lowering puts it back and backs lowering off (LS_LOWER_BACKOFF_S), as the room's host does. It starts at LS_DELAY.
 A change takes effect DELAY_AHEAD runs past our console's run, so both consoles change at the same run: lab console A
 (the lab host) decides, from its own asks and B's, and the schedule rides in every LAB_SEAT datagram to B with A's
-pads; B sends its ask back in its own. A raise repeats the row before it for the runs added (no pad is sampled for
+pads; B sends its ask back in its own. Each of A's datagrams also says how far its schedule is fixed (the horizon: A's
+console's run + DELAY_AHEAD, where its next change could begin) and B releases no run at or past it, as the game's
+host makes a change at the next frame it bundles and no console plays a frame it has not bundled (LsRelay.add_delay).
+A console that runs ahead of the host's by more than DELAY_AHEAD waits for it (our pair, run27: B 73 runs ahead had
+released rows a change then took back, delay_late, and the two consoles' hashes differed from there on). A raise repeats the row before it for the runs added (no pad is sampled for
 them); a lowering skips the samples it takes out. Every seats log row carries the step's seats, mode and delay.
 
 Inputs are decided by each seat's owner at a deadline (edge-decided, #20):
@@ -85,7 +89,8 @@ RTT_S = 0.09                # the modem leg's round trip when no LINE step has m
 QUEUE = 7                   # bundles sent ahead of the Saturn's run (LS_QUEUE - 1)
 REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
 PEER_MOST = 200             # runs in one LAB_SEAT datagram at most (its count is a byte)
-SCHED_SENT = 4              # delay schedule entries repeated in each of the lab host's LAB_SEAT datagrams
+SCHED_SENT = 4              # delay schedule entries repeated in each of the lab host's LAB_SEAT datagrams (one change
+                            # at a time: only the last can be past the horizon each datagram carries)
 FIFO_READ = 16
 FIFO_WIN = 1.5              # fields (over the reads a field) that may take FIFO_READ bytes at most (LS_FIFO_WIN_S)
 KEEP_ROWS = 64              # released rows kept for a go-back (the console holds QUEUE + 1 at most)
@@ -469,7 +474,7 @@ class SeatRunner:
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
                        q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid,
-                       paired=has_peer)
+                       paired=has_peer, peer_horizon=d0, horizon_held=0, delay_late=[])
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -627,6 +632,11 @@ class SeatRunner:
                 break
             if r >= st["delay0"] and "anchor" not in st:
                 break                       # deadlines run on the console's timeline: wait for its first run
+            if st["mode"] == "adaptive" and st["has_peer"] and not st["decider"] and r >= st["peer_horizon"]:
+                if st.get("horizon_run") != r:          # the lab host's schedule is not fixed for run r yet
+                    st["horizon_run"] = r
+                    st["horizon_held"] += 1
+                break
             row, ready, last_seat, last_t = [], True, None, None
             for s, seat in enumerate(st["seats"]):
                 kind = seat["kind"]
@@ -788,10 +798,20 @@ class SeatRunner:
         if pads:
             sched = st["sched"][-SCHED_SENT:] if st["decider"] else []
             ask = st["ask"] if st["ask"] is not None else 0xFF
+            # the horizon: no change is made from a sample under it (_change), so the rows before it are fixed; and
+            # how many entries the schedule has, so a B that missed one waits rather than plays on without it
+            horizon = struct.pack(">IH", self.horizon(st), len(st["sched"])) if st["decider"] else b""
             self.lab.peer_send_raw(0x14, (self.tag or bytes(2)) + struct.pack(">IB", lo, len(pads)) +
                                    b"".join(struct.pack(">H", v) for v in pads) +
                                    struct.pack(">BB", min(ask, 0xFF), len(sched)) +
-                                   b"".join(struct.pack(">IBB", n, d, k) for n, d, k in sched))
+                                   b"".join(struct.pack(">IBB", n, d, k) for n, d, k in sched) + horizon)
+
+    @staticmethod
+    def horizon(st):
+        """The lab host's: the first sample a change made now could take effect from (_change); a change from sample N
+        first moves row N + its delay, so every row under this one is fixed. It never goes back (our console's run
+        never does)."""
+        return max(st["sat_run_full"], 0) + DELAY_AHEAD
 
     def on_datagram(self, p, b):
         """LAB_SEAT: tag (2), first run (4), count (1), pads, ask, schedule. Pads are kept by the tag's attempt: a
@@ -827,14 +847,24 @@ class SeatRunner:
             return
         for i in range(k):
             if at + 2 + 6 * i + 6 > len(b):
-                break
+                return
             e = struct.unpack(">IBB", b[at + 2 + 6 * i:at + 8 + 6 * i])
             if e not in st["sched"] and e[0] > st["sched"][-1][0]:
-                if e[0] <= max(0, st["sat_run_full"]):
-                    self._w("delay_late", entry=list(e), ours=st["sat_run_full"],
-                            why="the lab host's delay change came after our console's run passed it")
+                # its first row: a change from sample N with the delay at d moves row N + d first (sample_of); one we
+                # released already went to our console with the old delay, and the lab host's did not
+                first = e[0] + st["sched"][-1][1]
+                if first < st["next_run"]:
+                    st["delay_late"].append(dict(entry=list(e), first_row=first, released=st["next_run"]))
+                    self._w("delay_late", entry=list(e), first_row=first, released=st["next_run"],
+                            ours=st["sat_run_full"], why="the lab host's delay change moves row %d, and we had "
+                                                         "released it: our rows are not the lab host's" % first)
                 st["sched"].append(e)
                 self._set_delay(st, e, "the lab host")
+        at += 2 + 6 * k
+        if len(b) >= at + 6:
+            horizon, n = struct.unpack(">IH", b[at:at + 6])
+            if n == len(st["sched"]):           # every change it made is ours: the rows under it are fixed
+                st["peer_horizon"] = max(st["peer_horizon"], horizon)
 
     # ---- the delay schedule: entries (first sample N, delay d, samples taken out from N k) ----
 
@@ -924,7 +954,7 @@ class SeatRunner:
         have = st["sched"][-1][1]
         if to == have:
             return
-        n = max(max(st["sat_run_full"], 0) + DELAY_AHEAD, st["sched"][-1][0] + st["sched"][-1][2] + 1)
+        n = max(self.horizon(st), st["sched"][-1][0] + st["sched"][-1][2] + 1)     # never under a horizon B has
         e = (n, to, max(0, have - to))
         st["sched"].append(e)
         st["slack"].clear()
@@ -963,7 +993,8 @@ class SeatRunner:
             delay=st["delay"], delay_mode=st["mode"], seats=st["nseats"], delay_start=st["delay0"],
             delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
             ask=st["ask"], rtt_ms=round(st["rtt"] * 1000, 1),
-            peer_virtual=st["peer_virtual"],
+            peer_virtual=st["peer_virtual"], horizon_held=st["horizon_held"],
+            delay_late=len(st["delay_late"]), delay_late_first=st["delay_late"][:8],
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
                                                  max=round(lag[-1] * 1000, 1)),
             bytes_per_field=dict(mean=round(sum(bf) / max(1, len(bf)), 2), max=bf[-1]),

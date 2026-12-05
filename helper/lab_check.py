@@ -173,6 +173,10 @@ class Checker:
                 p.append("the disc's hashes are not the helper's (W6)")
             elif not nh and fields >= 2 * run.params.get("period", 600):
                 p.append("no hashes from the disc")
+            if h.get("delay_late"):
+                x = h["delay_late_first"][0]
+                p.append("the lab host's delay change from sample %d moved row %d, which this console had released "
+                         "(%d): its rows are not the lab host's" % (x["entry"][0], x["first_row"], x["released"]))
             if "stall_legs" not in h:
                 p.append("stalls not joined by leg (W7)")
         elif probe == lw.P_END:
