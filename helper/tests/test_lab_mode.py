@@ -90,6 +90,7 @@ class Bench:
         self.lab.log.close()
 
     def events(self, stream="events"):
+        self.lab.log.flush()
         d = self.lab.log.dir
         if not d or not os.path.exists(os.path.join(d, stream + ".jsonl")):
             return [r for s, r in self.lab.log.pending if s == stream]
@@ -1424,7 +1425,7 @@ class Pieces(unittest.TestCase):
         a = types.SimpleNamespace(lab_dir=None, lab_role="A", lab_plan="full",
                                   lab_games_json=None, lab_commit=None, lab_ctl="c", lab_wrapper_out="o",
                                   lab_peer=None, lab_traces=None, lab_recordings=None, lab_service_cmd=None,
-                                  lab_capture=None)
+                                  lab_capture=None, lab_keep=None)
         here = os.path.join(REPO, "helper")
         self.assertFalse(os.path.exists(os.path.join(here, "games.json")))
         o = lab_mode.options_from_args(a, here, os.path.join(here, "state.json"))
@@ -1437,6 +1438,40 @@ class Pieces(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_the_lab_log_is_buffered_and_lands_on_a_fast_disk_then_is_kept(self):
+        """Rehearsal 3: the MiSTer mounts its SD sync; lab mode wrote every record with a line-buffered write, and with
+        --lab-dir on the SD B's helper stalled (its console went silent 6-70 s into S1). Records are kept in memory and
+        written at a step's end, every LOG_FLUSH_S outside raw windows, or past LOG_FLUSH_BYTES; --lab-dir defaults to
+        the system's temp folder (tmpfs on the MiSTer), and END copies the session to --lab-keep (lab/ beside the
+        state file, where recordings stay by default)."""
+        import types
+        tmp = tempfile.mkdtemp()
+        try:
+            a = types.SimpleNamespace(lab_dir=None, lab_role="A", lab_plan="full", lab_games_json=None,
+                                      lab_commit=None, lab_ctl="c", lab_wrapper_out="o", lab_peer=None,
+                                      lab_traces=None, lab_recordings=None, lab_service_cmd=None, lab_capture=None,
+                                      lab_keep=None)
+            o = lab_mode.options_from_args(a, tmp, os.path.join(tmp, "state.json"))
+            self.assertTrue(os.path.abspath(o.dir).startswith(os.path.abspath(tempfile.gettempdir())), o.dir)
+            self.assertEqual(o.keep, os.path.join(tmp, "lab"))
+            self.assertEqual(o.recordings, os.path.join(tmp, "lab", "recordings"))
+            log = lab_mode.LabLog(os.path.join(tmp, "fast"), time.monotonic, time.monotonic_ns, time.time_ns)
+            log.open(0x123)
+            path = os.path.join(log.dir, "events.jsonl")
+            for i in range(100):
+                log.write("events", ev="x", i=i)
+            self.assertFalse(os.path.exists(path) and os.path.getsize(path))      # nothing written per record
+            log.flush()
+            with open(path) as f:
+                self.assertEqual([json.loads(x)["i"] for x in f], list(range(100)))
+            log.write("events", ev="y")
+            log.keep(os.path.join(tmp, "keep"))                                  # END: flushed, then copied
+            with open(os.path.join(tmp, "keep", "S0000123", "events.jsonl")) as f:
+                self.assertEqual(len(f.readlines()), 101)
+            log.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_a_bad_plan_file_stops_the_helper_at_its_start(self):
         import types
         tmp = tempfile.mkdtemp()
@@ -1446,7 +1481,7 @@ class Pieces(unittest.TestCase):
                 json.dump(["S0 IDENT", {"step": "S5 10 seats adaptive", "seats": 7}], f)
             a = types.SimpleNamespace(lab_dir=tmp, lab_role="A", lab_plan=path, lab_games_json=None, lab_commit=None,
                                       lab_ctl="c", lab_wrapper_out="o", lab_peer=None, lab_traces=None,
-                                      lab_recordings=None, lab_service_cmd=None, lab_capture=None)
+                                      lab_recordings=None, lab_service_cmd=None, lab_capture=None, lab_keep=None)
             with self.assertRaises(SystemExit) as cm:
                 lab_mode.options_from_args(a, tmp, os.path.join(tmp, "state.json"))
             self.assertIn("--lab-plan", str(cm.exception))

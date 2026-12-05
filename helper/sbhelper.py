@@ -9450,7 +9450,12 @@ def build_parser():
     ap.add_argument("--lab-role", choices=("A", "B"), default=os.environ.get("SBHELPER_LAB_ROLE", "A"),
                     help="console A leads (picks the session), B follows")
     ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR"),
-                    help="where the session's logs go (default: lab/ beside the state file)")
+                    help="where the session's logs are written as it runs (default: sbhelper-lab in the system's "
+                         "temp folder, /tmp: tmpfs on a MiSTer, whose SD is mounted sync); END copies them to "
+                         "--lab-keep")
+    ap.add_argument("--lab-keep", default=os.environ.get("SBHELPER_LAB_KEEP"),
+                    help="where END copies the session's logs, and where recordings/ is (default: lab/ beside the "
+                         "state file)")
     ap.add_argument("--lab-plan", default=os.environ.get("SBHELPER_LAB_PLAN", "full"),
                     help="full, short, or a JSON list of step names to keep")
     ap.add_argument("--lab-games-json", default=os.environ.get("SBHELPER_LAB_GAMES_JSON"),

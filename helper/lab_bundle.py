@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +44,12 @@ def _run(cmd, timeout=20):
         return p.returncode, p.stdout
     except (OSError, subprocess.SubprocessError) as e:
         return None, str(e).encode()
+
+
+def default_lab_dir():
+    """Where lab mode writes by default (sbhelper-lab in the temp folder), else the copy END keeps (lab/ here)."""
+    fast = os.path.join(tempfile.gettempdir(), "sbhelper-lab")
+    return fast if os.path.isdir(fast) else os.path.join(HERE, "lab")
 
 
 def find_session(lab_dir, which):
@@ -129,7 +136,7 @@ def trace_paths(ses):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR") or os.path.join(HERE, "lab"))
+    ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR") or default_lab_dir())
     ap.add_argument("--session", default="latest", help="the session id in hex, or latest")
     ap.add_argument("--out", help="the archive (default: lab-<host>-S<session>-<utc>.tar.gz in the lab folder)")
     ap.add_argument("--helper-log", help="the helper's log file, if it does not log to the journal")

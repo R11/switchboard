@@ -17,7 +17,9 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import struct
+import tempfile
 import time
 
 import lab_check
@@ -34,17 +36,24 @@ LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT = 0x11, 0x12, 0x1
 PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
 PEER_RESEND_S = 1.0         # hello, gate and "at" go again this often until the other side has answered (UDP)
 PEER_JOIN_S = 600.0         # IDENT waits this long for the lab peer's helper (labrun2: the first console waits)
+LOG_FLUSH_S = 10.0          # the lab log is written this often outside raw windows, and at every step's end
+LOG_FLUSH_BYTES = 4 << 20   # ... or once this much waits (rehearsal 3: a line-buffered write per record, on a
+                            # sync-mounted SD card, stalled B's helper)
 
 
 class LabLog:
-    """JSON lines per stream under dir/S<session>/; buffered until the session is known."""
+    """JSON lines per stream under dir/S<session>/; buffered until the session is known, then in memory until a
+    flush (a step's end, LOG_FLUSH_S outside raw windows, LOG_FLUSH_BYTES): never a write a record."""
 
     def __init__(self, root, clock, mono_ns, real_ns):
         self.root, self.clock, self.mono_ns, self.real_ns = root, clock, mono_ns, real_ns
         self.dir = None
         self.pending = []
         self.counts = {}
-        self.files = {}             # stream -> an open, line-buffered file (hundreds of lines a second in LINE)
+        self.files = {}             # stream -> an open file, written at a flush only
+        self.buf = {}               # stream -> lines waiting for the next flush
+        self.buffered = 0
+        self.flushed_t = None
 
     def open(self, session):
         if not self.root:
@@ -68,22 +77,50 @@ class LabLog:
     def _write(self, stream, rec):
         if not self.root:
             return
-        try:
-            f = self.files.get(stream)
-            if f is None:
-                f = self.files[stream] = open(os.path.join(self.dir, stream + ".jsonl"), "a", buffering=1)
-            f.write(json.dumps(rec, sort_keys=True, default=_default) + "\n")
-        except OSError:
-            pass
+        line = json.dumps(rec, sort_keys=True, default=_default) + "\n"
+        self.buf.setdefault(stream, []).append(line)
+        self.buffered += len(line)
+        if self.buffered >= LOG_FLUSH_BYTES:
+            self.flush()
 
     def flush(self):
-        for f in self.files.values():
+        self.flushed_t = self.clock()
+        if self.dir is None:
+            return
+        buf, self.buf, self.buffered = self.buf, {}, 0
+        for stream, lines in buf.items():
             try:
+                f = self.files.get(stream)
+                if f is None:
+                    f = self.files[stream] = open(os.path.join(self.dir, stream + ".jsonl"), "a")
+                f.write("".join(lines))
                 f.flush()
             except OSError:
                 pass
 
+    def due(self, now):
+        """True when LOG_FLUSH_S has passed since the last flush."""
+        if self.flushed_t is None:
+            self.flushed_t = now
+        return now - self.flushed_t >= LOG_FLUSH_S
+
+    def keep(self, to):
+        """END: everything written, then the session's folder copied to `to` (the fast --lab-dir is temporary)."""
+        self.flush()
+        if not (self.dir and to) or os.path.abspath(os.path.dirname(self.dir)) == os.path.abspath(to):
+            return None
+        dest = os.path.join(to, os.path.basename(self.dir))
+        try:
+            os.makedirs(to, exist_ok=True)
+            if os.path.isdir(dest):
+                shutil.rmtree(dest)
+            shutil.copytree(self.dir, dest)
+        except (OSError, shutil.Error):
+            return None
+        return dest
+
     def close(self):
+        self.flush()
         for f in self.files.values():
             try:
                 f.close()
@@ -130,6 +167,7 @@ class Options:
         self.capture = kw.get("capture")                # callable(dir) -> stop callable, or None (tcpdump)
         self.session = kw.get("session")                # a fixed session id (tests)
         self.recordings = kw.get("recordings")          # S6/S7's lsrec files, <id>.lsrec
+        self.keep = kw.get("keep")                      # END copies the session's folder here (dir is a fast temp)
 
 
 class Port:
@@ -394,6 +432,8 @@ class Lab:
         self.seats.tick()
         self.games.tick()
         self._peer_resend()
+        if self.log.due(self.clock()) and not (self.session is not None and self.session.in_raw()):
+            self.log.flush()        # outside raw windows only: a step's end flushes anyway
 
     def _peer_resend(self):
         """The lab peer's messages are datagrams: hello until its hello came, our gate until it says it has it."""
@@ -590,6 +630,12 @@ class Lab:
                     md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER)
 
     def _step_done(self, run):
+        try:
+            self._step_done_logged(run)
+        finally:
+            self.log.flush()        # a step's records are on disk when it ends
+
+    def _step_done_logged(self, run):
         self.checker.unchecked(run)
         self.log.write("results", step=run.step.name, sstep=run.step.sstep, probe=lw.PROBES[run.step.probe],
                        seq=run.seq, attempt=run.attempt, outcome=run.outcome, why=run.why,
@@ -608,6 +654,7 @@ class Lab:
             return
         self.stopped = why
         self.log.write("events", ev="stop", why=why)
+        self.log.flush()
         if self.session is not None:
             self.session.stop(why)
         if tell:
@@ -631,6 +678,9 @@ class Lab:
                                                    steps=self.session.summary(), stopped=self.stopped,
                                                    counts=self.log.counts, h1=h1, valid=not flags, flags=flags,
                                                    before_end=self._before_end()))
+        if self.opts.keep and self.log.dir:
+            self.log.write("events", ev="kept", to=os.path.join(self.opts.keep, os.path.basename(self.log.dir)))
+            self.log.keep(self.opts.keep)
 
     def _before_end(self):
         """The summary screen's two counts, of the steps before END, and what each counts (rehearsal 2, O4)."""
@@ -707,7 +757,10 @@ def tcpdump_capture(spec):
 
 def options_from_args(a, here, state):
     """Options from sbhelper's --lab-* arguments."""
-    root = a.lab_dir or os.path.join(os.path.dirname(os.path.abspath(state)), "lab")
+    # the session's logs go to a fast folder (rehearsal 3: the MiSTer's SD is mounted sync; /tmp is tmpfs) and END
+    # copies them to --lab-keep, lab/ beside the state file by default, where the recordings stay
+    keep = getattr(a, "lab_keep", None) or os.path.join(os.path.dirname(os.path.abspath(state)), "lab")
+    root = a.lab_dir or os.path.join(tempfile.gettempdir(), "sbhelper-lab")
     # the pinned games.json: beside sbhelper.py (an install), else the checkout's, at the repo root (rehearsal 1, N9)
     games = os.path.join(here, "games.json")
     if not os.path.exists(games) and os.path.exists(os.path.join(os.path.dirname(here), "games.json")):
@@ -721,5 +774,5 @@ def options_from_args(a, here, state):
                    games_json=a.lab_games_json or games, commit=a.lab_commit,
                    ctl=a.lab_ctl, wrapper_out=a.lab_wrapper_out, peer=a.lab_peer,
                    helper_file=os.path.join(here, "sbhelper.py"), traces=a.lab_traces,
-                   recordings=a.lab_recordings or os.path.join(root, "recordings"),
+                   recordings=a.lab_recordings or os.path.join(keep, "recordings"), keep=keep,
                    service_cmd=service_command(a.lab_service_cmd), capture=tcpdump_capture(a.lab_capture))
