@@ -128,6 +128,10 @@ class LabCase(unittest.TestCase):
         return False
 
 
+class Lab_B:
+    label = "B"
+
+
 def ended(b):
     return lambda: b.lab.session is not None and (b.lab.session.ended or b.lab.session.stopped)
 
@@ -653,13 +657,13 @@ class Faults(LabCase):
 class Peers(LabCase):
     """Two helpers linked (the lab peer): the gate's comparison, B7, H1 and S5 with both real seats."""
 
-    def pair(self, plan, cfg_b=None, md5_b=None, **opt):
+    def pair(self, plan, cfg_b=None, md5_b=None, cfg_a=None, plan_b=None, **opt):
         la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
         lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
         la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
         lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
-        a = self.bench(links=la, plan=plan, role="A", **opt)
-        b = self.bench(links=lb, plan=plan, role="B", cfg=cfg_b, **opt)
+        a = self.bench(links=la, plan=plan, role="A", cfg=cfg_a, **opt)
+        b = self.bench(links=lb, plan=plan if plan_b is None else plan_b, role="B", cfg=cfg_b, **opt)
         if md5_b:
             b.lab.helper_md5 = md5_b
         la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
@@ -706,14 +710,19 @@ class Peers(LabCase):
         self.assertEqual(sa["crcs"], sbb["crcs"])                   # W6: both consoles got the same runs
         self.assertEqual(sa["watcher_waits"], 0)                    # W4
 
-    def s5_pair(self, seat, start=None):
-        """Both consoles in one S5 window (A the lab host); start: LS_DELAY for an adaptive one's first delay."""
-        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat]          # noqa: E731
+    def s5_pair(self, seat, start=None, cfg=None):
+        """Both consoles in one S5 window (A the lab host); start: LS_DELAY for an adaptive one's first delay; cfg: both
+        fake discs' faults."""
+        m = seat.meta
+        seat_b = lab_seats.seat_step(Lab_B, SES, m["profile"], seat.params["fields"], seats=m["seats"], mode=m["mode"],
+                                     delay=m["delay"] or lab_seats.DELAY, name=seat.name)   # B plays seat 1, as in a lab
+        plan = lambda s: [ls.Step("S0 IDENT", 0, lw.P_IDENT), s]          # noqa: E731
         old = sb.LS_DELAY
         if start is not None:
             sb.LS_DELAY = start
         try:
-            a, b = self.pair(plan())
+            a, b = self.pair(plan(seat), plan_b=plan(seat_b), cfg_a=disc_cfg(**cfg) if cfg else None,
+                             cfg_b=disc_cfg(**cfg) if cfg else None)
             self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
         finally:
             sb.LS_DELAY = old
@@ -736,6 +745,23 @@ class Peers(LabCase):
         rows = [e for e in a.events("seats")]
         self.assertTrue(rows and all((e["seats"], e["delay_mode"], e["delay"]) == (4, "fixed", 12) for e in rows),
                         [e for e in rows if (e.get("seats"), e.get("delay_mode")) != (4, "fixed")][:3])
+
+    def test_s5_sends_a_lost_bundle_again(self):
+        """R11's rerun (#20, 11:32Z): 10 of 12 tries ended under 1,000 fields: a bundle lost on the modem leg (an
+        overrun) left the console waiting for it, the helper held the runs after it for the console's queue, and the
+        disc ended the window on 180 fields of silence. The room's lockstep goes back to a run the console still
+        asks for (LS_STALL) once it was sent LS_NAK_S ago; S5 does too, and counts it."""
+        a, b = self.s5_pair(lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12,
+                                                name="S5 4 seats fixed 12"),
+                            cfg=dict(seat_fifo=True, seat_lose=(5, 200, 201, 900)))
+        for x in (a, b):
+            r = x.lab.session.history[1]
+            self.assertEqual(r.outcome, "done", (x.name, r.why))
+            self.assertGreater(r.result["runs"], 1150, x.name)          # the window is 1,300 fields; each loss waits
+            self.assertGreaterEqual(r.helper["seats"]["gobacks"], 4, (x.name, r.helper["seats"]["gobacks_first"]))
+            self.assertTrue([e for e in x.events("seats") if e["ev"] == "goback"], x.name)
+        self.assertEqual(a.lab.session.history[1].helper["seats"]["crcs"],
+                         b.lab.session.history[1].helper["seats"]["crcs"])
 
     def test_s5_adaptive_raises_and_lowers_on_both_consoles_at_the_same_run(self):
         """#20, 22:58Z: S5's adaptive delay (#28's ask on the lab timeline). The lab host decides, B follows its

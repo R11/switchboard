@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 FIELD_S = 1 / 60.0
+SEAT_FIFO = 16                  # the UART's receive FIFO
 FRT_HZ = 28636360 / 128.0       # phi/128 (NTSC)
 TPF = int(round(FRT_HZ * FIELD_S))
 HELLO_CAPS = 0x5F | 0x1000
@@ -66,6 +67,9 @@ class FakeDisc:
         dial_answer=None,           # per command result name ("OK", "ERROR", ...)
         sd_dir=None,                # the SD card (a folder); None: in memory
         seat_hash_bad=False,        # the disc's SEAT hash differs from the helper's (W6)
+        seat_fifo=False,            # SEAT reads a 16-byte UART FIFO once a field (labseat.c): more bytes in between
+                                    # overrun it, and lsnet.h drops what it holds and resyncs (rx_bad)
+        seat_lose=(),               # SEAT runs whose bundle the modem leg loses, once each
         dial_fallback=False,        # every DIAL falls back to the modem's defaults (its result says so)
         missed={},                  # probe name -> the fields missed its common block reports
         satiator_unknown=False,     # IDENT says it could not tell whether a Satiator is there (byte 0)
@@ -437,7 +441,8 @@ class FakeDisc:
             hist = [0] * 64
             for n in s["per_field"].values():
                 hist[min(63, n)] += 1
-            return lw.seat_result(hist, rx_bad=s["down"].bad, stall_fields=s["stall_fields"],
+            return lw.seat_result(hist, overruns=s["overruns"], overrun_fields=s["overruns"],
+                                  rx_bad=s["down"].bad + s["overruns"], stall_fields=s["stall_fields"],
                                   stall_list=s["stalls"], longest=max([x[2] for x in s["stalls"]] or [0]),
                                   runs=s["run"], last_run=s["run"] - 1 if s["run"] else None, presses=s["presses"],
                                   sent_presses=s["sent_presses"], hashes=s["hashes"], gap=40,
@@ -544,8 +549,28 @@ class FakeDisc:
             f = self.field()
             w["per_field"][f] = w["per_field"].get(f, 0) + len(data)
         else:
-            self.seat["per_field"][self.field()] = self.seat["per_field"].get(self.field(), 0) + len(data)
-            self.seat["queue"] += self.seat["down"].feed(data)
+            s = self.seat
+            s["per_field"][self.field()] = s["per_field"].get(self.field(), 0) + len(data)
+            if self.cfg["seat_fifo"] and s["in_stall"] is None:
+                room = SEAT_FIFO - len(s["fifo"])           # read once a field: the UART holds 16 bytes
+                s["fifo"] += data[:max(0, room)]
+                if len(data) > room:
+                    s["overrun"] = True
+                return
+            self._seat_feed(data)
+
+    def _seat_feed(self, data):
+        """Bytes the disc's lsnet read: bundles in order (a bundle of another frame is skipped, as lsnet.h does); a
+        bundle seat_lose names is lost once on the line, so the disc waits for it."""
+        s = self.seat
+        for frame, row in s["down"].feed(data):
+            if frame in self.cfg["seat_lose"] and frame not in s["lost"]:
+                s["lost"].add(frame)
+                d = s["down"]
+                d.next, d.last, d.st = frame, s["last_row"], 0
+                break
+            s["queue"].append((frame, row))
+            s["last_row"] = row
 
     def _raw_tick(self, now):
         w = self.raw
@@ -576,18 +601,31 @@ class FakeDisc:
         self.seat = dict(p=p, down=self.sb.LsDownParser(p["seats"], p["padw"]), queue=[], run=0, field=self.field(),
                          changes=changes, crc=0, hashes=[], stall_fields=0, stalls=[], in_stall=None,
                          presses=[0] * p["seats"], prev=[0] * p["seats"], sent_presses=0, local_prev=0,
-                         per_field={}, by_silence=False)
+                         per_field={}, by_silence=False, fifo=bytearray(), overrun=False, overruns=0, lost=set(),
+                         last_row=bytes(2 * p["seats"]), stall_up=None)
         del lw
 
     def _seat_tick(self):
         s, lw = self.seat, self.lw
         while self.field() > s["field"]:
             s["field"] += 1
+            if s["overrun"]:                # lsnet.h's ls_lsr: the FIFO's bytes go too, and the parser resyncs
+                s["overrun"], s["fifo"] = False, bytearray()
+                s["overruns"] += 1
+                s["down"].st = 0
+            elif s["fifo"]:
+                data, s["fifo"] = bytes(s["fifo"]), bytearray()
+                self._seat_feed(data)
             if not s["queue"]:
                 s["stall_fields"] += 1
                 if s["in_stall"] is None:
                     s["in_stall"] = (s["run"], s["field"])
+                if s["stall_up"] is None or s["field"] - s["stall_up"] >= 2:
+                    s["stall_up"] = s["field"]      # labseat.c's stall(): LS_STALL for the run it waits for
+                    self.out.append((self.clock() + self.cfg["delay_s"],
+                                     self.sb.ls_up(s["run"], s["local_prev"], self.sb.LS_STALL, 2)))
                 continue
+            s["stall_up"] = None
             frame, row = s["queue"].pop(0)
             if s["in_stall"] is not None:
                 r0, f0 = s["in_stall"]

@@ -35,8 +35,12 @@ Inputs are decided by each seat's owner at a deadline (edge-decided, #20):
     over QUEUE fields those stalls come by construction, and the step's start row says so (queue_short). Pacing (W5): a helper whose Saturn runs ahead of the other console holds one run, at most once a
     second; our console's own slips are logged beside it.
 The stream into the Saturn is lsnet.h's wire 1 as the hooks take it (sbhelper's ls_down for 10 seats, 2-byte pads,
-ls_pad_reset after each), sent no faster than the console reads it (16 bytes a read, 1 or 2 reads a field). RESET is
-never sent. The helper's CRC32 of every released row (every hash period) is W6's reference for the disc's.
+ls_pad_reset after each), sent no faster than the console reads it (16 bytes a read, 1 or 2 reads a field). A bundle
+the console still asks for (LS_STALL) LS_NAK_S (or LS_NAK_RTTS round trips) after it was sent was lost on the modem leg
+(an overrun drops what the FIFO holds; lsnet.h then skips every bundle of another frame): the helper goes back and
+sends it and the runs after it again, from the row before it, as the room's lockstep does (R11's rerun, #20 11:32Z:
+with no go-back one lost bundle ended the window on silence). RESET is never sent. The helper's CRC32 of every released
+row (every hash period) is W6's reference for the disc's.
 
 Line traces (one file per virtual seat, the same format for every profile):
   # lab trace v1 name=<name>            comment lines start with #
@@ -83,6 +87,7 @@ REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
 PEER_MOST = 200             # runs in one LAB_SEAT datagram at most (its count is a byte)
 SCHED_SENT = 4              # delay schedule entries repeated in each of the lab host's LAB_SEAT datagrams
 FIFO_READ = 16
+KEEP_ROWS = 64              # released rows kept for a go-back (the console holds QUEUE + 1 at most)
 SLICE_ROWS = 256            # trace rows read or made between looks at the clock while S5's traces load
 WARM_SLICE_S = 0.02         # the most one loop pass spends loading them (rehearsal 3: 4.6 s at once on the MiSTer)
 
@@ -454,7 +459,8 @@ class SeatRunner:
                        ask=None, changes=[], delay_runs=collections.Counter(),
                        rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
-                       loops_sorted=[], slack_min=collections.deque())
+                       loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
+                       q_in=0, q_out=0, sent_at={}, gobacks=[])
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -478,6 +484,8 @@ class SeatRunner:
                 continue
             st["sat_run_full"] = full
             st["sat_lead"] = lead
+            if info & self.lab.sb.LS_STALL:
+                self._stalled(st, full, now)
             # the console's timeline: the lower envelope of (arrival - run x T) over the last ANCHOR_S, so it
             # follows a console that stalled (each slip of a field or more is logged: W5's input)
             est = now - full * FIELD_S
@@ -649,8 +657,9 @@ class SeatRunner:
                 seat["presses"] += bin(row[s] & ~seat["last_pad"] & 0xFFFF).count("1")
                 seat["last_pad"] = row[s]
             cur = b"".join(struct.pack(">H", v) for v in row)
-            sb = self.lab.sb
-            st["queue"] += sb.ls_pad_reset(sb.ls_down(r, st["prev"], cur, PADW))
+            self._enqueue(st, r, st["prev"], cur)
+            st["rows"][r] = cur
+            st["rows"].pop(r - KEEP_ROWS, None)
             st["prev"] = cur
             st["crc"] = zlib.crc32(cur + bytes((SEATS - st["nseats"]) * PADW), st["crc"])  # the disc's 10 pads
             if (r + 1) % p["period"] == 0:
@@ -677,6 +686,37 @@ class SeatRunner:
                 del st["queue"][:n]
                 st["fifo_room"] -= n
                 st["bytes_field"][int((now - st["t0"]) / FIELD_S)] += n
+                st["q_out"] += n
+                marks = st["marks"]
+                while marks and marks[0][1] <= st["q_out"]:     # these runs' bundles are all on the line now
+                    k = marks.popleft()[0]
+                    st["sent_at"][k] = now
+                    st["sent_at"].pop(k - KEEP_ROWS, None)
+
+    def _enqueue(self, st, r, prev, cur):
+        sb = self.lab.sb
+        pkt = sb.ls_pad_reset(sb.ls_down(r, prev, cur, PADW))
+        st["queue"] += pkt
+        st["q_in"] += len(pkt)
+        st["marks"].append((r, st["q_in"]))
+
+    def _stalled(self, st, r, now):
+        """An LS_STALL up packet: the console waits for run r. Sent LS_NAK_S (or LS_NAK_RTTS round trips) ago and still
+        asked for, its bundle was lost: go back to it (the room's lockstep does the same, LsFeed.feed)."""
+        sb = self.lab.sb
+        sent = st["sent_at"].get(r)
+        if sent is None or r >= st["next_run"] or now - sent < max(sb.LS_NAK_S, sb.LS_NAK_RTTS * st["rtt"]):
+            return
+        zero = bytes(st["nseats"] * PADW)
+        if any(k not in st["rows"] for k in range(r, st["next_run"])):
+            return
+        st["queue"], st["marks"], st["q_in"], st["q_out"] = bytearray(), collections.deque(), 0, 0
+        for k in range(r, st["next_run"]):
+            st["sent_at"].pop(k, None)
+            self._enqueue(st, k, st["rows"].get(k - 1, zero) if k else zero, st["rows"][k])
+        st["gobacks"].append((r, st["next_run"] - r, round((now - sent) * 1000, 1)))
+        self._w("goback", run=r, runs=st["next_run"] - r, sent_ms_ago=round((now - sent) * 1000, 1),
+                why="the console still asks for run %d: its bundle was lost on the modem leg" % r)
 
     def _log_rate(self, st, now):
         """Once a second: the console's run (one a field it plays), the runs released to it and the queue. Rehearsal
@@ -877,6 +917,7 @@ class SeatRunner:
             moved1=[s["moved1"] for s in st["seats"]], moved_more=[s["moved_more"] for s in st["seats"]],
             presses=[s["presses"] for s in st["seats"]], late_runs=len(st["late"]),
             late_by_leg=dict(collections.Counter(x[3] for x in st["late"])),
+            gobacks=len(st["gobacks"]), gobacks_first=st["gobacks"][:64],
             held=len(st["held"]), held_runs=[h[0] for h in st["held"]][:64], slips=st["slips"][:64],
             delay=st["delay"], delay_mode=st["mode"], seats=st["nseats"], delay_start=st["delay0"],
             delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
