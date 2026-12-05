@@ -60,12 +60,22 @@ class Solver(unittest.TestCase):
 
 class Model(unittest.TestCase):
     def test_off_is_the_shared_delay_model(self):
+        # pinned from the edge model before per-player delay (aether-sim 5aaab7a), same session
+        r = run.run_one(scenarios.by_name("pathological"), util.small(minutes=1.5), 1, "edge")
+        got = (r["delay_frames"]["fixed"], r["pauses_per_10h"], r["W2_stalls_per_h"], r["W3_presses"],
+               r["W3_moved1_per_1000"], r["W3_moved_more_per_1000"], r["overruns"], r["gobacks"], r["repairs"],
+               r["W5_pacing_holds_per_session_h"])
+        want = (16, 961.7593172986882, 120.21991466233602, 815, 6.134969325153374, 244.17177914110428, 26, 4, 26,
+                2856.3848683831498)
+        self.assertEqual(got[0], want[0])
+        for g, w in zip(got[1:], want[1:]):
+            self.assertAlmostEqual(g, w, places=6)
         cfg = util.small(minutes=2)
         sc = scenarios.by_name("home-mix")
         a = run.run_one(sc, cfg, 3, "edge")
         b = run.run_one(sc, dataclasses.replace(cfg, edge_per_player=False, edge_pp_modem="median"), 3, "edge")
-        for r in (a, b):
-            r.pop("wall_s")
+        for x in (a, b):
+            x.pop("wall_s")
         self.assertEqual(a, b)
 
     def test_per_player_keeps_every_press_and_never_desyncs(self):
