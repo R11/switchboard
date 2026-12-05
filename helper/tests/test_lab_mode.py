@@ -349,9 +349,28 @@ class Gate(LabCase):
         self.assertTrue([c for c in gate["checks"] if c["check"] == "disc %s md5" % nomd5[0] and c["ok"] and
                          "not checked" in c["why"]], gate["checks"])
 
+    def test_a_disc_the_plan_does_not_use_is_noted_not_a_stop(self):
+        """Rehearsal 3: B's gate hashed every pinned disc in its online folders and stopped on SBVON, an older build
+        the session never runs. The discs the plan uses (SBLINK, and each EXIT step's game: SBWH4 and SBBOMB in the
+        full plan) must match; any other that differs is noted in gate.json, not a stop."""
+        old = {"SBVON": (PIN["SBVON"]["match_id"], "1" * 32)}
+        b, why = self.stop_of(disc_cfg(manifest=good_manifest(**old)), plan="full")
+        self.assertIsNone(why)
+        gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
+        noted = [c for c in gate["checks"] if c["check"] == "disc SBVON md5"]
+        self.assertTrue(noted and noted[0]["ok"] and "not used by this plan" in noted[0]["why"], noted)
+        self.assertEqual(gate["needed"], ["SBBOMB", "SBLINK", "SBWH4"])
+        # the short plan runs no game: a wrong SBWH4 is noted too; SBLINK still has to match
+        wh = {"SBWH4": (PIN["SBWH4"]["match_id"], "2" * 32)}
+        _, why = self.stop_of(disc_cfg(manifest=good_manifest(**wh)))
+        self.assertIsNone(why)
+        link = {"SBLINK": (PIN["SBLINK"]["match_id"], "3" * 32)}
+        _, why = self.stop_of(disc_cfg(manifest=good_manifest(**link)))
+        self.assertIn("console A: SBLINK Track 01 md5", why)
+
     def test_a_disc_md5_by_front(self):
         man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], PIN["SBWH4"]["track01_md5"]))   # switchboard's md5
-        _, why = self.stop_of(disc_cfg(manifest=man))
+        _, why = self.stop_of(disc_cfg(manifest=man), plan="full")
         self.assertIn("console A: SBWH4 Track 01 md5 %s is not the pinned games.json's track01_md5_aether"
                       % PIN["SBWH4"]["track01_md5"], why)
         b, why = self.stop_of(disc_cfg(manifest=good_manifest("switchboard")))
@@ -359,7 +378,7 @@ class Gate(LabCase):
 
     def test_a_disc_with_another_match_id(self):
         md5 = PIN["SBWH4"]["track01_md5_aether"]
-        _, why = self.stop_of(disc_cfg(manifest=good_manifest(SBWH4=("SBXXX", md5))))
+        _, why = self.stop_of(disc_cfg(manifest=good_manifest(SBWH4=("SBXXX", md5))), plan="full")
         self.assertEqual(why, "console A: SBWH4 match id SBXXX is not the pinned games.json's %s"
                          % PIN["SBWH4"]["match_id"])
 
@@ -396,7 +415,7 @@ class Gate(LabCase):
     def test_a_required_disc_missing_and_a_wrong_build(self):
         man = json.loads(good_manifest().decode())
         man["discs"] = [d for d in man["discs"] if d["disc"] != "SBBOMB"]
-        _, why = self.stop_of(disc_cfg(manifest=json.dumps(man).encode()))
+        _, why = self.stop_of(disc_cfg(manifest=json.dumps(man).encode()), plan="full")
         self.assertTrue(why.startswith("console A: SBBOMB is not on the card"), why)
         _, why = self.stop_of(disc_cfg(commit="1111111"))
         self.assertTrue(why.startswith("console A: linktest build 261204/1111111 is not the pinned release's"), why)
@@ -430,7 +449,7 @@ class Gate(LabCase):
         with open(path, "w") as f:
             json.dump(games, f)
         man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], None))
-        _, why = self.stop_of(disc_cfg(manifest=man), games_json=path)
+        _, why = self.stop_of(disc_cfg(manifest=man), games_json=path, plan="full")
         self.assertTrue(why and "SBWH4 Track 01 md5 None is not" in why, why)
 
     def test_an_unknown_satiator_is_a_stop_not_no_satiator(self):

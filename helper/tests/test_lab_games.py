@@ -305,11 +305,22 @@ class Mister(Games):
 
     def test_a_misters_discs_are_hashed_ahead_and_once(self):
         """S0 must not stall a MiSTer helper's loop on its Track 01s (SBBOMB's alone is 143 MB): they are hashed in
-        the background at start, and the gate uses those hashes while the files are unchanged."""
+        the background at start, and the gate uses those hashes while the files are unchanged. Only the discs the
+        plan uses are hashed (rehearsal 3: an old SBVON in the same folders stopped B's gate)."""
         cues, games, path = self.discs()
+        old = os.path.join(self.tmp, "online", "SBVON")
+        os.makedirs(old)
+        with open(os.path.join(old, "SBVON (Track 01).bin"), "wb") as f:
+            f.write(b"an older build" * 100)
+        with open(os.path.join(old, "SBVON.cue"), "w") as f:
+            f.write('FILE "SBVON (Track 01).bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+        von = next(x for x in tl.GAMES["discs"] if x["disc"] == "SBVON")
+        games = list(games) + [dict(id=int(von["match_id"], 16), title="SBVON", cue=os.path.join(old, "SBVON.cue"),
+                                    mtime=0.0)]
         links = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
-        b = Bench(self.tmp, self.clock, "M", "ALICE", links, plan=[ident()], games_json=path,
-                  cfg=tl.disc_cfg(satiator=False))
+        b = Bench(self.tmp, self.clock, "M", "ALICE", links, plan=[ident(), game(6, "SBWH4", "WH", 100),
+                                                                   game(7, "SBBOMB", "BOMB", None)],
+                  games_json=path, cfg=tl.disc_cfg(satiator=False))
         self.benches.append(b)
         h = b.lab.helper
         h.shelf = sb.GameShelf(folders=None, roots=[])
@@ -332,7 +343,7 @@ class Mister(Games):
             lab_gate._md5 = orig
 
     def test_a_mister_without_the_releases_discs_stops_at_the_gate(self):
-        a, b = self.mister_pair(lambda: [ident(), line("S1 A/A line", 1)], {})
+        a, b = self.mister_pair(lambda: [ident(), line("S1 A/A line", 1), game(7, "SBBOMB", "BOMB", None)], {})
         a.lab.helper.shelf.games = [g for g in a.lab.helper.shelf.games if g["title"] != "SBBOMB"]
         self.both_end(a, b, 120)
         self.assertIn("console A: SBBOMB is not in the helper's online folders", a.lab.stopped)

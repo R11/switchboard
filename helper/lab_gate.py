@@ -3,12 +3,15 @@ linktest build and its helper are checked against the pinned games.json, both he
 checked. Any mismatch stops the session in S0 and says what differs. Its report is gate.json (data list R5).
 
 What is checked, for console X:
-- IDENT: LT_GO v2 and the lab caps; the forwarded /aether/ONLINE.MAN (format 1, front aether|switchboard); every disc
-  it lists that games.json has, by Track 01 md5 (track01_md5_aether or track01_md5 by front) and match id; SBLINK,
-  SBWH4 and SBBOMB must be there; its switchboard_commit and games_json_schema against the pin.
+- IDENT: LT_GO v2 and the lab caps; the forwarded /aether/ONLINE.MAN (format 1, front aether|switchboard); the discs
+  the plan uses (SBLINK, and each EXIT step's game: SBWH4 and SBBOMB in the full plan) must be there and match the
+  pin by Track 01 md5 (track01_md5_aether or track01_md5 by front) and match id; any other disc it lists that differs
+  is noted in gate.json, not a stop (rehearsal 3: B stopped on SBVON, an older build the session never runs); its
+  switchboard_commit and games_json_schema against the pin.
 - No Satiator (a MiSTer on switchboard's own front): the helper reads the discs itself, as mkmanifest.py --check
-  does: each pinned disc is found in the helper's online folders by its match id (the shelf a MiSTer loads its cores
-  from), and its Track 01 is hashed here; the front is the one whose md5 it matches (switchboard on a MiSTer).
+  does: each disc the plan uses is found in the helper's online folders by its match id (the shelf a MiSTer loads its
+  cores from), and its Track 01 is hashed here (no other disc is hashed); the front is the one whose md5 it matches
+  (switchboard on a MiSTer).
 - linktest's build (IDENT's version and commit) against the pin's release.
 - This helper: sbhelper.py's md5 and the commit it is pinned to; the other helper's must be the same.
 The clock is not checked (#20, 19:43Z): NTP's offset, root distance and jitter go in the report and ntp.jsonl as
@@ -22,7 +25,7 @@ import re
 
 import labwire as lw
 
-REQUIRED = ("SBLINK", "SBWH4", "SBBOMB")
+REQUIRED = ("SBLINK", "SBWH4", "SBBOMB")     # the full plan's: SBLINK and the EXIT steps' games (needed() says)
 OMSAT = "run `python -m omsat …`"
 
 
@@ -54,6 +57,21 @@ class Gate:
                 pass
         self._prefetch = threading.Thread(target=run, daemon=True)
         self._prefetch.start()
+
+    def needed(self):
+        """The discs this session's plan uses: SBLINK (this disc) and each EXIT step's game. The session's steps once
+        it has begun, else the plan named in the options (the prefetch at start); REQUIRED when neither can say."""
+        s = self.lab.session
+        if s is not None:
+            steps = [r.step for r in s.history] + ([s.run.step] if s.run else []) + [x[0] for x in s.queue] + \
+                [x[0] for x in s.at_end]
+        else:
+            try:
+                import lab_matrix
+                steps = lab_matrix.plan(None, self.lab.opts.plan, 1)
+            except Exception:           # noqa: BLE001 - a plan file's error is options_from_args' to report
+                return set(REQUIRED)
+        return {"SBLINK"} | {st.meta["game"] for st in steps if st.probe == lw.P_EXIT and st.meta.get("game")}
 
     def games(self):
         if self._games is None:
@@ -178,6 +196,8 @@ class Gate:
         X = "console %s" % self.lab.label
         key = "track01_md5_aether" if front == "aether" else "track01_md5"
         pinned = {d["disc"]: d for d in games.get("discs", [])}
+        need = self.needed()
+        self.report["needed"] = sorted(need)
         seen = set()
         for disc, match, md5 in rows:
             seen.add(disc)
@@ -185,10 +205,17 @@ class Gate:
             if want is None:
                 self._check("disc %s" % disc, True, why="not in games.json: not checked")
                 continue
-            if not _is_md5(want.get(key)) and disc not in REQUIRED:
+            if not _is_md5(want.get(key)) and disc not in need:
                 # the pin has no md5 for it on this front (no retail source): noted, not a stop; the session does not
                 # run it
                 self._check("disc %s md5" % disc, True, md5, want.get(key), why="no pinned %s: not checked" % key)
+                continue
+            if disc not in need:
+                same = _is_md5(md5) and md5.lower() == want.get(key).lower() and \
+                    (want.get("match_id") is None or (match or "").upper() == want["match_id"].upper())
+                self._check("disc %s md5" % disc, True, md5, want.get(key),
+                            why="not used by this plan: %s" % ("matches" if same else
+                                                               "differs from the pin (noted, not a stop)"))
                 continue
             ok = _is_md5(md5) and _is_md5(want.get(key)) and md5.lower() == want.get(key).lower()
             if not self._check("disc %s md5" % disc, ok, md5, want.get(key)):         # 32 hex digits on both sides
@@ -198,7 +225,7 @@ class Gate:
             if wm is not None and not self._check("disc %s match id" % disc, (match or "").upper() == wm.upper(),
                                                    match, wm):
                 return "%s: %s match id %s is not the pinned games.json's %s" % (X, disc, match, wm)
-        for disc in REQUIRED:
+        for disc in sorted(need):
             if not self._check("disc %s present" % disc, disc in seen):
                 if self.report.get("discs_from") == "files":
                     return "%s: %s is not in the helper's online folders (no Satiator: the helper loads it)" % (
@@ -230,14 +257,18 @@ class Gate:
         return rows, (fronts.pop() if len(fronts) == 1 else "switchboard")
 
     def _found(self, games):
-        """[(pinned disc, its shelf entry, Track 01 md5)] for the pinned discs in the helper's online folders."""
+        """[(pinned disc, its shelf entry, Track 01 md5)] for the discs the plan uses in the helper's online folders
+        (rehearsal 3: every pinned disc there was hashed, and an old SBVON stopped the gate)."""
         shelf = getattr(self.lab.helper, "shelf", None)
         if shelf is None:
             return []
         if not shelf.games and shelf.searched() != []:
             shelf.scan()                    # at startup its scan may not have run yet
         out = []
+        need = self.needed()
         for d in games.get("discs", []):
+            if d.get("disc") not in need:
+                continue
             try:
                 g = shelf.find(int(str(d.get("match_id")), 16))
             except (TypeError, ValueError):
