@@ -236,6 +236,7 @@ class Lab:
         self.peer_state = {}        # what the lab peer said: hello, gate, at (step name), stop
         self.at_since = {}
         self.at_passed = set()      # (step, attempt) barriers passed
+        self.at_alone = set()       # ... of them, those that passed with no lab peer there (PEER_WAIT_S ran out)
         self.at_sent = {}
         self.raw_ctl = None         # in a raw window: a parser for the RESULT that ends it
         self.game_plan = None       # the host's plan for the game step it is at (lab_game.py)
@@ -577,12 +578,18 @@ class Lab:
         passed = key in self.peer_state.get("at", set())
         if not passed and now - self.at_since[key] >= PEER_WAIT_S:
             self.log.write("events", ev="peer_not_there", step=step.name, attempt=attempt)
+            self.at_alone.add(key)
             passed = True
         if passed:
             self.at_passed.add(key)
             self.peer_state.get("at", set()).discard(key)
             self.at_sent.pop(key, None)
         return passed
+
+    def paired(self, name, attempt):
+        """A sync step's attempt runs with the lab peer's same attempt: its barrier passed on the peer's "at", not on
+        PEER_WAIT_S running out (then the step runs alone)."""
+        return self.peer() is not None and (name, attempt) not in self.at_alone
 
     def _game_plan_ready(self, step):
         now = self.clock()

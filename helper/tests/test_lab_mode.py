@@ -861,6 +861,34 @@ class Peers(LabCase):
         self.assertTrue([m for m in cm.output if "seat 1 is a virtual seat from run 12" in m], cm.output)
         self.assertTrue(all(o == "failed" for _, _, o in b.outcomes()[1:]), b.outcomes())
 
+    def test_s5_run_alone_has_no_peer_seat_and_feeds_no_later_attempt(self):
+        """R11's rerun (#20, 12-05 18:06Z, session 3): A's console came 80 s late, so B's helper waited PEER_WAIT_S at
+        S5's barrier and ran the step alone, yet with A's seat a peer seat: B stopped at run 4 (peer_max -1). Its pads
+        went to A's helper all the same, kept for "an attempt not yet begun", and A's own attempt 0, 27 s later,
+        played them: 142 runs with no B in the window, then a stop. A step that runs alone has no peer seat and sends
+        none of its pads; the later attempt finds no pad from the peer and plays its seat as a virtual one."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
+        slow = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=900, stamped=1),
+                       budget=30)                       # A only, not a sync step: A comes to S5 15 s after B
+        old = lab_mode.PEER_WAIT_S
+        lab_mode.PEER_WAIT_S = 8.0
+        try:
+            a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), slow, seat],
+                             plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        finally:
+            lab_mode.PEER_WAIT_S = old
+        self.assertEqual([(e["step"], e["attempt"]) for e in b.events() if e.get("ev") == "peer_not_there"],
+                         [(seat.name, 0)])
+        hb = b.lab.session.history[1].helper["seats"]
+        self.assertEqual(b.lab.session.history[1].outcome, "done", b.lab.session.history[1].why)
+        self.assertFalse(hb["has_peer"])                   # seat 0 is a virtual seat from the start
+        ra = [r for r in a.lab.session.history if r.step.name == seat.name]
+        self.assertEqual([r.outcome for r in ra], ["done"], [r.why for r in ra])
+        ha = ra[0].helper["seats"]
+        self.assertEqual((ha["peer_virtual"]["run"], ha["peer_virtual"]["peer_max"]), (12, -1))  # no pad of B's lone run
+
     def test_s5_adaptive_raises_and_lowers_on_both_consoles_at_the_same_run(self):
         """#20, 22:58Z: S5's adaptive delay (#28's ask on the lab timeline). The lab host decides, B follows its
         schedule; both consoles' rows stay the same (W6), and every seats row says the mode and the delay."""

@@ -427,7 +427,12 @@ class SeatRunner:
         nseats = p.get("seats", SEATS)
         mode = meta.get("mode", "fixed")
         d0 = int(meta.get("delay") or DELAY) if mode == "fixed" else self.lab.sb.LS_DELAY
-        has_peer = self.lab.peer() is not None
+        # R11's rerun (#20, 12-05 18:06Z): B's helper waited PEER_WAIT_S at S5's barrier for A (whose console came 80 s
+        # late) and ran the step alone, but with A's seat a peer one and its pads sent to A: B stopped at run DELAY,
+        # and A's own try, 27 s later, played B's pads from that lone run (142 runs), then stopped. A step that runs
+        # alone has no peer seat, and sends none of its pads
+        paired = getattr(self.lab, "paired", None)
+        has_peer = self.lab.peer() is not None and (paired is None or paired(run.step.name, run.attempt))
         seats = []
         traces = {}
         for s in range(nseats):
@@ -463,7 +468,8 @@ class SeatRunner:
                        rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
-                       q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid)
+                       q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid,
+                       paired=has_peer)
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -774,6 +780,8 @@ class SeatRunner:
     def _send_peer(self, st, lo, r):
         """LAB_SEAT: our decided pads for runs lo-r, then our ask (FF: none yet) and the delay
         schedule's last SCHED_SENT entries (the lab host's: B follows every one)."""
+        if not st.get("paired", True):
+            return
         seat = st["seats"][st["my"]]
         lo = max(st["delay0"], lo)
         pads = [seat["decided"].get(k, (IDLE, 0))[0] for k in range(lo, r + 1)]
