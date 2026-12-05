@@ -15,6 +15,7 @@
 #define SCU_IST_KEEP(m)   (*(volatile uint32_t*)0x25FE00A4u = (m))      /* IST: a 0 written clears, a 1 keeps */
 #endif
 #define VBLANK_IN 0x40
+#define LABCLK_EDGE_WAIT 900u           /* FRT ticks (phi/128): a quarter field, past VBlank's ~550 */
 
 volatile uint32_t lab_fields;
 volatile uint8_t lab_clk_on;
@@ -22,6 +23,7 @@ static volatile uint16_t s_latch;
 static volatile uint32_t s_sum, s_n;
 static volatile uint16_t s_fast_extra;  /* ticks the timed phi/8 spans added to this field past its phi/128 ones */
 static volatile uint8_t s_skip = 2;
+static uint32_t s_polls;                /* polled field edges seen (labclk_polled), the interrupt on or off */
 static uint16_t s_fast_at;
 static void* s_old;
 
@@ -40,6 +42,7 @@ static void vblank_in(void)
 /* The polled field edge: while the interrupt is off (a step's irq 0) it counts the field in the interrupt's place. */
 void labclk_polled(uint16_t t)
 {
+    s_polls++;
     if (!lab_clk_on) { s_latch = t; lab_fields++; }
 }
 
@@ -141,9 +144,15 @@ void labclk_test_vblank(void) { vblank_in(); }
 
 void labclk_next_field(void)
 {
-    uint32_t f = lab_fields;
+    uint32_t f = lab_fields, p = s_polls, i = 0;
     /* The polled edge too: with the interrupt off (a step's irq 0) only it counts a field, and without it the wait
      * would run its whole bound (about 1 s) blind while the line fills the FIFO. */
-    for (uint32_t i = 0; i < 4000000u && lab_fields == f; i++)
+    for (; i < 4000000u && lab_fields == f; i++)
+        tick_quiet();
+    /* With it on, the interrupt can count the field just after a tick_quiet read TVSTAT, and DECODE and XOR then sort
+     * their samples for longer than VBlank lasts: the polled count never saw that edge, "1 field missed" (rehearsal
+     * 2, N3). Poll on until it has, within a quarter field (VBlank is ~2.5 ms of it). */
+    uint16_t t0 = labclk_frt();
+    for (; i < 4000000u && s_polls == p && (uint16_t)(labclk_frt() - t0) < LABCLK_EDGE_WAIT; i++)
         tick_quiet();
 }

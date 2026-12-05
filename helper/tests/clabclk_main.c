@@ -5,7 +5,10 @@
  * it, then the ticks per field x16 labclk_tpf16 reports.
  * "offon": 3 fields with the interrupt, 3 with it off (an irq 0 step), back on, 3 more; the SCU latches a VBlank-IN
  * while it is masked and takes it at once on unmask, as the Saturn's does. Prints the interrupt's field count and
- * the polled one. */
+ * the polled one.
+ * "race": the interrupt on; VBlank-IN is taken in the 40th tick_quiet just after its TVSTAT read saw no VBlank, and the
+ * edge stays visible to the next 3 polls (VBlank lasts ~2.5 ms), then is gone (a probe's sort after labclk_next_field
+ * runs far longer). Prints the fields labclk_next_field saw counted by the interrupt and by the polled edge. */
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -16,7 +19,8 @@
 volatile uint8_t lab_host_io[16];
 static unsigned s_calls, s_edge_at = 40;
 static uint16_t s_frt;
-static int s_offon, s_edge, s_masked = 1;
+static int s_offon, s_edge, s_masked = 1, s_race;
+static unsigned s_vis;
 static unsigned s_polled;
 static uint32_t s_ist;
 static void (*s_handler)(void);
@@ -71,6 +75,15 @@ static void tpf(int spans)
 
 void tick_quiet(void)
 {
+    if (s_race) {                       /* TVSTAT read first; the interrupt may come just after it */
+        s_calls++;
+        if (s_vis) {
+            s_vis--;
+            if (s_edge) { s_edge = 0; s_polled++; labclk_polled(1234); }
+        }
+        if (s_calls == s_edge_at) { vblank(); s_vis = 3; }
+        return;
+    }
     if (s_offon) {                      /* main.c's polled edge: g_frames, and labclk_polled */
         if (s_edge) { s_edge = 0; s_polled++; labclk_polled(1234); }
         return;
@@ -91,8 +104,21 @@ static void offon(void)
     printf("%u %u\n", (unsigned)lab_fields, s_polled);
 }
 
+static void race(void)
+{
+    s_race = 1;
+    labclk_on();
+    s_calls = 0;
+    s_polled = 0;
+    uint32_t f0 = lab_fields;
+    labclk_next_field();
+    s_vis = 0;                          /* a probe's work after it, longer than VBlank: the edge is gone */
+    printf("%u %u\n", (unsigned)(lab_fields - f0), s_polled);
+}
+
 int main(int argc, char** argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "race")) { race(); return 0; }
     if (argc > 2 && !strcmp(argv[1], "tpf")) { tpf(atoi(argv[2])); return 0; }
     if (argc > 1 && !strcmp(argv[1], "offon")) { offon(); return 0; }
     lab_clk_on = 0;

@@ -737,6 +737,14 @@ class LabClk(unittest.TestCase):
         for spans in ("0", "1", "30"):
             self.assertEqual(self.clk("tpf", spans), [str(3730 * 16)], spans)
 
+    def test_the_next_field_waits_for_the_polled_edge_too(self):
+        """Rehearsal 2, N3's residual: DECODE and XOR (irq on) missed 1 field on some attempts (A's XOR, B's DECODE
+        and XOR; their retries passed, so "the first attempt" was only which ones got retried). Both end with
+        labclk_next_field, which returned the moment the interrupt counted the field, then sort their samples for
+        ~4 ms with no poll: VBlank (~2.5 ms) was over before the polled count looked, when the interrupt came just
+        after a tick_quiet's TVSTAT read. It now polls on until the polled edge is seen too."""
+        self.assertEqual(self.clk("race"), ["1", "1"])
+
     def test_the_interrupt_back_on_does_not_count_the_field_the_polled_edge_did(self):
         """Rehearsal 1, N3: every irq 0 step said "1 field missed". The VBlank-IN latched while it was masked is taken
         at once on unmask, a field the polled edge had already counted; labclk_on clears that latch first."""
