@@ -46,6 +46,7 @@ A trace shorter than the step is replayed from the top. A folder (--lab-traces) 
 missing one is made from the profile's seeded model (PROFILES) and written there, so a run's lines can be replayed.
 """
 
+import bisect
 import collections
 import math
 import os
@@ -218,6 +219,18 @@ def pad_at(script, run):
             break
         pad = v
     return pad
+
+
+def _change_at(script, runs, run):
+    """The pad a script has at run, and the run that pad began (0 at most): pad_at and its walk back, by bisection
+    (rehearsal 3: the linear scans grew with the run, a seat and a run at a time)."""
+    i = bisect.bisect_right(runs, run) - 1
+    if i < 0:
+        return IDLE, run
+    pad = script[i][1]
+    while i > 0 and script[i - 1][1] == pad:
+        i -= 1
+    return pad, max(0, script[i][0]) if run >= 0 else run
 
 
 def seat_tag(name, attempt):
@@ -427,6 +440,7 @@ class SeatRunner:
                 rows, t = None, None
             seats.append(dict(kind=kind, rows=rows, floor=t["floor"] if t else 0.0,
                               script=self._script(sid, s, fields + DELAY_CAP + 64),
+                              runs=[x[0] for x in self._script(sid, s, fields + DELAY_CAP + 64)],
                               decided={}, arrive={}, last_pad=IDLE, moved1=0, moved_more=0, presses=0,
                               pending=None))
         self.st = dict(t0=now, p=p, my=my, seats=seats, next_run=0, released=[], prev=bytes(nseats * PADW),
@@ -439,7 +453,8 @@ class SeatRunner:
                        slack=collections.deque(), lowered=None, lower_after=now, backoff=None, peer_ask=None,
                        ask=None, changes=[], delay_runs=collections.Counter(),
                        rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
-                       watcher_waits=0)
+                       watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
+                       loops_sorted=[], slack_min=collections.deque())
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -466,11 +481,13 @@ class SeatRunner:
             # the console's timeline: the lower envelope of (arrival - run x T) over the last ANCHOR_S, so it
             # follows a console that stalled (each slip of a field or more is logged: W5's input)
             est = now - full * FIELD_S
-            win = st["est_win"]
+            win = st["est_win"]             # increasing est, so its first is the window's least (no scan a packet)
+            while win and win[-1][1] >= est:
+                win.pop()
             win.append((now, est))
-            while win and win[0][0] < now - ANCHOR_S:
+            while win[0][0] < now - ANCHOR_S:
                 win.popleft()
-            anchor = min(e for _, e in win)
+            anchor = win[0][1]
             if "anchor" in st and anchor - st["anchor_logged"] >= FIELD_S:
                 st["slips"].append((full, round((anchor - st["anchor_logged"]) * 1000, 1)))
                 self._w("slip", run=full, ms=round((anchor - st["anchor_logged"]) * 1000, 1))
@@ -557,11 +574,11 @@ class SeatRunner:
         got = n
         while got > 0 and reached(got) > dl:
             got -= 1
-        pad = pad_at(script, got) if seat["kind"] != "watcher" else IDLE
+        if seat["kind"] != "watcher":
+            pad, c = _change_at(script, seat["runs"], got)      # c: the change this pad came with, when sampled
+        else:
+            pad, c = IDLE, got
         if pad != seat.get("decided_pad", IDLE):
-            c = got                         # the change this pad came with: when it was sampled
-            while c > 0 and pad_at(script, c - 1) == pad:
-                c -= 1
             late = r - (c + self.delay_at(c))
             if late == 1:
                 seat["moved1"] += 1
@@ -670,13 +687,14 @@ class SeatRunner:
             return
         run = st["sat_run_full"]
         self._w("rate", run=run, released=st["next_run"], queue=len(st["queue"]),
-                runs_per_s=round((run - k) / (now - t), 1), late=len(st["late"]), held=len(st["held"]))
+                runs_per_s=round((run - k) / (now - t), 1), late=len(st["late"]), held=len(st["held"]),
+                peer_max=st["peer_max"], own_next=st.get("own_next"))   # rehearsal 3: whose pads ran out first
         st["rate_t"], st["rate_run"] = now, run
 
     def _pace(self, st, r, now):
         if not st["has_peer"] or now - st["last_pace"] < PACE_EVERY_S:
             return False
-        peer_run = max(self.peer_runs) if self.peer_runs else None
+        peer_run = st["peer_max"] if st["peer_max"] >= 0 else None      # max(peer_runs) a release grew with the run
         mine = st["sat_run_full"]
         if peer_run is None or mine < 0 or mine - (peer_run - self.delay_of_run(peer_run)) < PACE_AHEAD:
             return False
@@ -778,11 +796,19 @@ class SeatRunner:
         player's value was in (a release held for the console's queue is not the loop's)."""
         n = self.sample_of(r)
         need = (ready - (st["anchor"] + n * FIELD_S) + st["rtt"]) / FIELD_S
-        st["loops"].append(need)
-        st["slack"].append((r, self.delay_of_run(r) - need))
+        q, loops = st["loops_sorted"], st["loops"]      # q: loops in order, kept as they come (not sorted a run)
+        if len(loops) == loops.maxlen:
+            del q[bisect.bisect_left(q, loops[0])]
+        loops.append(need)
+        bisect.insort(q, need)
+        spare, smin = self.delay_of_run(r) - need, st["slack_min"]
+        st["slack"].append((r, spare))
+        while smin and smin[-1][1] >= spare:
+            smin.pop()
+        smin.append((r, spare))
         while st["slack"] and st["slack"][0][0] <= r - self.lab.sb.LS_LOWER_RUNS:
-            st["slack"].popleft()
-        q = sorted(st["loops"])
+            if smin[0][0] == st["slack"].popleft()[0]:
+                smin.popleft()
         st["ask"] = min(DELAY_CAP, int(math.ceil(q[min(len(q) - 1, int(LOOP_SHARE * len(q)))])) +
                         self.lab.sb.LS_DELAY_MARGIN)
         if st["mode"] == "adaptive" and st["decider"]:
@@ -810,7 +836,7 @@ class SeatRunner:
             st["lowered"], st["backoff"] = None, None       # it held a whole window
         if now < st["lower_after"] or len(st["slack"]) < sb.LS_LOWER_RUNS * 0.9:
             return
-        spare = int(math.floor(min(x for _, x in st["slack"])))
+        spare = int(math.floor(st["slack_min"][0][1]))
         k = min(spare - sb.LS_LOWER_SPARE, have - sb.LS_DELAY_MIN)
         if k > 0:
             st["lowered"] = (r, k)
@@ -824,6 +850,7 @@ class SeatRunner:
         e = (n, to, max(0, have - to))
         st["sched"].append(e)
         st["slack"].clear()
+        st["slack_min"].clear()
         self._set_delay(st, e, why)
 
     def _set_delay(self, st, e, why):

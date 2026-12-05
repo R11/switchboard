@@ -18,9 +18,11 @@ answering again) to recovery.jsonl.
 import array
 
 import json
+import os
 import re
 import struct
 import subprocess
+import time
 
 import labwire as lw
 
@@ -200,7 +202,15 @@ class Stamps:
         return h1_analysis((a[i], a[i + 1], a[i + 2], a[i + 3]) for i in range(0, len(a), 4))
 
     def sample_cpu(self):
+        """busy_pct: the whole machine's (/proc/stat); helper_pct: this helper process's own user + system time over
+        the same interval (os.times, any OS; rehearsal 3: the MiSTer's 99% busy could not say whose it was)."""
         rec = {}
+        t = os.times()
+        now, cpu = time.monotonic(), t[0] + t[1]
+        prev = getattr(self, "proc_prev", None)
+        if prev and now > prev[0]:
+            rec["helper_pct"] = round(100.0 * (cpu - prev[1]) / (now - prev[0]), 1)
+        self.proc_prev = (now, cpu)
         try:
             with open("/proc/loadavg") as f:
                 rec["loadavg"] = f.read().split()[:3]

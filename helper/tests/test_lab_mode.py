@@ -808,6 +808,60 @@ class Peers(LabCase):
         self.assertFalse([e for e in a.events("seats") if e.get("ev") == "delay" and "put back" in e.get("why", "")])
         self.assertLess(ha["late_runs"], 100, ha["late_first"][:5])
 
+    def test_s5_cpu_a_run_does_not_grow_with_the_run(self):
+        """Rehearsal 3: the MiSTer's helper sat at ~100% of its CPU through S5. Per release it took the max of every
+        peer run so far, sorted the 600 loop samples, scanned the slack window, and walked each seat's pad script
+        from the top: the cost of a run grew with the run (64 ms/s of helper CPU at the start of a 10-seat window on
+        a PC, 106 at its end). It must stay flat: the last 1,200 runs cost no more than the first 1,200 after them."""
+        spent = {}
+        orig = {k: getattr(lab_seats.SeatRunner, k) for k in ("raw_tick", "raw_in", "on_datagram")}
+
+        def timed(name):
+            def g(self_, *k):
+                t = time.perf_counter()
+                try:
+                    return orig[name](self_, *k)
+                finally:
+                    st = self_.st
+                    if st is not None and self_.lab.label == "A":
+                        span = "early" if 600 <= st["next_run"] < 1800 else "late" if st["next_run"] >= 6000 else None
+                        if span:
+                            spent[span] = spent.get(span, 0.0) + time.perf_counter() - t
+            return g
+        for k in orig:
+            setattr(lab_seats.SeatRunner, k, timed(k))
+        try:
+            a, b = self.s5_pair(lab_seats.seat_step(None, SES, "typical", 7200, mode="adaptive",
+                                                    name="S5 10 seats adaptive"))
+        finally:
+            for k, f in orig.items():
+                setattr(lab_seats.SeatRunner, k, f)
+        self.assertEqual(a.lab.session.history[1].outcome, "done")
+        self.assertLess(spent["late"], 1.4 * spent["early"], spent)
+
+    def test_the_cpu_log_has_the_helpers_own_share(self):
+        """Rehearsal 3: cpu.jsonl's busy_pct is the whole machine's (/proc/stat): 99% on the MiSTer through LINE steps
+        too, with its main process beside the helper, so it could not say what the helper used. Each sample also
+        gives the helper process's own CPU over the last interval (os.times: any OS, the Mac's too)."""
+        st = lab_stamps.Stamps.__new__(lab_stamps.Stamps)
+        rows = []
+
+        class Log:
+            def write(self, stream, **rec):
+                rows.append(rec)
+
+        class Lab:
+            log = Log()
+            clock = staticmethod(time.monotonic)
+        st.lab, st.cpu_prev = Lab(), None
+        st.sample_cpu()
+        t = time.perf_counter()
+        while time.perf_counter() - t < 0.3:
+            pass                                # busy: the helper's share is high
+        st.sample_cpu()
+        self.assertIn("helper_pct", rows[1], rows)
+        self.assertGreater(rows[1]["helper_pct"], 50.0, rows)
+
     def test_lab_seat_datagrams_from_another_attempt_are_not_this_ones(self):
         """Rehearsal 3: LAB_SEAT carried no step or attempt, so a peer still in its attempt 0 could feed our attempt 1,
         and prepare() wiped pads the peer sent before our step began. Each datagram is tagged with its step and
