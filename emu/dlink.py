@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-One Beetle Saturn on the Mac with the MiSTer daemon (a copy of Saturn_NetLink netlink/bridge, NLB)
-behind its UART, in this process: the switchboard sees the same modem as on the MiSTer, AT*NL included.
-Disc control comes from worker_probe.py (PROBE); rig/modem.py makes the kit's UART a bare wire.
+One Beetle Saturn with the MiSTer daemon (a copy of Saturn_NetLink netlink/bridge, NLB) behind its UART, in this
+process: the switchboard sees the same modem as on the MiSTer, AT*NL included. Disc control comes from worker_probe.py
+(PROBE, default beetle_probe.py); modem.py here makes the kit's UART a bare wire. emu/sbemu.py runs it for a player.
 
-  RIG=<kit> NLB=<bridge copy> $RIG/.venv/bin/python dlink.py DISCS.m3u --out DIR [--control 7788] [--ini netlink.ini]
+  RIG=<kit> NLB=<bridge copy> python dlink.py DISCS.m3u --out DIR [--control 7788] [--ini netlink.ini]
+
+Environment: SIM_BIOS (the BIOS folder, default RIG/local/bios), SIM_CORE (the core), SBHELPER_PLAYER_FILE (the
+helper's player file, default the daemon's in DIR).
 
 --ini: the daemon's netlink.ini; its [helper] section routes the code and launches the helper as
 netlink_bridge.py does. Without it the 7926 -> 127.0.0.1:20011 route is there but nothing is launched.
@@ -15,7 +18,7 @@ a Satiator image boot drops the Saturn's call, while the far end holds the dead 
 off (SMPC NETLINKOFF 0x0B, seen with a rig/smpccore.sh core in SIM_CORE), DTR low under &D2 (the power-on default; our
 init sets &D0), or +++ with 1 s guard times then ATH; and a UART divisor changed mid-call garbles every byte. The far end
 notices such a hang-up after --hangup-notice seconds.
---line BPS,MS: the call as a modem pair (rig/modemline.py): LAPM frames of what each modem holds when its side of the
+--line BPS,MS: the call as a modem pair (emu/modemline.py): LAPM frames of what each modem holds when its side of the
 line goes idle, at BPS, then MS one way. 2400,120 matches a real NetLink behind the DreamPi (rig/realsat.py --line1).
 The Saturn's modem then hands each byte to the UART one character after the last at the UART's own divisor (14400: 1440
 B/s), with no flow control, so the FIFO overruns when the game reads it too seldom (--fifo-hold: the old delivery).
@@ -28,6 +31,7 @@ Control, one JSON object per line on 127.0.0.1:<control>:
   {"raw":{"peek":[["rec","06002F00",128]]}}       work RAM only (and the worker's CPU registers) back in the reply
   {"status":true}                                 DCD and daemon state
   {"line":"2400,120"}                             --line's model from now on (a call made with --line only)
+  {"quit":true}                                   stop the helper and exit (the worker ends at its stdin's EOF)
   {"watch":[["p1","060A0000",2]]}                 peek these every frame; watch.log gets each frame's time, the held
                                                   buttons and every watched value that changed ([] stops it)
 """
@@ -42,7 +46,6 @@ import os
 import queue
 import re
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -52,9 +55,10 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from kit import kit  # noqa: E402
 from modemline import ModemLine, char_s  # noqa: E402
-RIG = kit()
+from padserver import listen  # noqa: E402
+import procs  # noqa: E402
+RIG = Path(os.environ["RIG"])
 NLB = Path(os.environ["NLB"])
 PROBE = Path(os.environ.get("PROBE", str(HERE / "beetle_probe.py")))      # worker_probe.py with no cartridge
 sys.path.insert(0, str(NLB))
@@ -308,8 +312,8 @@ class DreamPiLine:
 
 class Worker:
     def __init__(self, disc, out):
-        env = dict(os.environ, SIM_BIOS=str(RIG / "local/bios"), SIM_OUTPUT=str(out), SIM_ROLE="sat",
-                   SIM_CACHE="full", SIM_RX_CAPACITY="16", SIM_RIG=str(HERE), KIT_RIG=str(RIG),
+        env = dict(os.environ, SIM_BIOS=os.environ.get("SIM_BIOS") or str(RIG / "local/bios"), SIM_OUTPUT=str(out),
+                   SIM_ROLE="sat", SIM_CACHE="full", SIM_RX_CAPACITY="16", SIM_RIG=str(HERE), KIT_RIG=str(RIG),
                    SIM_CORE=os.environ.get("SIM_CORE") or str(RIG / "core-source/mednafen_saturn_libretro.dylib"),
                    PYTHONDONTWRITEBYTECODE="1")
         self.p = subprocess.Popen([sys.executable, str(PROBE), disc], cwd=RIG, env=env, stdin=subprocess.PIPE,
@@ -355,7 +359,7 @@ class Rig:
             cfg.read(a.ini)
             helper_cfg = helper.from_ini(cfg, os.path.dirname(os.path.abspath(a.ini)))
             if helper_cfg:
-                helper_cfg.env["SBHELPER_PLAYER_FILE"] = player
+                helper_cfg.env["SBHELPER_PLAYER_FILE"] = os.environ.get("SBHELPER_PLAYER_FILE") or player
                 helper_cfg.log_path = str(self.out / "sbhelper.log")
                 if not a.real_lan:
                     helper_cfg.env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
@@ -368,6 +372,7 @@ class Rig:
         self.modem.netlink = MisterNetlink(port, front_end=self.modem, verbose=False, xbos_interop=True,
                                            session=self.session, helper=helper_cfg)
         self.helper.start()
+        self.noted = None
         atexit.register(self.helper.stop)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         threading.Thread(target=self.daemon, daemon=True).start()
@@ -401,6 +406,7 @@ class Rig:
             threading.Thread(target=self.line_loop, daemon=True).start()
         self.stderr_log, self.stderr_pos, self.stderr_at = self.out / "worker-stderr.log", 0, 0.0
         self.force_off = False
+        self.quitting = threading.Event()
         self.watch, self.watched, self.wlog = [], {}, None
 
     def say(self, msg):
@@ -414,9 +420,18 @@ class Rig:
             try:
                 self.modem.tick()
                 self.helper.tick()
+                self.note_pids()
             except Exception:
                 logging.getLogger("dlink").exception("daemon tick")
             time.sleep(0.001)
+
+    def note_pids(self):
+        """The helper's and worker's pids in OUT/pids.json: sbemu's stop --force ends them when dlink cannot."""
+        w = getattr(self, "w", None)
+        got = dict(helper=getattr(self.helper.proc, "pid", None), worker=w.p.pid if w else None)
+        if got != self.noted:
+            self.noted = got
+            procs.write_pids(self.out / "pids.json", **got)
 
     def online(self):
         return self.modem.port._online and not (self.dp and self.dp.cut)
@@ -583,10 +598,7 @@ class Rig:
         self.wlog.write("%.4f %d %x%s\n" % (time.time(), r.get("frame", -1), mask, "".join(" " + c for c in ch)))
 
     def control_server(self, port):
-        srv = socket.socket()
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.1", port))
-        srv.listen(4)
+        srv = listen(port)
         while True:     # a client that keeps its connection (gh6.py, fm2.py) must not shut out a line change
             c, _ = srv.accept()
             threading.Thread(target=self.control_client, args=(c,), daemon=True).start()
@@ -597,7 +609,10 @@ class Rig:
             for line in f:
                 done = threading.Event()
                 box = {}
-                self.ctl.put((json.loads(line), done, box))
+                req = json.loads(line)
+                if req.get("quit"):
+                    self.quitting.set()
+                self.ctl.put((req, done, box))
                 done.wait()
                 f.write(json.dumps(box) + "\n")
                 f.flush()
@@ -629,6 +644,11 @@ class Rig:
                 box.update(mem=r.get("mem"), registers=r.get("registers"), cpu=r.get("cpu"))
                 done.set()
                 continue
+            elif req.get("quit"):
+                self.say("control: quit")
+                box.update(quit=True)
+                done.set()
+                sys.exit(0)
             elif "line" in req:
                 if self.line:
                     bps, _, ms = str(req["line"]).partition(",")
@@ -661,6 +681,8 @@ class Rig:
             else:
                 n = int(req.get("frames", 1))
                 for i in range(n):
+                    if self.quitting.is_set():      # a long hold must not keep quit waiting
+                        break
                     shot = req.get("shot") if i == n - 1 else None
                     self.step(1, req.get("buttons", []), shot)
                     next_t = max(next_t + 1 / FPS, time.time() - 0.1)
