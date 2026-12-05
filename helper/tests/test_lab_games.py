@@ -66,6 +66,19 @@ class Bench(tl.Bench):
         return self.events("game")
 
 
+def seat_b(plan):
+    """B's plan: its S5 steps play seat 1, as in a lab (lab_matrix gives B's seat_step B's lab); with both consoles
+    in seat 0 their rows differ, and the two helpers' cross-check fails the step."""
+    out = []
+    for st in plan:
+        if st.probe == lw.P_SEAT:
+            m = st.meta
+            st = lab_seats.seat_step(tl.Lab_B, SES, m["profile"], st.params["fields"], seats=m["seats"], mode=m["mode"],
+                                     delay=m["delay"] or lab_seats.DELAY, name=st.name)
+        out.append(st)
+    return out
+
+
 class Games(tl.LabCase):
     def pair(self, plan, recs, ca=None, cb=None, **opt):
         self.recs = os.path.join(self.tmp, "recordings")
@@ -78,7 +91,7 @@ class Games(tl.LabCase):
         lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
         a = Bench(self.tmp, self.clock, "A", "ALICE", la, console=ca, plan=plan(), role="A", recordings=self.recs,
                   **opt)
-        b = Bench(self.tmp, self.clock, "B", "BOB", lb, console=cb, plan=plan(), role="B", recordings=self.recs,
+        b = Bench(self.tmp, self.clock, "B", "BOB", lb, console=cb, plan=seat_b(plan()), role="B", recordings=self.recs,
                   **opt)
         self.benches += [a, b]
         la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
@@ -282,7 +295,8 @@ class Mister(Games):
         out = []
         for role, name, player, links in (("A", "A", "ALICE", la), ("B", "B", "BOB", lb)):
             m = role == mister
-            x = Bench(self.tmp, self.clock, name, player, links, plan=plan(), role=role, recordings=self.recs,
+            x = Bench(self.tmp, self.clock, name, player, links, plan=plan() if role == "A" else seat_b(plan()),
+                      role=role, recordings=self.recs,
                       games_json=path, cfg=tl.disc_cfg(satiator=False) if m else None)
             if m:
                 x.client.close()

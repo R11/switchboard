@@ -526,6 +526,8 @@ class Lab:
             self.games.on_peer(m)
         elif op == "game_ok":
             self.peer_state.setdefault("game_ok", {})[m.get("step")] = m.get("n")
+        elif op in ("seat_rows", "seat_verdict"):
+            self.seats.on_peer(m)
         elif op == "stop":
             self._stop("the other console's helper stopped: %s" % m.get("why"), tell=False)
 

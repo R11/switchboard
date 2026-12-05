@@ -464,6 +464,12 @@ class Session:
     def _judge(self, r):
         if r.state == "over":
             return
+        runner = self.runners.get(r.step.probe)
+        if runner is not None and hasattr(runner, "judge_ready") and not runner.judge_ready(r, self.port.now()):
+            if r.state != "xwait":          # S5: the lab peer's rows are not in yet (tick judges it again)
+                self._log("step_waits", step=r.step.name, seq=r.seq, attempt=r.attempt, why="the lab peer's rows")
+            r.state = "xwait"
+            return
         status = r.whole["status"] if r.whole else None
         problems = []
         if status not in (0, None) and not (r.step.probe == lw.P_IDENT and status in IDENT_BODY_STATUS):
@@ -530,8 +536,10 @@ class Session:
         r = self.run
         if r is not None and r.state == "send" and self.connected:
             due.append(now if r.sent_t is None else r.sent_t + STEP_RESEND_S)
-        if r is not None and r.deadline is not None:
+        if r is not None and r.deadline is not None and r.state != "xwait":
             due.append(r.deadline)
+        if r is not None and r.state == "xwait":
+            due.append(now + 0.1)
         if r is not None and r.state == "raw":
             runner = self.runners.get(r.step.probe)
             if runner is not None and hasattr(runner, "raw_due"):
@@ -572,6 +580,9 @@ class Session:
             runner = self.runners.get(r.step.probe)
             if runner is not None and hasattr(runner, "raw_tick"):
                 runner.raw_tick(r, self, now)
+        if r is not None and r.state == "xwait":
+            self._judge(r)
+            r = self.run
         if r is not None and r.state == "send" and self.connected and \
                 (r.sent_t is None or now - r.sent_t >= STEP_RESEND_S):
             self._send_step(r)

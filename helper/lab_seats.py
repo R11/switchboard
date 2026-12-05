@@ -44,7 +44,10 @@ the console still asks for (LS_STALL) LS_NAK_S (or LS_NAK_RTTS round trips) afte
 (an overrun drops what the FIFO holds; lsnet.h then skips every bundle of another frame): the helper goes back and
 sends it and the runs after it again, from the row before it, as the room's lockstep does (R11's rerun, #20 11:32Z:
 with no go-back one lost bundle ended the window on silence). RESET is never sent. The helper's CRC32 of every released
-row (every hash period) is W6's reference for the disc's.
+row (every hash period) is W6's reference for the disc's. W6 holds each disc to its own helper only, so the two helpers
+also compare their rows on the runs both released (our pair, run27: both "done" with hashes that differed from hash 1
+on): each sends the lab peer its CRC at every XBLOCK runs and at its last; the one that released more judges, at the
+other's last run, and tells it. Rows that differ fail the step on both consoles; the step's end row says where.
 
 Line traces (one file per virtual seat, the same format for every profile):
   # lab trace v1 name=<name>            comment lines start with #
@@ -96,6 +99,9 @@ FIFO_WIN = 1.5              # fields (over the reads a field) that may take FIFO
 KEEP_ROWS = 64              # released rows kept for a go-back (the console holds QUEUE + 1 at most)
 SLICE_ROWS = 256            # trace rows read or made between looks at the clock while S5's traces load
 WARM_SLICE_S = 0.02         # the most one loop pass spends loading them (rehearsal 3: 4.6 s at once on the MiSTer)
+XBLOCK = 60                 # the cross-check's CRC points: the rows' CRC at every this many runs (1 s), and at the last
+XCHECK_WAIT_S = 30.0        # a paired S5 step waits this long after its window for the lab peer's rows, then fails
+XCHECK_RESEND_S = 1.0       # our rows go to the lab peer again this often until the verdict is in (datagrams)
 PEER_SEAT_S = 2.0           # the lab peer's seat with no new pad this long holds a release: its console is not in the
                             # window, and the seat plays on as a virtual one (under the disc's 180 silent fields, 3 s)
 
@@ -348,6 +354,8 @@ class SeatRunner:
         self.loaded = {}                # (folder, profile, seat, n, seed) -> the trace: rows, path, sha256, floor
         self.scripts = {}               # (seed, seat, runs) -> pad_script
         self.job = None                 # (key, generator, out): the trace being loaded, a slice a loop pass
+        self.xc = collections.OrderedDict()     # (step, attempt) -> the cross-check with the lab peer's rows
+        self.xc_early = {}              # (step, attempt) -> the lab peer's rows or verdict that came before our end
 
     # -- S5's traces and pad scripts, loaded before the step's barrier (rehearsal 3: raw_start read them at once) --
 
@@ -474,7 +482,7 @@ class SeatRunner:
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
                        q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid,
-                       paired=has_peer, peer_horizon=d0, horizon_held=0, delay_late=[])
+                       paired=has_peer, peer_horizon=d0, horizon_held=0, delay_late=[], crc_at=[])
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -688,6 +696,7 @@ class SeatRunner:
             st["rows"].pop(r - KEEP_ROWS, None)
             st["prev"] = cur
             st["crc"] = zlib.crc32(cur + bytes((SEATS - st["nseats"]) * PADW), st["crc"])  # the disc's 10 pads
+            st["crc_at"].append(st["crc"] & 0xFFFFFFFF)         # every run's: the cross-check's (r is its index)
             if (r + 1) % p["period"] == 0:
                 st["crcs"].append(st["crc"] & 0xFFFFFFFF)
             due = st.get("anchor", st["t0"]) + r * FIELD_S - st["rtt"]       # it must reach the console by then
@@ -1009,9 +1018,109 @@ class SeatRunner:
             summary.update(rate)
             self._w("console_rate", **rate)
         run.helper["seats"].update(summary)
-        self._w("end", **{k: v for k, v in summary.items() if k not in ("delay", "seats", "delay_mode")})
+        # the end row waits for the cross-check's verdict, which it carries
+        end = dict(ev="end", seats=st["nseats"], delay_mode=st["mode"], delay=self.delay_at(max(st["sat_run_full"], 0)),
+                   step=st["step"], **{k: v for k, v in summary.items() if k not in ("delay", "seats", "delay_mode")})
         run.helper["seats"]["late_all"] = [x[0] for x in st["late"]]    # every late run, for W7's join only
+        key = (run.step.name, run.attempt)
+        n, at = st["next_run"], st["crc_at"]
+        x = dict(key=key, run=run, end=end, t=now, sent=-1e9, verdict=None, final=False, peer=None, crc_at=at,
+                 rows=dict(op="seat_rows", step=key[0], attempt=key[1], n=n, crc=at[n - 1] if n else 0,
+                           blocks=["%08x" % c for c in at[XBLOCK - 1::XBLOCK]]),
+                 paired=bool(st["paired"]), peer_virtual=st["peer_virtual"])
+        self.xc[key] = x
+        while len(self.xc) > 8:
+            self.xc.popitem(last=False)
         self.st = None
+        if not x["paired"]:
+            self._x_final(x, None)          # alone: no lab peer's rows to compare
+            return
+        early = self.xc_early.pop(key, {})
+        x["peer"], v = early.get("seat_rows"), early.get("seat_verdict")
+        self._x_send(x, now)
+        if v is not None:
+            self.on_peer(v)
+        self._x_judge(x)
+
+    # ---- the cross-check: our rows against the lab peer's, on the runs both released ----
+
+    def _x_send(self, x, now):
+        x["sent"] = now
+        self.lab._peer_send(x["rows"])
+
+    def _x_judge(self, x):
+        """With the lab peer's rows in: the one that released more (both, when the same) compares at the other's
+        last run and tells it; the other waits for that."""
+        if x["verdict"] is not None or x["peer"] is None or x["final"]:
+            return
+        mine, theirs = x["rows"], x["peer"]
+        if mine["n"] < theirs["n"]:
+            return
+        m = theirs["n"]
+        ok = m == 0 or x["crc_at"][m - 1] == theirs["crc"]
+        v = dict(ok=ok, runs=m, n=mine["n"], peer_n=theirs["n"], by=self.lab.label)
+        if not ok:
+            ours = mine["blocks"]
+            k = next((i for i in range(m // XBLOCK) if ours[i] != theirs["blocks"][i]), m // XBLOCK)
+            v["first_rows"] = [k * XBLOCK, min(m, (k + 1) * XBLOCK) - 1]
+            v["why"] = "rows 0-%d differ from the lab peer's, first in runs %d-%d (%s's verdict)" % (
+                m - 1, v["first_rows"][0], v["first_rows"][1], self.lab.label)
+        x["verdict"] = v
+        self.lab._peer_send(dict(v, op="seat_verdict", step=x["key"][0], attempt=x["key"][1]))
+        self._x_final(x, v)
+
+    def on_peer(self, m):
+        """The lab peer's rows (seat_rows) or its verdict (seat_verdict) for a step's attempt."""
+        key = (m.get("step"), m.get("attempt"))
+        x = self.xc.get(key)
+        if x is None:
+            if len(self.xc_early) < 8:
+                self.xc_early.setdefault(key, {})[m.get("op")] = m
+            return
+        if m.get("op") == "seat_rows" and not x["paired"]:
+            # we ran this attempt alone (no lab peer at its barrier): our rows are not its window's
+            self.lab._peer_send(dict(op="seat_verdict", step=key[0], attempt=key[1], ok=None, by=self.lab.label,
+                                     why="%s ran this attempt alone: no rows to compare" % self.lab.label))
+        elif m.get("op") == "seat_rows":
+            x["peer"] = m
+            v = x["verdict"]
+            if v is not None and v.get("by") == self.lab.label:
+                # ours went out, and it sends its rows again: it never had our verdict
+                self.lab._peer_send(dict(v, op="seat_verdict", step=key[0], attempt=key[1]))
+            self._x_judge(x)
+        elif m.get("op") == "seat_verdict" and x["verdict"] is None and x["paired"]:
+            x["verdict"] = {k: v for k, v in m.items() if k not in ("op", "step", "attempt")}
+            if not x["final"]:
+                self._x_final(x, x["verdict"])
+
+    def _x_final(self, x, verdict):
+        """The verdict is in (or none can come): the step's helper record and its end row carry it."""
+        x["final"] = True
+        x["run"].helper.setdefault("seats", {})["xcheck"] = verdict
+        x["end"]["xcheck"] = verdict
+        self.lab.log.write("seats", **x["end"])
+        x["run"] = x["end"] = None      # neither is kept past the verdict; our CRCs stay for its re-sends
+
+    def _x_timeout(self, x, now):
+        if x["final"] or now - x["t"] < XCHECK_WAIT_S:
+            return False
+        if x["peer_virtual"] is not None:
+            v = dict(ok=None, why="the lab peer's console left the window (its seat played as a virtual one) and "
+                                  "no verdict came")
+        else:
+            v = dict(ok=False, why="no %s from the lab peer in %.0f s" % (
+                "verdict" if x["peer"] is not None else "rows", XCHECK_WAIT_S))
+        self._x_final(x, v)
+        return True
+
+    def judge_ready(self, run, now):
+        """The session judges a SEAT step once its cross-check is final (the checker reads it)."""
+        if run.step.probe != lw.P_SEAT:
+            return True
+        x = self.xc.get((run.step.name, run.attempt))
+        if x is None or x["final"]:
+            return True
+        return self._x_timeout(x, now)
 
     def on_result(self, run, session):
         """W7: join the disc's stalls (its first 64) with every run we released late: a stall on a run we released
@@ -1030,7 +1139,13 @@ class SeatRunner:
                            delay_mode=h.get("delay_mode"), delay=h.get("delay"))
 
     def next_due(self):
-        return None
+        due = [min(x["sent"] + XCHECK_RESEND_S, x["t"] + XCHECK_WAIT_S) for x in self.xc.values() if not x["final"]]
+        return max(0.0, min(due) - self.lab.clock()) if due else None
 
     def tick(self):
-        pass
+        now = self.lab.clock()
+        for x in list(self.xc.values()):
+            if x["final"] or self._x_timeout(x, now):
+                continue
+            if now - x["sent"] >= XCHECK_RESEND_S:
+                self._x_send(x, now)

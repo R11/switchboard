@@ -16,7 +16,8 @@ What each probe must give (the disc's result, section 9's layouts as labwire dec
   DECODE      frames, and the disc's CRC32 the helper's
   XOR         every group repaired correctly
   SEAT        runs applied and close to the fields asked; hashes every period, the last ones the helper's; the
-              helper's release log; the stalls joined by leg (W7); W4 exactly 0
+              helper's release log; the stalls joined by leg (W7); W4 exactly 0; with a lab peer, the rows the
+              same as its helper's on the runs both released, and no delay change after its first row went out
   END         the totals
 """
 
@@ -173,6 +174,9 @@ class Checker:
                 p.append("the disc's hashes are not the helper's (W6)")
             elif not nh and fields >= 2 * run.params.get("period", 600):
                 p.append("no hashes from the disc")
+            xc = h.get("xcheck")
+            if xc is not None and xc.get("ok") is False:
+                p.append("S5's rows differ from the lab peer's or were not compared: %s" % xc.get("why"))
             if h.get("delay_late"):
                 x = h["delay_late_first"][0]
                 p.append("the lab host's delay change from sample %d moved row %d, which this console had released "

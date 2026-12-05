@@ -995,6 +995,39 @@ class Peers(LabCase):
         self.assertGreater(hb["horizon_held"], 0)                   # B waited for the host's schedule
         for x in (a, b):
             self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], [r.why for r in x.lab.session.history])
+            self.assertTrue(x.lab.session.history[1].helper["seats"]["xcheck"]["ok"], x.name)
+
+    def test_s5_fails_on_both_consoles_when_their_rows_differ(self):
+        """Our pair (run27): S5's checker compared each disc with its own helper only, so A and B both said "done"
+        with different rows from hash 1 on. The two helpers compare their rows on the runs both released (a CRC of
+        every row up to the shorter one's last); rows that differ fail the step on both consoles, the step's end row
+        says where, and the retry runs on both."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+        orig = b.lab.seats._virtual
+
+        def flipped(seat_, s, r, now):                  # B's helper only, attempt 0 only: one virtual pad at run 700
+            pad, t = orig(seat_, s, r, now)
+            if r == 700 and s == 2 and b.lab.seats.tag == lab_seats.seat_tag(seat.name, 0):
+                pad ^= 0x0100
+            return pad, t
+        b.lab.seats._virtual = flipped
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        for x in (a, b):
+            self.assertEqual(x.outcomes()[1:], [(seat.name, 0, "incomplete"), (seat.name, 1, "done")],
+                             [r.why for r in x.lab.session.history])
+            r0 = x.lab.session.history[1]
+            self.assertIn("differ from the lab peer's", r0.why)
+            xc = r0.helper["seats"]["xcheck"]
+            self.assertFalse(xc["ok"])
+            self.assertEqual(xc["first_rows"], [660, 719], xc)          # 700 is in the CRC points' 12th block
+            ends = [e for e in x.events("seats") if e["ev"] == "end"]
+            self.assertEqual(len(ends), 2, x.name)
+            self.assertFalse(ends[0]["xcheck"]["ok"])
+            self.assertEqual(ends[0]["xcheck"]["first_rows"], [660, 719])
+            self.assertTrue(ends[1]["xcheck"]["ok"])
+            self.assertEqual((ends[0]["seats"], ends[0]["delay_mode"], ends[0]["delay"]), (4, "fixed", 12))
 
     def test_a_late_delay_change_is_one_whose_first_row_was_released(self):
         """The late test compared the change's sample with B's console run, so it fired when no row had changed yet
