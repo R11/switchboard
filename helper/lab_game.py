@@ -63,6 +63,7 @@ class Games:
         self.lab = lab
         self.plan = None            # the current game step's plan (the host's message, or ours on the host)
         self.phase = None
+        self.loaded = False         # this phase's core load was set (a MiSTer): once per phase
         self.rec = None             # what happened: the record judged when linktest is back
         self.saved_path = None      # the lockstep's own session file, put back after the game
         self.sent_n = 0
@@ -191,6 +192,7 @@ class Games:
         if ph == self.phase:
             return
         self.phase = ph
+        self.loaded = False
         self.rec["phases"].append((ph, round(self.lab.clock(), 3)))
         self.log("phase", phase=ph)
         if ph == LINK:
@@ -214,8 +216,8 @@ class Games:
 
     def call_closed(self):
         """linktest's call is down (EXIT's BYE): a MiSTer's core is reloaded with the game now, not while the disc
-        could still be answering EXIT."""
-        if self.phase == FRONT:
+        could still be answering EXIT. Once: the drop of a redial before that load (call_open) is not another."""
+        if self.phase == FRONT and not self.loaded:
             self._load_here()
 
     def _load_here(self):
@@ -226,12 +228,15 @@ class Games:
             return
         g = srv.shelf.find(gid)
         if g and srv._load_here(g, gid, "lab %s" % self.plan["step"]):
+            self.loaded = True
             self.log("load_core", game="%08X" % gid, disc=disc)
 
     # ---- sbhelper hooks ----
 
     def on_hello(self, caps, game):
-        """Server.handle(HELLO), after its own loads: answer a front (any LOAD client) with the phase's disc."""
+        """Server.handle(HELLO), after its own loads: answer a front (any LOAD client) with the phase's disc. A MiSTer's
+        old linktest dialling again before the game's core load (exit_to_menu with no Satiator: connect() at once) has
+        had that load cancelled by its HELLO: it is set again, and its LT_GO is not linktest back (call_open)."""
         if self.phase is None or self.plan is None:
             return
         sb, srv = self.sb(), self.lab.helper
@@ -240,6 +245,8 @@ class Games:
         if self.phase == FRONT and game == gid:
             self._phase(GAME)
             return
+        if self.phase == FRONT and self.loaded and srv.launch_at is None:
+            self._load_here()
         self._arm(caps, game)
 
     def _arm(self, caps, game):
@@ -253,10 +260,16 @@ class Games:
         self.log("load", game="%08X" % gid, disc=disc, to="%08X" % game)
 
     def call_open(self):
-        """linktest is back (LT_GO): the game is over here, whatever happened."""
+        """linktest is back (LT_GO): the game is over here, whatever happened. True: it is not back, this is the old
+        disc's redial (exit_to_menu with no Satiator dials again at once) while the game's core load is still
+        pending; the load replaces it, so the step stays away and the call is left alone."""
+        if self.phase == FRONT and self.loaded and self.lab.helper.launch_at is not None:
+            self.log("redial_ignored", why="the game's core load is pending")
+            return True
         if self.phase is not None:
             self._end_game("linktest is back")
             self.phase = None
+        return False
 
     def tick(self):
         if self.phase not in (FRONT, GAME):

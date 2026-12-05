@@ -238,12 +238,14 @@ class MisterConsole(Console):
     """A MiSTer on switchboard's own front: no Satiator, no front of ours. linktest's EXIT leaves it with nothing that
     calls (the BIOS). The helper's launcher (FakeLauncher) reloads its core with a disc: SBLINK boots linktest afresh,
     a game disc its switchboard (one HELLO: no Satiator, no LOADS_DISCS). A reload ends whatever ran, its call too.
-    cues: the MGL's path for each disc -> its match id."""
+    cues: the MGL's path for each disc -> its match id. exit_redial_s: linktest's exit_to_menu with no Satiator
+    (satiator_return fails, then connect()): the disc dials again this long after EXIT's hang-up (None: it does not)."""
 
-    def __init__(self, port, clock, cfg=None, sb=None, console=None, cues=None, boot_s=6.0):
+    def __init__(self, port, clock, cfg=None, sb=None, console=None, cues=None, boot_s=6.0, exit_redial_s=None):
         super().__init__(port, clock, cfg=cfg, sb=sb, console=console)
         self.cues = dict(cues or {})
         self.boot_s = boot_s
+        self.exit_redial_s = exit_redial_s
         self.reloads = []           # the match id of every core reload, in order
 
     def reload(self, path):
@@ -273,6 +275,9 @@ class MisterConsole(Console):
             d = self.disc
             if self.sock is None and sum(1 for e in d.log if e[:2] == ("hangup", "exit")) > self.exits:
                 self.exits += 1
+                if self.exit_redial_s is not None:  # no Satiator to return to: linktest dials again at once
+                    d.connect_at = self.clock() + self.exit_redial_s
+                    return
                 d.connect_at = None             # nothing calls back by itself: the helper reloads the core
                 self._go("idle", None)
             return

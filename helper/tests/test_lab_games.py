@@ -269,7 +269,7 @@ class Mister(Games):
             json.dump(games, f)
         return cues, shelf, path
 
-    def mister_pair(self, plan, recs, mister="A"):
+    def mister_pair(self, plan, recs, mister="A", exit_redial_s=None):
         cues, games, path = self.discs()
         self.recs = os.path.join(self.tmp, "recordings")
         os.makedirs(self.recs, exist_ok=True)
@@ -287,7 +287,7 @@ class Mister(Games):
             if m:
                 x.client.close()
                 x.client = fake_front.MisterConsole(x.srv.addr[1], self.clock, cfg=tl.disc_cfg(satiator=False),
-                                                    sb=sb, cues=cues)
+                                                    sb=sb, cues=cues, exit_redial_s=exit_redial_s)
                 x.disc = x.client.disc
                 h = x.lab.helper
                 h.shelf = sb.GameShelf(folders=[])
@@ -341,6 +341,23 @@ class Mister(Games):
             for x in self.benches:
                 x.close()
             self.benches = []
+
+    def test_a_misters_quick_redial_after_exit_does_not_end_the_game_step(self):
+        """With no Satiator, B's EXIT GRANT has no window: linktest's exit_to_menu leaves, satiator_return fails and
+        connect() dials again at once. The helper's core load waits LAUNCH_DELAY_S after the hang-up; a redial inside
+        it is the old disc, about to be replaced: its HELLO does not cancel the load, its LT_GO does not judge the step
+        (the game never started), and the game's load goes, once."""
+        wh = rows(200)
+        a, b = self.mister_pair(lambda: [ident(), game(6, "SBWH4", "WH", None)], {"WH": wh}, mister="B",
+                                exit_redial_s=0.1)
+        self.both_end(a, b, 300)
+        for x in (a, b):
+            self.assertEqual([(n, oc) for n, _, oc in x.outcomes()],
+                             [("S0 IDENT", "done"), ("S6 EXIT to SBWH4", "done")], (x.lab.label, x.outcomes()))
+        self.assertEqual(b.client.reloads, [WH4, sb.LT_MATCH])      # the game, then linktest: no second load
+        self.assertEqual(b.client.games[0]["bundles"], wh)
+        self.assertEqual(b.disc.calls, 3)                           # boot, the quick redial, after the game
+        self.assertEqual([e["step"] for e in b.games() if e["ev"] == "redial_ignored"], ["S6 EXIT to SBWH4"])
 
     def test_a_misters_discs_are_hashed_ahead_and_once(self):
         """S0 must not stall a MiSTer helper's loop on its Track 01s (SBBOMB's alone is 143 MB): they are hashed in

@@ -280,7 +280,8 @@ class Lab:
             self._stop("console %s: linktest has no lab mode (LT_GO v%d): update the card" % (self.label, v["ver"]))
             return
         self.ltgo = v
-        self.games.call_open()
+        if self.games.call_open():
+            return                  # the old disc, its core about to be reloaded with the game: not back yet
         if self.session is None:
             self._start_session()
         if self.session is not None:
