@@ -31,6 +31,7 @@ from array import array
 import numpy as np
 
 from . import common as K
+from . import delays
 from . import lines as Lmod
 from . import wire
 from .metrics import Downlink, Metrics, ceil_fields
@@ -101,12 +102,37 @@ class EdgeModel:
         if cfg.edge_delay:              # a delay given (e.g. today's model's): the up budget and the deadline's
             d = max(LAG + 1, int(cfg.edge_delay))      # lead share it in the proportion they asked for
             H = H * max(0.0, d * T0 - theta) / (U + H)
-        m.fixed_delay = d
         m.notes["edge_budgets_ms"] = {"up": round(U * 1000, 1), "internet": round(inet_q * 1000, 1),
                                       "down": round(dn_b * 1000, 1), "H": round(H * 1000, 1)}
+        pp = cfg.edge_per_player and not cfg.edge_delay
+        if pp:
+            # per-player delay (delays.py): each seat's own d_s, each console's own offset o_c, each seat's own
+            # deadline lead h_s, from every seat's and pair's budgets over the same calibration window
+            cal = min(cfg.calib_s, sess.seconds)
+            Ibud = [[0.0 if a == b else net[a][b].eff_quantile(cfg.edge_q, 0.0, cal) for b in range(N)]
+                    for a in range(N)]
+            if cfg.edge_pp_modem == "median":
+                Us, DNs = [U] * N, [dn_b] * N
+            else:
+                Us, DNs = up_q, dn_q[:N]
+            sol = delays.solve(Us, DNs, Ibud, T0, theta, LAG + 1)
+            dS, oC, hS = sol["d"], sol["o"] + [max(sol["o"])] * (n - N), sol["h"]
+            m.fixed_delay = None
+            m.notes["edge_per_player"] = {
+                "d": dS, "d_ms": [round(x * T0 * 1000, 1) for x in dS], "offset_ms": [round(x * 1000, 1) for x in oC[:N]],
+                "lead_ms": [round(x * 1000, 1) for x in hS], "own_need": sol["own_need"], "pair_need": sol["pair_need"],
+                "rtt_ms": [[round(x * 1000, 1) for x in r] for r in sol["rtt"]],
+                "up_ms": [round(x * 1000, 1) for x in Us], "down_ms": [round(x * 1000, 1) for x in DNs],
+                "modem": cfg.edge_pp_modem}
+            Href = max(hS)
+        else:
+            dS, oC, hS = [d] * N, [0.0] * n, [H] * N
+            m.fixed_delay = d
+            Href = H
+        dmax = max(dS)
         drop_at = sess.drop_at
         quiet_at = [a + K.LS_QUIET_S for a in drop_at]
-        S0 = max(sess.boot[:N]) + H + 2 * T0
+        S0 = max(sess.boot[:N]) + Href + 2 * T0
         hold = 0.0
         last_hold = -INF
         Sarr, Dls = array("d"), array("d")
@@ -167,33 +193,35 @@ class EdgeModel:
                 if k is not None and k not in sync_done and mrow >= syncs.F[k]:
                     sync_done.add(k)
                     fk = syncs.F[k]
-                    res = [start[c][fk + 1] for c in range(N) if alive[c] and len(start[c]) > fk + 1]
+                    res = [start[c][fk + 1] - oC[c] for c in range(N) if alive[c] and len(start[c]) > fk + 1]
                     if res:
                         need = max(res) + (f - fk - 1) * T0
                         if need > Sf:
                             hold += need - Sf
                             m.sync_hold_s += need - Sf
                             Sf = need
-                if mrow >= 0 and Sf - H - last_hold >= cfg.hold_every_s and not syncs.in_wait(mrow):
+                if mrow >= 0 and Sf - Href - last_hold >= cfg.hold_every_s and not syncs.in_wait(mrow):
                     for c in range(N):
-                        if alive[c] and len(R[c]) > mrow and R[c][mrow] - Sarr[mrow] > theta:
+                        if alive[c] and len(R[c]) > mrow and R[c][mrow] - Sarr[mrow] - oC[c] > theta:
                             hold += T0
                             Sf += T0
-                            last_hold = Sf - H
+                            last_hold = Sf - Href
                             m.holds += Dl >= cfg.warm_s
                             if self.debug is not None:
-                                self.debug.append((round(Dl, 2), c, mrow, round((R[c][mrow] - Sarr[mrow]) / T0, 2)))
+                                self.debug.append((round(Dl, 2), c, mrow, round((R[c][mrow] - Sarr[mrow] - oC[c]) / T0, 2)))
                             break
-                Dl = Sf - H
+                Dl = Sf - Href
                 Sarr.append(Sf)
                 Dls.append(Dl)
                 # -- every seat's helper decides frame f
                 row = []
-                intended = f - d
                 for s in range(N):
+                    Ds = Sf - hS[s]
+                    ds = dS[s]
+                    intended = f - ds
                     known = len(start[s]) - 1
                     ps = pend[s]
-                    while nxt[s] <= known and upa[s][nxt[s]] <= Dl and start[s][nxt[s]] < drop_at[s]:
+                    while nxt[s] <= known and upa[s][nxt[s]] <= Ds and start[s][nxt[s]] < drop_at[s]:
                         r = nxt[s]
                         if uplost is not None and uplost[s][r]:
                             nxt[s] += 1                 # no up repeats: a lost up packet's run is never seen
@@ -204,14 +232,14 @@ class EdgeModel:
                             lastq[s] = pad
                         nxt[s] += 1
                     i = pend_i[s]
-                    if i < len(ps) and ps[i][0] + d <= f:
+                    if i < len(ps) and ps[i][0] + ds <= f:
                         dec = ps[i][1]
                         m.book.decided(s, intended, dec, ps[i][0])
                         pend_i[s] = i + 1
                         if pend_i[s] > 256:
                             del ps[:pend_i[s]]
                             pend_i[s] = 0
-                    elif Dl >= quiet_at[s]:
+                    elif Ds >= quiet_at[s]:
                         dec = 0
                         if last_dec[s]:
                             m.book.decided(s, intended, 0, intended)
@@ -225,21 +253,36 @@ class EdgeModel:
                 rowb.append(K.row_bytes(row, w))
                 ch = wire.toggles(prev, row)
                 changes.append(ch)
-                m.delay(d)
+                if pp:
+                    for s in range(N):
+                        m.delay(dS[s])
+                else:
+                    m.delay(d)
                 k = syncs.open_k()
-                if k is not None and f > syncs.F[k] + d and \
-                        all(row[s] == SY for s in range(N) if Dl < quiet_at[s]):
+                if k is not None and f > syncs.F[k] + dmax and \
+                        all(row[s] == SY for s in range(N) if Sf - hS[s] < quiet_at[s]):
                     syncs.release(f)
                     m.syncs += 1
                 # -- every console's helper: the latest seat's value in, then down its modem
                 slot = int(Dl * hz) % slots
+                if pp:
+                    DsA = [Sf - hS[s] for s in range(N)]
+                    slA = [int(x * hz) % slots for x in DsA]
                 for c in range(n):
                     if not alive[c]:
                         avail[c].append(INF)
                         sent[c].append(INF)
                         rdyA[c].append(INF)
                         continue
-                    rdy = Dl + mx[c][slot]
+                    if pp:
+                        rdy = DsA[c] if c < N else -INF
+                        for s in range(N):
+                            if s != c:
+                                x = DsA[s] + net[s][c].e[slA[s]]
+                                if x > rdy:
+                                    rdy = x
+                    else:
+                        rdy = Dl + mx[c][slot]
                     if rdy < rdy_prev[c]:
                         rdy = rdy_prev[c]
                     rdy_prev[c] = rdy
@@ -278,7 +321,7 @@ class EdgeModel:
                     for c in range(n):
                         if alive[c]:
                             for s in range(N):
-                                if s != c and Dl + net[s][c].eff(Dl) > rdyA[c][f] + 1e-6:
+                                if s != c and Sf - hS[s] + net[s][c].eff(Sf - hS[s]) > rdyA[c][f] + 1e-6:
                                     m.violations += 1
             # -- every console steps frame g (LAG behind, so a lost packet's repair is known)
             g = f - LAG
@@ -300,7 +343,7 @@ class EdgeModel:
                         m.dropped.append(c)
                         continue
                 prevR = R[c][-1] if R[c] else None
-                target = Sarr[g] + (cfg.watcher_buffer_s if c >= N else 0.0)
+                target = Sarr[g] + oC[c] + (cfg.watcher_buffer_s if c >= N else 0.0)
                 waiting = syncs.in_wait(g)
                 if c >= N and cfg.watcher_skip_waits and prevR is not None and waiting and s > target + T0:
                     rt = a if a > prevR else prevR      # a late watcher passes a wait frame at once (FREEZE)
@@ -340,7 +383,9 @@ class EdgeModel:
                         m.w_lag_max = lag
                 self._next(c, g, rt, T[c], T, sync_i, syncs, sess, step_start)
         t_end = max(R[c][-1] for c in range(n) if len(R[c]))
-        m.finish(sess, t_end, frames - d)
+        m.finish(sess, t_end, frames - dmax)
+        if pp:
+            m.delay_changes = 0
         if self.keep_players:
             self.players_trace = ([bytes(R[c]) for c in range(N)], rowb[:])
         return m.summary(sess)

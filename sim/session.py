@@ -38,6 +38,9 @@ class Config:
     edge_wire: str = "change"           # "change" (the #20 coding) or "ls1" (today's bundles)
     edge_up_repeat: bool = True         # up packets repeat a change until the console sees it in a bundle
     edge_delay: int = 0                 # 0: from the budgets; else this fixed delay (the deadline's H is kept)
+    edge_per_player: bool = False       # each seat its own delay d_i and each console its own offset (delays.py)
+    edge_pp_modem: str = "own"          # per-player: each seat's own modem budgets, or "median" (the median seat's
+                                        # for every seat, so only the internet legs differ between seats)
     hold_every_s: float = 1.0           # pacing: at most one held frame this often
     watcher_buffer_s: float = 1.5
     watcher_skip_waits: bool = True     # a late watcher skips a sync point's wait frames (LS_FREEZE proof pending)

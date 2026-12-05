@@ -12,7 +12,9 @@ from .session import Config, Session
 
 MODELS = {"host": HostModel, "host+loop": HostLoopModel, "edge": EdgeModel}
 VARIANTS = ("host", "edge", "edge@host")    # edge@host: edge-decided at today's model's mean delay (same seed)
-ORDER = ("host", "host+loop", "edge", "edge@host")  # host+loop: today's, the ask timed over the whole loop (--variants)
+# host+loop: today's, the ask timed over the whole loop; edge@loop: edge-decided at host+loop's mean delay;
+# edge+pp: edge-decided with each seat's own delay (delays.py); edge+pp/med: the same with the median modem budgets.
+ORDER = ("host", "host+loop", "edge", "edge@host", "edge@loop", "edge+pp", "edge+pp/med")
 LABEL = "synthetic, not measured"
 
 
@@ -66,15 +68,35 @@ def _one(job):
     name, cfg, seed, variant, check = job
     sc = SC.by_name(name)
     out = []
-    host = None
+    host = loop = None
     for v in variant:
         if v == "host":
             host = run_one(sc, cfg, seed, "host")
             host["variant"] = "host"
             out.append(host)
         elif v == "host+loop":
-            r = run_one(sc, cfg, seed, "host+loop")
-            r["variant"] = "host+loop"
+            loop = run_one(sc, cfg, seed, "host+loop")
+            loop["variant"] = "host+loop"
+            out.append(loop)
+        elif v == "edge@loop":
+            if loop is None:
+                loop = run_one(sc, cfg, seed, "host+loop")
+            d = int(round(loop["delay_frames"]["mean"]))
+            r = run_one(sc, cfg, seed, "edge", edge_delay=d)
+            r["variant"] = "edge@loop"
+            out.append(r)
+        elif v in ("edge+pp", "edge+pp/med"):        # /med: the median seat's modem budgets for every seat
+            pcfg = dataclasses.replace(cfg, edge_per_player=True,
+                                       edge_pp_modem="median" if v.endswith("/med") else "own")
+            kept = []
+            r = run_one(sc, pcfg, seed, "edge", keep=kept)
+            r["variant"] = v
+            if check and cfg.watchers:
+                worst, same = watcher_effect(sc, pcfg, seed, kept[0].players_trace)
+                if worst != 0.0 or not same:
+                    raise Broken("%s seed %d: a watcher moved a player by %.6f s (per-player)" % (name, seed, worst))
+                r["W4_watcher_delay_s_per_session_h"] = worst
+                r["W4_checked_without_watchers"] = True
             out.append(r)
         elif v == "edge":
             kept = []
@@ -99,6 +121,8 @@ def _one(job):
 
 def matrix(cfg, seeds, names=None, variants=VARIANTS, jobs=1, check=True, progress=None):
     names = names or [s.name for s in SC.matrix()]
+    for nm in names:
+        SC.by_name(nm)      # an unknown scenario fails here, before any worker starts
     work = [(nm, cfg, sd, tuple(variants), check) for nm in names for sd in seeds]
     res = []
     if jobs > 1:
@@ -160,8 +184,10 @@ def aggregate(results):
             "watcher_stalls_per_h": sum(r["watcher_stalls_per_h"] * r["watcher_hours"] for r in rs) / wh,
             "W6_desyncs": sum(r["W6_desyncs"] for r in rs),
             "dropped_consoles": sum(len(r["dropped_consoles"]) for r in rs),
+            "per_seat": {k: [sum(x) for x in zip(*(r["per_seat"][k] for r in rs))] for k in rs[0]["per_seat"]},
+            "per_player_delay": [r["edge_per_player"] for r in rs if "edge_per_player" in r] or None,
         })
-    order = {s.name: i for i, s in enumerate(SC.matrix())}
+    order = {s.name: i for i, s in enumerate(SC.matrix() + SC.extra())}
     out.sort(key=lambda a: (order.get(a["scenario"], 99), ORDER.index(a["variant"])
                             if a["variant"] in ORDER else 9))
     return out

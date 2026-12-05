@@ -2,7 +2,7 @@
 
 A virtual-time model of a lockstep session that compares **today's host model** with the **edge-decided model**
 (issue #20) under identical, seeded conditions: the same line timelines, pads, console clocks, loads and sync points
-for both. No network, no emulator. Python 3.9+ and numpy.
+for both. No network, no emulator. Python 3.9+ and numpy (scipy for per-player delay).
 
 ```
 python -m sim matrix --seats 10 --watchers 2 --minutes 20 --seeds 3 --json out.json --table out.md
@@ -51,7 +51,7 @@ until the helper sees its Saturn silent for 1.5 s. The constants are checked aga
 Left out: the pace-setter rule (`LS_PACE_STALLS`), the floor from quick consoles' asks, every-5th-run hooks, and the
 fixed and breaks delay modes. Asks reach the host in one batch per bundle.
 
-`host+loop` (not in the default matrix: `--variants host,host+loop`) is today's model with the ask over the whole
+`host+loop` (not in the default matrix: `--variants host,host+loop`; `edge@loop` holds edge-decided to its mean delay) is today's model with the ask over the whole
 loop, as in switchboard's `aether-delay-ask`: `ceil((q + rtt) x fps) + 3`, where q is the 95th percentile of the
 console's last 600 bundles' times from its pad reaching its helper to the bundle that plays it coming back (less its
 lead on the last player's pad in at the host; a pad in before a load counts no loop). A watcher never moves the
@@ -85,6 +85,28 @@ Choices the thread leaves open, modelled one way (see the questions on the PR):
   header per packet, then one byte per frame with changes and one byte per changed button (reaching or leaving the
   sync pad: one), and each packet repeats the last `--edge-k` (2) frames' changes. A longer burst goes back on the
   hook's next up packet.
+
+**Per-player delay** (`--variants ...,edge+pp,edge+pp/med`; `delays.py`, R11's requirement on #20 at 19:03Z). Seat i's
+press at its run n plays at frame n + d_i, and console c plays frame f at S(f) + o_c, its own wall-clock offset. Seat
+s's press has to reach console c (up s's modem, helper s to helper c, down c's modem: L_sc) in time:
+`d_s T + o_c - o_s >= L_sc + theta`, and its own press back on its own console: `d_s T >= U_s + DN_s + theta`. The two
+directions of a pair add up to R11's `d_i + d_j >= RTT_ij` (the full loop, both ways). From the calibration window's
+budgets (each seat's own modem up and down, each pair's internet leg; the same `--edge-q` quantile) the simulator
+**solves** for integer d with `scipy.optimize.milp`: the least sum of d_i (the average delay a player feels), then,
+among those, the least largest d_i. The largest alone is degenerate: the farthest pair fixes it and leaves every other
+seat's d free, so it does nothing for the near players; the sum puts the cost on the long paths. The internet leg is
+split half each way (only round trips are measurable, as agreed); with that split the pair constraints are enough,
+and the smallest offsets come from longest paths over the difference constraints. Each seat's helper then decides at
+its own deadline `S(f) - h_s`, early enough for its value to reach every player console in time. Pacing, sync-point
+loads and watchers (who run 1.5 s behind the latest console) use each console's own offset. `edge+pp/med` gives every
+seat the median seat's modem budgets, so only the internet legs differ: it separates geography from modem quality.
+Per-seat results (each seat's d_i, offset and lead, pauses, stalls, moved presses) are in each run's JSON
+(`edge_per_player`, `per_seat`).
+
+**Geography** (`--scenarios us-geo`, not in the default matrix): 2 consoles on the US East Coast (New York, Boston),
+1 Central (Chicago), 1 West (Los Angeles), seats 0-3 in that order. Each city pair's internet floor is half its average
+round trip from WonderNetwork's published city-to-city pings (`scenarios.CITY_RTT_MS`), each home's access on top as in
+every scenario, and the home-mix modem legs. Synthetic until RIPE Atlas timelines replace it.
 
 ## Metrics
 

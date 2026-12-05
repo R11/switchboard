@@ -37,8 +37,21 @@ REGION_MS = {   # one way between regions (the path's floor)
 }
 
 
-def region_ms(a, b):
-    return REGION_MS.get((a, b), REGION_MS.get((b, a), 40))
+def region_ms(a, b, table=None):
+    t = table or REGION_MS
+    return t.get((a, b), t.get((b, a), REGION_MS.get((a, b), REGION_MS.get((b, a), 40))))
+
+
+# The agreed geography case (#20, 19:03Z): 2 consoles on the US East Coast, 1 Central, 1 West. One way between
+# cities = half the published average round trip, WonderNetwork's city-to-city pings (wondernetwork.com/pings,
+# read 2026-12-04; data centre to data centre, so each home's access is added on top as in every scenario):
+# New York-Boston 7.9, New York-Chicago 17.8, Boston-Chicago 19.6, New York-Los Angeles 66.4, Boston-Los Angeles
+# 65.8, Chicago-Los Angeles 53.7 ms. SYNTHETIC: replaced by RIPE Atlas timelines later.
+CITY_RTT_MS = {("nyc", "bos"): 7.9, ("nyc", "chi"): 17.8, ("bos", "chi"): 19.6, ("nyc", "lax"): 66.4,
+               ("bos", "lax"): 65.8, ("chi", "lax"): 53.7}
+CITY_MS = {k: v / 2.0 for k, v in CITY_RTT_MS.items()}
+CITY_MS.update({(c, c): 4.0 for c in ("nyc", "bos", "chi", "lax")})
+US_GEO = ("nyc", "bos", "chi", "lax")
 
 
 def _modem(name, direction):
@@ -73,8 +86,10 @@ class Scenario:
     fraction of the session, seconds)}; slow_watchers: watcher indexes (0-based) with a slow drive; files: {("up"|
     "down", c) or ("net", a, b): trace file} to replay measured traces instead."""
 
-    def __init__(self, name, title, modems, access, region=None, drops=None, slow_watchers=(), files=None):
+    def __init__(self, name, title, modems, access, region=None, drops=None, slow_watchers=(), files=None,
+                 region_table=None):
         self.name, self.title = name, title
+        self.region_table = region_table
         self.modems, self.access = modems, access
         self.region = region or (lambda c: "e")
         self.drops = drops or {}
@@ -111,7 +126,8 @@ class Scenario:
                 if ("net", a, b) in self.files:
                     out["net"][a][b] = L.read_trace(self.files[("net", a, b)])
                 else:
-                    out["net"][a][b] = L.synth(_path(acc[a], acc[b], region_ms(reg[a], reg[b])), secs,
+                    base = region_ms(reg[a], reg[b], self.region_table)
+                    out["net"][a][b] = L.synth(_path(acc[a], acc[b], base), secs,
                                                seed(100 + a, b))
         return out
 
@@ -151,8 +167,15 @@ def matrix():
     return [good, home, bad, trans, patho]
 
 
+def extra():
+    """Scenarios outside the default matrix (name them with --scenarios)."""
+    geo = Scenario("us-geo", "2 US East Coast (New York, Boston), 1 Central (Chicago), 1 West (Los Angeles)",
+                   _mix("good", "home", 0.3), _home_access, region=lambda c: US_GEO[c % 4], region_table=CITY_MS)
+    return [geo]
+
+
 def by_name(name):
-    for s in matrix():
+    for s in matrix() + extra():
         if s.name == name:
             return s
-    raise KeyError("no scenario %r (have: %s)" % (name, ", ".join(s.name for s in matrix())))
+    raise KeyError("no scenario %r (have: %s)" % (name, ", ".join(s.name for s in matrix() + extra())))

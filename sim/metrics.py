@@ -26,6 +26,7 @@ class PressBook:
         self.sync = {1: 0xFF, 2: 0xFFFF}[width]
         self.presses = self.moved1 = self.moved_more = self.lost = self.phantom = 0
         self.moved_frames = 0
+        self.seat = [[0, 0, 0, 0] for _ in range(seats)]     # per seat: presses, moved 1, moved > 1, lost
 
     def source(self, seat, run, pad):
         if pad == self.sync:
@@ -50,6 +51,8 @@ class PressBook:
                 q.popleft()
                 self.presses += 1
                 self.lost += 1
+                self.seat[seat][0] += 1
+                self.seat[seat][3] += 1
         if pad == self.sync:
             return
         up = pad & ~self.prev_dec[seat]
@@ -62,16 +65,19 @@ class PressBook:
                     continue
                 n = q.popleft()
                 self.presses += 1
+                self.seat[seat][0] += 1
                 mv = run - n
                 if mv > 0:
                     self.moved_frames += mv
                     if mv == 1:
                         self.moved1 += 1
+                        self.seat[seat][1] += 1
                     else:
                         self.moved_more += 1
-        self._drop_upto(q_all, src)
+                        self.seat[seat][2] += 1
+        self._drop_upto(q_all, src, seat)
 
-    def _drop_upto(self, q_all, src):
+    def _drop_upto(self, q_all, src, seat):
         """Presses at or before src that this state did not play (two of one button played as one, or pressed and
         released between two states the decided stream carries) can never be played: lost."""
         for q in q_all:
@@ -79,15 +85,19 @@ class PressBook:
                 q.popleft()
                 self.presses += 1
                 self.lost += 1
+                self.seat[seat][0] += 1
+                self.seat[seat][3] += 1
 
     def close(self, last_run):
         """Presses sent at least 120 runs before the last run played and never played: lost."""
-        for qs in self.src:
+        for seat, qs in enumerate(self.src):
             for q in qs:
                 while q and q[0] < last_run - 120:
                     q.popleft()
                     self.presses += 1
                     self.lost += 1
+                    self.seat[seat][0] += 1
+                    self.seat[seat][3] += 1
 
 
 class Metrics:
@@ -102,6 +112,9 @@ class Metrics:
         self.stalls = collections.Counter()     # (leg) -> stall episodes of players
         self.pauses = collections.Counter()
         self.pause_other = 0                    # pauses whose cause was another player's line
+        self.seat_stalls = [0] * cfg.seats      # per player: stall episodes, pauses, pauses from another's line
+        self.seat_pauses = [0] * cfg.seats
+        self.seat_pause_other = [0] * cfg.seats
         self.stall_s = collections.Counter()
         self.quiet = collections.Counter()      # sync / pacing waits of players (count)
         self.quiet_s = collections.Counter()
@@ -175,9 +188,12 @@ class Metrics:
         leg = max(e[3], key=e[3].get)
         self.stalls[leg] += 1
         self.stall_s[leg] += e[2]
+        self.seat_stalls[c] += 1
         if e[2] >= self.pause_s - 1e-9:
             self.pauses[leg] += 1
             self.pause_other += e[4]
+            self.seat_pauses[c] += 1
+            self.seat_pause_other[c] += e[4]
 
     def _close_w(self, c):
         e = self.ep[c]
@@ -302,6 +318,10 @@ class Metrics:
             "sync_hold_s": self.sync_hold_s,
             "dropped_consoles": self.dropped,
             "invariant_violations": self.violations,
+            "per_seat": {"hours": [a / 3600.0 for a in self.active_s[:self.seats]], "stalls": self.seat_stalls,
+                         "pauses": self.seat_pauses, "pauses_other": self.seat_pause_other,
+                         "presses": [x[0] for x in self.book.seat], "moved1": [x[1] for x in self.book.seat],
+                         "moved_more": [x[2] for x in self.book.seat], "lost": [x[3] for x in self.book.seat]},
         }
         out.update(self.notes)
         return out
