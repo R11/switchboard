@@ -101,6 +101,7 @@ quotes, and no spaces in any path. A `netlink.ini` with no `args` (or `path`) li
 ```sh
 ssh root@$MISTER "mkdir -p /media/fat/Scripts/.netlink/lab/out"
 scp -r "$LAB/switchboard/helper" "$LAB/switchboard/games.json" "$LAB/plan.json" root@$MISTER:/media/fat/Scripts/.netlink/lab/
+ssh root@$MISTER "python3 -m compileall -q /media/fat/Scripts/.netlink/lab/helper"   # a shorter helper start (below)
 ssh root@$MISTER "cp /media/fat/Scripts/.netlink/netlink.ini /media/fat/Scripts/.netlink/netlink.ini.before-lab"
 ssh root@$MISTER "python3 - /media/fat/Scripts/.netlink/netlink.ini '/media/fat/Scripts/.netlink/lab/helper/sbhelper.py' '--matchmaker http://$MAC_LAN:8779/match_service.php --stun $MAC_LAN:8778 --lab --lab-role B --lab-peer $MAC_NAME --lab-dir /tmp/sblab/out --lab-keep /media/fat/Scripts/.netlink/lab/out --lab-plan /media/fat/Scripts/.netlink/lab/plan.json --lab-traces /tmp/sblab/traces --lab-ctl /tmp/sblab/ctl.json --lab-capture off'" <<'EOF'
 import re, sys
@@ -128,11 +129,17 @@ ssh root@$MISTER "grep -A4 '^\[helper\]' /media/fat/Scripts/.netlink/netlink.ini
 ```
 
 The daemon reads `netlink.ini` when it starts the helper: reload the Saturn NetLink core from the OSD (or reboot the
-MiSTer), then:
+MiSTer), then wait for the lab helper to listen before any disc dials:
 
 ```sh
-ssh root@$MISTER "ps | grep '[s]bhelper.py'"          # the lab helper: its args include --lab --lab-role B
+ssh root@$MISTER 'for i in $(seq 90); do p=$(ps | grep "[s]bhelper.py.*--lab-role B" | awk "{print \$1}" | head -1); [ -n "$p" ] && grep -q "listening on .* pid $p;" /media/fat/Scripts/.netlink/sbhelper.log && echo "B listening, pid $p" && break; sleep 1; done'
 ```
+
+**Do not load a disc until that prints.** The helper takes a while to start on the MiSTer (R11's rerun, #20 11:32Z: 7
+to 22 s from the old helper's last line to the new one's first in `sbhelper.log`), and until it listens the daemon
+refuses the disc's dial (`Connection refused` in `netlink.log`); linktest then sits at its dial error. The
+`compileall` above saves the helper compiling itself at each start. If a dial was refused, load SBLINK again once the
+line above has printed.
 
 At start B's helper hashes the three discs' Track 01s in the background (SBBOMB's is 143 MB; about a minute on the
 MiSTer's SD card). If B reaches S0 first, its IDENT waits for that, then goes on.
@@ -140,7 +147,8 @@ MiSTer's SD card). If B reaches S0 first, its IDENT waits for that, then goes on
 ## 5. Start the session
 
 1. **A:** in Aether, Online, start **SBLINK** (the link test). It dials its helper.
-2. **B:** on the MiSTer, OSD > Saturn NetLink core > Load CD > `online/SBLINK/SBLINK.cue`.
+2. **B:** once block 4's wait printed "B listening", on the MiSTer, OSD > Saturn NetLink core > Load CD >
+   `online/SBLINK/SBLINK.cue`.
 
 A waits for B before S0 (its events say `waiting_for_peer`). Each screen then shows `LAB session …` and the step
 running. Leave both alone until the summary screen (S8 END): about 70 minutes, plus retries at the end. Button B on
