@@ -281,7 +281,11 @@ LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches befo
 LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
 LS_LOWER_BACKOFF_S = (10.0, 80.0)  # no lowering this long after one was put back; doubles, and resets once one held
 LS_PACE_STALLS = 0.02       # stalled on at most this share of the last LS_LOWER_RUNS runs: the console sets the pace;
-                            # one that stalls more beside it is faster than the session and does not move the delay
+                            # one that stalls more beside it is faster than the session and does not move the delay ...
+LS_PACE_LAST = 0.05         # ... unless the host waited on its pad (the last one in) on more than this share of them:
+                            # then its stalls are its own line's, not the session's rate, and it sets the pace too
+LS_FLOOR_RUNS = 1800        # a console's ask (its loop) is a floor under any lowering until this many runs after the
+                            # wait it was measured on (an ask is only remeasured on a wait: a slow spell's must lapse)
 LS_SLOW_SAMPLES = 3         # round trips in a row past LS_SLOW_RTT before a line counts as slow (one is a host stall)
 LS_FAST_SAMPLES = 5         # ... and in a row under LS_FAST_RTT before it counts as fast again
 DM_ADAPTIVE, DM_FIXED, DM_BREAKS = 0, 1, 2   # the room's input delay mode, which only the lockstep host acts on
@@ -3406,6 +3410,7 @@ class Lockstep:
         self.stall_hist = {}            # source -> deque of (frame, its hook's stalls) over the last window (host)
         self.paced = None               # the sources the last lowering judged by (host; logged when it changes)
         self.need_hist = {}             # source -> deque of (frame, its ask) over the last window (host)
+        self.last_hist = {}             # source -> deque of (frame, frames its pad was the last in) (host)
         self.dmode = DM_ADAPTIVE        # the delay mode acted on (host)
         self.fixed = None               # fixed: the delay it froze at (host)
         self.t_first = None             # when bundle 0 went out (host)
@@ -4076,10 +4081,18 @@ class Lockstep:
 
     def _stall_share(self, s, frame):
         """Share of the last LS_LOWER_RUNS frames on which this console's hook stalled, or None (not yet known)."""
-        n = self._stalls_of(s)
+        return self._share(self.stall_hist, s, frame, self._stalls_of(s))
+
+    def _last_share(self, s, frame):
+        """Share of the last LS_LOWER_RUNS frames the host waited on this console's pad (the last one in), or None."""
+        last = self.relay.last
+        return self._share(self.last_hist, s, frame, last[s] if s < len(last) else None)
+
+    def _share(self, hist, s, frame, n):
+        """Share of the last LS_LOWER_RUNS frames a count (16-bit) rose on, from its history in hist, or None."""
         if n is None:
             return None
-        h = self.stall_hist.setdefault(s, collections.deque())
+        h = hist.setdefault(s, collections.deque())
         if not h or h[-1][0] != frame:
             h.append((frame, n))
         while len(h) > 1 and h[1][0] <= frame - LS_LOWER_RUNS:
@@ -4127,9 +4140,15 @@ class Lockstep:
         have = r.delay_now()
         # a console faster than the session (stalls past LS_PACE_STALLS beside one that sets the pace) does not move
         # the delay; when every console stalls (the line is late for all), every one counts
+        # a console the host waits on is never faster than the session, however much it stalls: its stalls are its
+        # own line's (a delay under its loop), and its waits, ask and LEAD must move the delay (#20: a 106 ms line
+        # stalled past 2% at 7 frames, was counted faster, and the delay stayed at its ask less the margin)
         share = {s: self._stall_share(s, r.next) for s in consoles}
+        last = {s: self._last_share(s, r.next) for s in consoles}
         pace = [s for s in consoles if share[s] is not None and share[s] <= LS_PACE_STALLS]
-        fast = [s for s in consoles if share[s] is not None and share[s] > LS_PACE_STALLS]
+        fast = [s for s in consoles if share[s] is not None and share[s] > LS_PACE_STALLS and
+                not (last[s] is not None and last[s] > LS_PACE_LAST)]
+        pace += [s for s in consoles if share[s] is not None and s not in pace and s not in fast]
         judged = [s for s in consoles if s not in fast] if pace and fast else consoles
         if judged != self.paced:
             self.paced = judged
@@ -4139,16 +4158,20 @@ class Lockstep:
                          ", ".join(self._src_name(s) for s in pace), ", ".join(self._src_name(s) for s in fast),
                          ", ".join("%.0f%%" % (100 * share[s]) for s in fast), LS_LOWER_RUNS)
         # a faster console's waits are mostly the rate's; its round trip still delays its pads, so it asks for that
-        # without the margin (its need less LS_DELAY_MARGIN), and that is also the floor of any lowering
+        # without the margin (its need less LS_DELAY_MARGIN), and that is also its floor under any lowering. Every
+        # other console's whole ask (its loop's LS_LOOP_Q x frames/s + the margin) is its floor: LEAD's fewest held
+        # over a quiet window never takes the delay below the loop the console measured, until LS_FLOOR_RUNS after
+        # the wait that measured it (a slow spell's ask lapses, and LEAD brings the delay down)
         quick = [s for s in fresh if s not in judged]
         fresh = [s for s in fresh if s in judged]
         for s in consoles:              # each console's highest ask over the last window: the floor does not
             h = self.need_hist.setdefault(s, collections.deque())     # follow a round trip that wobbles by one
-            h.append((r.next, links[s]["need"]))
+            if links[s]["need"] and r.next - links[s]["wait_run"] < LS_FLOOR_RUNS:
+                h.append((r.next, links[s]["need"]))
             while h and h[0][0] < r.next - LS_LOWER_RUNS:
                 h.popleft()
-        floor = max([LS_DELAY_MIN] + [max(n for _, n in self.need_hist[s]) - LS_DELAY_MARGIN for s in consoles
-                                     if s not in judged and links[s]["need"]])
+        floor = max([LS_DELAY_MIN] + [max(n for _, n in self.need_hist[s]) - LS_DELAY_MARGIN * (s not in judged)
+                                     for s in consoles if self.need_hist[s]])
         # a wait that spans a load asks for nothing (LsFeed._waited); no session-rate gate here, it would block a
         # needed raise
         asking = fresh
