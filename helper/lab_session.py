@@ -35,6 +35,7 @@ SD_GRACE_S = 2.0
 SD_WINDOW_MS = 3000
 RESULT_GRACE_S = 10.0       # past a step's budget: the disc ends it itself (status 3), its RESULT may still be coming
 CALL_BACK_S = 120.0         # a console whose call dropped has this long (DreamPi recovery, redial) to come back
+REATTACHED = "our Saturn re-attached"   # sbhelper's LinkTest.end on a HELLO in the link test stream: the disc began again
 FIELD_S = 1 / 60.0
 SESSION_MAX = 0x0FFFFFFF    # R1: the record's name carries the session's low 7 hex digits; we pick sessions that fit
 ST_BUSY, ST_BLOB, ST_UNSUPPORTED = 6, 7, 4
@@ -212,6 +213,18 @@ class Session:
             self._judge(r)
         if r and r.step.probe == lw.P_EXIT and r.ack is not None:
             self.idented = False
+        if why == REATTACHED:
+            # R11's rerun (#20, 12-05 18:06Z): B's Saturn began again with the call up (silent ~20 s, then a HELLO in the
+            # link test stream and "call already up"); the disc ignores every lab message but an IDENT until it has a
+            # session, so the PINGs went unanswered and every later step failed "lost console (no PONG)". Its next step
+            # is IDENT again, and the step it was in is gone with the disc's state (an EXIT's game is judged as before)
+            self.idented = False
+            if r is not None and r.state != "away":
+                if r.state == "raw":
+                    runner = self.runners.get(r.step.probe)
+                    if runner is not None and hasattr(runner, "raw_end"):
+                        runner.raw_end(r, self, now)
+                self._finish(r, FAILED, "the console began again (re-attach): the step is gone with its lab state")
 
     # ---- from the disc ----
 

@@ -889,6 +889,53 @@ class Peers(LabCase):
         ha = ra[0].helper["seats"]
         self.assertEqual((ha["peer_virtual"]["run"], ha["peer_virtual"]["peer_max"]), (12, -1))  # no pad of B's lone run
 
+    def test_a_console_that_began_again_is_idented_again(self):
+        """R11's rerun (#20, 12-05 18:06Z, sessions 1 and 3): B waited at a sync step's barrier for A; its Saturn went
+        silent, and ~20 s later sent HELLO in the link test stream with "call already up" (it began again with the
+        call up). The disc ignores every lab message but an IDENT until it has a session, so B's PINGs went unanswered
+        from then on and every later step on B failed "lost console (no PONG)". After a re-attach the next step is
+        IDENT again; B then runs S5 with A."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
+        slow = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=900, stamped=1),
+                       budget=30, retry=None)           # A only: B waits at S5's barrier meanwhile
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), slow, seat],
+                         plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+        self.assertTrue(self.run_until(lambda: b.outcomes()[:1] == [("S0 IDENT", 0, "done")] and
+                                       b.lab.at_since, 60), b.outcomes())
+        b.disc.cfg["silent_from"] = self.clock.t       # B's Saturn begins again: silent, then HELLO on the same call
+        self.run_until(lambda: False, 6.0)
+        b.client.begin_again()
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        self.assertTrue([e for e in b.events() if e.get("ev") == "call_closed" and e["why"] == "our Saturn re-attached"])
+        self.assertEqual(b.outcomes(), [("S0 IDENT", 0, "done"), ("S0 IDENT again", 0, "done"), (seat.name, 0, "done")],
+                         [r.why for r in b.lab.session.history])
+        ra = [r for r in a.lab.session.history if r.step.name == seat.name]
+        self.assertEqual([r.outcome for r in ra], ["done"], [r.why for r in ra])
+        self.assertIsNone(ra[0].helper["seats"]["peer_virtual"])          # B was in the window with A
+        self.assertEqual(ra[0].helper["seats"]["crcs"], b.lab.session.history[2].helper["seats"]["crcs"])
+
+    def test_a_console_that_begins_again_in_a_raw_window_ends_that_step_at_once(self):
+        """Our pair (#20 fix round): B's Beetle reset in S5's raw window re-attached at once, but B's helper held the
+        step until its raw window ran out (905 s there) and never sent the console anything meanwhile. The window is
+        gone with the disc's state: the step fails at the re-attach, IDENT comes again, and the step's retry runs."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+        raw = lambda x: x.lab.session and x.lab.session.run and x.lab.session.run.state == "raw"   # noqa: E731
+        self.assertTrue(self.run_until(lambda: raw(b) and b.lab.seats.st and b.lab.seats.st["next_run"] > 100, 60))
+        b.client.begin_again()
+        t0 = self.clock.t
+        self.assertTrue(self.run_until(lambda: len(b.outcomes()) >= 2, 5), b.outcomes())
+        self.assertLess(self.clock.t - t0, 1.0)
+        self.assertEqual(b.outcomes()[1], (seat.name, 0, "failed"))
+        self.assertIn("re-attach", b.lab.session.history[1].why)
+        self.assertIsNone(b.lab.seats.st)
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        self.assertEqual(b.outcomes()[2:], [("S0 IDENT again", 0, "done"), (seat.name, 1, "done")],
+                         [r.why for r in b.lab.session.history])
+        self.assertEqual(a.outcomes()[1:], [(seat.name, 0, "done")], [r.why for r in a.lab.session.history])
+
     def test_s5_adaptive_raises_and_lowers_on_both_consoles_at_the_same_run(self):
         """#20, 22:58Z: S5's adaptive delay (#28's ask on the lab timeline). The lab host decides, B follows its
         schedule; both consoles' rows stay the same (W6), and every seats row says the mode and the delay."""

@@ -163,6 +163,18 @@ class FakeDisc:
         for k in self.results:
             self.results[k][2] = self.clock() + 0.3
 
+    def begin_again(self):
+        """The Saturn began again with the call still up (a reset, or a MiSTer core load): main()'s connect() finds
+        DCD high and sends HELLO and LT_GO on the same call, "call already up"; lab mode is off until an IDENT."""
+        self.cfg["silent_from"] = None
+        self.cfg["connect"] = b"call already up: CONNECT unknown"
+        self.session, self.steps, self.cur, self.results, self.records = None, {}, None, {}, []
+        self.raw = self.line = self.seat = self.sd_busy = None
+        self.parser = self.lw.parser()
+        self.inq, self.out = [], []
+        self.last_rx = self.clock()
+        self.log.append(("began again", round(self.clock(), 3)))
+
     def on_closed(self):
         self.connected = False
         if self.connect_at is None:
@@ -732,6 +744,15 @@ class Client:
                 return
         if d.want_close and not d.out:     # its last bytes (an ACK, the BYE) go first
             self._closed()
+
+    def begin_again(self):
+        """FakeDisc.begin_again on the open call: its HELLO and LT_GO in the link test stream (a re-attach)."""
+        d = self.disc
+        d.begin_again()
+        hello, go = d.hello_frames()
+        self.sock.sendall(hello + go)
+        self.dec = d.sb.Decoder()
+        self.control = True
 
     def _closed(self):
         if self.sock is not None:
