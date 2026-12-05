@@ -73,6 +73,7 @@ class FakeDisc:
         tpf16={},                   # probe name -> the ticks per field x16 its common block reports
         dial_atd=1500,              # a DIAL's ATD -> CONNECT fields (None: not measured)
         dial_missed=0,              # the fields a DIAL's blocking modem I/O kept from the polled count
+        end_window_short=0,         # END's window writes this many bytes less than were waiting (O3)
         fps=60.0,                   # the console's fields a second (an emulator under load runs slower): its field
                                     # count, a LINE's length and a step's budget (budget x 60 fields) go by it
     )
@@ -238,7 +239,8 @@ class FakeDisc:
                         self._send(p)
                     self.results[seq] = [pkts, tries + 1, now + 1.0]
             idle = self.cur is None or self.steps.get(self.cur, {}).get("done")
-            if idle and self.records and self.session is not None and not self.results and \
+            due = any(r[2] != self.lw.R_SDW for r in self.records)      # an SDW alone is not due (labsd.c)
+            if idle and due and self.session is not None and not self.results and \
                     (self.sdreq_t is None or now - self.sdreq_t >= 3.0):
                 self.sdreq_t = now
                 self._lab(self.lw.T_SDREQ, self.lw.sdreq_body(self.session, sum(len(r) for r in self.records)))
@@ -441,8 +443,14 @@ class FakeDisc:
                                   sent_presses=s["sent_presses"], hashes=s["hashes"], gap=40,
                                   ended=1 if s.get("by_silence") else 0)
         if probe == lw.P_END:
-            return lw.end_result(len(self.steps), sum(1 for x in self.steps.values() if x.get("done")), 0,
-                                 len(self.sd), len(self.windows))
+            # as end_body: the attempts before END and their status 0, the bytes buffered now (END's own STEP
+            # record among them), then the END record itself, which END's window writes with them (O3)
+            before = [x for x in self.steps.values() if x is not st]
+            body = lw.end_result(len(before), sum(1 for x in before if x.get("status", 0) == 0 and x.get("done")),
+                                 0, len(self.sd), len(self.windows), 0, sum(len(r) for r in self.records))
+            self.records.append(lw.record(lw.R_END, body))
+            st["end_window"] = True
+            return body
         return b""
 
     # ---- SD windows ----
@@ -467,6 +475,9 @@ class FakeDisc:
         lw = self.lw
         data = b"".join(self.records)
         self.records = []
+        st = self.steps.get(w["seq"])
+        if st is not None and st.get("end_window") and self.cfg["end_window_short"]:
+            data = data[:-self.cfg["end_window_short"]]
         self.sd += data
         if self.cfg["sd_dir"]:
             path = os.path.join(self.cfg["sd_dir"], ("aether/LAB/" if self.cfg["aether"] else "LAB/") +
@@ -478,9 +489,10 @@ class FakeDisc:
         self.win_log[-1][1] = self.clock()
         self.windows.append((w["seq"], len(data), self.clock()))
         self.last_rx = self.clock()
-        self._lab(lw.T_SDDONE, lw.sddone_body(self.session, 0, len(data), 2 + 2 * max(1, len(data) // 2048), fields,
-                                              (fields, 100), 1 if self.cfg["sd_overrun"] else 0))
-        st = self.steps.get(w["seq"])
+        done = lw.sddone_body(self.session, 0, len(data), 2 + 2 * max(1, len(data) // 2048), fields, (fields, 100),
+                              1 if self.cfg["sd_overrun"] else 0)
+        self._lab(lw.T_SDDONE, done)
+        self.records.append(lw.record(lw.R_SDW, done[4:]))      # as the disc: the window's SDDONE, in the next one
         if st is not None and st.get("wait_sd"):
             st["wait_sd"] = False
             self._complete(w["seq"])

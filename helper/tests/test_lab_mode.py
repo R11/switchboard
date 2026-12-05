@@ -513,6 +513,28 @@ class Faults(LabCase):
         self.assertEqual([x[1:] for x in b.outcomes()[1:]], [(0, "failed"), (1, "failed"), (2, "failed")])
         self.assertIn("bad params", b.lab.session.history[1].why)
 
+    def test_ends_bytes_waiting_are_what_its_own_window_writes(self):
+        """Rehearsal 2, O3: END's "bytes still waiting" (A 212 B, B 68 B) while both records read whole. It is what
+        was buffered when END's body was made (the last window's SDW record, END's own STEP record, and a stale
+        RESULT if a step was aborted), and END's own window writes it with END and its RESULT (A: 212 + 25 + 68 =
+        305 B, the window's SDDONE). The checker holds it to that; a window that wrote less left bytes off the card."""
+        xor = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
+        end = lambda: ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)      # noqa: E731
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), xor, end()])
+        self.assertTrue(self.run_until(ended(b), 60), b.outcomes())
+        self.assertEqual([x[2] for x in b.outcomes()], ["done"] * 3, b.outcomes())
+        r = b.lab.session.history[-1]
+        recs, off = lw.records(bytes(b.disc.sd))
+        self.assertEqual(off, len(b.disc.sd))
+        self.assertEqual([t for t, _ in recs[-4:]], [lw.R_SDW, lw.R_STEP, lw.R_END, lw.R_RESULT])
+        waiting = sum(7 + len(p) for _, p in recs[-4:-2])           # the SDW and END's STEP: buffered at END
+        self.assertEqual(r.result["pending"], waiting)
+        self.assertEqual(r.helper["sddone"][-1]["bytes"], waiting + sum(7 + len(p) for _, p in recs[-2:]))
+        b2 = self.bench(cfg=disc_cfg(end_window_short=10), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), end()])
+        self.assertTrue(self.run_until(ended(b2), 60), b2.outcomes())
+        self.assertEqual(b2.outcomes()[-1][2], "incomplete")
+        self.assertIn("END's window wrote", b2.lab.session.history[-1].why)
+
     def test_an_unsupported_probe_is_skipped_not_retried(self):
         xor = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30)
         b = self.bench(cfg=disc_cfg(unsupported=("XOR",)), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), xor])
