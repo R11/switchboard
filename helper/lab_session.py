@@ -488,11 +488,20 @@ class Session:
         r = self.run
         if r is not None:
             if r.state not in ("raw", "over"):
-                self._send(lw.abort(self.session, r.seq, ABORT_STEP))
+                self._abort(r.seq, ABORT_STEP, why, step=r.step.name)
             self._finish(r, STOPPED, why)
         self.queue.clear()
         self.at_end = []
         self._log("session_stopped", why=why)
+
+    def _abort(self, seq, reason, why, step=None, retried=False):
+        """LAB_ABORT, logged as an "abort" event (rehearsal 2, O2: N5's abort showed only as the stale RESULT and the
+        next ACK). sent False: it could not go (a window, no call); retried: the caller tries again each tick, so only
+        the one that went is logged."""
+        sent = self._send(lw.abort(self.session, seq, reason))
+        if sent or not retried:
+            self._log("abort", seq=seq, reason=reason, why=why, step=step, sent=sent)
+        return sent
 
     # ---- time ----
 
@@ -533,7 +542,7 @@ class Session:
         if self.stopped and not self.stop_told and self.connected and self.idented:
             # the console's screen says so (rehearsal 1, N7: it still said "S0 IDENT done: ok"); a raw or SD window
             # holds it until the window is over
-            self.stop_told = self._send(lw.abort(self.session, 0xFFFF, ABORT_STOPPED))
+            self.stop_told = self._abort(0xFFFF, ABORT_STOPPED, self.stopped, retried=True)
         r = self.run
         if self.dropped_at is not None and now >= self._back_by() and not self.stopped:
             self._log("console_lost", why="no call back in time")
@@ -563,7 +572,7 @@ class Session:
                 why = "no RESULT by the budget + %.0f s" % RESULT_GRACE_S
             # the disc may still be running it (its budget is in its own fields): ended there too, so the next step
             # is not "busy" until it runs out (rehearsal 1, N5); its RESULT, if one comes, is then a stale one
-            self._send(lw.abort(self.session, r.seq, ABORT_STEP))
+            self._abort(r.seq, ABORT_STEP, why, step=r.step.name)
             self._finish(r, FAILED, why)
         if self.connected and self.idented and not self.in_raw() and not self.holding():
             if self.ping_out and now - self.ping_out[1] >= PONG_WAIT_S:

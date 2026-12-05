@@ -395,6 +395,8 @@ class Gate(LabCase):
         self.assertTrue(why)
         self.run_until(lambda: False, 30)
         self.assertIn((0xFFFF, 2), b.disc.aborts)
+        told = [e for e in b.events() if e.get("ev") == "abort" and e["reason"] == 2]      # O2: logged once, sent
+        self.assertEqual([(e["seq"], e["sent"]) for e in told], [(0xFFFF, True)])
         recs = [t for t, _ in lw.records(bytes(b.disc.sd))[0]]
         self.assertIn(lw.R_HEAD, recs)
         self.assertIn(lw.R_RESULT, recs)                    # IDENT's, with the facts the gate stopped on
@@ -498,6 +500,9 @@ class Faults(LabCase):
         self.assertIn("no RESULT by the budget", lr.why)
         self.assertIn((lr.seq, 1), b.disc.aborts)
         self.assertEqual(b.disc.steps[lr.seq]["status"], 1)                     # aborted, not run to its budget
+        ab = [e for e in b.events() if e.get("ev") == "abort"]               # rehearsal 2, O2: the abort is an event
+        self.assertEqual([(e["seq"], e["reason"], e["step"], e["sent"]) for e in ab], [(lr.seq, 1, "S1 A/A line", True)])
+        self.assertIn("no RESULT by the budget", ab[0]["why"])
         self.assertLess(b.disc.steps[xr.seq]["t"] - (lr.started + 20.0), 2.0)   # XOR ran at once, not "busy"
 
     def test_a_dial_with_a_refused_command_fails_with_bad_params(self):
