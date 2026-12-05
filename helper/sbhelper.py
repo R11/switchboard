@@ -6574,6 +6574,7 @@ class LinkTest:
         self.echo_mark = {}
         self.next_report = now + LT_REPORT_S
         self.peers_sig, self.peers_at = None, 0.0
+        self.peers_wake = 0.0           # an unchanged list's next check by time (events are checked as they come)
         self.sweep = []
 
     # -- the call --
@@ -6895,7 +6896,7 @@ class LinkTest:
     def next_due(self):
         if not self.active:
             return None
-        return max(0.0, min(self.next_report, self.peers_at + LT_PEERS_MIN_S) - self.clock())
+        return max(0.0, min(self.next_report, max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake)) - self.clock())
 
     def tick(self):
         if not self.active:
@@ -6904,8 +6905,13 @@ class LinkTest:
         if now >= self.peers_at + LT_PEERS_MIN_S:
             body = self._peers_body()
             if body != self.peers_sig or now >= self.peers_at + LT_PEERS_S:
-                self.peers_sig, self.peers_at = body, now
+                self.peers_sig, self.peers_at, self.peers_wake = body, now, 0.0
                 self._ctl_out(LTC_PEERS, body)
+            else:
+                # Unchanged: every step still looks (a peer's packet or state change goes out on the step that brought
+                # it), but nothing wakes select for it until the resend or a peer's packets going stale.
+                stale = [t + LT_FRESH_S for _, t in self.from_peer.values() if now - t < LT_FRESH_S]
+                self.peers_wake = min([self.peers_at + LT_PEERS_S] + stale)
         if now < self.next_report:
             return
         self.next_report = now + LT_REPORT_S

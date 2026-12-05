@@ -781,6 +781,12 @@ MUTATIONS = [
     (PY, "replay: no checkpoint lines", "        if row != self.prev or not self.n % LS_DIGEST_EVERY:", "        if row != self.prev:"),
     (PY, "replay: a state hash logged against the next run", 'self.hash_log.write("%d %02x\\n" % (r, v))',
      'self.hash_log.write("%d %02x\\n" % (r + 1, v))'),
+    (PY, "lt: an unchanged peer list wakes every step",
+     "max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake)", "self.peers_at + LT_PEERS_MIN_S"),
+    (PY, "lt: a stale peer's flag waits for the resend", "min([self.peers_at + LT_PEERS_S] + stale)",
+     "self.peers_at + LT_PEERS_S"),
+    (PY, "lt: a peer list change waits for the wake", "        if now >= self.peers_at + LT_PEERS_MIN_S:\n            body",
+     "        if now >= max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake):\n            body"),
 ]
 
 LAB_ENV = {LW: "LABWIRE_UNDER_TEST", NLC: "NLC_UNDER_TEST", LTC: "LTC_UNDER_TEST"}
@@ -810,6 +816,8 @@ def main():
                 mods = ["test_switch"]
             elif what.startswith("ls:"):
                 mods = ["test_lockstep"]
+            elif what.startswith("lt:"):
+                mods = ["test_linktest"]
             elif what.startswith("web:"):
                 mods = ["test_web"]
             elif what.startswith("rooms:"):
