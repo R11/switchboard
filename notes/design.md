@@ -710,11 +710,17 @@ for the rest of the session once it rose past 0.6 s doing so (a line that cannot
 answers with A4 the helper sends A8 every 0.5 s eight times, then every 5 s (an A8 lost to the FIFO while the game boots
 must not leave a v3 hook on every 5th run; an older v2 hook ignores A8). Each helper keeps
 the fewest bundles its hook held over the last 300 runs; when every console's covers only runs from 32 past the last
-change, the host lowers the delay by that fewest - 2 (one bundle spare), down to 2, by leaving out pad frames equal to
-the bundle before them, so no press or release is lost and every console gets the same bundles. A console that waits
-on a run from a lowering on puts the lowering back at once, and the next waits 10 s longer (doubling up to 80 s; back
-to 10 once a lowering is not put back). With a seat's
-helper older than this (no LEAD) the host never lowers.
+change, the host lowers the delay by that fewest - 2 (one bundle spare), by leaving out pad frames equal to the bundle
+before them, so no press or release is lost and every console gets the same bundles. It never lowers below 2, nor below
+any console's ask for 1800 runs (30 s) after the wait that measured it: LEAD's fewest over a quiet 300 runs is no
+measure of a jittery line's tail, and the ask is (#20: a 106 ms line, asking 10, was lowered to 7 and stalled 8 times a
+second there). An ask is remeasured only on a wait, so after 30 s with none it lapses and LEAD alone brings the delay
+down after a slow spell. A console that waits on a run from a lowering on puts the lowering back at once, and the next
+waits 10 s longer (doubling up to 80 s; back to 10 once a lowering is not put back). A console that stalls on more than
+2% of the last 300 runs while another stalls on at most 2% is faster than the session (its clock outruns the others'):
+its waits and LEAD do not move the delay, it asks for its loop without the margin, and that is its floor. Never a
+console whose pad the host waited on (the last one in) on more than 5% of those runs: its stalls are its own line's. With
+a seat's helper older than this (no LEAD) the host never lowers.
 
 The room's host picks how the delay moves (ROOM_DO 16, the page's Input delay); every member's copy of the room
 carries it and the game's lockstep host acts on it, from the moment it changes, in the bundles alone, so seats, hooks
