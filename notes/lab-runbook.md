@@ -117,6 +117,9 @@ The daemon reads `netlink.ini` when it starts, so the MiSTer reboots. Wait until
 ssh root@$MISTER "ps | grep '[s]bhelper.py'"          # the lab helper: its args include --lab --lab-role B
 ```
 
+At start B's helper hashes the three discs' Track 01s in the background (SBBOMB's is 143 MB; about a minute on the
+MiSTer's SD card). If B reaches S0 first, its IDENT waits for that, then goes on.
+
 ## 5. Start the session
 
 1. **A:** in Aether, Online, start **SBLINK** (the link test). It dials its helper.
