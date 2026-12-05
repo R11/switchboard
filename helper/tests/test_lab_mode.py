@@ -677,7 +677,8 @@ class Peers(LabCase):
                         ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=600,
                                                                   stamped=1), budget=30, meta=dict(sync=True))]
         a, b = self.pair(plan())
-        a.lab.opts.plan = b.lab.opts.plan = plan() + [lab_seats.seat_step(a.lab, SES, "good", 1300)]
+        a.lab.opts.plan = plan() + [lab_seats.seat_step(a.lab, SES, "good", 1300)]
+        b.lab.opts.plan = plan() + [lab_seats.seat_step(b.lab, SES, "good", 1300)]     # B plays seat 1, as in a lab
         a.lab.session = b.lab.session = None
         # the plans are made when the session starts: restart both on a fresh call
         for x in (a, b):
