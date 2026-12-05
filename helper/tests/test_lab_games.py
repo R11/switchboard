@@ -328,7 +328,11 @@ class Mister(Games):
             self.assertEqual((gate["front"], gate["discs_from"]), ("switchboard", "files"))
             self.assertEqual(sorted(gate["disc_files"]), ["SBBOMB", "SBLINK", "SBWH4"])
             self.assertFalse(m.disc.sd)                                     # no Satiator: no SD record, none needed
-            self.assertFalse([r for r in m.lab.session.history if r.helper.get("sddone")])
+            # R11's rerun (#20, 11:32Z): lab.c waits for a GRANT after IDENT's and EXIT's ACK, a Satiator or none.
+            # B's EXITs never left and its IDENTs after an EXIT never ended. Each IDENT gets a window (nothing is
+            # written), each EXIT a GRANT with none
+            wins = [(r.step.name, w["bytes"]) for r in m.lab.session.history for w in r.helper.get("sddone", [])]
+            self.assertEqual(wins, [("S0 IDENT", 0), ("S0 IDENT again", 0), ("S0 IDENT again", 0)])
             self.assertTrue(all(c["ok"] for c in m.events("check")), m.events("check"))
             self.assertTrue(o.disc.sd)
             for x in self.benches:

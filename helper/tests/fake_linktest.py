@@ -323,8 +323,8 @@ class FakeDisc:
             if blob is None or lw.crc32(bytes(blob)) != p["crc"]:
                 self._send(self._ack(seq, m["probe"], 7, 0, 0))
                 return
-        if status == 0 and (m["probe"] in (lw.P_IDENT, lw.P_EXIT)) and self.cfg["satiator"]:
-            flags |= lw.ACK_SD
+        if status == 0 and (m["probe"] in (lw.P_IDENT, lw.P_EXIT)):
+            flags |= lw.ACK_SD              # lab.c: IDENT and EXIT always wait for a GRANT, a Satiator or none
         if status == 0 and m["probe"] in (lw.P_FIFO, lw.P_SEAT):
             flags |= lw.ACK_RAW
         ack = self._ack(seq, m["probe"], status, flags)
@@ -344,10 +344,7 @@ class FakeDisc:
         lw = self.lw
         probe, now = st["probe"], self.clock()
         if probe == lw.P_IDENT:
-            if self.cfg["satiator"]:
-                st["wait_sd"] = True        # the card facts wait for a window with time in it (R9)
-            else:
-                st["until"] = now
+            st["wait_sd"] = True            # the card facts wait for a window with time in it (R9), card or none
         elif probe == lw.P_LINE:
             st["until"] = now + p["fields"] * self.fs()
             self.line = dict(seq=0, sent={}, rtts=[], up=0, down=0, upb=0, downb=0, stamped=p["stamped"],
@@ -363,9 +360,7 @@ class FakeDisc:
             if probe == lw.P_SEAT:
                 self._seat_start(p)
         elif probe == lw.P_EXIT:
-            st["exit"] = True
-            if not self.cfg["satiator"]:
-                self._exit(seq)
+            st["exit"] = True               # its GRANT (a window or none) is the way out (lab.c's grant())
         else:
             st["until"] = now
 
@@ -467,9 +462,13 @@ class FakeDisc:
         st = self.steps.get(seq)
         if st is not None and st.get("wait_sd") and not ms:
             return                          # R9: IDENT waits for a window with time in it
-        if not ms or not self.cfg["satiator"]:
+        if not ms:
+            if st is not None and st.get("exit") and not st.get("done"):
+                self._exit(seq)             # a GRANT with no window: EXIT goes at once
             return
         took = ms / 1000.0 + 1.0 if self.cfg["sd_overrun"] else self.cfg["sd_write_s"]
+        if not self.cfg["satiator"]:
+            took = FIELD_S                  # labsd_window with no card: the card facts, nothing written
         self.sd_busy = dict(seq=seq, ms=ms, until=self.clock() + took, took=took)
         self.win_log.append([self.clock(), None])
         if st is not None and st.get("exit"):
@@ -478,8 +477,8 @@ class FakeDisc:
     def _sd_done(self):
         w, self.sd_busy = self.sd_busy, None
         lw = self.lw
-        data = b"".join(self.records)
-        self.records = []
+        data = b"".join(self.records) if self.cfg["satiator"] else b""
+        self.records = [] if self.cfg["satiator"] else self.records
         st = self.steps.get(w["seq"])
         if st is not None and st.get("end_window") and self.cfg["end_window_short"]:
             data = data[:-self.cfg["end_window_short"]]

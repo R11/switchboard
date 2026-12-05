@@ -279,14 +279,18 @@ class Session:
             return
         if r.step.probe == lw.P_IDENT:
             self.idented = True
+        # lab.c waits for a GRANT after an ACK with ACK_SD (IDENT and EXIT), a Satiator or none: IDENT for one with
+        # time in it (its card facts; with no card nothing is written), EXIT for any (none: it leaves at once).
+        # R11's rerun (#20, 11:32Z): B (a MiSTer) got none once its first IDENT said no Satiator, so its EXITs never
+        # left and its later IDENTs never ended.
         if r.step.probe == lw.P_EXIT:
             r.state = "away"            # (its SD window,) BYE, the game, then the disc again: done when it calls back
             r.deadline = self.port.now() + r.step.budget
             self._log("away", step=r.step.name, budget=r.step.budget)
-            if m["flags"] & lw.ACK_SD and self.satiator:
-                self._grant(r.seq, self.sd_window_ms)
+            if m["flags"] & lw.ACK_SD:
+                self._grant(r.seq, self.sd_window_ms if self.satiator else 0)
             return
-        if m["flags"] & lw.ACK_SD and self.satiator:
+        if m["flags"] & lw.ACK_SD and (self.satiator or r.step.probe == lw.P_IDENT):
             r.state = "sdfirst"
             self._grant(r.seq, self.sd_window_ms)
             return
