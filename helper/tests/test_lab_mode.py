@@ -722,6 +722,25 @@ class Peers(LabCase):
                 x.close()
             self.benches = []
 
+    def test_an_idle_lab_helper_sleeps_with_or_without_its_lab_peer(self):
+        """Rehearsal 2, O1: a linked helper used a whole core. LinkTest's own spin is #33's; lab mode's was its peer
+        resend, due at once for ever while no lab peer was linked (one console alone, or before the other links)."""
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT)], links=sb.Links(port=0, host="127.0.0.1",
+                                                                                 clock=self.clock,
+                                                                                 broadcast_ports=()))
+        self.assertTrue(self.run_until(ended(b), 60), b.outcomes())
+        self.run_until(lambda: False, 2.0)
+        self.assertIsNone(b.lab.peer())
+        self.assertGreaterEqual(b.lab.next_due(), 0.5)
+        for x in self.benches:
+            x.close()
+        self.benches = []
+        a, c = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT)])
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(c)(), 60))
+        self.run_until(lambda: False, 2.0)
+        for x in (a, c):
+            self.assertGreater(x.lab.next_due(), 0.05, x.lab.label)
+
     def test_a_release_that_waits_for_the_watcher_is_measured_and_fails_w4(self):
         """Review of #27 (low): W4 was a hard-coded 0. Make the release wait for the watcher's value (the bug W4
         guards against) and the measured count must catch it."""

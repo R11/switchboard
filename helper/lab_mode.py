@@ -377,7 +377,10 @@ class Lab:
         waiting = (self.sid is not None and not self.peer_state.get("hello")) or \
             (self.gate.mine and not (self.peer_state.get("gate") or {}).get("have_yours"))
         if waiting and not self.stopped and self.helper.links:
-            due.append(max(0.0, getattr(self, "peer_sent_t", -1e9) + PEER_RESEND_S - self.clock()))
+            # with no lab peer linked there is nothing to resend: a look each PEER_RESEND_S (it spun the loop: a
+            # whole core while one console ran alone, rehearsal 2's O1 beside LinkTest's own, #33)
+            due.append(PEER_RESEND_S if self.peer() is None else
+                       max(0.0, getattr(self, "peer_sent_t", -1e9) + PEER_RESEND_S - self.clock()))
         return min(due) if due else None
 
     def tick(self):
