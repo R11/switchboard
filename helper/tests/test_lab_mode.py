@@ -66,7 +66,7 @@ class Bench:
     """One helper (Server + lab mode) and its fake disc, on a shared clock."""
 
     def __init__(self, tmp, clock, cfg=None, plan="short", role="A", links=None, name="A", **opt):
-        self.clock = clock
+        self.clock, self.name = clock, name
         self.dir = os.path.join(tmp, name)
         os.makedirs(self.dir, exist_ok=True)
         h = sb.Helper(os.path.join(self.dir, "player.txt"), links, clock=clock)
@@ -623,13 +623,13 @@ class Faults(LabCase):
 class Peers(LabCase):
     """Two helpers linked (the lab peer): the gate's comparison, B7, H1 and S5 with both real seats."""
 
-    def pair(self, plan, cfg_b=None, md5_b=None):
+    def pair(self, plan, cfg_b=None, md5_b=None, **opt):
         la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
         lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
         la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
         lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
-        a = self.bench(links=la, plan=plan, role="A")
-        b = self.bench(links=lb, plan=plan, role="B", cfg=cfg_b)
+        a = self.bench(links=la, plan=plan, role="A", **opt)
+        b = self.bench(links=lb, plan=plan, role="B", cfg=cfg_b, **opt)
         if md5_b:
             b.lab.helper_md5 = md5_b
         la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
@@ -734,6 +734,34 @@ class Peers(LabCase):
             for x in self.benches:
                 x.close()
             self.benches = []
+
+    def test_s5_trace_loading_never_blocks_a_loop_pass(self):
+        """R11's rehearsal 3 (#20, 04:39Z): B's helper read S5's 8 trace files (18,064 packets each) inside raw_start,
+        4.6 s on the MiSTer (15.4 s the first time, when it made them): its console saw 180 fields of silence and
+        ended, A waited for B's seat, and the 15.4 s silence dropped the helper link. The traces are loaded before the
+        step's barrier, a slice a loop pass; no pass may hold the loop for long."""
+        seat = lab_seats.seat_step(None, SES, "typical", 18000)
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat]          # noqa: E731
+        a, b = self.pair(plan(), traces=os.path.join(self.tmp, "traces"))
+        longest = {}
+        for x in (a, b):
+            def timed(f=x.srv.step, who=x.name):
+                def g(*k, **kw):
+                    t = time.perf_counter()
+                    try:
+                        return f(*k, **kw)
+                    finally:
+                        longest[who] = max(longest.get(who, 0.0), time.perf_counter() - t)
+                return g
+            x.srv.step = timed()
+        raw = lambda x: x.lab.session and x.lab.session.run and x.lab.session.run.state == "raw"   # noqa: E731
+        self.assertTrue(self.run_until(lambda: raw(a) and raw(b), 120), (a.outcomes(), b.outcomes()))
+        self.run_until(lambda: False, 5)                    # 5 s into the window: both consoles are being fed
+        for x in (a, b):
+            st = x.lab.seats.st
+            self.assertIsNotNone(st, x.name)
+            self.assertGreater(st["next_run"], 200, x.name)
+        self.assertLess(max(longest.values()), 0.06, longest)
 
     def test_an_idle_lab_helper_sleeps_with_or_without_its_lab_peer(self):
         """Rehearsal 2, O1: a linked helper used a whole core. LinkTest's own spin is #33's; lab mode's was its peer

@@ -375,6 +375,8 @@ class Lab:
             d = part.next_due()
             if d is not None:
                 due.append(d)
+        if self.seats.warming():
+            due.append(0.0)         # S5's traces are loading: the next slice at once
         waiting = (self.sid is not None and not self.peer_state.get("hello")) or \
             (self.gate.mine and not (self.peer_state.get("gate") or {}).get("have_yours"))
         if waiting and not self.stopped and self.helper.links:
@@ -486,6 +488,8 @@ class Lab:
         the other helper has it, the other helper's comes from the host. IDENT waits for the lab peer (_peer_here)."""
         if step.probe == lw.P_IDENT and not self._peer_here():
             return False
+        if step.probe == lw.P_SEAT and not self.seats.warm(step, self.session.session):
+            return False            # S5's traces load first, a slice a pass; the barrier's "at" waits for them
         if not self._barrier(step):
             return False
         if lab_game.is_game(step):

@@ -50,6 +50,7 @@ import math
 import os
 import random
 import struct
+import time
 import zlib
 
 import labwire as lw
@@ -80,6 +81,8 @@ REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
 PEER_MOST = 200             # runs in one LAB_SEAT datagram at most (its count is a byte)
 SCHED_SENT = 4              # delay schedule entries repeated in each of the lab host's LAB_SEAT datagrams
 FIFO_READ = 16
+SLICE_ROWS = 256            # trace rows read or made between looks at the clock while S5's traces load
+WARM_SLICE_S = 0.02         # the most one loop pass spends loading them (rehearsal 3: 4.6 s at once on the MiSTer)
 
 # profile models: (modem ms mean, jitter, spike share, spike ms, inet ms mean, jitter, loss share)
 PROFILES = {
@@ -90,10 +93,9 @@ PROFILES = {
 }
 
 
-def make_trace(profile, seat, n, seed):
+def _trace_rows(profile, seat, n, seed):
     rng = random.Random("%s/%d/%d" % (profile, seat, seed))
     m, mj, sp, sms, i, ij, loss = PROFILES[profile]
-    out = []
     burst = 0
     for _ in range(n):
         modem = max(5.0, rng.gauss(m, mj)) + (sms * rng.random() if rng.random() < sp else 0)
@@ -106,8 +108,11 @@ def make_trace(profile, seat, n, seed):
             burst = rng.randrange(0, 3) if lost == "M" else 0
         else:
             lost = "-"
-        out.append((round(modem, 1), round(inet, 1), lost))
-    return out
+        yield (round(modem, 1), round(inet, 1), lost)
+
+
+def make_trace(profile, seat, n, seed):
+    return list(_trace_rows(profile, seat, n, seed))
 
 
 def write_trace(path, rows, name):
@@ -117,33 +122,67 @@ def write_trace(path, rows, name):
             f.write("%.1f %.1f %s\n" % (m, i, l))
 
 
-def read_trace(path):
-    rows = []
+def _read_rows(path, rows):
+    """Read a trace into rows, yielding every SLICE_ROWS lines (S5's loader runs in slices)."""
     with open(path) as f:
-        for line in f:
+        for k, line in enumerate(f):
             line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            p = line.split()
-            rows.append((float(p[0]), float(p[1]), p[2] if len(p) > 2 else "-"))
+            if line and not line.startswith("#"):
+                p = line.split()
+                rows.append((float(p[0]), float(p[1]), p[2] if len(p) > 2 else "-"))
+            if k % SLICE_ROWS == SLICE_ROWS - 1:
+                yield
     if not rows:
         raise ValueError("%s: no packets" % path)
+
+
+def read_trace(path):
+    rows = []
+    for _ in _read_rows(path, rows):
+        pass
     return rows
 
 
-def trace_for(folder, profile, seat, n, seed):
-    if folder:
-        path = os.path.join(folder, "%s.%d.trace" % (profile, seat))
-        if os.path.isfile(path):
-            return read_trace(path), path
-        rows = make_trace(profile, seat, n, seed)
+def _trace_job(folder, profile, seat, n, seed, out):
+    """trace_for as a generator: it yields between slices of rows; out gets rows and path when it is done."""
+    rows = []
+    path = os.path.join(folder, "%s.%d.trace" % (profile, seat)) if folder else None
+    if path and os.path.isfile(path):
+        for _ in _read_rows(path, rows):
+            yield
+    else:
+        f = None
+        if folder:
+            try:
+                os.makedirs(folder, exist_ok=True)
+                f = open(path + ".tmp", "w")
+                f.write("# lab trace v1 name=%s seat %d\n" % (profile, seat))
+            except OSError:
+                f, path = None, None
         try:
-            os.makedirs(folder, exist_ok=True)
-            write_trace(path, rows, "%s seat %d" % (profile, seat))
+            for k, row in enumerate(_trace_rows(profile, seat, n, seed)):
+                rows.append(row)
+                if k % SLICE_ROWS == SLICE_ROWS - 1:
+                    if f is not None:
+                        f.write("".join("%.1f %.1f %s\n" % r for r in rows[-SLICE_ROWS:]))
+                    yield
+            if f is not None:
+                f.write("".join("%.1f %.1f %s\n" % r for r in rows[len(rows) - len(rows) % SLICE_ROWS:]))
+                f.close()
+                os.replace(path + ".tmp", path)
         except OSError:
             path = None
-        return rows, path
-    return make_trace(profile, seat, n, seed), None
+        finally:
+            if f is not None and not f.closed:
+                f.close()
+    out["rows"], out["path"] = rows, path
+
+
+def trace_for(folder, profile, seat, n, seed):
+    out = {}
+    for _ in _trace_job(folder, profile, seat, n, seed, out):
+        pass
+    return out["rows"], out["path"]
 
 
 def _sha256(path):
@@ -272,6 +311,70 @@ class SeatRunner:
         self.lab = lab
         self.st = None
         self.peer_runs = {}             # run -> (pad, arrival t) from the lab peer's LAB_SEAT
+        self.loaded = {}                # (folder, profile, seat, n, seed) -> the trace: rows, path, sha256, floor
+        self.scripts = {}               # (seed, seat, runs) -> pad_script
+        self.job = None                 # (key, generator, out): the trace being loaded, a slice a loop pass
+
+    # -- S5's traces and pad scripts, loaded before the step's barrier (rehearsal 3: raw_start read them at once) --
+
+    def _needs(self, step, sid):
+        """The traces (keys) and pad scripts an S5 step needs; seats 0 and 1 too, as a virtual seat may stand in."""
+        p, meta = step.params, step.meta
+        fields, nseats = p["fields"], p.get("seats", SEATS)
+        folder = self.lab.opts.traces if self.lab is not None else None
+        traces = []
+        for s in range(nseats):
+            if s == p.get("seat"):
+                continue
+            tp = "watcher_slow" if s == WATCHER and nseats == SEATS else meta.get("profile", "good")
+            traces.append((folder, tp, s, fields + 64, sid))
+        scripts = [(sid, s, fields + DELAY_CAP + 64) for s in range(nseats)]
+        return traces, scripts
+
+    def warm(self, step, sid, budget=WARM_SLICE_S):
+        """True once every trace and pad script the S5 step needs is in; else load for at most budget seconds (the
+        caller runs again at once: due() says so) and False."""
+        traces, scripts = self._needs(step, sid)
+        t0 = time.perf_counter()            # the CPU time this pass spends, whatever clock the lab runs on
+        for key in scripts:
+            if key not in self.scripts:
+                self.scripts[key] = pad_script(*key)
+                if time.perf_counter() - t0 >= budget:
+                    self.job = self.job or ("scripts", None, None)
+                    return False
+        if self.job and self.job[0] == "scripts":
+            self.job = None
+        for key in traces:
+            while key not in self.loaded:
+                if self.job is None or self.job[0] != key:
+                    out = {}
+                    self.job = (key, _trace_job(key[0], key[1], key[2], key[3], key[4], out), out)
+                try:
+                    next(self.job[1])
+                except StopIteration:
+                    out = self.job[2]
+                    self.loaded[key] = dict(rows=out["rows"], path=out["path"], sha256=_sha256(out["path"]),
+                                            floor=min(out["rows"])[0])
+                    self.job = None
+                if time.perf_counter() - t0 >= budget:
+                    return all(k in self.loaded for k in traces)
+        return True
+
+    def warming(self):
+        return self.job is not None
+
+    def _trace(self, folder, profile, seat, n, seed):
+        key = (folder, profile, seat, n, seed)
+        if key not in self.loaded:          # not warmed (a plan without the barrier): load it now, at once
+            rows, path = trace_for(folder, profile, seat, n, seed)
+            self.loaded[key] = dict(rows=rows, path=path, sha256=_sha256(path), floor=min(rows)[0])
+        return self.loaded[key]
+
+    def _script(self, seed, seat, runs):
+        key = (seed, seat, runs)
+        if key not in self.scripts:
+            self.scripts[key] = pad_script(*key)
+        return self.scripts[key]
 
     # -- DECODE: nothing to stream; the expected CRC is in the step's meta --
 
@@ -307,12 +410,13 @@ class SeatRunner:
                 kind = "virtual"
             if kind in ("virtual", "watcher"):
                 tp = "watcher_slow" if kind == "watcher" else prof
-                rows, path = trace_for(self.lab.opts.traces, tp, s, fields + 64, sid)
-                traces[s] = dict(profile=tp, path=path, packets=len(rows), sha256=_sha256(path))
+                t = self._trace(self.lab.opts.traces, tp, s, fields + 64, sid)
+                rows = t["rows"]
+                traces[s] = dict(profile=tp, path=t["path"], packets=len(rows), sha256=t["sha256"])
             else:
-                rows = None
-            seats.append(dict(kind=kind, rows=rows, floor=min(x[0] for x in rows) if rows else 0.0,
-                              script=pad_script(sid, s, fields + DELAY_CAP + 64),
+                rows, t = None, None
+            seats.append(dict(kind=kind, rows=rows, floor=t["floor"] if t else 0.0,
+                              script=self._script(sid, s, fields + DELAY_CAP + 64),
                               decided={}, arrive={}, last_pad=IDLE, moved1=0, moved_more=0, presses=0,
                               pending=None))
         self.st = dict(t0=now, p=p, my=my, seats=seats, next_run=0, released=[], prev=bytes(nseats * PADW),
@@ -326,6 +430,9 @@ class SeatRunner:
                        ask=None, changes=[], delay_runs=collections.Counter(),
                        rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
                        watcher_waits=0)
+        # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
+        # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
+        self.st["rate_t0"] = self.lab.clock()
         run.helper["seats"] = dict(profile=prof, traces=traces, has_peer=has_peer, my_seat=my, seats=nseats,
                                    mode=mode, delay=d0)
         self._w("start", traces=traces, has_peer=has_peer, my_seat=my, profile=prof)
@@ -726,10 +833,11 @@ class SeatRunner:
             bytes_per_field=dict(mean=round(sum(bf) / max(1, len(bf)), 2), max=bf[-1]),
             late_first=st["late"][:64])
         com = (run.whole or {}).get("common")
-        if com and now > st["t0"]:              # the console's field rate over the window (N4: logged, not checked)
+        t0 = st.get("rate_t0", st["t0"])
+        if com and now > t0:                    # the console's field rate over the window (N4: logged, not checked)
             fields = com["end"][0] - com["start"][0]
-            fps = fields / (now - st["t0"])
-            rate = dict(console_fields=fields, window_s=round(now - st["t0"], 3), console_fps=round(fps, 2),
+            fps = fields / (now - t0)
+            rate = dict(console_fields=fields, window_s=round(now - t0, 3), console_fps=round(fps, 2),
                         console_slow=fps < 55.0)
             summary.update(rate)
             self._w("console_rate", **rate)
