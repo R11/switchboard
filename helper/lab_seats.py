@@ -102,6 +102,8 @@ WARM_SLICE_S = 0.02         # the most one loop pass spends loading them (rehear
 XBLOCK = 60                 # the cross-check's CRC points: the rows' CRC at every this many runs (1 s) at least, and at
 XPOINTS = 160               # its last; at most this many points (a helper reads a datagram 2048 bytes at most, and our
                             # pair's 18,000-field steps at every 60 runs, 300 points in JSON, never came: x_block)
+XCHECK_SHARE = 0.5          # the cross-check passes only with at least this share of the step's fields compared (the
+                            # rows both released; the disc's own floor, lab_check.SEAT_RUN_SHARE, is the same)
 XCHECK_WAIT_S = 30.0        # a paired S5 step waits this long after its window for the lab peer's rows, then fails
 XCHECK_RESEND_S = 1.0       # our rows go to the lab peer again this often until the verdict is in (datagrams)
 PEER_SEAT_S = 2.0           # a run that has waited this long on the lab peer's seat (its pad, or B's horizon) with no
@@ -1098,6 +1100,7 @@ class SeatRunner:
         key = (run.step.name, run.attempt)
         at = st["crc_at"]
         x = dict(key=key, run=run, end=end, t=now, sent=-1e9, verdict=None, final=False, peer=None, crc_at=at,
+                 fields=st["p"]["fields"],
                  rows=rows_msg(key[0], key[1], at, st["p"]["fields"], st["peer_virtual"]), paired=bool(st["paired"]),
                  peer_virtual=st["peer_virtual"])
         self.xc[key] = x
@@ -1129,9 +1132,16 @@ class SeatRunner:
         if mine["n"] < theirs["n"]:
             return
         m = theirs["n"]
-        ok = m == 0 or x["crc_at"][m - 1] == theirs["crc"]
-        v = dict(ok=ok, runs=m, n=mine["n"], peer_n=theirs["n"], by=self.lab.label)
-        if not ok:
+        same = m > 0 and x["crc_at"][m - 1] == theirs["crc"]
+        need = int(math.ceil(XCHECK_SHARE * x["fields"]))
+        ok = same and m >= need
+        v = dict(ok=ok, runs=m, n=mine["n"], peer_n=theirs["n"], by=self.lab.label, need=need)
+        if same or m == 0:
+            if not ok:              # the rows agree, but too few were compared to say the window was paired
+                v["why"] = "compared %d of %d fields' rows (at least %d: XCHECK_SHARE %.2f); %s released %d, the " \
+                           "lab peer %d (%s's verdict)" % (m, x["fields"], need, XCHECK_SHARE, self.lab.label,
+                                                          mine["n"], theirs["n"], self.lab.label)
+        else:
             blk, ours, tb = mine["block"], mine["blocks"], theirs.get("blocks", "")
             k = next((i for i in range(m // blk) if ours[8 * i:8 * i + 8] != tb[8 * i:8 * i + 8]), m // blk)
             v["first_rows"] = [k * blk, min(m, (k + 1) * blk) - 1]
@@ -1139,6 +1149,9 @@ class SeatRunner:
                 m - 1, v["first_rows"][0], v["first_rows"][1], self.lab.label)
         other = "B" if self.lab.label == "A" else "A"
         sw = [w for w in (switched(self.lab.label, mine.get("pv")), switched(other, theirs.get("pv"))) if w]
+        if sw and ok:               # one side played the peer seat virtual and the rows still agree: not paired
+            ok = v["ok"] = False
+            v["why"] = "the rows agree, but a lab peer seat was virtual (%s's verdict)" % self.lab.label
         if sw:
             v["switched"] = sw
             if not ok:
@@ -1183,8 +1196,9 @@ class SeatRunner:
         if x["final"] or now - x["t"] < XCHECK_WAIT_S:
             return False
         if x["peer_virtual"] is not None:
-            v = dict(ok=None, why="the lab peer's console left the window (its seat played as a virtual one) and "
-                                  "no verdict came")
+            pv = x["peer_virtual"]
+            v = dict(ok=False, why="the lab peer's console left the window (%s) and no verdict came" % switched(
+                self.lab.label, [pv["seat"], pv["run"]]))
         else:
             v = dict(ok=False, why="no %s from the lab peer in %.0f s" % (
                 "verdict" if x["peer"] is not None else "rows", XCHECK_WAIT_S))

@@ -17,7 +17,8 @@ What each probe must give (the disc's result, section 9's layouts as labwire dec
   XOR         every group repaired correctly
   SEAT        runs applied and close to the fields asked; hashes every period, the last ones the helper's; the
               helper's release log; the stalls joined by leg (W7); W4 exactly 0; with a lab peer, the rows the
-              same as its helper's on the runs both released, and no delay change after its first row went out
+              same as its helper's on the runs both released (at least XCHECK_SHARE of the fields), its seat never
+              virtual, and no delay change after its first row went out
   END         the totals
 """
 
@@ -174,9 +175,18 @@ class Checker:
                 p.append("the disc's hashes are not the helper's (W6)")
             elif not nh and fields >= 2 * run.params.get("period", 600):
                 p.append("no hashes from the disc")
+            # a paired window (the lab peer's seat real at its start) is done only on the cross-check's pass: not on
+            # a peer that ran it alone (ok None), nor with too few rows compared, nor with a seat that went virtual
             xc = h.get("xcheck")
-            if xc is not None and xc.get("ok") is False:
-                p.append("S5's rows differ from the lab peer's or were not compared: %s" % xc.get("why"))
+            if h.get("has_peer") and (xc is None or xc.get("ok") is not True):
+                p.append("S5's rows differ from the lab peer's or were not compared: %s" % (
+                    (xc or {}).get("why") or "no cross-check verdict"))
+            pv = h.get("peer_virtual")
+            if pv:
+                p.append("the lab peer's seat %d played as a virtual seat from run %d (run %d waited %.1f s on the lab "
+                         "peer's %s): this console played the window without it" % (
+                             pv["seat"], pv["run"], pv["run"], pv.get("waited_ms", pv.get("quiet_ms", 0)) / 1000.0,
+                             "pad" if pv.get("held", "pad") == "pad" else "schedule"))
             if h.get("delay_late"):
                 x = h["delay_late_first"][0]
                 p.append("the lab host's delay change from sample %d moved row %d, which this console had released "

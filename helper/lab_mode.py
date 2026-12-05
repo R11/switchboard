@@ -237,6 +237,7 @@ class Lab:
         self.at_since = {}
         self.at_passed = set()      # (step, attempt) barriers passed
         self.at_alone = set()       # ... of them, those that passed with no lab peer there (PEER_WAIT_S ran out)
+        self.peer_alone = set()     # (step, attempt) the lab peer ran alone: its "at" for them is stale
         self.at_sent = {}
         self.raw_ctl = None         # in a raw window: a parser for the RESULT that ends it
         self.game_plan = None       # the host's plan for the game step it is at (lab_game.py)
@@ -519,9 +520,18 @@ class Lab:
             self.gate.peer_changed()
         elif op == "at":
             key = (m.get("step"), m.get("attempt", 0))
+            if key in self.peer_alone:
+                return                  # a stale one: the peer ran that attempt alone (review of d3b0f40)
+            if key in self.at_alone:    # we ran it alone: our "at" for it is not a barrier any more
+                self._peer_send(dict(op="alone", step=key[0], attempt=key[1]))
+                return
             self.peer_state.setdefault("at", set()).add(key)
             if key in self.at_since and not m.get("reply"):
                 self._peer_send(dict(op="at", step=key[0], attempt=key[1], reply=True))  # ours may have been lost
+        elif op == "alone":
+            key = (m.get("step"), m.get("attempt", 0))
+            self.peer_alone.add(key)
+            self.peer_state.get("at", set()).discard(key)
         elif op == "game" and self.label != "A":
             self.games.on_peer(m)
         elif op == "game_ok":
@@ -578,9 +588,16 @@ class Lab:
             self.at_sent[key] = now
             self._peer_send(dict(op="at", step=step.name, attempt=attempt))
         passed = key in self.peer_state.get("at", set())
+        if not passed and key in self.peer_alone:
+            # the lab peer ran this attempt alone (its "at" for it was stale): so do we, at once (review of d3b0f40:
+            # A passed on B's "at" and played a window B had finished alone, its seat 1 virtual, "done")
+            self.log.write("events", ev="peer_ran_alone", step=step.name, attempt=attempt)
+            self.at_alone.add(key)
+            passed = True
         if not passed and now - self.at_since[key] >= PEER_WAIT_S:
             self.log.write("events", ev="peer_not_there", step=step.name, attempt=attempt)
             self.at_alone.add(key)
+            self._peer_send(dict(op="alone", step=step.name, attempt=attempt))   # our "at"s for it are stale now
             passed = True
         if passed:
             self.at_passed.add(key)

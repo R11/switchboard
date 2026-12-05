@@ -6,6 +6,7 @@ the plan, SB_LAB_CTL, the traces, the NTP readers and the bundle.
 python3 -m unittest -v test_lab_mode"""
 
 import json
+import math
 import os
 import shutil
 import socket
@@ -840,7 +841,8 @@ class Peers(LabCase):
         N the delay, with no go-back. B's console was lost (no PONG) while B's helper stayed linked, so A's seat 1
         stayed B's: the release stopped at run N, the first run that needs B's pad (released N, peer_max -1), and A's
         console ended the window on 180 silent fields. No bundle was lost; none was ever sent. A seat whose lab peer
-        sends no pad for PEER_SEAT_S plays on as a virtual seat, and the step says so."""
+        sends no pad for PEER_SEAT_S plays on as a virtual seat, and the step says so. Review of d3b0f40: it then said
+        "done", a window A played alone; it is incomplete, and its why names the seat."""
         seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
         seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
         a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
@@ -849,9 +851,11 @@ class Peers(LabCase):
         b.disc.cfg["silent_from"] = self.clock.t           # B's console is gone; its helper stays linked
         with self.assertLogs("sbhelper", level="INFO") as cm:
             self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
-        self.assertEqual(a.outcomes(), [("S0 IDENT", 0, "done"), ("S5 4 seats fixed 12", 0, "done")],
+        self.assertEqual(a.outcomes()[:2], [("S0 IDENT", 0, "done"), ("S5 4 seats fixed 12", 0, "incomplete")],
                          [r.why for r in a.lab.session.history])
+        self.assertTrue(all(o != "done" for _, _, o in a.outcomes()[1:]), a.outcomes())
         r = a.lab.session.history[1]
+        self.assertIn("seat 1 played as a virtual seat from run 12", r.why)
         h = r.helper["seats"]
         self.assertGreater(r.result["runs"], 1100)
         self.assertEqual((h["peer_virtual"]["seat"], h["peer_virtual"]["run"], h["peer_virtual"]["peer_max"]),
@@ -881,6 +885,8 @@ class Peers(LabCase):
         self.assertEqual(h["peer_virtual"]["seat"], 0, h["peer_virtual"])
         self.assertTrue([e for e in b.events("seats") if e["ev"] == "peer_seat" and e["seat"] == 0])
         self.assertNotIn("no rows from the lab peer", rb[0].why)
+        self.assertEqual(rb[0].outcome, "incomplete", rb[0].why)       # B played the window alone: not a paired one
+        self.assertIn("seat 0 played as a virtual seat from run %d" % h["peer_virtual"]["run"], rb[0].why)
 
     def _s5_hiccup(self, hold_s, drop):
         """A 4-seat fixed 30 pair whose B-to-A LAB_SEAT datagrams stop for hold_s from A's run 600: held and then
@@ -936,7 +942,9 @@ class Peers(LabCase):
         S5's barrier and ran the step alone, yet with A's seat a peer seat: B stopped at run 4 (peer_max -1). Its pads
         went to A's helper all the same, kept for "an attempt not yet begun", and A's own attempt 0, 27 s later,
         played them: 142 runs with no B in the window, then a stop. A step that runs alone has no peer seat and sends
-        none of its pads; the later attempt finds no pad from the peer and plays its seat as a virtual one."""
+        none of its pads. Review of d3b0f40: A's barrier then passed on B's "at" for the attempt B had already run
+        alone, and A's step said "done" with its seat 1 virtual from run 12. B tells A it ran that attempt alone, and
+        A runs it alone too, at once."""
         seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
         seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
         slow = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=900, stamped=1),
@@ -957,7 +965,63 @@ class Peers(LabCase):
         ra = [r for r in a.lab.session.history if r.step.name == seat.name]
         self.assertEqual([r.outcome for r in ra], ["done"], [r.why for r in ra])
         ha = ra[0].helper["seats"]
-        self.assertEqual((ha["peer_virtual"]["run"], ha["peer_virtual"]["peer_max"]), (12, -1))  # no pad of B's lone run
+        self.assertFalse(ha["has_peer"])                   # A knew B had run it alone
+        self.assertIsNone(ha["peer_virtual"])
+        self.assertEqual([(e["step"], e["attempt"]) for e in a.events() if e.get("ev") == "peer_ran_alone"],
+                         [(seat.name, 0)])
+        self.assertFalse([e for e in a.events() if e.get("ev") == "peer_not_there"])     # no PEER_WAIT_S wait
+
+    def test_s5_a_lost_alone_notice_is_not_a_paired_done(self):
+        """Review of d3b0f40: a side that ran an attempt alone answers the cross-check with ok None, and the paired side
+        took that as a pass. With B's word that it ran alone lost, A's attempt 0 runs paired on B's stale "at"; its seat
+        1 goes virtual and B's answer is "ran this attempt alone": the attempt is incomplete, and its retry runs alone."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
+        slow = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=900, stamped=1),
+                       budget=30)
+        old = lab_mode.PEER_WAIT_S
+        lab_mode.PEER_WAIT_S = 8.0
+        try:
+            a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), slow, seat],
+                             plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+            send = b.lab._peer_send
+            b.lab._peer_send = lambda m: None if m.get("op") == "alone" else send(m)     # B's notices are lost
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        finally:
+            lab_mode.PEER_WAIT_S = old
+        ra = [r for r in a.lab.session.history if r.step.name == seat.name]
+        self.assertEqual(ra[0].outcome, "incomplete", ra[0].why)
+        self.assertIn("ran this attempt alone", ra[0].why)
+        self.assertIn("seat 1 played as a virtual seat", ra[0].why)
+        self.assertEqual(ra[0].helper["seats"]["xcheck"]["ok"], None)
+        self.assertEqual(ra[-1].outcome, "done", [r.why for r in ra])
+        self.assertFalse(ra[-1].helper["seats"]["has_peer"])
+
+    def test_the_cross_check_needs_most_of_the_steps_runs(self):
+        """Review of d3b0f40: the cross-check compared the rows both sides released, so a side whose peer released
+        none (m 0: ok) or a few hundred passed with its own runs far past them. The verdict is a pass only with at least
+        XCHECK_SHARE of the step's fields compared, and says how many were."""
+        sent = []
+
+        class Lab:
+            label = "A"
+            log = None
+            _peer_send = staticmethod(sent.append)
+        r = lab_seats.SeatRunner(Lab())
+        finals = []
+        r._x_final = lambda x, v: finals.append(v)
+        fields = 1300
+        at = list(range(fields))
+        need = int(math.ceil(lab_seats.XCHECK_SHARE * fields))
+        for theirs_n, ok in ((0, False), (100, False), (need - 1, False), (need, True), (fields, True)):
+            x = dict(key=("S5 x", 0), verdict=None, final=False, crc_at=at, fields=fields,
+                     rows=lab_seats.rows_msg("S5 x", 0, at, fields),
+                     peer=lab_seats.rows_msg("S5 x", 0, at[:theirs_n], fields))
+            r._x_judge(x)
+            v = finals[-1]
+            self.assertEqual(v["ok"], ok, (theirs_n, v))
+            if not ok:
+                self.assertIn("compared %d of %d" % (theirs_n, fields), v["why"])
 
     def test_a_console_that_began_again_is_idented_again(self):
         """R11's rerun (#20, 12-05 18:06Z, sessions 1 and 3): B waited at a sync step's barrier for A; its Saturn went
@@ -1004,7 +1068,14 @@ class Peers(LabCase):
         self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
         self.assertEqual(b.outcomes()[2:], [("S0 IDENT again", 0, "done"), (seat.name, 1, "done")],
                          [r.why for r in b.lab.session.history])
-        self.assertEqual(a.outcomes()[1:], [(seat.name, 0, "done")], [r.why for r in a.lab.session.history])
+        # A played attempt 0 on with B's seat virtual from the reset: not a paired window (review of d3b0f40), so it
+        # is incomplete, and A's retry runs with B's
+        self.assertEqual(a.outcomes()[1:], [(seat.name, 0, "incomplete"), (seat.name, 1, "done")],
+                         [r.why for r in a.lab.session.history])
+        self.assertIn("seat 1 played as a virtual seat", a.lab.session.history[1].why)
+        h1 = a.lab.session.history[2].helper["seats"]
+        self.assertTrue(h1["has_peer"] and h1["peer_virtual"] is None and h1["xcheck"]["ok"], h1.get("xcheck"))
+        self.assertEqual(h1["crcs"], b.lab.session.history[3].helper["seats"]["crcs"])
 
     def test_s5_adaptive_raises_and_lowers_on_both_consoles_at_the_same_run(self):
         """#20, 22:58Z: S5's adaptive delay (#28's ask on the lab timeline). The lab host decides, B follows its
