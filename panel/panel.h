@@ -11,16 +11,33 @@
 
 /* Pressed edges for panel_input. */
 enum { PANEL_UP = 0x01, PANEL_DOWN = 0x02, PANEL_LEFT = 0x04, PANEL_RIGHT = 0x08,
-       PANEL_A = 0x10, PANEL_B = 0x20, PANEL_C = 0x40, PANEL_START = 0x80 };
+       PANEL_A = 0x10, PANEL_B = 0x20, PANEL_C = 0x40, PANEL_START = 0x80,
+       PANEL_QUIT = 0x200 };          /* A+B+C+Start held together: the program sees held buttons, the panel edges */
 
 /* Text colours: list ink, a greyed row, and caption text (on the title bar and the back screen). */
 enum { PANEL_INK = 0, PANEL_GREY = 1, PANEL_CAPTION = 2 };
 
 #define PANEL_ROW_W    31             /* characters in a list row */
 #define PANEL_MAX_ROWS 64
+#ifndef SB_FRONT_AETHER
 #define PANEL_LIST_X   32             /* the list's first character; the cursor glyph sits 16 pixels left */
 #define PANEL_LIST_Y   24
 #define PANEL_LIST_ROWS 23            /* 8-pixel rows between the caption and the footer */
+#define PANEL_LIST_PITCH 8            /* a row's height */
+#define PANEL_WIN_X    8              /* the list's window */
+#define PANEL_WIN_Y    8
+#define PANEL_WIN_W    304
+#define PANEL_WIN_H    216
+#else                                 /* FRONT=aether: the window inside a TV's title-safe area (x 16..303, y 12..211) */
+#define PANEL_LIST_X   36
+#define PANEL_LIST_Y   34
+#define PANEL_LIST_ROWS 18
+#define PANEL_LIST_PITCH 9            /* the 8x8 font and a line between rows */
+#define PANEL_WIN_X    16
+#define PANEL_WIN_Y    14
+#define PANEL_WIN_W    288
+#define PANEL_WIN_H    196
+#endif
 #define PANEL_CAPTION_MAX 48          /* a progress caption breaks under its bar, so it may be longer than a row */
 
 typedef struct {
@@ -29,15 +46,29 @@ typedef struct {
     char     text[PANEL_ROW_W + 1];
 } panel_row_t;
 
+/* (FRONT=aether) A status card in place of a window (a program whose panel_draw_t has `card`): the busy and message
+ * screens, and panel_start_only's wait line. Any field may be NULL. The program lays it out (fits, wraps, centres). */
+enum { PANEL_CARD_BUSY, PANEL_CARD_MESSAGE, PANEL_CARD_START };
+typedef struct {
+    uint8_t     kind;
+    const char* title;        /* the game */
+    const char* status;       /* the step, or a message's text */
+    const char* detail;       /* a quieter line: who it waits for */
+    const char* hint;         /* the buttons */
+} panel_card_t;
+
 /* The program's screen, in 320x224 pixels. One window per screen; begin..end brackets a whole screen. */
 typedef struct {
     void* user;
     void (*begin)(void* u);
     void (*window)(void* u, int x, int y, int w, int h);       /* filled box with a bevel and a title bar */
     void (*text)(void* u, int x, int y, int colour, const char* s);
-    /* rows[0..n) at (x, y + 8 i); cursor: the row with the cursor glyph at x - 16, or -1 */
+    /* rows[0..n) at (x, y + PANEL_LIST_PITCH i); cursor: the row with the cursor glyph at x - 16, or -1 */
     void (*list)(void* u, int x, int y, const panel_row_t* rows, int n, int cursor);
     void (*end)(void* u);
+#ifdef SB_FRONT_AETHER
+    void (*card)(void* u, const panel_card_t* c);              /* NULL: the busy and message screens are windows */
+#endif
 } panel_draw_t;
 
 /* What only the program knows. Any hook may be NULL. */
@@ -78,7 +109,8 @@ enum { PANEL_EV_NONE = 0,
        PANEL_EV_RENAME,       /* "Change your name": the program asks for one, then panel_set_online */
        PANEL_EV_NAMED,        /* the panel's own editor: set panel_name(); then panel_set_online */
        PANEL_EV_EXIT,         /* host->exit_row */
-       PANEL_EV_OFFLINE };    /* host->offline_rows[p->offline_pick] */
+       PANEL_EV_OFFLINE,      /* host->offline_rows[p->offline_pick] */
+       PANEL_EV_RETURN };     /* panel_start_only: the start ended or was left; back to the menu that booted us */
 
 typedef struct {
     const panel_host_t* host;
@@ -111,6 +143,7 @@ typedef struct {
     char        edit[13];             /* the name editor */
     uint8_t     edit_pos;
     uint8_t     offline_pick;
+    uint8_t     start_only;           /* panel_start_only: 1 waiting, 2 the start is over (PANEL_EV_RETURN next) */
 
     int         screen, stack[4], stack_sel[4], stack_kind[4], depth;
     uint32_t    stack_arg[4];
@@ -138,6 +171,9 @@ int  panel_asking(const panel_t* p);         /* the Accept/Decline prompt is up 
 uint32_t panel_loading(const panel_t* p);    /* the disc a helper is loading here (0: none) */
 const char* panel_name(const panel_t* p);    /* the name the panel's editor finished with (PANEL_EV_NAMED) */
 void panel_rename(panel_t* p);               /* opens the panel's name editor over the current screen */
+/* A disc booted for its room's start with a menu to go back to: only a wait line, never the lobby or the room.
+ * panel_input then answers PANEL_EV_RETURN once the start is cancelled or gone, or on PANEL_QUIT. */
+void panel_start_only(panel_t* p, int on);
 const char* panel_title(panel_t* p, uint32_t id);
 
 #endif

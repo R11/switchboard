@@ -243,6 +243,7 @@ LS_RATE = 0xA8              # how often the hook sends: A8, frame low byte, runs
 LS_RESET = 0xA9             # the hook resets the console (SMPC SYSRES): A9, 52, 53, check; only to a hook whose LEAD has 40
 LS_LEAD_RESET = 0x40        # LEAD: the hook takes LS_RESET
 LS_LEAD_LEAVE = 0x80        # LEAD: this packet's pad is A+B+C+Start: our player leaves the game (we idle the pad)
+LS_LEAVE_HOLD_S = 8.0       # a leave acts on its release, or this long after the press (a console in a wait shows none)
 LS_END_SWITCH = 2           # LS_END reason: the host switches the room's game; every console leaves at the stop frame
 LS_STOP_S = 8.0             # the host waits this long for every console to reach the stop frame, then ends anyway
 LS_RATE_S = 0.5             # ... sent this often until the hook's LEAD says it took it
@@ -273,6 +274,8 @@ LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for wa
 LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
 LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
 LS_RTT_STALE_S = 10.0       # a wait this long after the last: the round trip restarts from the lower of the two
+LS_LOOP_RUNS = 600          # a seat's loop: its last this many bundles' times from its pad in to the bundle back ...
+LS_LOOP_Q = 0.95            # ... this share of them, plus its modem's round trip
 LS_DELAY_MIN = 2
 LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches before it lowers the delay
 LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
@@ -304,6 +307,8 @@ START_LOAD_S = 60.0         # a room's host is asked what to do about the consol
 START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelled
 START_COUNT_S = 5.0         # a room's Start counts down this long before the load starts, whoever hosts
 LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends
+LS_BOOT_RETRY_S = 30.0      # our Saturn said GO and its game sent no run in this long: load its disc again, once
+LS_NO_SHOW_S = 90.0         # host: a seat with no pad for its first run this long into the session plays as an idle pad
 LS_HEALTH_S = 2.0
 LS_UNKNOWN = 0xFFFF
 SAVE_MAX = 4096             # a disc's shared save (SBL BupDir, 36 bytes, then the data)
@@ -333,11 +338,9 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
                                                                     # disc WARCRAFT II XBAND takes the default)
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
-# the lockstep discs by match id (games.json; test_manifest keeps them equal): titles from Aether are display names
+# the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x885D2558: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
-                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0xAF77040D: "WINTER HEAT 4P",
-                 0xEA46156B: "GUNGRIFFON II 2P", 0x30B82B15: "THREE DIRTY DWARVES 3P", 0x154E45FB: "KERIOTOSSE 4P",
-                 0x1EFA9C56: "WARCRAFT II 2P"}
+                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0xAF77040D: "WINTER HEAT 4P"}
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -802,6 +805,7 @@ class Links:
         self.on_game_over = lambda game, why: None      # a game our Saturn was playing ended
         self.hook_reset = lambda game: False            # a switch to game: our Saturn's hook resets it (no launcher)
         self.leave_to_room = lambda: False              # our Saturn leaves its game: True when we load the lobby disc
+        self.retry_boot = lambda game: None             # our Saturn's game never ran: how its disc loads again, or None
         self.reset_needed = False                       # a switch left our Saturn in the old game: its player resets
         self.drop_line = lambda why: None               # end the local call (the Server's)
         self.drain_saturn = lambda: None                # read what our Saturn sent that is still unread (the Server's)
@@ -2818,6 +2822,9 @@ class LsRelay:
         self.breaks = 0                 # a change waits for this many bundles in a row equal to the last (0: never)
         self.quiet = 0                  # bundles in a row equal to the one before (a sync point counts as a break)
         self.bundles = collections.OrderedDict()
+        self.pframes = {}               # frame bundled -> the pad frame it plays (a repeat: the one it repeats)
+        self.arrived = {}               # pad frame -> when each source's pad for it came in
+        self.leads = {}                 # pad frame bundled -> each source's lead, s, on the last played pad in
         self.dead = set()               # sources given up on (they never hold a frame)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
         self.hashes = {}                # frame -> {source: hash}
@@ -2835,6 +2842,7 @@ class LsRelay:
         self.first_t = {}               # frame -> when its first pad came in
         self.late_sum, self.late_n, self.last_mark = [0.0] * self.nsrc, [0] * self.nsrc, [0] * self.nsrc
         self.lined_up = False           # every seat has reached its first run: bundle 0 goes out
+        self.t_start = clock()
 
     def remap(self, ports):
         """Ports play these sources from the next frame bundled on (absent ports stay unplugged). Returns that frame,
@@ -2860,6 +2868,7 @@ class LsRelay:
             self.first_t[frame] = now
         if row[src] is None:
             row[src] = ls_pad(pad, self.width)
+            self.arrived.setdefault(frame, [None] * self.nsrc)[src] = now
             self.late_sum[src] += now - self.first_t[frame]
             self.late_n[src] += 1
             if frame == self.pnext and not self.missing():
@@ -2913,6 +2922,7 @@ class LsRelay:
             at_break = self.quiet >= self.breaks
             if self.repeat and self.next and self.pnext >= self.delay and at_break:
                 self.bundles[self.next] = self.bundles[self.next - 1]
+                self.pframes[self.next] = self.pframes.get(self.next - 1)
                 self.repeat -= 1
                 self.shift += 1
                 self.changed = self.next
@@ -2925,6 +2935,7 @@ class LsRelay:
             f = self.pnext
             row = self.pads.pop(f, [None] * self.nsrc)
             self.first_t.pop(f, None)
+            arr = self.arrived.pop(f, None)
             sync = LS_SYNC[self.width]
             pads = []
             for p, s in enumerate(self.ports):
@@ -2952,8 +2963,12 @@ class LsRelay:
                 continue
             self.quiet = max(self.quiet + 1, self.breaks) if syncing else self.quiet + 1 if same else 0
             self.bundles[self.next] = b
+            self.pframes[self.next] = f
+            last = max([arr[s] for s in self._played() if arr[s] is not None] or [None]) if arr else None
+            if last is not None:
+                self.leads[f] = [None if t is None else max(0.0, last - t) for t in arr]
             while len(self.bundles) > LS_KEEP:
-                self.bundles.popitem(last=False)
+                self.leads.pop(self.pframes.pop(self.bundles.popitem(last=False)[0], None), None)
             self.next += 1
             self.pnext += 1
             out.append(self.next - 1)
@@ -2971,6 +2986,12 @@ class LsRelay:
         return "; checks first differed: %s; %s differed %d times" % (
             ", ".join(one(p) for p in LS_PARTS if p not in LS_HINTS), "/".join(LS_HINTS), self.hints) + \
             "".join(" (first %s)" % one(p) for p in LS_HINTS if p in self.part_first)
+
+    def lead_of(self, frame, src):
+        """How long before the last played pad in for the pad frame bundle `frame` plays this source's came in, s
+        (None: not known). A console ahead of the session waits that long at the host, and no delay covers it."""
+        ld = self.leads.get(self.pframes.get(frame))
+        return ld[src] if ld is not None and isinstance(src, int) and src < len(ld) else None
 
     def heard_from(self, src):
         self.heard[src] = self.clock()
@@ -2995,7 +3016,22 @@ class LsRelay:
         self.dead.update(gone)
         return gone
 
+    def check_no_show(self, own):
+        """Sources newly given up on before bundle 0: no pad for their first run LS_NO_SHOW_S into the session while
+        another seat's is in (a game that never booted). Never once bundle 0 is out, and never our own."""
+        if self.lined_up or self.clock() - self.t_start < LS_NO_SHOW_S:
+            return []
+        gone = self.missing()
+        if len(gone) == len(self._played()):
+            return []
+        # with no source played, emit() would bundle without end
+        gone = [s for s in gone if s != own]
+        self.dead.update(gone)
+        return gone
+
     def put_hash(self, src, frame, h):
+        if src in self.dead:
+            return
         if isinstance(src, int):
             self.consoles.add(src)
         if frame < self.next - LS_KEEP:
@@ -3040,6 +3076,9 @@ class LsFeed:
         self.sent = 0                   # the next bundle to send the Saturn
         self.credit = 0
         self.sent_at = {}
+        self.pframe = {}                # bundle frame -> the pad frame it plays, as the host said (the delay moves)
+        self.lead = {}                  # bundle frame -> how long our pad for it waited at the host for the last one
+        self.pad_t = {}                 # pad frame -> when our Saturn's pad for it reached us
         self.lead_sum = self.lead_n = self.unsent = 0    # bundles already sent past each run when it began
         self.up_bytes = self.down_bytes = self.packets = self.naks = self.gaps = self.resent = 0
         self.aux_raw = {}
@@ -3055,15 +3094,19 @@ class LsFeed:
         self.v2, self.queue, self.queue_v2 = False, LS_QUEUE, LS_QUEUE2
         self.probe_t = None
         self.waiting = None             # the run our Saturn said it waits for
-        self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it
+        self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it (the modem)
         self.rtt_t = 0.0                # when the last wait was measured
-        self.need = 0                   # frames of input delay its round trip asks for (0: it has not waited)
+        self.loops = collections.deque(maxlen=LS_LOOP_RUNS)   # each bundle: our pad in to it back, less our lead
+        self.loop = None                # at the last wait: LS_LOOP_Q of those plus the modem's round trip
+        self.need = 0                   # frames of input delay its loop asks for (0: it has not waited)
         self.waits = 0                  # waits measured: the host takes `need` afresh when this changes
         self.wait_run = 0               # the run of the last one
         self.v3 = False                 # its hook took a LS_RATE: its packets carry LEAD
         self.every = False              # its hook says it sends every run
         self.can_reset = False          # its hook takes LS_RESET
         self.leaving = False            # its player pressed A+B+C+Start: its pad is idle from that run on
+        self.leave_t = None             # when it was pressed
+        self.leave_down = False         # LEAD's leave bit in its latest packet for a current run
         self.fast = False               # its round trip was short once: every run from then on, unless ...
         self.slow_line = False          # ... sending every run filled its line: rare until it is fast again
         self.slow_n = self.fast_n = 0   # round trips in a row past LS_SLOW_RTT / under LS_FAST_RTT
@@ -3103,7 +3146,7 @@ class LsFeed:
                 self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
             if lead is not None:
-                self._lead(max(r, self.run), lead)
+                self._lead(max(r, self.run), lead, now, r >= self.run)
             if self.leaving:
                 pad = 0
             if r < self.run:
@@ -3128,11 +3171,14 @@ class LsFeed:
             if self.run >= 0 and r > self.run + 1:
                 self.gaps += r - self.run - 1
                 out += [(q + self.delay, self.pad) for q in range(self.run + 1, r)]
+                for q in range(self.run + 1, r):
+                    self._pad_in(q + self.delay, now)
             self.run, self.pad = r, pad
             if now - self.fps_mark[0] >= 1.0:
                 self.fps = (r - self.fps_mark[1]) / (now - self.fps_mark[0])
                 self.fps_mark = (now, r)
             out.append((r + self.delay, pad))
+            self._pad_in(r + self.delay, now)
             self.lead_sum += max(0, self.sent - r)
             self.lead_n += 1
             self.unsent += self.sent <= r
@@ -3147,9 +3193,20 @@ class LsFeed:
                     self.aux_raw[k] = v
         return out
 
-    def add(self, frame, row):
+    def _pad_in(self, pf, now):
+        self.pad_t.setdefault(pf, now)
+        self.pad_t.pop(pf - LS_KEEP, None)
+
+    def add(self, frame, row, pframe=None, lead=None):
+        """Bundle `frame`, which plays pad frame `pframe`; our pad for it waited `lead` s at the host for the last one
+        in (None: not known; its first copy says)."""
         if frame >= self.have:
             self.bundles[frame] = bytes(row)
+            if pframe is not None and lead is not None and frame not in self.pframe:
+                self.pframe[frame], self.lead[frame] = pframe, lead
+                pad = self.pad_t.get(pframe)
+                if pad is not None and (self.load_t is None or pad > self.load_t):
+                    self.loops.append(max(0.0, self.clock() - pad - lead))
         while self.have in self.bundles:
             b = self.bundles[self.have]
             if self.p1_start is None and self.have >= self.delay and b and self.width != LS_TRANSPORT and \
@@ -3162,15 +3219,19 @@ class LsFeed:
                 self.digests.append((self.have, self.digest.hexdigest()[:16]))
         for f in [f for f in self.bundles if f < self.sent - LS_KEEP]:
             del self.bundles[f]
+            self.pframe.pop(f, None)
+            self.lead.pop(f, None)
 
-    def _lead(self, run, lead):
+    def _lead(self, run, lead, now, current):
         if not self.v3:
             log.info("lockstep: our Saturn's hook takes LS_RATE (A4)")
         self.v3, self.every = True, bool(lead & LS_LEAD_EVERY)
         self.can_reset = bool(lead & LS_LEAD_RESET)
         if lead & LS_LEAD_LEAVE and not self.leaving:
-            self.leaving = True
+            self.leaving, self.leave_t = True, now
             log.info("lockstep: our player pressed A+B+C+Start at run %d: leaving the game", run)
+        if current:                     # a keepalive's old run carries pad 0, not a release
+            self.leave_down = bool(lead & LS_LEAD_LEAVE)
         if lead & LS_LEAD_NONE == LS_LEAD_NONE:
             return
         if self.held_from is None:
@@ -3178,6 +3239,10 @@ class LsFeed:
         self.held.append((run, lead & LS_LEAD_NONE))
         while self.held and self.held[0][0] < run - LS_LOWER_RUNS:
             self.held.popleft()
+
+    def leave_held(self, now):
+        """Its player still holds A+B+C+Start, at most LS_LEAVE_HOLD_S from the press."""
+        return self.leave_down and self.leave_t is not None and now - self.leave_t < LS_LEAVE_HOLD_S
 
     def spare(self):
         """(fewest bundles its hook held at a step, the first run that covers) over the last LS_LOWER_RUNS runs, or
@@ -3208,8 +3273,11 @@ class LsFeed:
         return self.fast and not self.slow_line
 
     def _waited(self, now):
-        """Our Saturn's wait for a bundle ended: a round trip from when we sent it (an A5 hook says so only with its next
-        run, so the game's own time is in it)."""
+        """Our Saturn's wait for a bundle ended (an A5 hook says so only with its next run, so the game's own time is in
+        it): the modem's round trip, from when we sent the bundle, which paces the line. The ask is the loop the input
+        delay must cover: our pad in to the bundle that plays it back from the host (less our lead on the last pad in
+        there), LS_LOOP_Q of the last LS_LOOP_RUNS bundles' (`add`), plus that round trip. A wait that spans a load
+        measures nothing, and a pad in before a load is no loop."""
         sent = self.sent_at.get(self.waiting)
         if sent is not None and self.load_t is not None and sent <= self.load_t:
             log.info("lockstep: a wait on run %d spans a load (%.0f ms): not a round trip", self.waiting,
@@ -3223,8 +3291,15 @@ class LsFeed:
             self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
             self.rtt_t = now
             self.fast = self.fast or self.rtt <= LS_FAST_RTT
+            if self.loops:
+                # every bundle's time back, not this wait's: a wait happens only on a bundle later than the delay
+                # covers, so a loop timed on waits alone is the delay or more and the ask would climb to the cap
+                q = sorted(self.loops)
+                self.loop = q[min(len(q) - 1, int(LS_LOOP_Q * len(q)))] + self.rtt
             rare = self.v2 and not self.every
-            self.need = int(math.ceil(self.rtt * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * rare
+            # a rare hook's pad reaches us up to LS_UPK - 1 runs after its run: the loop misses that much
+            ask = max(self.loop or 0.0, self.rtt)
+            self.need = int(math.ceil(ask * max(self.fps, 1.0))) + LS_DELAY_MARGIN + (LS_UPK - 1) * rare
             self.waits += 1
             self.wait_run = self.waiting
             self.slow_n = self.slow_n + 1 if x > LS_SLOW_RTT else 0
@@ -3346,7 +3421,11 @@ class Lockstep:
         self.relay = None
         self.feed = None
         self.pending = None             # START body for our Saturn's next POLL
+        self.start_body = None          # ... as first made: given again after the boot retry (reattach)
         self.active = False             # our Saturn said GO: its bytes are game frames
+        self.go_t = None
+        self.boot_retry = None          # when its disc was loaded again (LS_BOOT_RETRY_S)
+        self.reload_sent = False        # ... a Satiator's switchboard was sent its LOAD (once)
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
         self.host_hid = None
         self.recv = {}                  # helper id -> its seat, or None for a watcher (host)
@@ -3374,6 +3453,7 @@ class Lockstep:
         self.shared = None              # the session's shared save (b"": the host has none); None: no shared save
         self.stop = None                # every console leaves at this frame: dict(frame, game, t, done callback)
         self.left = False               # our player's A+B+C+Start was acted on
+        self.end_after = None           # (why, tell): the game ended; we end once our player's A+B+C+Start is up
         self.runs = {}                  # source -> its Saturn's latest run, from its LS_IN (host)
         self.save_buf = None            # a seat: the host's save as it arrives
         self.save_got, self.save_crc = set(), 0
@@ -3540,6 +3620,7 @@ class Lockstep:
         # after the name: the session seed, the same on every seat (a switchboard that predates it ignores it)
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
             bytes(12 - len(nm)) + struct.pack(">I", ls_session_seed(sid))
+        self.start_body = self.pending
         self.t0 = self.L.clock()
         log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
                  "POLL", sid, "seat %d" % (src + 1) if src < seats else "watching", seats, delay, game, width,
@@ -3549,7 +3630,8 @@ class Lockstep:
         if not self.pending or game != self.game:
             return False
         self.pending, self.active = None, True
-        self.mark = (self.L.clock(), 0, 0, 0)
+        self.go_t = self.L.clock()
+        self.mark = (self.go_t, 0, 0, 0)
         L = self.L
         if self.rcfg and L.want == game:
             L.want_done_t = max(L.want_t, L.want_done_t)
@@ -3557,6 +3639,30 @@ class Lockstep:
         log.info("lockstep %08X: our Saturn said GO", self.sid)
         self.L.set_local(where=W_PLAYING, partner=self.host_hid if not self.host else self.L.hid)
         return True
+
+    def _boot_check(self, now):
+        """Our Saturn said GO LS_BOOT_RETRY_S ago and its game has sent no run: load its disc again, once."""
+        if not self.active or self.feed.run >= 0 or self.boot_retry is not None or now - self.go_t < LS_BOOT_RETRY_S:
+            return
+        self.boot_retry = now
+        how = self.L.retry_boot(self.game)
+        log.info("lockstep %08X: our Saturn's game sent no run in %.0f s after GO; %s", self.sid, LS_BOOT_RETRY_S,
+                 "its disc loads again (%s)" % how if how else "nothing here can load its disc again")
+
+    def reattach(self):
+        """Our Saturn is back on the call (HELLO, or its call ended) after the boot retry, its game never having run:
+        a seat's session waits for it with START again. False otherwise (the caller ends the session as before)."""
+        if self.sid is None or self.host or self.boot_retry is None or self.feed.run >= 0 or self.solo or \
+                self.stop is not None:
+            return False
+        if self.active:
+            log.info("lockstep %08X: our Saturn is back before its game ran: START again on its next POLL", self.sid)
+        self.pending, self.active, self.t0 = self.start_body, False, self.L.clock()
+        return True
+
+    def reloading(self):
+        """The game our Saturn must boot again after the boot retry (a LOAD for a Satiator), else 0."""
+        return self.game if self.sid is not None and self.boot_retry is not None and self.pending else 0
 
     def end(self, why, tell=True, over=True):
         if self.sid is None:
@@ -3603,6 +3709,19 @@ class Lockstep:
             self.L.reset_needed = True          # nothing here can reset it: its player must
             log.info("lockstep %08X: our Saturn leaves at run %d (stop frame %s); its hook cannot reset it", self.sid,
                      f.run, stop["frame"])
+
+    def on_release(self, why=None, tell=True):
+        """Our player's leave, and an end of the game (why), act once A+B+C+Start is up: a console reset with it held
+        boots to the BIOS CD player."""
+        if why:
+            self.end_after = (why, tell)
+        f = self.feed
+        if f is not None and f.leave_held(self.L.clock()):
+            return
+        if self.end_after:
+            self.end(*self.end_after)
+        elif f is not None and f.leaving and not self.left:
+            self.our_player_left()
 
     def our_player_left(self):
         """Our player pressed A+B+C+Start (the hook's LEAD): the host (the room's host whenever it plays) ends the game
@@ -3658,7 +3777,7 @@ class Lockstep:
                 if p and p.sess:
                     self.L._send(D_LS_STOP, body, p)
         late = self._stopped()
-        if late and now - st["t"] < LS_STOP_S:
+        if late and now - st["t"] < LS_STOP_S or self.feed is not None and self.feed.leave_held(now):
             return
         if late:
             log.info("lockstep %08X: %s did not reach frame %d in %.0f s; the switch goes on", self.sid,
@@ -3690,7 +3809,7 @@ class Lockstep:
             return "Press START on your Saturn to begin"
         return "Waiting for %s to press START" % name
 
-    def seat_left(self, src, why):
+    def seat_left(self, src, why, news=("%s left - playing on as an idle pad", "%s left: an idle pad now")):
         """Host: a console left the game; the rest play on with an idle pad in its port, if it plays one."""
         name = self._src_name(src)
         port = self.relay.ports.index(src) if src in self.relay.ports else None
@@ -3699,7 +3818,7 @@ class Lockstep:
             return
         log.info("lockstep %08X: seat %d (%s): %s at frame %d; it plays on as an idle pad", self.sid, port + 1, name, why,
                  self.relay.next)
-        self.L.rooms.game_news("%s left - playing on as an idle pad" % name, "%s left: an idle pad now" % name)
+        self.L.rooms.game_news(news[0] % name, news[1] % name)
 
     def seat_gone(self, seat):
         """Whether a seat of our session has been given up on (it plays as an idle pad): the host's own count, else its
@@ -3720,11 +3839,11 @@ class Lockstep:
             s += ", delay %d" % self.health["delay"]
         if f:
             s += "; our Saturn: run %d, %d packets, %d B up, %d B down, lead %.1f, %d runs began before their " \
-                 "bundle was sent, %d go-backs (%d bundles resent), %d runs filled, %d bad packets, round trip %s, hook %s; its " \
+                 "bundle was sent, %d go-backs (%d bundles resent), %d runs filled, %d bad packets, round trip %s, loop %s, hook %s; its " \
                  "counts: stalls %d, drops %d, rx errors %d" % (
                      f.run, f.packets, f.up_bytes, f.down_bytes, f.lead_sum / max(1, f.lead_n), f.unsent, f.naks,
                      f.resent, f.gaps, f.parser.bad, "%.0f ms" % (f.rtt * 1000) if f.rtt else "unknown",
-                     f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
+                     "%.0f ms" % (f.loop * 1000) if f.loop else "unknown", f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
         if self.relay:
             r = self.relay
             s += "; desyncs %d%s%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
@@ -3742,10 +3861,9 @@ class Lockstep:
             return
         new = f.feed(data)
         self.stats[self.src] = dict(f.aux)
-        if f.leaving and not self.left:
-            self.our_player_left()
-            if self.feed is None:
-                return
+        self.on_release()
+        if self.feed is None:
+            return
         if self.host:
             for frame, pad in new:
                 self.relay.put(self.src, frame, pad)
@@ -3789,7 +3907,7 @@ class Lockstep:
         if self.t_first is None:
             self.t_first = self.L.clock()
         for fr in frames:
-            self.feed.add(fr, self.relay.bundles[fr])
+            self.feed.add(fr, self.relay.bundles[fr], self.relay.pframes.get(fr), self.relay.lead_of(fr, self.src))
         for hid in self.recv:
             self._send_bundles(hid, max(self.have.get(hid, 0), self.relay.next - LS_REDUNDANT))
         self.pump()
@@ -3803,9 +3921,12 @@ class Lockstep:
         if p is None or not p.sess or first < 0 or src in r.dead:
             return
         rows = [r.bundles[f] for f in range(first, min(r.next, first + 32))]
-        # after the rows: the next pad frame, which runs behind the bundles once the host has added delay
+        # after the rows: the next pad frame, which runs behind the bundles once the host has added delay; then the
+        # seat's lead on each row, ms (FFFF: not known)
+        lead = lambda f: r.lead_of(f, src)      # noqa: E731
         self.L._send(D_LS_BUNDLE, struct.pack(">IIBB", self.sid, first, len(rows), r.seats) + b"".join(rows) +
-                     struct.pack(">I", r.pnext), p)
+                     struct.pack(">I", r.pnext) + b"".join(struct.pack(">H", 0xFFFF if lead(f) is None else min(
+                         int(lead(f) * 1000), 0xFFFE)) for f in range(first, first + len(rows))), p)
 
     def _on_in(self, p, body):
         if not self.host or len(body) < 18:
@@ -3876,11 +3997,19 @@ class Lockstep:
         row = seats * self.width
         if sid != self.sid or seats != self.seats or len(body) < 10 + n * row:
             return
+        # the trailer is the pad frame after the host's newest bundle; with fewer than 32 rows that is our last row, so
+        # each row plays that less the rows after it (a row before a change made within this packet is out by the
+        # change: each frame keeps its first copy's, and that is mostly the one sent as it was bundled)
+        pnext = struct.unpack(">I", body[10 + n * row:14 + n * row])[0] if len(body) >= 14 + n * row else None
+        shift = first + n - pnext if pnext is not None and n < 32 else None
+        off = 14 + n * row             # then our lead on each row (an older host: none)
+        leads = struct.unpack(">%dH" % n, body[off:off + 2 * n]) if len(body) >= off + 2 * n else (0xFFFF,) * n
         for i in range(n):
-            self.feed.add(first + i, body[10 + i * row:10 + (i + 1) * row])
+            self.feed.add(first + i, body[10 + i * row:10 + (i + 1) * row], None if shift is None else first + i - shift,
+                          None if leads[i] == 0xFFFF else leads[i] / 1000.0)
         self.host_next = max(self.host_next, first + n)
-        if len(body) >= 14 + n * row:
-            self.host_pnext = max(self.host_pnext or 0, struct.unpack(">I", body[10 + n * row:14 + n * row])[0])
+        if pnext is not None:
+            self.host_pnext = max(self.host_pnext or 0, pnext)
         self.pump()
 
     def _solo(self):
@@ -3966,9 +4095,9 @@ class Lockstep:
                     self._emit()
             elif p.hid == self.host_hid and not self.solo:
                 if self.stop is not None:
-                    self.end("the host switches the game", tell=False)
+                    self.on_release("the host switches the game", tell=False)
                 elif self.rcfg is not None and self.rcfg["sid"] == self.sid:
-                    self.end("the host ended the room's game", tell=False)     # everyone goes back to the room
+                    self.on_release("the host ended the room's game", tell=False)     # back to the room
                 else:
                     self._go_solo("the host ended the session")
 
@@ -4015,7 +4144,10 @@ class Lockstep:
         links = dict(self.links_of)
         if f and self.src is not None:
             links[self.src] = f.link()
-        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead]
+        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
+        # queue move nothing; if it cannot keep up it waits on its own)
+        played = set(r._played())
+        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
         if not consoles or any(s not in links for s in consoles):
             return
         if self.fixed is not None:
@@ -4265,9 +4397,15 @@ class Lockstep:
         self._try_start(now)
         if self.sid is None:
             return
-        if self.pending and now - self.t0 >= LS_PENDING_S:
-            self.end("our Saturn did not take the START in %.0f s" % LS_PENDING_S)
+        # After the boot retry the console reloads or is reset and calls back: wait as long as the host's no-show rule.
+        since, limit = (self.t0, LS_PENDING_S) if self.boot_retry is None else (self.boot_retry, LS_NO_SHOW_S)
+        if self.pending and now - since >= limit:
+            self.end("our Saturn did not take the START in %.0f s" % limit)
             return
+        self.on_release()
+        if self.sid is None:
+            return
+        self._boot_check(now)
         if self.host:
             if now >= self.next_start:
                 self.next_start = now + LS_START_S
@@ -4283,6 +4421,9 @@ class Lockstep:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
+            for src in self.relay.check_no_show(self.src):
+                self.seat_left(src, "no pad for its first run in %.0f s" % LS_NO_SHOW_S,
+                               ("%s didn't load - playing on without them", "%s didn't load: playing on"))
             self._adapt_delay()
             self._emit()
             if now >= self.next_health:
@@ -4526,6 +4667,7 @@ class Rooms:
         self.declined = set()           # rids whose invite we declined (until the host invites again)
         self.note = (0, 0.0)            # (code, until): the last refusal a host sent us
         self.news = (0, "", 0.0, "")    # (seq, text, until, short): what just happened in our room, for our player
+        self.news_held = False          # our Saturn is going back to its menu: news waits for the menu's ROOM?
         self.mate = None                # the other seat of a relay game this room started
         self.cur = None                 # (rid, stamp, game, sid): the start we are in, until it ends here
         self.switching = None           # (rid, game): we host it and every console is leaving its game for this one
@@ -4658,7 +4800,7 @@ class Rooms:
     def _tell(self, text, short=None):
         """News for our own player: text on the page, short (if given) on the Saturn's room screen."""
         seq = self.news[0] % 255 + 1
-        self.news = (seq, text, self.L.clock() + NEWS_S, short or text)
+        self.news = (seq, text, float("inf") if self.news_held else self.L.clock() + NEWS_S, short or text)
         log.info("news: %s", text)
 
     def _say(self, r, text, me_too=True):
@@ -4678,6 +4820,13 @@ class Rooms:
     def news_now(self, short=False):
         seq, text, until, brief = self.news
         return (seq, brief if short else text) if seq and self.L.clock() < until else (0, "")
+
+    def hold_news(self):
+        """Our Saturn goes back to its menu: what just happened waits for the menu's first ROOM?, then NEWS_S more."""
+        seq, text, until, brief = self.news
+        self.news_held = True
+        if seq and self.L.clock() < until:
+            self.news = (seq, text, float("inf"), brief)
 
     def _flags(self, r):
         now = self.L.clock()
@@ -4866,7 +5015,7 @@ class Rooms:
             if L.ls.rcfg is not None and L.ls.rcfg["sid"] == sid:
                 L.ls.rcfg = None
             if L.ls.sid == sid:
-                L.ls.end(why)
+                L.ls.on_release(why)
         if L.patch is not None and not L.patch.active and L.patch.game == game:
             L.end_patch(why)
         if L.want == game:
@@ -5582,7 +5731,7 @@ class Rooms:
         L = self.L
         if st:
             if L.ls is not None and L.ls.sid is not None and L.ls.sid == st["sid"]:
-                L.ls.end(why)
+                L.ls.on_release(why)
             elif st["kind"] != K_LOCKSTEP and L.patch is not None and L.patch.game == st["game"]:
                 L.end_patch(why)
         if self.cur and st and self.cur[1] == st["stamp"]:
@@ -5874,6 +6023,9 @@ class Rooms:
         rows = self.room_rows()
         head, tail = self.room_head(), self.room_tail()
         gen = self.gen("room", (head, rows, tail))
+        self.news_held = False
+        if self.news[2] == float("inf"):
+            self.news = self.news[:2] + (self.L.clock() + NEWS_S,) + self.news[3:]
         if start:
             tail = tail[:2]
         room = MAX_LEN - 2 - 1 - len(head) - 3 - len(tail)
@@ -6416,6 +6568,7 @@ class LinkTest:
         self.echo_mark = {}
         self.next_report = now + LT_REPORT_S
         self.peers_sig, self.peers_at = None, 0.0
+        self.peers_wake = 0.0           # an unchanged list's next check by time (events are checked as they come)
         self.sweep = []
 
     # -- the call --
@@ -6721,7 +6874,7 @@ class LinkTest:
     def next_due(self):
         if not self.active:
             return None
-        return max(0.0, min(self.next_report, self.peers_at + LT_PEERS_MIN_S) - self.clock())
+        return max(0.0, min(self.next_report, max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake)) - self.clock())
 
     def tick(self):
         if not self.active:
@@ -6730,8 +6883,13 @@ class LinkTest:
         if now >= self.peers_at + LT_PEERS_MIN_S:
             body = self._peers_body()
             if body != self.peers_sig or now >= self.peers_at + LT_PEERS_S:
-                self.peers_sig, self.peers_at = body, now
+                self.peers_sig, self.peers_at, self.peers_wake = body, now, 0.0
                 self._ctl_out(LTC_PEERS, body)
+            else:
+                # Unchanged: every step still looks (a peer's packet or state change goes out on the step that brought
+                # it), but nothing wakes select for it until the resend or a peer's packets going stale.
+                stale = [t + LT_FRESH_S for _, t in self.from_peer.values() if now - t < LT_FRESH_S]
+                self.peers_wake = min([self.peers_at + LT_PEERS_S] + stale)
         if now < self.next_report:
             return
         self.next_report = now + LT_REPORT_S
@@ -7013,6 +7171,7 @@ class Helper:
             links.on_game_over = self._game_over
             links.hook_reset = self._hook_resets
             links.leave_to_room = self._leave_to_room
+            links.retry_boot = self._retry_boot
             links.games_source = self.games_source
             links.set_local(name=self.player.load())
 
@@ -7057,19 +7216,33 @@ class Helper:
             log.info("%s %08X: our Saturn is told to load it", what, game)
             return
         g = self.shelf.find(game) if self.client_games is None else None
-        if g and self.launcher and self.launcher.available():
-            try:
-                self.launcher.write_mgl(self.shelf.mgl_path(g["cue"]))
-            except OSError as e:
-                log.warning("partner's pick %08X: cannot write %s: %s", game, self.launcher.mgl, e)
-                return
-            self.launch_lobby = 0
-            self.launch_at = self.clock() + LAUNCH_DELAY_S
-            self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
+        if self._load_here(g, game, what):
             self.links.want_launch = True
-            log.info("%s %08X %s: loading %s", what, game, g["title"], self.shelf.mgl_path(g["cue"]))
-        else:
+        elif not (g and self.launcher and self.launcher.available()):
             log.info("%s %08X: %s", what, game, "not in our online folder" if not g else "the player swaps the disc")
+
+    def _load_here(self, g, game, what):
+        """A MiSTer with game's disc (g, its shelf entry) loads it: load_core shortly. False: it cannot."""
+        if not (g and self.launcher and self.launcher.available()):
+            return False
+        try:
+            self.launcher.write_mgl(self.shelf.mgl_path(g["cue"]))
+        except OSError as e:
+            log.warning("%s %08X: cannot write %s: %s", what, game, self.launcher.mgl, e)
+            return False
+        self.launch_lobby = 0
+        self.launch_at = self.clock() + LAUNCH_DELAY_S
+        self.launch_until, self.launch_waited = self.launch_at + LAUNCH_WAIT_S, False
+        log.info("%s %08X %s: loading %s", what, game, g["title"], self.shelf.mgl_path(g["cue"]))
+        return True
+
+    def _retry_boot(self, game):
+        """Our Saturn's game never ran after GO: load its disc again. Returns how, or None (nothing here can)."""
+        if self._load_here(self.shelf.find(game) if self.client_games is None else None, game, "boot retry"):
+            return "load_core"
+        if self.saturn_caps & CAP_LOADS_DISCS or self.sat_menu:
+            return "LOAD once its switchboard calls back"
+        return None
 
     def _unstart(self, game):
         """The room's start for game ended before it began here: a load not sent yet stays unsent."""
@@ -7317,7 +7490,7 @@ class Helper:
         self.lt.end("local call ended")
         if call.get("hello"):
             self.saturn_caps, self.load = 0, None
-        if self.links and self.links.ls and self.links.ls.active:
+        if self.links and self.links.ls and not self.links.ls.reattach() and self.links.ls.active:
             self.links.ls.end("local call ended")
         pt = self.links.patch if self.links else None
         if pt and pt.active and (call.get("hello") or call.get("resumed")):
@@ -7337,7 +7510,9 @@ class Helper:
             return struct.pack(">IB", game, why) + _pack_str("", TITLE_MAX) + _pack_str("", 12)
         L = self.links
         p = L.partner_peer() if L else None
-        if not ((L is not None and L.want == game) if p is not None or why == LOAD_PARTNER else self.pick == game):
+        again = L is not None and L.ls is not None and L.ls.reloading() == game
+        if not again and not ((L is not None and L.want == game) if p is not None or why == LOAD_PARTNER else
+                              self.pick == game):
             self.load = None
             return None
         title = (self.client_games or {}).get(game) or (L.title_for(game) if L else "") or SHORT_TITLES.get(game, "")
@@ -7384,6 +7559,8 @@ class Helper:
             self.load = None
         L = self.links
         if game == LOBBY_PICK:
+            if L:
+                L.rooms.hold_news()
             self.return_sent = call["returning"] = True
             log.info("LOADING the menu: our Saturn goes back to the menu that launched its disc (%s)",
                      "it cannot" if status == LD_FAILED else "returning")
@@ -7500,7 +7677,7 @@ class Helper:
                 L.loading = L.want_launch = L.reset_needed = False
                 if not again:
                     L.end_patch("re-attach")
-                    if L.ls and L.ls.active:
+                    if L.ls and not L.ls.reattach() and L.ls.active:
                         L.ls.end("our Saturn re-attached")
                     L.clear_ready("HELLO", forget=ver < LOBBY_SATURN_VERSION)
                 L.my_save, L.save_due = None, bool(caps & CAP_SAVE)
@@ -7517,6 +7694,10 @@ class Helper:
                 else:
                     self.load = (L.want, LOAD_PARTNER)
                     log.info("pending start %08X: our Saturn loads it (LOAD on its next POLL)", L.want)
+            reboot = L.ls.reloading() if L and L.ls else 0
+            if caps & CAP_LOADS_DISCS and reboot and reboot != self.game and not L.ls.reload_sent:
+                self.load, L.ls.reload_sent = (reboot, LOAD_PARTNER), True
+                log.info("boot retry %08X: our Saturn loads it again (LOAD on its next POLL)", reboot)
             if L and L.returning and self.game and caps & CAP_MENU_RETURN and not self.return_sent and \
                     (self.sat_menu or caps & CAP_LOADS_DISCS):
                 self.load = (LOBBY_PICK, LOAD_RETURN)
@@ -7576,8 +7757,9 @@ class Helper:
                     not (self.load and self.load[0] == LOBBY_PICK):
                 self.links.set_returning(False)
             start = self.links.start_body() if self.links else None
-            if self.links and self.links.ls and self.links.ls.pending and not self.links.ls.save_wait:
-                start = self.links.ls.pending
+            ls = self.links.ls if self.links else None
+            if ls and ls.pending and not ls.save_wait and ls.game == self.game:
+                start = ls.pending
             if start:
                 return encode(T_START, seq, start)
             load = self._load_body()

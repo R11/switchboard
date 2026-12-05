@@ -26,6 +26,8 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | `mkdesc.py` | the `.desc` format from libsatiator's `satiator.h` (public domain), not from the menu's MPL `cue2desc.c` |
 | `panel/`, `lobby/screen.c` | the layout, wording and window box follow our Online panel in satiator-menu |
 | `xos_launch.c` | rebuilds the state that XBAND OS leaves behind, worked out from the XBAND.BIN of the H7 disc |
+| `aether/` | Aether's front end (`FRONT=aether`), from Aether's `online/front`: BSD-3-Clause, Aether's notice |
+| `aether/aether_mark.c` | generated; its glyphs are drawn from Montserrat and Noto Sans JP, SIL Open Font License 1.1, see [`aether/OFL.txt`](../aether/OFL.txt) |
 | `patches/*/hook.c`, `patches/*/mk*.py` | ours; they patch each game's code at fixed addresses in your image |
 | `patches/warcraft-ii/` | Aether's XBAND library for the WarCraft II XBAND build RC2 (BSD-3-Clause, Aether's notice); RC2 is an md5-checked input, never in this repository |
 | `patches/keriotosse/ker_logic.h`, `ker_cdda.h`, `ker_abi.h` | xbandpatcher's Keriotosse port (`glue/ports/keriotosse/`, the same names); BSD-3-Clause, Aether's notice |
@@ -35,12 +37,16 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | `patches/three-dirty-dwarves/tdd_logic.h` | xbandpatcher's Three Dirty Dwarves port (`glue/ports/three_dirty_dwarves/tdd_logic.h`), the functions the hook calls, unchanged; BSD-3-Clause, Aether's notice |
 | `patches/three-dirty-dwarves/hook.c`, `mk3dd.py` | Aether's port of the XBAND build val12 (BSD-3-Clause, Aether's notice); its hook sites, thunks and game addresses follow xbandpatcher's val12 port; val12 is an md5-checked input, never in this repository |
 | `patches/three-dirty-dwarves/` (the rest) | Aether's, BSD-3-Clause, Aether's notice |
+| `tools/flirt_parse.py` | the FLIRT `.sig` parser from NWMonster's ApplySig (LGPL-3.0), which comes from thebabush's nampa and radare2, ported to Python 3; stays LGPL-3.0 (texts in `tools/LICENSE-LGPL-3.0` and `tools/LICENSE-GPL-3.0`, which the LGPL builds on). FLIRT is Hex-Rays' format |
+| `tools/flirt_scan.py` | Aether's scanner; LGPL-3.0, as its matcher follows ApplySig's `match_node_pattern` / `match_module` / `match_node` |
+| `tools/` (the rest) | Aether's signature scanner and census scripts (BSD-3-Clause, Aether's notice) |
 | `patches/gungriffon-ii/` | Aether's Online patch (BSD-3-Clause, Aether's notice) of eaudunord's Gungriffon II XBAND build G5; G5 itself is an md5-checked input (`mkg5.py`), never in this repository |
 
 ## Never in this repository
 
 - Game images, BIOS files, and the discs the patcher makes, which contain the game.
 - Sega's XBAND/H2H library files (`lib/`, gitignored).
+- FLIRT signature packs such as the CWX Saturn pack that `tools/flirt_scan.py` reads; bring your own.
 - The PATCH-YOUR-OWN kit as packed by `rig/patchkit.sh`, because its `lib/` holds Sega's files. Share the
   scripts and the built `bin/` only.
 

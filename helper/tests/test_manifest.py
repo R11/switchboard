@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """games.json against mkonline.py's GAMES and the helper's ROOM_GAMES, and mkmanifest.py on discs.
-/usr/bin/python3 -m unittest -v test_manifest   (SB_ONLINE_DISCS=<built online folder> also rebuilds the file)"""
+/usr/bin/python3 -m unittest -v test_manifest   (SB_ONLINE_DISCS=<built online folder> also rebuilds the file;
+SB_ONLINE_DISCS_AETHER=<the FRONT=aether build's> with it)"""
 
 import collections
 import json
@@ -37,10 +38,12 @@ class Schema(unittest.TestCase):
         self.assertRegex(m["switchboard"]["version"], r"^(\d{6}|dev)$")
         self.assertRegex(m["switchboard"]["commit"], r"^[0-9a-f]{7,40}$")
         keys = ["disc", "match_id", "name", "disc_title", "method", "seats", "min_players", "players_per_saturn",
-                "source", "track01_md5"]
+                "source", "track01_md5", "track01_md5_aether"]
         for d in m["discs"]:
             self.assertEqual(list(d), keys, d["disc"])
             self.assertRegex(d["track01_md5"], MD5)
+            if d["track01_md5_aether"] is not None:
+                self.assertRegex(d["track01_md5_aether"], MD5)
             self.assertTrue(d["name"])
             if d["method"] == "none":
                 continue
@@ -53,9 +56,17 @@ class Schema(unittest.TestCase):
         ids = [d["match_id"] for d in m["discs"] if d["match_id"]]
         self.assertEqual(len(ids), len(set(ids)))
 
-    def test_every_mkonline_game_exactly_once(self):
+    def test_every_release_game_exactly_once(self):
         got = collections.Counter(d["disc"] for d in committed()["discs"])
-        self.assertEqual(got, collections.Counter(list(GAMES) + list(mkmanifest.NO_GAME)))
+        self.assertEqual(got, collections.Counter(mkmanifest.RELEASE + list(mkmanifest.NO_GAME)))
+
+    def test_only_retail_sources(self):
+        for n, g in GAMES.items():
+            if "XBAND build" in g.source:
+                self.assertFalse(g.retail, n)
+        for d in committed()["discs"]:
+            if d["disc"] in GAMES:
+                self.assertTrue(GAMES[d["disc"]].retail, d["disc"])
 
     def test_agrees_with_mkonline_and_the_helper(self):
         for d in committed()["discs"]:
@@ -79,27 +90,62 @@ class Generator(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.aether = os.path.join(self.dir, "aether")
         self.m = committed()
         self.version = self.m["switchboard"]["version"]
         for d in self.m["discs"]:
             self.disc(d)
+            self.disc(d, root=self.aether, fill=b"\x22")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
 
-    def disc(self, d, version=None, title=None):
-        folder = os.path.join(self.dir, d["disc"])
+    def disc(self, d, version=None, title=None, root=None, fill=b"\x11", match_id=None):
+        folder = os.path.join(root or self.dir, d["disc"])
         shutil.rmtree(folder, ignore_errors=True)
         if d["match_id"] is None:
             return test_games.make_lobby_disc(folder, d["disc"])
-        image = b"\0" * 100 + b"\0v" + (version or self.version).encode() + b"\0" + b"\x11" * 300
-        return test_games.make_disc(folder, d["disc"], int(d["match_id"], 16), title or d["disc_title"], image=image)
+        image = b"\0" * 100 + b"\0v" + (version or self.version).encode() + b"\0" + fill * 300
+        return test_games.make_disc(folder, d["disc"], match_id or int(d["match_id"], 16), title or d["disc_title"],
+                                    image=image)
 
     def test_rebuilds_the_committed_file(self):
-        got = mkmanifest.manifest(self.dir, self.m["switchboard"]["commit"])
+        got = mkmanifest.manifest(self.dir, self.m["switchboard"]["commit"], aether=self.aether)
         for a, b in zip(got["discs"], self.m["discs"]):
-            b["track01_md5"] = a["track01_md5"]       # the synthetic discs' bytes are not the release's
+            for k in ("track01_md5", "track01_md5_aether"):
+                b[k] = a[k]       # the synthetic discs' bytes are not the release's
         self.assertEqual(mkmanifest.dumps(got), mkmanifest.dumps(self.m))
+
+    def test_aether_front_gets_its_own_md5_and_the_same_ids(self):
+        got = mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)["discs"]
+        plain = mkmanifest.manifest(self.dir, "abc1234")["discs"]
+        for a, p in zip(got, plain):
+            self.assertIsNone(p["track01_md5_aether"])
+            self.assertEqual((a["match_id"], a["track01_md5"]), (p["match_id"], p["track01_md5"]))
+            if a["match_id"] is not None:
+                self.assertRegex(a["track01_md5_aether"], MD5)
+                self.assertNotEqual(a["track01_md5_aether"], a["track01_md5"], a["disc"])
+
+    def test_aether_front_with_another_match_id_refused(self):
+        wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
+        self.disc(wh, root=self.aether, fill=b"\x22", match_id=int(wh["match_id"], 16) ^ 1)
+        with self.assertRaises(SystemExit):
+            mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)
+
+    def test_aether_front_of_another_build_refused(self):
+        self.disc(self.m["discs"][0], version="991231", root=self.aether, fill=b"\x22")
+        with self.assertRaises(SystemExit):
+            mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)
+
+    def test_check_tells_the_front_that_was_built(self):
+        m = mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)
+        self.assertEqual(set(f for _, f in mkmanifest.check(self.dir, m)), {"switchboard"})
+        got = dict(mkmanifest.check(self.aether, m))
+        self.assertEqual(set(got[d] for d in got if d not in mkmanifest.NO_GAME), {"aether"})
+        self.assertEqual(len(got), len(m["discs"]))
+        wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
+        self.disc(wh, root=self.aether, fill=b"\x33")
+        self.assertIsNone(dict(mkmanifest.check(self.aether, m))["SBWH4"])
 
     def test_two_builds_refused(self):
         self.disc(self.m["discs"][0], version="991231")
@@ -112,6 +158,12 @@ class Generator(unittest.TestCase):
         with self.assertRaises(SystemExit):
             mkmanifest.manifest(self.dir, "abc1234")
 
+    def test_disc_from_an_xband_build_refused(self):
+        for disc, gid, title in (("SBLB", 0x299ABC16, "LAST BRONX"), ("SBGG2", 0xEA46156B, "GUNGRIFFON II 2P")):
+            self.disc({"disc": disc, "match_id": "%08X" % gid, "disc_title": title})
+            with self.assertRaises(SystemExit):
+                mkmanifest.entry(self.dir, disc)
+
     def test_title_the_helper_does_not_lockstep_refused(self):
         wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
         self.disc(wh, title="WINTER HEAT")      # the helper's rooms would give it two relay seats
@@ -123,7 +175,8 @@ class Generator(unittest.TestCase):
 class Release(unittest.TestCase):
     def test_committed_file_is_what_the_discs_give(self):
         m = committed()
-        got = mkmanifest.dumps(mkmanifest.manifest(os.environ["SB_ONLINE_DISCS"], m["switchboard"]["commit"]))
+        got = mkmanifest.dumps(mkmanifest.manifest(os.environ["SB_ONLINE_DISCS"], m["switchboard"]["commit"],
+                                                   aether=os.environ.get("SB_ONLINE_DISCS_AETHER")))
         with open(FILE, encoding="utf-8") as f:
             self.assertEqual(got, f.read())
 

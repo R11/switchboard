@@ -21,7 +21,7 @@ LEAD = sb.LS_LEAD_RESET | sb.LS_LEAD_NONE
 
 
 class Switch(test_rooms.Rooms):
-    def room3(self, names=("A", "B", "C"), game=BM, launcher=()):
+    def room3(self, names=("A", "B", "C"), game=BM, launcher=(), count=0.0):
         """A room playing a lockstep game; out[name] is what each helper sent its Saturn. launcher: names whose helper
         loads discs itself (a MiSTer): their hook is never told to reset."""
         ls = self.group(*names, games=GAMES)
@@ -40,7 +40,7 @@ class Switch(test_rooms.Rooms):
             self.advance(0.5)
         self.until(lambda: len(a.rooms.room().members) == len(ls), 5, "joined")
         self.assertEqual(a.rooms.start()[0], 0)
-        self.advance(1.0)
+        self.advance(1.0 + count)
         for l in ls:
             l.set_local(game=game, where=sb.W_SWITCHBOARD, title=GAMES[game])
         self.advance(2.0)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Make the switchboard's online discs from your own disc images.
 
-  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDHL, SBTANK, SBWH4, SBLB, ... or 'list')
-  mkonline.py all SOURCE_DIR OUTDIR      every known image found under SOURCE_DIR
+  mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDHL, SBTANK, SBWH4, SBVON, ... or 'list')
+  mkonline.py all SOURCE_DIR OUTDIR      every release disc's image found under SOURCE_DIR
 
 Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
 SOURCE and OUTDIR share a drive, else copies), and out.desc: the Satiator's description of the image, which a disc's
@@ -42,17 +42,17 @@ def hook(patch, short):
 
 
 # name: display name (menus, folders, games.json), source image, its Track 01 md5, patch step or None, mkdisc args,
-# Track 01 md5 made with this kit's image
-Game = namedtuple("Game", "name source md5 patch args ref")
+# Track 01 md5 made with this kit's image, retail: False for a disc made from an XBAND build (not in a release)
+Game = namedtuple("Game", "name source md5 patch args ref retail", defaults=(True,))
 GAMES = {
     "SBLB": Game("Last Bronx (USA)", "Last Bronx (USA), XBAND build H9 IP1",
-                 "9deca82a8b8fefdbeb17194be2aab93d", None, [], "fcd3d9eade5dec44359f36994829fa4e"),
+                 "9deca82a8b8fefdbeb17194be2aab93d", None, [], "fcd3d9eade5dec44359f36994829fa4e", False),
     "SBTOUGE": Game("Touge King The Spirits (Japan)", "Touge King The Spirits (Japan), XBAND build H11",
-                    "b837cfc1e395c3e536f2bf5f8fed6e15", None, [], "274c3826fcea3e59608c07479ae7f60b"),
+                    "b837cfc1e395c3e536f2bf5f8fed6e15", None, [], "274c3826fcea3e59608c07479ae7f60b", False),
     "SBHERC": Game("Herc's Adventures (USA)", "Herc's Adventures (USA), XBAND build H6",
-                   "9b35764647e96c9978ccc3da715d112a", None, [], "9d6c17e1ca2d2cee0c45aa80fa92828a"),
+                   "9b35764647e96c9978ccc3da715d112a", None, [], "9d6c17e1ca2d2cee0c45aa80fa92828a", False),
     "SBKERIO": Game("Keriotosse! (Japan)", "Keriotosse! (Japan), XBAND build val6 rc r2",
-                    "b64aef883ceef277aa764575357b142b", None, [], "eb1be3ffebeeaa5af387bc698e344b0a"),
+                    "b64aef883ceef277aa764575357b142b", None, [], "eb1be3ffebeeaa5af387bc698e344b0a", False),
     "SBVON": Game("Virtual-On for SegaNet (Japan)", "Virtual-On for SegaNet (Japan)",
                   "9a7754533f9ff9fe8715b0e57655a04e", None, ["--dial", "#160#", "--wait", "#060#"],
                   "565b7d20a7cffb67c047264ece702071"),
@@ -104,16 +104,16 @@ GAMES = {
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
-                  SB + ["--mailbox", "06005FFC"], None),
+                  SB + ["--mailbox", "06005FFC"], None, False),
     "SBTDD3": Game("Three Dirty Dwarves 3P (USA)", "Three Dirty Dwarves (USA), XBAND build val12",
                    "d90aadb743651196713b5780a5bb7639", ("three-dirty-dwarves/mk3dd.py", "tdd3", []),
-                   SB + ["--mailbox", "060FC0FC"], None),
+                   SB + ["--mailbox", "060FC0FC"], None, False),
     "SBKER4": Game("Keriotosse! 4P (Japan)", "Keriotosse! (Japan), XBAND build K10a",
                    "d0fc4bbcf3741c69739ef2a160dfa4fd", ("keriotosse/mkker4.py", "ker4", []),
-                   SB + ["--mailbox", "060F3BFC"], None),
+                   SB + ["--mailbox", "060F3BFC"], None, False),
     "SBWC2": Game("WarCraft II 2P (USA)", "WarCraft II (USA), XBAND build RC2",
                   "5c03a0c3748e338d2cadc5173dd3dbe6", ("warcraft-ii/mkwc2.py", "wc2", []),
-                  SB + ["--mailbox", "002E5DBC"], None),
+                  SB + ["--mailbox", "002E5DBC"], None, False),
 }
 
 
@@ -148,7 +148,7 @@ def need(path, how):
 
 
 def make(name, cue, out, force=False):
-    _, title, want_in, patch, args, want_out = GAMES[name]
+    title, want_in, patch, args, want_out = GAMES[name][1:6]
     ref = need(IMAGE, "run ./build.sh") == REF_IMAGES["switchboard"]
     if patch:
         script, short, extra = patch
@@ -203,14 +203,14 @@ def main():
     g = a.game.upper()
     if g == "LIST" or not a.source or not a.outdir:
         for n, v in GAMES.items():
-            print("%-8s %-50s Track 01 md5 %s" % (n, v.source, v.md5))
+            print("%-8s %-50s Track 01 md5 %s%s" % (n, v.source, v.md5, "" if v.retail else "  (not in a release)"))
         return
     Path(a.outdir).mkdir(parents=True, exist_ok=True)
     if g != "ALL":
         if g not in GAMES:
             raise SystemExit("unknown game %s (mkonline.py list)" % a.game)
         sys.exit(0 if make(g, a.source, a.outdir, a.force) else 1)
-    by_md5 = {v.md5: n for n, v in GAMES.items()}
+    by_md5 = {v.md5: n for n, v in GAMES.items() if v.retail}
     found = {}
     for cue in sorted(Path(a.source).rglob("*.cue")):
         try:
@@ -220,7 +220,7 @@ def main():
         if n and n not in found:
             found[n] = cue
     ok = True
-    for n in GAMES:
+    for n in (n for n, v in GAMES.items() if v.retail):
         if n in found:
             ok &= make(n, found[n], a.outdir)
         else:

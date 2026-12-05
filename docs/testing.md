@@ -10,6 +10,7 @@ python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms te
 python3 -m unittest test_e2e test_web test_dial      # several helpers and a local matchmaker
 python3 prove_fail.py                                # every helper mutation must be caught (about 40 min)
 ./py37.sh                                            # the suites under Python 3.7 in Docker (the DreamPi's python3)
+cd ../../tools/tests && python3 -m unittest test_sigtools   # the signature and census tools
 ```
 
 Each hook's `patches/<game>/test_hook.py` runs the game in Beetle. It needs the rig below, a `HARNESS=1` build of
@@ -86,15 +87,15 @@ Players for a bench run beside a real console: `rig/botround.py start --host R11
 discs through their own fake MiSTer_cmd (`rig/fakemister.py`), so they follow the room exactly as a MiSTer does, and
 follow R11 into its rooms (`ctl status`, `ctl [BOT3] idle|select|walk|play|leave|join|lobby|pause RUN|resume`;
 `selftest` runs a Mac-only round). `rig/macemu.py start` is a player in Beetle on the Mac: the lobby disc from an online
-folder (`--online`, default /tmp/macemu/online: SBLOBBY plus the game discs), no cartridge (`rig/beetle_probe.py`), paced
+folder (`--online`, default /tmp/macemu/online: SBLOBBY plus the game discs), no cartridge (`emu/beetle_probe.py`), paced
 at 59.94 frames/s, its helper's loads followed by a disc swap and reset, and a live pad (`ctl tap A`, `ctl play`, `ctl shot`,
 `ctl peek ADDR N`); its companion page is on the Mac's LAN address, port 7927 (http://10.0.0.22:7927/ on the bench; the page never listens on 127.0.0.1); `--helper rig/sbdiag.py` runs it with the lockstep instruments
 (state hashes logged, a hold at the first desync, RAM dumps from a `DIAG=1` Bomberman hook build). `rig/kit.py` prints the Beetle kit the rig uses (RIG, else
 Saturn_NetLink main's netlink/beetle-modem once it has a built core, local/bios and a .venv, else the receive-calls worktree).
 
-Modem lines: `rig/dlink.py --line BPS,MS` (and macemu.py's) models the call and the Saturn's own modem, which hands the
+Modem lines: `emu/dlink.py --line BPS,MS` (and macemu.py's) models the call and the Saturn's own modem, which hands the
 UART a byte per character at the UART's rate (14400: 1440 B/s) with no flow control, so a game that reads its FIFO too
-seldom overruns it (rig/modemline.py). `rig/botround.py --line BPS,MS` makes each bot a console behind such a call
+seldom overruns it (emu/modemline.py). `rig/botround.py --line BPS,MS` makes each bot a console behind such a call
 (rig/hookbot.py: paced fields, the Bomberman hook's v3 wire, its FIFO read once a field); `ctl busy` is a busy player.
 `rig/bomb10.py run OUT` sets up a ten-seat Bomberman room (Satiator and MiSTer-style consoles in Beetle, bots, the real
 MiSTer) on those lines and reports each console's link, hook counts, delays and digests. `rig/realsat.py` (Satiator-menu players in Beetle; lsroom, dtbench, whbench and modebench build on it) boots the menu
@@ -108,7 +109,11 @@ in one battle fall below real time on the bench Mac (a hook waiting for a bundle
 `helper/sbhelper.py` (Python 3, stdlib only) runs beside the daemon or netlink.py and answers the switchboard's local call to `7926` (notes/design.md). At boot the switchboard re-attaches to a helper call left up, or dials one; with no helper the panel offers the disc's own calls (join a waiting player, wait for one, an address on the disc) and the way back to the Satiator menu. Phase 2: the helper holds UDP links to other players' helpers (port 20011). FIND PLAYERS meets one through saturn.dreampipe.net in room -1, which the server accepts and no game's dial string can reach, using the installed netlink.py's own requests; links then stay up on a 1/s keepalive across disc swaps, are shown lost after 15 s of silence, and end with a BYE on hang-up. The helper keeps its identity and recent peers in `sbhelper_state.json` beside the player file, so a restarted helper relinks to them without the matchmaker. Phase 3: select a player in the same game and choose to play; when both have chosen, the helpers agree roles and seed, the call is relayed raw to that one peer, today's agreement runs end to end, and the game launches. Quit, a reset or a disc swap re-attaches to the helper on the same call, with the links still held. Phase 5: a launched game's own redial (after carrier loss) dials `7926`, not the disc's matchmaking number; the helper holds the relay while the call is down, drops the partner's call too, and joins the redialled call back to the same peer. When a newcomer links through a find, the helper it reached introduces it to the players that helper has played a game with (and them to it), and nobody else; every link needs a secret token agreed at first contact or vouched for in an introduction, and every datagram is authenticated (notes/design.md 3).
 
 
-`rig/peer.py` runs a headless player (its own helper and a scripted Saturn) for bench runs with more than two players. `rig/fakemm.py` stands in for the matchmaker and STUN for bench rehearsals (`[helper] args = --matchmaker ... --stun ...`). Helpers started by `rig/peer.py`, `rig/dlink.py` and the e2e tests bind their peer links to 127.0.0.1 and announce there (`SBHELPER_UDP_HOST`, `SBHELPER_LAN_ADDR`), so a Mac-only run puts nothing on the LAN; give `--real-lan` (and `fakemm.py --host 10.0.0.22`) on a bench with a real MiSTer or DreamPi.
+`emu/tests` checks the emulator launcher `emu/sbemu.py` against fakes (`python3 -m unittest test_sbemu test_dlink`
+there; `SBEMU_TEST_NLB=<Saturn_NetLink netlink/bridge>` also runs emu/dlink.py with the real daemon), and
+`emu/tests/prove_fail.py` breaks the launcher one way at a time to show each test can fail.
+
+`rig/peer.py` runs a headless player (its own helper and a scripted Saturn) for bench runs with more than two players. `rig/fakemm.py` stands in for the matchmaker and STUN for bench rehearsals (`[helper] args = --matchmaker ... --stun ...`). Helpers started by `rig/peer.py`, `emu/dlink.py` and the e2e tests bind their peer links to 127.0.0.1 and announce there (`SBHELPER_UDP_HOST`, `SBHELPER_LAN_ADDR`), so a Mac-only run puts nothing on the LAN; give `--real-lan` (and `fakemm.py --host 10.0.0.22`) on a bench with a real MiSTer or DreamPi.
 
 Games: the helper lists the switchboard discs (a cue whose XBAND/XBAND.BIN carries mkdisc's payload) under the Saturn games folders it finds (`/media/fat/Saturn`, `/media/fat/games/Saturn`, the USB ones), or under `--games DIR` / `SBHELPER_GAMES`, and keeps the last list in `sbhelper_games.json`. With `/dev/MiSTer_cmd` present (`--mister-cmd`), a pick writes `/media/fat/_Console/.sbhelper.mgl` (a dot-file the core picker does not list; `--mgl-dir`, core `--rbf _Console/SaturnNetLink`) and sends `load_core`; the new disc's switchboard re-attaches on the same call. MiSTer Main makes a new `/dev/MiSTer_cmd` each time it restarts for a core, so the helper sends nothing more until that FIFO has changed, and anything else that writes it (a screenshot script) should open it non-blocking and retry: a blocking open during a core load waits on the old FIFO forever.
 

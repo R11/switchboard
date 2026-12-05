@@ -768,7 +768,7 @@ def main():
     ap.add_argument("--stun")
     ap.add_argument("--host-standin")
     ap.add_argument("--line", metavar="BPS,MS", help="each bot a console behind a modem call (rig/hookbot.py: paced, the "
-                    "hook's v3 wire, rig/modemline.py's line, a 14400 DTE into a 16-byte FIFO); without it the old "
+                    "hook's v3 wire, emu/modemline.py's line, a 14400 DTE into a 16-byte FIFO); without it the old "
                     "direct link, unpaced")
     ap.add_argument("--line-for", action="append", default=[], metavar="NAME=BPS,MS", help="one bot's own line")
     a = ap.parse_args()

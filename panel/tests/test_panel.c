@@ -1942,6 +1942,84 @@ static void test_delay_mode(void)
     }
 }
 
+/* A disc booted for its room's start, with the Satiator menu to go back to (panel_start_only). */
+static void start_only(uint8_t phase, int hosting)
+{
+    bm_start(phase, hosting);
+    panel_start_only(&P, 1);
+    CHECK(panel_poll(&P) == 1, "poll");
+}
+
+static void test_start_only(void)
+{
+    start("start only: a wait line while the others load; no room, no lobby, no asks");
+    start_only(SB_PH_LOADING, 0);
+    draw();
+    CHECK(shot.n_rows == 0 && shot.cursor == -2, "no list drawn (%d rows)", shot.n_rows);
+    CHECK(!strcmp(shot.text[0], "SATURN BOMBERMAN"), "title '%s'", shot.text[0]);
+    CHECK(!strcmp(shot.text[1], "Waiting for PEER to load"), "line '%s'", shot.text[1]);
+    CHECK(!strcmp(shot.text[2], "A+B+C+Start: leave"), "hint '%s'", shot.text[2]);
+    fake_room(5, SB_RF_INVITED, DH, 12, "MAC", 1);
+    CHECK(panel_poll(&P) == 1 && !panel_asking(&P), "an invite does not pop up");
+    CHECK(panel_input(&P, PANEL_A) == PANEL_EV_NONE && panel_input(&P, PANEL_B) == PANEL_EV_NONE &&
+          panel_input(&P, PANEL_START) == PANEL_EV_NONE, "single buttons do nothing");
+    fake.room.row[2].flags = SB_M_LOADED;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    draw();
+    CHECK(!strcmp(shot.text[1], "Everyone is in - starting"), "line '%s'", shot.text[1]);
+
+    start("start only: the host cancelled: back to the menu at once, once");
+    start_only(SB_PH_LOADING, 0);
+    CHECK(panel_input(&P, 0) == PANEL_EV_NONE, "still loading");
+    fake.room.phase = SB_PH_IDLE;
+    fake.room.news_seq = 9;
+    strcpy(fake.room.news, "MAC cancelled the start");
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(panel_input(&P, 0) == PANEL_EV_RETURN, "the start is over: back to the menu");
+    CHECK(panel_input(&P, 0) == PANEL_EV_NONE && !P.start_only, "once; then the panel is the full one again");
+
+    start("start only: the start timed out (no longer in the room, or a lapse): back to the menu");
+    start_only(SB_PH_WAITING, 0);
+    draw();
+    CHECK(!strcmp(shot.text[1], "PEER did not load"), "line '%s'", shot.text[1]);
+    CHECK(panel_input(&P, 0) == PANEL_EV_NONE, "waiting on the host");
+    fake.room.handle = 0;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1 && panel_input(&P, 0) == PANEL_EV_RETURN, "out of the room: back");
+
+    start("start only: the host's countdown is not the end of the start");
+    start_only(SB_PH_IDLE, 1);
+    CHECK(panel_input(&P, 0) == PANEL_EV_RETURN, "an idle room with no countdown is over");
+    start("start only: (countdown)");
+    bm_start(SB_PH_IDLE, 1);
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    sbc_room_secs = 3;
+    panel_start_only(&P, 1);
+    CHECK(panel_poll(&P) == 1 && panel_input(&P, 0) == PANEL_EV_NONE, "counting down: still waiting");
+
+    start("start only: A+B+C+Start leaves the room for a member, cancels the start for the host");
+    start_only(SB_PH_LOADING, 0);
+    fake.log[0] = '\0';
+    CHECK(panel_input(&P, PANEL_START | PANEL_QUIT) == PANEL_EV_RETURN, "back to the menu");
+    CHECK(strstr(fake.log, "do 3 0 0;") != 0, "a member leaves: %s", fake.log);
+    start("start only: (host)");
+    start_only(SB_PH_LOADING, 1);
+    draw();
+    CHECK(!strcmp(shot.text[2], "A+B+C+Start: cancel the start"), "hint '%s'", shot.text[2]);
+    fake.log[0] = '\0';
+    CHECK(panel_input(&P, PANEL_QUIT) == PANEL_EV_RETURN, "back to the menu");
+    CHECK(strstr(fake.log, "do 13 0 0;") != 0, "the host ends it for everyone: %s", fake.log);
+
+    start("start only: off (a MiSTer, a disc booted alone): the room screen as before");
+    bm_start(SB_PH_LOADING, 0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("Leave the room") >= 0, "the full room");
+    CHECK(panel_input(&P, PANEL_QUIT) != PANEL_EV_RETURN, "A+B+C+Start is not ours to take");
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -1984,6 +2062,7 @@ int main(void)
     test_link_test_row();
     test_rooms_first_partner();
     test_delay_mode();
+    test_start_only();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

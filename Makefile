@@ -15,6 +15,9 @@ VDP1_ROOT = $(SATURN_LIBS)/saturn-vdp1
 BUILDDIR  = build
 NAME      = switchboard
 LOBBY_VERSION ?= dev
+# FRONT=aether: the switchboard in Aether's look (aether/README.md). Only build/switchboard.bin changes; the lobby and
+# link test discs are the same. The default build's bytes do not change.
+FRONT ?= switchboard
 
 CFLAGS = -m2 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections \
 	-Wall -Wextra -Wno-unused-parameter -fno-common \
@@ -27,10 +30,26 @@ LDFLAGS = -m2 -nostartfiles -T switchboard.ld -Wl,--gc-sections -Wl,-Map,$(BUILD
 VDP1_OBJS = $(addprefix $(BUILDDIR)/vdp1/,saturn_vdp1_core.o saturn_vdp1_hw.o saturn_vdp1_text.o saturn_vdp1_regs.o \
        font.o font_builtin_8x8.o)
 
-OBJS = $(BUILDDIR)/crt0.o $(BUILDDIR)/main.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
-       $(BUILDDIR)/xos_launch.o $(BUILDDIR)/bupraw.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/satret.o $(BUILDDIR)/satcmd.o \
+ifeq ($(FRONT),aether)
+FRONT_CFLAGS = -DSB_FRONT_AETHER
+F = $(BUILDDIR)/aether
+FRONT_MAIN = $(F)/main.o
+FRONT_SATCMD = $(F)/satcmd.o
+FRONT_PANEL = $(F)/panel.o
+FRONT_SCREEN = $(F)/screen.o $(F)/aether_mark.o
+else ifeq ($(FRONT),switchboard)
+FRONT_MAIN = $(BUILDDIR)/main.o
+FRONT_SATCMD = $(BUILDDIR)/satcmd.o
+FRONT_PANEL = $(BUILDDIR)/panel.o
+FRONT_SCREEN = $(BUILDDIR)/lobby/screen.o
+else
+$(error FRONT is switchboard or aether)
+endif
+
+OBJS = $(BUILDDIR)/crt0.o $(FRONT_MAIN) $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
+       $(BUILDDIR)/xos_launch.o $(BUILDDIR)/bupraw.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/satret.o $(FRONT_SATCMD) \
        $(BUILDDIR)/satlaunch.o $(BUILDDIR)/satboot.o $(BUILDDIR)/net.o \
-       $(BUILDDIR)/panel.o $(BUILDDIR)/lobby/screen.o $(VDP1_OBJS)
+       $(FRONT_PANEL) $(FRONT_SCREEN) $(VDP1_OBJS)
 
 # The lobby disc's program (lobby/): the helper call and the shared panel, drawn with saturn-vdp1 text.
 LOBBY_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/lobby/,main.o screen.o) $(BUILDDIR)/panel.o $(BUILDDIR)/satret.o \
@@ -57,6 +76,20 @@ $(BUILDDIR)/satboot.o: satboot.c satlaunch.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -fno-function-sections -fno-data-sections -fno-tree-loop-distribute-patterns -c $< -o $@
 $(BUILDDIR)/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+# FRONT=aether: its own main, panel and satcmd objects (SB_FRONT_AETHER), and aether/
+AETHER_HDRS = aether/screen.h aether/aether_mark.h panel/panel.h sbc.h
+$(BUILDDIR)/aether/main.o: main.c xos_launch.h bupraw.h nlc.h sbc.h sbframe.h smpcpad.h satret.h satcmd.h satlaunch.h $(AETHER_HDRS) | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(FRONT_CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
+$(BUILDDIR)/aether/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(FRONT_CFLAGS) -c $< -o $@
+$(BUILDDIR)/aether/satcmd.o: satcmd.c satcmd.h aether/screen.h | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(FRONT_CFLAGS) -c $< -o $@
+$(BUILDDIR)/aether/%.o: aether/%.c $(AETHER_HDRS) | $(BUILDDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(FRONT_CFLAGS) -c $< -o $@
 $(BUILDDIR)/lobby/%.o: lobby/%.c lobby/screen.h panel/panel.h sbc.h nlc.h smpcpad.h | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@

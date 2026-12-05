@@ -22,6 +22,7 @@ real hardware.
 | You want to | Read |
 |---|---|
 | Play: set up a DreamPi, MiSTer, Satiator or CD | [docs/player-setup.md](docs/player-setup.md) |
+| Play in an emulator (Beetle) | [docs/emulator.md](docs/emulator.md) |
 | Install the helper on your own DreamPi | [docs/dreampi.md](docs/dreampi.md) |
 | Make the online discs from your own images | [docs/patch-your-own.md](docs/patch-your-own.md) |
 | Do any of this on Windows | [docs/windows.md](docs/windows.md) |
@@ -47,4 +48,5 @@ new ones beside them. Nothing commercial is in this repository.
 | `games.json`, `mkmanifest.py` | the release's list of online discs, for card menus ([patch-your-own.md](docs/patch-your-own.md#gamesjson)) |
 | `docker/Dockerfile` | the SH-2 toolchain the build runs in |
 | `rig/` | the test bench (Mac Beetle, MiSTer, bots) |
+| `tools/` | FLIRT signature scanner and the per-VBL-root and async-poll census scripts ([tools/README.md](tools/README.md)) |
 | `notes/` | design notes; `notes/design.md` is the long form |

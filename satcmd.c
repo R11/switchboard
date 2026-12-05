@@ -6,12 +6,34 @@
 #define DATA   (*(volatile uint32_t *)0x25818000u)
 #define TVSTAT (*(volatile uint16_t *)0x25F80004u)
 
+#ifndef SB_FRONT_AETHER
 static int wait_bits(uint16_t bits, uint32_t spins)
 {
     for (uint32_t i = 0; i < spins; i++)
         if (SATC_HIRQ & bits) return 0;
     return -1;
 }
+#else
+#include "aether/screen.h"
+/* FRONT=aether: the front end's frame clock goes on while we wait on the CD block (the knock on a disc that is not on
+ * a Satiator, a scan of /online): screen_vblank() once a field, so the card keeps fading and pulsing. TVSTAT is read
+ * between runs of 256 spins, so a wait's length in time is what it was. */
+static int s_vb;
+
+static int wait_bits(uint16_t bits, uint32_t spins)
+{
+    for (uint32_t i = 0; i < spins; ) {
+        uint32_t n = spins - i < 256u ? spins - i : 256u;
+        for (uint32_t k = 0; k < n; k++)                  /* the spin, unchanged inside */
+            if (SATC_HIRQ & bits) return 0;
+        i += n;
+        int vb = (TVSTAT & 8u) != 0;
+        if (vb && !s_vb) screen_vblank();
+        s_vb = vb;
+    }
+    return -1;
+}
+#endif
 
 int satc_cmd(uint16_t a, uint16_t b, uint16_t c, uint16_t d, uint16_t wait, uint32_t spins)
 {

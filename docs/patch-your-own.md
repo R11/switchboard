@@ -5,8 +5,9 @@ It never changes your images. The patcher is pure Python 3 (3.7 or newer) and ne
 
 ## What you supply
 
-- **Your game images** as `.cue` + one `.bin` per track (the Redump layout). Each disc needs one exact image,
-  checked by the md5 of Track 01. Run `python3 mkonline.py list` for the names and md5s. A different version is
+- **Your game images** as `.cue` + one `.bin` per track (the Redump layout). Each disc needs one exact retail
+  image, checked by the md5 of Track 01 (`mkonline.py all` skips the discs made from XBAND builds: they are not in a
+  release). Run `python3 mkonline.py list` for the names and md5s. A different version is
   refused, because it would make a disc that does not work online. `--force` tries it anyway.
 - **The switchboard and the hooks**, which you build (see [building.md](building.md)):
   - `./build.sh` makes `build/switchboard.bin`;
@@ -16,8 +17,7 @@ It never changes your images. The patcher is pure Python 3 (3.7 or newer) and ne
 - **For the six lockstep discs only (SBBOMB, SBGH, SBMEGA, SBDHL, SBTANK, SBWH4)**: Sega's XBAND library files,
   from Sega's NetLink/XBAND "H2H" developer library. They are Sega's, so they are not in this repo. Put them in
   `lib/`, which git ignores, or pass `--lib DIR` or set `SB_XBAND_LIB`. Copying them off an XBAND game disc does
-  not work: most of them differ from disc to disc. The lockstep discs made from an XBAND build need none: that
-  build already carries them. The tested files are:
+  not work: most of them differ from disc to disc. The tested files are:
 
   | File | md5 |
   |---|---|
@@ -79,17 +79,23 @@ Never share the output. It contains the game.
 
 `games.json`, at the top of the repository, lists the discs a release makes: for each, its folder name, match id,
 display name, method (lockstep or relay), seats, the source image it needs (with that image's Track 01 md5) and the
-made disc's Track 01 md5. SBLOBBY and SBLINK are listed with method `none`. `switchboard` gives the version and
-commit the discs were built from.
+made disc's Track 01 md5, for the default front (`track01_md5`) and for `FRONT=aether` (`track01_md5_aether`; null
+when that front was not built). Both fronts of a disc have one match id and play each other. SBLOBBY and SBLINK
+are listed with method `none`. `switchboard` gives the version and commit the discs were built from.
 
 A disc's match id moves when its hook changes, so the file holds for one release only. Each release:
 
 1. builds the switchboard and hooks, and makes every disc with `mkonline.py all` into one folder, with
    `build/SBLOBBY/` and `build/SBLINK/` copied beside them as `online/SBLOBBY/` and `online/SBLINK/`;
-2. runs `python3 mkmanifest.py OUTDIR/online --commit <switchboard commit>`, which reads the ids and version off
-   the discs and rewrites `games.json`;
-3. checks it with `SB_ONLINE_DISCS=OUTDIR/online python3 -m unittest test_manifest` in `helper/tests`, then
-   commits it with the release.
+   It does the same with `FRONT=aether ./build.sh` into a second folder;
+2. runs `python3 mkmanifest.py OUTDIR/online --aether AETHEROUT/online --commit <switchboard commit>`, which reads
+   the ids and version off the discs, refuses a disc whose two fronts have different match ids, and rewrites
+   `games.json`;
+3. checks it with `SB_ONLINE_DISCS=OUTDIR/online SB_ONLINE_DISCS_AETHER=AETHEROUT/online python3 -m unittest
+   test_manifest` in `helper/tests`, then commits it with the release.
+
+`python3 mkmanifest.py --check DIR/online` says which front each disc in a folder is, or that it is not the
+release's.
 
 A card menu such as Aether pins `games.json` at a release's tag or commit, and takes names, seats and methods from
 it by match id. A disc whose id is not in the pinned file came from a different build and does not play against

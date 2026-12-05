@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Write games.json, the release's list of online discs, from the discs mkonline.py and build.sh made.
 
-  mkmanifest.py ONLINE_DIR --commit SHA [-o games.json]
+  mkmanifest.py ONLINE_DIR [--aether AETHER_ONLINE_DIR] --commit SHA [-o games.json]
+  mkmanifest.py --check ONLINE_DIR [-o games.json]
 
-ONLINE_DIR holds one folder per disc (<DISC>/<DISC>.cue), as mkonline.py writes them, plus SBLOBBY and SBLINK.
+ONLINE_DIR holds one folder per release disc (<DISC>/<DISC>.cue: mkonline.py's GAMES made from a retail image), as
+mkonline.py writes them, plus SBLOBBY and SBLINK.
 Match ids, disc titles and the switchboard version are read from the discs; names and sources come from
-mkonline.py's GAMES, seats and method from the helper's ROOM_GAMES. See docs/patch-your-own.md, games.json.
+mkonline.py's GAMES, seats and method from the helper's ROOM_GAMES. AETHER_ONLINE_DIR: the same discs made with
+FRONT=aether, giving track01_md5_aether; each must have its default disc's match id. --check: which front each disc
+in ONLINE_DIR is, by its Track 01 md5 and match id. See docs/patch-your-own.md, games.json.
 """
 
 import argparse
@@ -20,10 +24,11 @@ sys.path.insert(0, str(HERE / "helper"))
 from mkonline import GAMES, first_file, md5  # noqa: E402
 import sbhelper  # noqa: E402
 
-SCHEMA = 1
+SCHEMA = 2
 MIN_PLAYERS = 2
 PER_SATURN = 1          # one console is one seat (notes/design.md, Rooms)
 NO_GAME = {"SBLOBBY": "Saturn Online", "SBLINK": "Link Test"}
+RELEASE = [d for d, g in GAMES.items() if g.retail]
 VERSION = re.compile(rb"\0v(\d{6}|dev)\0")     # main.c's "v" LOBBY_VERSION
 
 
@@ -32,7 +37,7 @@ def disc_version(blob):
     return found.pop().decode() if len(found) == 1 else None
 
 
-def entry(online, disc):
+def read(online, disc):
     cue = Path(online) / disc / (disc + ".cue")
     if not cue.is_file():
         raise SystemExit("%s: missing" % cue)
@@ -45,6 +50,9 @@ def entry(online, disc):
     if read is None:
         raise SystemExit("%s: no switchboard payload" % cue)
     g = GAMES[disc]
+    if not g.retail:
+        raise SystemExit("%s: made from %s, not a retail release; a release's discs are made from retail images only" %
+                         (disc, g.source))
     seats, kind = sbhelper.game_seats(read[1])[:2]
     method = "lockstep" if kind == sbhelper.K_LOCKSTEP else "relay"
     if (method == "lockstep") != bool(g.patch):
@@ -56,10 +64,25 @@ def entry(online, disc):
         disc_version(sbhelper.xband_blob(str(cue)))
 
 
-def manifest(online, commit, version=None):
+def entry(online, disc, aether=None):
+    e, v = read(online, disc)
+    e["track01_md5_aether"] = None
+    if aether is not None:
+        a, av = read(aether, disc)
+        # rooms match Aether's discs with the default front's by this id (#8)
+        if (a["match_id"], a["disc_title"]) != (e["match_id"], e["disc_title"]):
+            raise SystemExit("%s: FRONT=aether gives match id %s (%r), the default front %s (%r)" %
+                             (disc, a["match_id"], a["disc_title"], e["match_id"], e["disc_title"]))
+        if av != v:
+            raise SystemExit("%s: switchboard version %s with FRONT=aether, %s without" % (disc, av, v))
+        e["track01_md5_aether"] = a["track01_md5"]
+    return e, v
+
+
+def manifest(online, commit, version=None, aether=None):
     discs, seen = [], set()
-    for disc in list(GAMES) + list(NO_GAME):
-        e, v = entry(online, disc)
+    for disc in RELEASE + list(NO_GAME):
+        e, v = entry(online, disc, aether)
         discs.append(e)
         if disc in GAMES:
             seen.add(v)
@@ -75,14 +98,38 @@ def dumps(m):
     return json.dumps(m, indent=2, ensure_ascii=False) + "\n"
 
 
+def check(online, m):
+    """[(disc, front or None)] for every listed disc found in online: None when its bytes or id are not the file's."""
+    fronts = {"track01_md5": "switchboard", "track01_md5_aether": "aether"}
+    out = []
+    for d in m["discs"]:
+        cue = Path(online) / d["disc"] / (d["disc"] + ".cue")
+        if not cue.is_file():
+            continue
+        read_ = sbhelper.read_disc(str(cue))
+        t1 = md5(first_file(cue))
+        ok = ("%08X" % read_[0] if read_ else None) == d["match_id"]
+        out.append((d["disc"], next((f for k, f in fronts.items() if ok and d.get(k) == t1), None)))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("online", help="the folder holding <DISC>/<DISC>.cue for every disc")
-    ap.add_argument("--commit", required=True, help="the switchboard commit the discs were built from")
+    ap.add_argument("--aether", help="the same discs made with FRONT=aether")
+    ap.add_argument("--commit", help="the switchboard commit the discs were built from")
     ap.add_argument("--version", help="the switchboard version, when the discs' own cannot be read")
+    ap.add_argument("--check", action="store_true", help="check ONLINE_DIR's discs against the file instead")
     ap.add_argument("-o", "--out", default=str(HERE / "games.json"))
     a = ap.parse_args()
-    text = dumps(manifest(a.online, a.commit, a.version))
+    if a.check:
+        found = check(a.online, json.loads(Path(a.out).read_text(encoding="utf-8")))
+        for disc, front in found:
+            print("%-8s %s" % (disc, front or "NOT this release's disc"))
+        sys.exit(0 if found and all(f for _, f in found) else 1)
+    if not a.commit:
+        ap.error("--commit is required")
+    text = dumps(manifest(a.online, a.commit, a.version, a.aether))
     Path(a.out).write_text(text, encoding="utf-8")
     print("%s: %d discs" % (a.out, text.count('"disc":')))
 
