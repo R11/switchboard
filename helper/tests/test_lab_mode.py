@@ -882,6 +882,55 @@ class Peers(LabCase):
         self.assertTrue([e for e in b.events("seats") if e["ev"] == "peer_seat" and e["seat"] == 0])
         self.assertNotIn("no rows from the lab peer", rb[0].why)
 
+    def _s5_hiccup(self, hold_s, drop):
+        """A 4-seat fixed 30 pair whose B-to-A LAB_SEAT datagrams stop for hold_s from A's run 600: held and then
+        delivered in order (a link that stalls), or dropped (drop)."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=30, name="S5 4 seats fixed 30")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=30, name=seat.name)
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+        orig, held, win = a.lab.seats.on_datagram, [], {}
+
+        def hiccup(p, body):
+            st = a.lab.seats.st
+            if st is not None and a.lab.seats.tag == lab_seats.seat_tag(seat.name, 0) and "t" not in win and \
+                    st["sat_run_full"] >= 600:
+                win["t"] = self.clock.t
+            if "t" in win and self.clock.t - win["t"] < hold_s:
+                if not drop:
+                    held.append((p, body))
+                return
+            while held:
+                orig(*held.pop(0))
+            orig(p, body)
+        a.lab.seats.on_datagram = hiccup
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        return seat, a, b
+
+    def test_s5_peer_seat_is_timed_from_the_first_run_that_waits_on_it(self):
+        """Review of d3b0f40: PEER_SEAT_S ran from the lab peer's last pad (from raw_start before its first), not from
+        when a run first waited on its seat, so a link that stalled about 2 s while the peer's pads were still ahead of
+        our release turned the seat virtual for good, and the pair's rows differed from there. A run that waits on the
+        peer seat starts the clock; here B's pads are ~20 runs ahead of A's release, and a 2.15 s stall is then a 1.8 s
+        wait: the seat stays B's."""
+        seat, a, b = self._s5_hiccup(2.15, drop=False)
+        ha = a.lab.session.history[1].helper["seats"]
+        self.assertIsNone(ha["peer_virtual"], ha["peer_virtual"])
+        for x in (a, b):
+            self.assertEqual(x.outcomes()[1:], [(seat.name, 0, "done")], [r.why for r in x.lab.session.history])
+        self.assertEqual(ha["crcs"], b.lab.session.history[1].helper["seats"]["crcs"])
+
+    def test_s5_rows_that_differ_name_a_peer_seat_that_went_virtual(self):
+        """Review of d3b0f40: one side's peer seat went virtual, the other stayed paired, and both failed "rows differ"
+        with no word of the switch. The rows message carries the switch, and the verdict names it."""
+        seat, a, b = self._s5_hiccup(3.5, drop=True)
+        ha = a.lab.session.history[1].helper["seats"]
+        self.assertEqual(ha["peer_virtual"]["seat"], 1, ha["peer_virtual"])
+        self.assertGreaterEqual(ha["peer_virtual"]["waited_ms"], 1000 * lab_seats.PEER_SEAT_S)
+        for x in (a, b):
+            r0 = x.lab.session.history[1]
+            self.assertEqual(r0.outcome, "incomplete", (x.name, r0.why))
+            self.assertIn("A's seat 1 played as a virtual seat from run %d" % ha["peer_virtual"]["run"], r0.why)
+
     def test_s5_run_alone_has_no_peer_seat_and_feeds_no_later_attempt(self):
         """R11's rerun (#20, 12-05 18:06Z, session 3): A's console came 80 s late, so B's helper waited PEER_WAIT_S at
         S5's barrier and ran the step alone, yet with A's seat a peer seat: B stopped at run 4 (peer_max -1). Its pads

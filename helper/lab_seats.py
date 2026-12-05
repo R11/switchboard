@@ -104,8 +104,10 @@ XPOINTS = 160               # its last; at most this many points (a helper reads
                             # pair's 18,000-field steps at every 60 runs, 300 points in JSON, never came: x_block)
 XCHECK_WAIT_S = 30.0        # a paired S5 step waits this long after its window for the lab peer's rows, then fails
 XCHECK_RESEND_S = 1.0       # our rows go to the lab peer again this often until the verdict is in (datagrams)
-PEER_SEAT_S = 2.0           # the lab peer's seat with no new pad this long holds a release: its console is not in the
-                            # window, and the seat plays on as a virtual one (under the disc's 180 silent fields, 3 s)
+PEER_SEAT_S = 2.0           # a run that has waited this long on the lab peer's seat (its pad, or B's horizon) with no
+                            # pad for it: the peer's console is not in the window, and the seat plays on as a virtual
+                            # one (under the disc's 180 silent fields, 3 s). Timed from that run's first wait, not from
+                            # the step's start or the peer's last pad (its pads run ahead of our release)
 
 # profile models: (modem ms mean, jitter, spike share, spike ms, inet ms mean, jitter, loss share)
 PROFILES = {
@@ -265,11 +267,18 @@ def x_block(fields):
     return max(XBLOCK, -(-int(fields) // XPOINTS))
 
 
-def rows_msg(name, attempt, crc_at, fields):
-    """The cross-check's message: our CRC of every row at the last run we released (n), and at every x_block runs."""
+def rows_msg(name, attempt, crc_at, fields, peer_virtual=None):
+    """The cross-check's message: our CRC of every row at the last run we released (n), and at every x_block runs; and
+    whether our lab peer's seat went virtual (seat, run), so the verdict can say so."""
     n, blk = len(crc_at), x_block(fields)
+    pv = [peer_virtual["seat"], peer_virtual["run"]] if peer_virtual else None
     return dict(op="seat_rows", step=name, attempt=attempt, n=n, crc=crc_at[n - 1] if n else 0, block=blk,
-                blocks="".join("%08x" % c for c in crc_at[blk - 1::blk]))
+                blocks="".join("%08x" % c for c in crc_at[blk - 1::blk]), pv=pv)
+
+
+def switched(label, pv):
+    """A verdict's words for a side whose lab peer seat went virtual: pv [seat, run], or None."""
+    return "%s's seat %d played as a virtual seat from run %d" % (label, pv[0], pv[1]) if pv else None
 
 
 def seat_name(seats, mode, delay):
@@ -498,7 +507,7 @@ class SeatRunner:
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
                        q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid,
                        paired=has_peer, peer_horizon=d0, horizon_held=0, delay_late=[], crc_at=[],
-                       sched_lost=None)
+                       sched_lost=None, peer_wait=None)
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -660,7 +669,7 @@ class SeatRunner:
                 # the lab host's schedule is not fixed for run r yet. Its horizon moves only with its console's run: a
                 # wait on the lab peer's seat as much as a missing pad is (review of d3b0f40: A's console lost after
                 # IDENT held B at run d0 for good, its seat never reached the peer-seat test below)
-                if now - st["peer_t"] >= PEER_SEAT_S:
+                if self._peer_waited(st, r, now) >= PEER_SEAT_S:
                     s = next(i for i, x in enumerate(st["seats"]) if x["kind"] == "peer")
                     self._peer_gone(st, s, st["seats"][s], r, now, held="horizon")
                 else:
@@ -677,7 +686,7 @@ class SeatRunner:
                     val = seat["decided"].get(r) if r < st.get("own_next", st["delay0"]) else None
                 elif kind == "peer":
                     val = self.peer_runs.get(r)
-                    if val is None and now - st["peer_t"] >= PEER_SEAT_S:
+                    if val is None and self._peer_waited(st, r, now) >= PEER_SEAT_S:
                         self._peer_gone(st, s, seat, r, now)
                         val = self._virtual(seat, s, r, now)
                         seat.setdefault("cache", {})[r] = val
@@ -753,6 +762,14 @@ class SeatRunner:
                     st["sent_at"][k] = now
                     st["sent_at"].pop(k - KEEP_ROWS, None)
 
+    def _peer_waited(self, st, r, now):
+        """How long run r has waited on the lab peer's seat (its pad, or the lab host's horizon): from the first time
+        it did, so neither the step's start nor the peer's last pad (which runs ahead of our release) is counted."""
+        w = st["peer_wait"]
+        if w is None or w[0] != r:
+            st["peer_wait"] = w = (r, now)
+        return now - w[1]
+
     def _peer_gone(self, st, s, seat, r, now, held="pad"):
         """The lab peer's seat sent no pad for PEER_SEAT_S and run r waits for it: its console is not in this window
         (R11's pair, #20 12-05 18:06Z: B's console was lost, A's release stopped at the first run that needed B's pad,
@@ -762,14 +779,16 @@ class SeatRunner:
         t = self._trace(self.lab.opts.traces, st["profile"], s, st["p"]["fields"] + 64, st["sid"])
         seat.update(kind="virtual", rows=t["rows"], floor=t["floor"])
         st["has_peer"] = False
-        st["peer_virtual"] = dict(seat=s, run=r, quiet_ms=round((now - st["peer_t"]) * 1000, 1),
-                                  peer_max=st["peer_max"], held=held)
+        waited = now - st["peer_wait"][1]
+        st["peer_virtual"] = dict(seat=s, run=r, waited_ms=round(waited * 1000, 1),
+                                  quiet_ms=round((now - st["peer_t"]) * 1000, 1), peer_max=st["peer_max"], held=held)
         self._w("peer_seat", seat=s, run=r, peer_max=st["peer_max"], quiet_ms=st["peer_virtual"]["quiet_ms"],
-                held=held, why="no %s from the lab peer for %.1f s: its console is not in the window; seat %d plays "
-                               "as a virtual seat from run %d" % ("pad" if held == "pad" else "pad or schedule",
-                                                                  now - st["peer_t"], s, r))
-        self.lab.sb.log.info("lab %s %s: no pad from the lab peer for %.1f s; seat %d is a virtual seat from run %d",
-                             self.lab.label, st["step"], now - st["peer_t"], s, r)
+                waited_ms=st["peer_virtual"]["waited_ms"], held=held,
+                why="run %d waited %.1f s on the lab peer's %s (its last pad %.1f s ago): its console is not in the "
+                    "window; seat %d plays as a virtual seat from run %d" % (
+                        r, waited, "pad" if held == "pad" else "schedule (horizon)", now - st["peer_t"], s, r))
+        self.lab.sb.log.info("lab %s %s: run %d waited %.1f s on the lab peer; seat %d is a virtual seat from run %d",
+                             self.lab.label, st["step"], r, waited, s, r)
         self._lead_alone(st, "the lab peer's seat %d is a virtual seat from run %d" % (s, r))
 
     def _lead_alone(self, st, why):
@@ -1079,7 +1098,7 @@ class SeatRunner:
         key = (run.step.name, run.attempt)
         at = st["crc_at"]
         x = dict(key=key, run=run, end=end, t=now, sent=-1e9, verdict=None, final=False, peer=None, crc_at=at,
-                 rows=rows_msg(key[0], key[1], at, st["p"]["fields"]), paired=bool(st["paired"]),
+                 rows=rows_msg(key[0], key[1], at, st["p"]["fields"], st["peer_virtual"]), paired=bool(st["paired"]),
                  peer_virtual=st["peer_virtual"])
         self.xc[key] = x
         while len(self.xc) > 8:
@@ -1118,6 +1137,12 @@ class SeatRunner:
             v["first_rows"] = [k * blk, min(m, (k + 1) * blk) - 1]
             v["why"] = "rows 0-%d differ from the lab peer's, first in runs %d-%d (%s's verdict)" % (
                 m - 1, v["first_rows"][0], v["first_rows"][1], self.lab.label)
+        other = "B" if self.lab.label == "A" else "A"
+        sw = [w for w in (switched(self.lab.label, mine.get("pv")), switched(other, theirs.get("pv"))) if w]
+        if sw:
+            v["switched"] = sw
+            if not ok:
+                v["why"] += "; " + "; ".join(sw)
         x["verdict"] = v
         self.lab._peer_send(dict(v, op="seat_verdict", step=x["key"][0], attempt=x["key"][1]))
         self._x_final(x, v)
