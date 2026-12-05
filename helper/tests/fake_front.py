@@ -31,6 +31,7 @@ class Console(fake.Client):
     )
 
     def __init__(self, port, clock, cfg=None, sb=None, console=None):
+        self.session_seeds = []          # the session seed each START gave the game (its RNG)
         super().__init__(port, clock=clock, cfg=cfg, sb=sb)
         self.sb = self.disc.sb
         self.ccfg = dict(self.DEFAULTS, **(console or {}))
@@ -180,6 +181,7 @@ class Console(fake.Client):
         if t == sb.T_START and self.mode == "game":
             idx, game, master, seed = struct.unpack(">BIBI", body[:10])
             self.seats, self.width = seed >> 8 & 0xFF, seed & 0xFF
+            self.session_seeds.append(struct.unpack(">I", body[22:26])[0] if len(body) >= 26 else None)
             self.out_q = [(sb.T_GO, bytes([idx]) + struct.pack(">I", game))]
             self.stage = "go"
             return

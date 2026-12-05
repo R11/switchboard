@@ -45,6 +45,25 @@ class File(unittest.TestCase):
             self.assertEqual(text[:5], ["lsrec 1 seats 2 width 2", "0 00000000", "5 00010000", "8 00000000", "end 10"])
             self.assertEqual(sb.ls_rec_load(path), (2, 2, rows))
 
+    def test_a_recording_names_the_session_seed_it_was_played_with(self):
+        """Rehearsal 3: Winter Heat seeds slRandom with the session seed (START's, ls_session_seed of the session id)
+        and its state hash folds slRandom in, so each replay under a new session id was another game: the bundles the
+        same, the state hashes equal on 1-2% of the runs (chance, for 6 bits). A recording keeps the seed it played
+        with ("# seed", a comment an older reader skips) so a replay can play with it again."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "s.lsrec")
+            rec = sb.LsRecorder(path, 2, 2, seed=0x1234ABCD)
+            rec.add(0, bytes(4))
+            rec.close()
+            with open(path) as f:
+                self.assertEqual(f.read().split("\n")[:2], ["lsrec 1 seats 2 width 2", "# seed 1234ABCD"])
+            self.assertEqual(sb.ls_rec_load(path), (2, 2, [bytes(4)]))
+            self.assertEqual(sb.ls_rec_seed(path), 0x1234ABCD)
+            old = os.path.join(d, "old.lsrec")
+            write = sb.LsRecorder(old, 1, 1)
+            write.close()
+            self.assertIsNone(sb.ls_rec_seed(old))
+
     def test_a_file_its_helper_never_closed_holds_the_frames_to_its_last_checkpoint(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "cut.lsrec")
@@ -141,6 +160,9 @@ class Session(test_lockstep.SessionBase):
         out = self.session(names, {"record": rec})
         self.start_all(out)
         self.play(out, 150, [pads(0), pads(1)])
+        played = out[0][1].session_seed
+        self.assertIsNotNone(played)
+        self.assertEqual(out[1][1].session_seed, played)
         first = out[0][1].bundles[:150]
         self.assertEqual(out[1][1].bundles[:150], first)
         for h, s in out:
@@ -151,8 +173,9 @@ class Session(test_lockstep.SessionBase):
         _, _, rows = sb.ls_rec_load(path)
         self.assertEqual(rows[:150], first)
         rows = rows[:150]
+        self.assertEqual(sb.ls_rec_seed(path), played)              # the recording names the seed it played with
         cut = os.path.join(self.dir, "cut.lsrec")
-        w = sb.LsRecorder(cut, 2, 1)
+        w = sb.LsRecorder(cut, 2, 1, seed=played)
         for f, r in enumerate(rows):
             w.add(f, r)
         w.close()
@@ -161,6 +184,7 @@ class Session(test_lockstep.SessionBase):
         self.play(out, 150, [pads(0, salt=5), pads(1, salt=7)])
         for _, s in out:
             self.assertEqual(s.bundles[:150], rows)
+            self.assertEqual(s.session_seed, played)     # another session, the recording's seed: the same game
         self.assertIn("every seat replays", out[0][0].log())
 
 

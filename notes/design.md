@@ -767,12 +767,18 @@ every console stops at the same run (each waits for that bundle) until the file 
 it becomes the session id); `"replay": "PATH"` makes the host send that file's bundles to every seat in place of the
 consoles' pads, frame for frame, still paced by every console reaching each run, and stop at the file's last frame as
 `.hold` does. So a match, menus included, plays again identically, and every console stops at the same run for its
-screenshot. A replay takes no input delay change: the recording carries the delay it played with. The file (lsrec)
-is text: `lsrec 1 seats S width W`, then `FRAME HEX` whenever the bundle differs from the one before (it holds until
-the next line) and at every 600th bundle, then `end N`, the number of bundles. A file with no end line (its helper
-stopped) holds the frames to its last line. `"hashes": "PATH"` writes each state hash the helper's own console sends
-(`RUN HASH`, the low 6 bits of the hook's ls_hash, every 4th run whose packet went up), so two replays compare at the
-runs both sent.
+screenshot. A replay takes no input delay change: the recording carries the delay it played with. It also plays with
+the recording's game seed: START's session seed is normally ls_session_seed of the session id, and a game that seeds
+its RNG with it (Winter Heat's slRandom, which its ls_hash also folds in) is otherwise another game under a new
+session, whatever the bundles. A session file's `"seed": "XXXXXXXX"` sets it; else a `replay` file's `# seed` line
+does; else it is the session's own. The file (lsrec) is text: `lsrec 1 seats S width W`, `# seed XXXXXXXX` (the seed
+it played with; a reader skips `#` lines), then `FRAME HEX` whenever the bundle differs from the one before (it holds
+until the next line) and at every 600th bundle, then `end N`, the number of bundles. A file with no end line (its
+helper stopped) holds the frames to its last line. `"hashes": "PATH"` writes each state hash the helper's own console
+sends (`RUN HASH`, the low 6 bits of the hook's ls_hash, every 4th run whose packet went up), so two replays compare at
+the runs both sent. A replay is identical when its bundle digests and its state hashes at every run both sent equal
+the recording's; the hashes are only comparable under the same seed (a recording with no `# seed` line was made with
+ls_session_seed of its session id, which `%08X` in its name gives: add the line).
 
 ### The Satiator launch (a game disc's switchboard)
 

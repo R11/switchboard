@@ -2687,11 +2687,14 @@ def ls_session_seed(sid):
 
 class LsRecorder:
     """The bundles a host sends, as an lsrec file (notes/design.md, *Recorded inputs*): "lsrec 1 seats S width W", then
-    "FRAME HEX" whenever the bundle differs from the one before (it holds until the next line), and "end N"."""
+    "# seed XXXXXXXX" (the session seed the game played with, when known), "FRAME HEX" whenever the bundle differs from
+    the one before (it holds until the next line), and "end N"."""
 
-    def __init__(self, path, seats, width):
+    def __init__(self, path, seats, width, seed=None):
         self.f = open(path, "w")
         self.f.write("lsrec 1 seats %d width %d\n" % (seats, width))
+        if seed is not None:
+            self.f.write("# seed %08X\n" % seed)
         self.prev, self.n = None, 0
 
     def add(self, frame, row):
@@ -2709,6 +2712,17 @@ class LsRecorder:
             return
         self.f.write("end %d\n" % self.n)
         self.f.close()
+
+
+def ls_rec_seed(path):
+    """The session seed an lsrec file was played with ("# seed XXXXXXXX" among its first lines), or None (an older
+    file: its seed was ls_session_seed of the recording's session id, which its name may give)."""
+    with open(path) as f:
+        for _ in range(8):
+            w = f.readline().split()
+            if len(w) == 3 and w[:2] == ["#", "seed"]:
+                return int(w[2], 16)
+    return None
 
 
 def ls_rec_load(path):
@@ -3504,7 +3518,8 @@ class Lockstep:
             seats = [str(s).strip().upper() for s in raw["seats"]]
             cfg = {"game": int(str(raw["game"]), 16), "seats": seats, "delay": int(raw.get("delay", LS_DELAY)),
                    "pad": int(raw.get("pad", 1)), "dmode": DELAY_MODES.index(raw.get("mode", "adaptive")),
-                   "record": raw.get("record"), "replay": raw.get("replay"), "hashes": raw.get("hashes")}
+                   "record": raw.get("record"), "replay": raw.get("replay"), "hashes": raw.get("hashes"),
+                   "seed": int(str(raw["seed"]), 16) if raw.get("seed") is not None else None}
             if not 1 <= len(seats) <= LS_SEATS_MAX or len(set(seats)) != len(seats) or not 1 <= cfg["delay"] <= 60:
                 raise ValueError("1-8 distinct seats and a delay of 1-60 frames")
             if cfg["pad"] not in LS_WIDTHS:
@@ -3609,17 +3624,34 @@ class Lockstep:
             self.shared = self.L.my_save
         self.feed = LsFeed(src, seats, delay, self.L.clock, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
+        self.game_seed = self._replay_seed(sid) or ls_session_seed(sid)
         if self.relay and not self.rcfg and self.cfg:
             self._bench_inputs(sid, seats, width)
         nm = ("%d PLAYERS" % seats).encode()
         # after the name: the session seed, the same on every seat (a switchboard that predates it ignores it)
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
-            bytes(12 - len(nm)) + struct.pack(">I", ls_session_seed(sid))
+            bytes(12 - len(nm)) + struct.pack(">I", self.game_seed)
         self.start_body = self.pending
         self.t0 = self.L.clock()
         log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
                  "POLL", sid, "seat %d" % (src + 1) if src < seats else "watching", seats, delay, game, width,
                  "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
+
+    def _replay_seed(self, sid):
+        """A bench session plays again with the recording's game seed, not one from its own session id: a game that
+        seeds its RNG with it (Winter Heat's slRandom) is otherwise another game, whatever the bundles (rehearsal 3).
+        The session file's "seed", else its replay file's "# seed"; None: the session's own."""
+        if self.rcfg or not self.cfg:
+            return None
+        seed = self.cfg.get("seed")
+        if seed is None and self.cfg.get("replay"):
+            try:
+                seed = ls_rec_seed(self.cfg["replay"])
+            except (OSError, ValueError):
+                seed = None
+        if seed is not None:
+            log.info("lockstep %08X: the game seed is the recording's, %08X", sid, seed)
+        return seed
 
     def _bench_inputs(self, sid, seats, width):
         """A session file's "replay": every seat's bundles from an lsrec file (notes/design.md, *Recorded inputs*), so
@@ -3634,7 +3666,7 @@ class Lockstep:
                 log.info("lockstep %08X: every seat replays %s (%d bundles)", sid, self.cfg["replay"], len(rows))
             if self.cfg.get("record"):
                 path = self.cfg["record"].replace("%08X", "%08X" % sid)
-                self.relay.record = LsRecorder(path, seats, width)
+                self.relay.record = LsRecorder(path, seats, width, seed=self.game_seed)
                 log.info("lockstep %08X: bundles recorded to %s", sid, path)
             if self.cfg.get("hashes"):
                 self.feed.hash_log = open(self.cfg["hashes"].replace("%08X", "%08X" % sid), "w", buffering=1)

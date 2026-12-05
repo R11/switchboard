@@ -40,16 +40,18 @@ def rec_path(lab, rec):
 
 
 def rec_head(sb, path):
-    """(seats, width, frames, delay or None) of an lsrec file; a "# delay N" comment line gives the delay it played
-    with. Raises OSError / ValueError."""
-    delay = None
+    """(seats, width, frames, delay or None, seed or None) of an lsrec file; "# delay N" and "# seed XXXXXXXX" comment
+    lines give the delay and the game seed it played with. Raises OSError / ValueError."""
+    delay = seed = None
     with open(path) as f:
         for line in f:
             w = line.split()
             if len(w) == 3 and w[:2] == ["#", "delay"]:
                 delay = int(w[2])
+            if len(w) == 3 and w[:2] == ["#", "seed"]:
+                seed = int(w[2], 16)
     seats, width, rows = sb.ls_rec_load(path)
-    return seats, width, len(rows), delay
+    return seats, width, len(rows), delay, seed
 
 
 class Games:
@@ -107,9 +109,9 @@ class Games:
             why = "no recording %s (%s)" % (m.get("rec"), path or "no --lab-recordings")
         else:
             try:
-                seats, width, frames, delay = rec_head(sb, path)
+                seats, width, frames, delay, seed = rec_head(sb, path)
             except (OSError, ValueError, IndexError) as e:
-                seats = width = frames = delay = None
+                seats = width = frames = delay = seed = None
                 why = "recording %s: %s" % (path, e)
             if why is None and seats != 2:
                 why = "recording %s has %d seats; the lab has 2 consoles" % (path, seats)
@@ -119,7 +121,8 @@ class Games:
                 me = (self.lab.helper.links.local.get("name") or "").upper()
                 plan.update(game_id="%08X" % gid, seats=[me, (peer.name or "").upper()], pad=width, frames=frames,
                             hold=hold, delay=int(m.get("delay") or delay or sb.LS_DELAY), path=path,
-                            short=stop is not None and frames < stop)
+                            short=stop is not None and frames < stop,
+                            seed="%08X" % seed if seed is not None else None)
                 if not me or not peer.name:
                     why = "a player with no name (the lockstep seats are names)"
         if why:
@@ -153,6 +156,8 @@ class Games:
         base = os.path.join(folder, "%s.session.json" % p["step"].split()[0])
         cfg = {"game": p["game_id"], "seats": p["seats"], "delay": p["delay"], "pad": p["pad"], "mode": "fixed",
                "hashes": base[:-len(".session.json")] + ".hashes.%08X"}
+        if p.get("seed"):
+            cfg["seed"] = p["seed"]     # both consoles' game seed is the recording's (rehearsal 3: WH's slRandom)
         if self.lab.label == "A":
             cfg["replay"] = p["path"]
         with open(base, "w") as f:

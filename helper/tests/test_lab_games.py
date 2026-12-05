@@ -26,8 +26,8 @@ def rows(n, salt=0):
     return [bytes([(f // 3 + salt) & 0x3F, (f // 5 + 2 * salt) & 0x3F]) for f in range(n)]
 
 
-def write_rec(path, data, seats=2, width=1):
-    w = sb.LsRecorder(path, seats, width)
+def write_rec(path, data, seats=2, width=1, seed=None):
+    w = sb.LsRecorder(path, seats, width, seed=seed)
     for f, r in enumerate(data):
         w.add(f, r)
     w.close()
@@ -141,6 +141,21 @@ class Games(tl.LabCase):
         for x in (a, b):                                    # the lockstep's own session file is back
             self.assertIsNone(x.srv.helper.links.ls.path)
             self.assertIsNone(x.srv.helper.links.ls.cfg)
+
+    def test_a_game_step_plays_with_the_recordings_seed_on_both_consoles(self):
+        """Rehearsal 3: R11's SBWH4 replays had the recording's bundles, but each ran under its own session seed, so
+        Winter Heat's slRandom (seeded with it, and folded into its state hash) made another game each time. The host
+        takes the recording's seed ("# seed") into the plan; both helpers' session files name it; both consoles' START
+        carries it."""
+        data = rows(300)
+        a, b = self.pair(lambda: [ident(), game(6, "SBWH4", "WH", None)], {})
+        write_rec(os.path.join(self.recs, "WH.lsrec"), data, seed=0x0BADC0DE)
+        self.both_end(a, b, 300)
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
+            cfg = json.load(open(os.path.join(x.lab.log.dir, "S6.session.json")))
+            self.assertEqual(cfg.get("seed"), "0BADC0DE")
+            self.assertEqual(x.client.session_seeds, [0x0BADC0DE])
 
     def test_the_stop_frame_is_honoured_on_both_consoles(self):
         data = rows(600)
