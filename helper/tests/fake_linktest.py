@@ -567,7 +567,7 @@ class FakeDisc:
             self.parser = self.lw.parser()
             self._complete(w["seq"])
 
-    # ---- SEAT: lsnet at 10 seats x 2 bytes, one run a field ----
+    # ---- SEAT: lsnet at 10 (or 4) seats x 2 bytes, one run a field ----
 
     def _seat_start(self, p):
         lw = self.lw
@@ -597,6 +597,7 @@ class FakeDisc:
                 pad = row[2 * i] << 8 | row[2 * i + 1]
                 s["presses"][i] += bin(pad & ~s["prev"][i] & 0xFFFF).count("1")
                 s["prev"][i] = pad
+            row = bytes(row) + bytes(2 * (10 - s["p"]["seats"]))       # labseat.c hashes all LS_SEATS (10) pads
             s["crc"] = zlib.crc32(row[::-1] if self.cfg["seat_hash_bad"] else row, s["crc"]) & 0xFFFFFFFF
             s["run"] += 1
             if s["run"] % s["p"]["period"] == 0:

@@ -40,6 +40,12 @@ PROBE_CMDS = ["AT\\N0", "AT\\N1", "AT\\N2", "AT\\N3", "AT%C0", "AT%C1", "AT+MS=V
 REPEATS = 2
 DIAL_APPLY, DIAL_QUERY = 0x01, 0x02     # a DIAL command's flags (00: probe only)
 PROFILES = ("good", "typical", "bad")
+# S5 (#20, 19:03Z and 22:58Z): each seat config with the delay adaptive, then fixed 12, then fixed 15, all six on the
+# same lines (one virtual-seat profile, the same traces); a plan file can set any S5 step's own (lab-interface.md)
+S5_PROFILE = "typical"
+S5_RUNS = tuple((seats, mode, delay) for seats in lab_seats.SEAT_CONFIGS
+                for mode, delay in [("adaptive", None)] + [("fixed", d) for d in lab_seats.FIXED_DELAYS])
+S5_KEYS = ("seats", "mode", "delay", "profile")
 
 # budgets in seconds and lengths in fields, from the session table (scaled by Options.scale in tests)
 DIAL_BUDGET = 90
@@ -81,7 +87,8 @@ def _dial(name, sstep, setup, label, service, probe_only=False, meta=None):
 
 def plan(lab, which, session):
     """The Steps for this session. which: "full" (the agreed S0-S8), "short" (one of each, small, for rehearsals
-    and tests), or a JSON file naming steps from the full plan to keep (["S0 IDENT", ...])."""
+    and tests), or a JSON plan file (load_plan): the full plan's steps it names, in the full plan's order, with any
+    S5 step's settings it gives."""
     if isinstance(which, (list, tuple)):
         return list(which)              # tests and rehearsals: the Steps themselves
     scale = getattr(lab.opts, "scale", 1.0) if lab is not None else 1.0
@@ -123,9 +130,10 @@ def plan(lab, which, session):
         off = ls.Step(s.name + " irq off", 4, s.probe, dict(s.params, irq=0), budget=s.budget, raw_s=s.raw_s,
                       blobs=s.blobs, meta=dict(s.meta, irq=0))
         steps.append(off)
-    # S5: the #20 wire at 10 seats, 3 profiles
-    for prof in (PROFILES if not short else PROFILES[:1]):
-        steps.append(lab_seats.seat_step(lab, session, prof, f(SEAT_FIELDS)))
+    # S5: the #20 wire, 10 seats then 4, each with the delay adaptive, fixed 12 and fixed 15 (short: 10 adaptive)
+    for seats, mode, delay in (S5_RUNS if not short else S5_RUNS[:1]):
+        steps.append(lab_seats.seat_step(lab, session, S5_PROFILE, f(SEAT_FIELDS), seats=seats, mode=mode,
+                                         delay=delay or lab_seats.DELAY, name=lab_seats.seat_name(seats, mode, delay)))
     # S6, S7: real games (EXIT; the game; the disc again, then IDENT)
     if not short:
         for sstep in (6, 7):
@@ -138,10 +146,54 @@ def plan(lab, which, session):
     steps += [d, _line("S8 A/A line", 8, f(AA_FIELDS), meta=dict(aa="S8"), lead=d),
               ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
     if which not in ("full", "short"):
-        with open(which) as fh:
-            keep = json.load(fh)
-        steps = [s for s in steps if s.name in keep]
+        steps = load_plan(lab, which, steps, session, f(SEAT_FIELDS))
     return steps
+
+
+def load_plan(lab, path, full, session, fields):
+    """A plan file: a JSON list, each entry a step name from the full plan (kept, in the full plan's order), or for
+    S5 an object {"step": name, "seats": 10|4, "mode": "adaptive"|"fixed", "delay": N, "profile": name}: the step's
+    own settings (any left out stay the full plan's). An S5 object whose name is not in the full plan is a new S5 step,
+    run after the full plan's S5 steps in the file's order. Anything else is an error that names the entry."""
+    with open(path, encoding="utf-8") as fh:
+        entries = json.load(fh)
+    if not isinstance(entries, list):
+        raise ValueError("%s: a plan file is a JSON list" % path)
+    by_name = {s.name: s for s in full}
+    keep, over, new = set(), {}, []
+    for e in entries:
+        if isinstance(e, str):
+            name, cfg = e, None
+        elif isinstance(e, dict) and isinstance(e.get("step"), str) and set(e) <= {"step"} | set(S5_KEYS):
+            name, cfg = e["step"], {k: e[k] for k in S5_KEYS if k in e}
+        else:
+            raise ValueError("%s: %r is not a step name or an S5 object (step, %s)" % (path, e, ", ".join(S5_KEYS)))
+        old = by_name.get(name)
+        if cfg is None:
+            if old is None:
+                raise ValueError("%s: no step %r in the full plan" % (path, name))
+            keep.add(name)
+            continue
+        if old is not None and old.probe != lw.P_SEAT:
+            raise ValueError("%s: %r is not an S5 step; only S5 steps take settings" % (path, name))
+        base = dict(old.meta) if old is not None else dict(seats=lab_seats.SEATS, mode="fixed",
+                                                           delay=lab_seats.DELAY, profile=S5_PROFILE)
+        base.update(cfg)
+        mode = base.get("mode", "fixed")
+        step = lab_seats.seat_step(lab, session, base.get("profile") or S5_PROFILE,
+                                   old.params["fields"] if old is not None else fields,
+                                   seats=int(base.get("seats") or lab_seats.SEATS), mode=mode,
+                                   delay=int(base.get("delay") or lab_seats.DELAY), name=name)
+        if old is not None:
+            keep.add(name)
+            over[name] = step
+        else:
+            new.append(step)
+    out = [over.get(s.name, s) for s in full if s.name in keep]
+    s5 = [i + 1 for i, s in enumerate(out) if s.probe == lw.P_SEAT]
+    later = [i for i, s in enumerate(out) if s.sstep > 5]
+    at = max(s5) if s5 else min(later) if later else len(out)
+    return out[:at] + new + out[at:]
 
 
 def write_ctl(lab, run, now=None):

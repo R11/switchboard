@@ -106,7 +106,7 @@ C5 is not a step; it comes from the stamps of every step (§4). The disc's own p
 
 SEAT params:
 - wire u8 (1 = `lsnet.h` as compiled: today's bundles; wire 2 is the #20 compact coding once it lands in lsnet.h, run beside wire 1 in one session if ready, §8);
-- seats u8 (10), my seat u8, padw u8 (2);
+- seats u8 (10 or 4, the two configs below), my seat u8, padw u8 (2);
 - reads per field u8 and second-read offset u16 (as FIFO, so S5 can use C1's answer);
 - fields u32;
 - silence end, fields u16;
@@ -115,7 +115,7 @@ SEAT params:
 
 **What the disc runs:** `lsnet.h`'s own parser and sender, compiled with `LS_SEATS 10`, `LS_PADW 2`, v3 up packets (LEAD included), and `ls_rx` called at the read schedule given. So what is measured is the code the hooks run.
 - **One run per field.** A field whose run has no bundle yet is a stall field (the hook's wait), and the step resumes when the bundle arrives.
-- **The hash** is CRC32 over every applied run's 10 pads. Its low 6 bits go up every 4th run, as `ls_hash` does in a hook.
+- **The hash** is CRC32 over every applied run's 10 pads (all of `LS_SEATS`, whatever the seats param: a 4-seat window's seats 4-9 are 0 in it, and the helper's W6 hash pads its rows the same way). Its low 6 bits go up every 4th run, as `ls_hash` does in a hook.
 - **Ending:** RESET (A9 52 53 9E) must never be sent in S5. The window ends by count or silence.
 
 | Result | Data id |
@@ -126,6 +126,21 @@ SEAT params:
 | runs applied, last run, presses decoded per seat (0-to-1 bit edges, 10 × u32), presses sent up | W3 |
 | CRC32 every hash period (in the SD record; the last 8 in the result) | W6 |
 | longest service gap, drawing ticks | C4 |
+
+**S5's runs** (#20, 19:03Z and 22:58Z; helper side, nothing new on the disc): two seat configs, 10 seats (2 real + 8 virtual, seat 9 a watcher) and 4 seats (2 real + 2 virtual), each run with the input delay **adaptive**, then **fixed 12**, then **fixed 15**, all six on the same lines (one virtual-seat profile, `typical`, and the same traces). The modes are the room's `RO_DELAY` ones, with no new setting: fixed N holds the delay at N for the whole window (the room's `DM_FIXED` freezes a measured delay instead; the lab compares against a set N, as agreed), and adaptive is a model of #28's ask on the lab's timeline (`helper/lab_seats.py` says how; the two lab helpers change it at the same run, lab console A deciding). Every row of the helper's `seats.jsonl` carries `seats`, `delay_mode` and `delay` (the delay of the sample its console takes then), and each window's result carries the mode, its first delay, every change and the runs played at each delay.
+
+| Step | seats | delay |
+|---|---|---|
+| S5 10 seats adaptive | 10 | adaptive (from `LS_DELAY`, 4) |
+| S5 10 seats fixed 12 | 10 | 12 |
+| S5 10 seats fixed 15 | 10 | 15 |
+| S5 4 seats adaptive | 4 | adaptive |
+| S5 4 seats fixed 12 | 4 | 12 |
+| S5 4 seats fixed 15 | 4 | 15 |
+
+Each is 5 min (18,000 fields), so S5 takes 30 min of windows, 15 more than the three 10-seat profiles it replaces (the agreed +15-20 min). The three profiles' coverage (good, typical, bad) is traded for the delay comparison; a plan file can give any S5 step another profile.
+
+**The plan file** (`--lab-plan FILE`): a JSON list. A string names a step of the full plan to run (kept in the full plan's order; anything not named is left out). An object sets an S5 step's own settings: `{"step": "S5 4 seats fixed 12", "seats": 4, "mode": "fixed", "delay": 12, "profile": "typical"}` (seats 10 or 4; mode `adaptive` or `fixed`; delay 1-30, fixed only; any key left out stays the full plan's). An object naming a step the full plan does not have adds an S5 step with those settings, after the full plan's S5 steps, in the file's order. Anything else (an unknown name, settings on a step that is not S5, a key not listed) stops the helper with the entry named.
 
 **For the SD record only (§5):** per run, the field and frt when its bundle's check byte was read, the field it was applied, and the S-stamp of its up packet. That is 10 bytes a run, about 180 KB for 5 min. The helper logs its own per-run H-stamps, and the two join on the run number. lsnet's wire carries no stamps, so S5 traffic is byte-for-byte what a hook gets. W4, W5 and W7 are helper-side.
 

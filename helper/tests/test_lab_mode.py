@@ -143,7 +143,7 @@ class Session(LabCase):
         self.assertEqual(bad, [])
         names = [n for n, a, o in b.outcomes()]
         for want in ("S0 IDENT", "S0 modem probe", "S1 A/A line", "S2 dial ec_off #1", "S3 A/A line", "S4 FIFO x2",
-                     "S4 DECODE", "S4 XOR", "S5 seats good", "S8 END"):
+                     "S4 DECODE", "S4 XOR", "S5 10 seats adaptive", "S8 END"):
             self.assertIn(want, names)
         self.assertEqual(sum(1 for n in names if n.startswith("S2 line")), 5)     # 2 setups x 2, and the A/B
         gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
@@ -663,6 +663,65 @@ class Peers(LabCase):
         self.assertEqual(sa["crcs"], sbb["crcs"])                   # W6: both consoles got the same runs
         self.assertEqual(sa["watcher_waits"], 0)                    # W4
 
+    def s5_pair(self, seat, start=None):
+        """Both consoles in one S5 window (A the lab host); start: LS_DELAY for an adaptive one's first delay."""
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat]          # noqa: E731
+        old = sb.LS_DELAY
+        if start is not None:
+            sb.LS_DELAY = start
+        try:
+            a, b = self.pair(plan())
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        finally:
+            sb.LS_DELAY = old
+        return a, b
+
+    def test_s5_four_seats_two_real_two_virtual(self):
+        """#20, 19:03Z: a 4-seat config (2 real + 2 virtual) beside the 10-seat one. The disc hashes all 10 of
+        lsnet's seats every run (labseat.c), so the helper's W6 hash pads the 4-seat row with six zero pads."""
+        a, b = self.s5_pair(lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12,
+                                                name="S5 4 seats fixed 12"))
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
+            r = x.lab.session.history[1]
+            self.assertEqual(len(r.result["presses"]), 4)
+            self.assertEqual(r.helper["seats"]["seats"], 4)
+            self.assertEqual(r.helper["seats"]["delay_runs"].keys(), {12})
+            self.assertFalse(r.helper["seats"]["delay_changes"])
+        self.assertEqual(a.lab.session.history[1].helper["seats"]["crcs"],
+                         b.lab.session.history[1].helper["seats"]["crcs"])
+        rows = [e for e in a.events("seats")]
+        self.assertTrue(rows and all((e["seats"], e["delay_mode"], e["delay"]) == (4, "fixed", 12) for e in rows),
+                        [e for e in rows if (e.get("seats"), e.get("delay_mode")) != (4, "fixed")][:3])
+
+    def test_s5_adaptive_raises_and_lowers_on_both_consoles_at_the_same_run(self):
+        """#20, 22:58Z: S5's adaptive delay (#28's ask on the lab timeline). The lab host decides, B follows its
+        schedule; both consoles' rows stay the same (W6), and every seats row says the mode and the delay."""
+        for start, way in ((2, "raise"), (20, "lower")):
+            a, b = self.s5_pair(lab_seats.seat_step(None, SES, "good", 1500, mode="adaptive",
+                                                    name="S5 10 seats adaptive"), start=start)
+            ha = a.lab.session.history[1].helper["seats"]
+            hb = b.lab.session.history[1].helper["seats"]
+            self.assertEqual((ha["delay_mode"], ha["delay_start"]), ("adaptive", start))
+            ch = ha["delay_changes"]
+            self.assertTrue(ch, way)
+            self.assertTrue(ch[0]["delay"] > start if way == "raise" else ch[0]["delay"] < start, (way, ch))
+            if way == "lower":
+                self.assertEqual(ch[0]["skip"], start - ch[0]["delay"])
+            self.assertEqual([(c["sample"], c["delay"]) for c in hb["delay_changes"]],
+                             [(c["sample"], c["delay"]) for c in ch])            # B followed the host's schedule
+            self.assertEqual(ha["crcs"], hb["crcs"], way)                       # the same rows on both
+            self.assertTrue(ha["crcs"])
+            for x in (a, b):
+                self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], (way, x.outcomes()))
+                rows = x.events("seats")
+                self.assertTrue(all(e.get("delay_mode") == "adaptive" and isinstance(e.get("delay"), int) and
+                                    e.get("seats") == 10 for e in rows), [e for e in rows if not e.get("delay")][:2])
+                self.assertTrue([e for e in rows if e["ev"] == "delay"])
+            for x in self.benches:
+                x.close()
+            self.benches = []
+
     def test_a_release_that_waits_for_the_watcher_is_measured_and_fails_w4(self):
         """Review of #27 (low): W4 was a hard-coded 0. Make the release wait for the watcher's value (the bug W4
         guards against) and the measured count must catch it."""
@@ -1078,8 +1137,15 @@ class Pieces(unittest.TestCase):
         order_a = [s.name for s in lab_matrix.plan(None, "full", SES)]
         self.assertEqual(order_a, [s.name for s in steps])          # the same session: the same shuffle
         self.assertNotEqual(order_a, [s.name for s in lab_matrix.plan(None, "full", SES + 1)])
-        self.assertEqual([s.meta["profile"] for s in by[5]], ["good", "typical", "bad"])
-        self.assertEqual(by[5][0].params["fields"], 300 * 60)
+        # S5 (#20, 19:03Z and 22:58Z): 10 seats then 4, each adaptive, fixed 12, fixed 15, all on the same lines
+        self.assertEqual([s.name for s in by[5]], ["S5 10 seats adaptive", "S5 10 seats fixed 12",
+                                                   "S5 10 seats fixed 15", "S5 4 seats adaptive",
+                                                   "S5 4 seats fixed 12", "S5 4 seats fixed 15"])
+        self.assertEqual([(s.params["seats"], s.meta["mode"], s.meta["delay"]) for s in by[5]],
+                         [(10, "adaptive", None), (10, "fixed", 12), (10, "fixed", 15), (4, "adaptive", None),
+                          (4, "fixed", 12), (4, "fixed", 15)])
+        self.assertEqual({s.meta["profile"] for s in by[5]}, {"typical"})
+        self.assertTrue(all(s.params["fields"] == 300 * 60 for s in by[5]))
         self.assertEqual([s.probe for s in by[6] + by[7]], [lw.P_EXIT, lw.P_EXIT])
         self.assertEqual(by[8][-1].probe, lw.P_END)
         unstamped = [s for s in by[2] if s.probe == lw.P_LINE and not s.params["stamped"]]
@@ -1095,6 +1161,45 @@ class Pieces(unittest.TestCase):
         for s in steps:
             for _, cmd in s.params.get("cmds", []):
                 self.assertFalse(lw.dial_refused(cmd), cmd)         # nothing the disc refuses (R17)
+
+    def test_a_plan_file_keeps_steps_and_sets_each_s5_steps_own(self):
+        """Rehearsal 2's gap: the plan file only named steps, so an S5 step's seats and delay could not be set from
+        it. Names keep steps (the full plan's order); an S5 object sets that step's seats, mode, delay and profile,
+        or adds an S5 step after the full plan's; anything else is an error that names the entry."""
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "plan.json")
+
+            def load(entries):
+                with open(path, "w") as f:
+                    json.dump(entries, f)
+                return lab_matrix.plan(None, path, SES)
+            got = load(["S8 END", {"step": "S5 4 seats fixed 12", "profile": "bad", "delay": 9}, "S0 IDENT",
+                        {"step": "S5 extra", "seats": 4, "mode": "adaptive"}, "S5 10 seats adaptive"])
+            self.assertEqual([s.name for s in got], ["S0 IDENT", "S5 10 seats adaptive", "S5 4 seats fixed 12",
+                                                     "S5 extra", "S8 END"])
+            s4 = got[2]
+            self.assertEqual((s4.params["seats"], s4.meta["mode"], s4.meta["delay"], s4.meta["profile"]),
+                             (4, "fixed", 9, "bad"))
+            self.assertEqual((got[3].params["seats"], got[3].meta["mode"]), (4, "adaptive"))
+            for bad, why in ((["S9 nothing"], "no step"), ([{"step": "S0 IDENT", "seats": 4}], "not an S5 step"),
+                             ([{"step": "S5 10 seats adaptive", "seats": 6}], "seats 6"),
+                             ([{"step": "S5 10 seats adaptive", "mode": "breaks"}], "mode breaks"),
+                             ([{"step": "S5 10 seats adaptive", "speed": 2}], "not a step name"), ({}, "JSON list")):
+                with self.assertRaises(ValueError) as cm:
+                    load(bad)
+                self.assertIn(why, str(cm.exception))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_the_delay_schedule_repeats_on_a_raise_and_skips_on_a_lowering(self):
+        r = lab_seats.SeatRunner(None)
+        r.st = dict(sched=[(0, 4, 0), (100, 7, 0), (200, 5, 2)], delay0=4)
+        self.assertEqual([r.play_of(n) for n in (0, 99, 100, 199, 200, 201, 202)], [4, 103, 107, 206, None, None,
+                                                                                    207])
+        self.assertEqual([r.sample_of(x) for x in (3, 103, 104, 106, 107, 206, 207)], [-1, 99, 99, 99, 100, 199,
+                                                                                         202])
+        self.assertEqual([r.delay_at(n) for n in (5, 150, 300)], [4, 7, 5])
 
     def test_aa_compare(self):
         def line(med, lost=0):
@@ -1145,6 +1250,23 @@ class Pieces(unittest.TestCase):
             open(os.path.join(tmp, "games.json"), "w").close()            # an install: beside the script
             o = lab_mode.options_from_args(a, tmp, os.path.join(tmp, "state.json"))
             self.assertEqual(o.games_json, os.path.join(tmp, "games.json"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_a_bad_plan_file_stops_the_helper_at_its_start(self):
+        import types
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "plan.json")
+            with open(path, "w") as f:
+                json.dump(["S0 IDENT", {"step": "S5 10 seats adaptive", "seats": 7}], f)
+            a = types.SimpleNamespace(lab_dir=tmp, lab_role="A", lab_plan=path, lab_games_json=None, lab_commit=None,
+                                      lab_ctl="c", lab_wrapper_out="o", lab_peer=None, lab_traces=None,
+                                      lab_recordings=None, lab_service_cmd=None, lab_capture=None)
+            with self.assertRaises(SystemExit) as cm:
+                lab_mode.options_from_args(a, tmp, os.path.join(tmp, "state.json"))
+            self.assertIn("--lab-plan", str(cm.exception))
+            self.assertIn("seats 7", str(cm.exception))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

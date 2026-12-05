@@ -695,6 +695,11 @@ def options_from_args(a, here, state):
     games = os.path.join(here, "games.json")
     if not os.path.exists(games) and os.path.exists(os.path.join(os.path.dirname(here), "games.json")):
         games = os.path.join(os.path.dirname(here), "games.json")
+    if a.lab_plan not in (None, "full", "short"):
+        try:                        # a plan file's mistake stops the helper now, not at the session's start
+            lab_matrix.plan(None, a.lab_plan, 1)
+        except (OSError, ValueError) as e:
+            raise SystemExit("--lab-plan: %s" % e)
     return Options(role=a.lab_role, dir=root, plan=a.lab_plan,
                    games_json=a.lab_games_json or games, commit=a.lab_commit,
                    ctl=a.lab_ctl, wrapper_out=a.lab_wrapper_out, peer=a.lab_peer,

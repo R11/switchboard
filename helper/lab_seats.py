@@ -1,8 +1,27 @@
-"""S5, the #20 wire at 10 seats with 2 real Saturns, and S4's helper-side streams (#20 data list W1-W7, C1, C2).
+"""S5, the #20 wire with 2 real Saturns, and S4's helper-side streams (#20 data list W1-W7, C1, C2).
 
-S5 (a SEAT raw window): seats 0 and 1 are the two real consoles (A and B; with no lab peer, seat 1 is virtual too),
-seats 2-9 are virtual, each replayed from a line trace. Seat 9 is a watcher on a slow profile: its pad is idle and
-nothing ever waits for it (W4 must be 0). Inputs are decided by each seat's owner at a deadline (edge-decided, #20):
+S5 (a SEAT raw window) runs two seat configs (#20, 19:03Z): 10 seats (2 real + 8 virtual: seats 0 and 1 are the two
+real consoles, A and B, and with no lab peer seat 1 is virtual too; seats 2-9 are virtual, each replayed from a line
+trace; seat 9 is a watcher on a slow profile: its pad is idle and nothing ever waits for it, W4 must be 0) and 4 seats
+(2 real + 2 virtual, no watcher). The disc hashes all 10 of lsnet's seats every run whatever the config (labseat.c's
+apply_run), so a 4-seat window's seats 4-9 are 0 in the helper's hash too.
+
+Each config runs with the input delay three ways on the same lines (#20, 22:58Z; R11's 21:59Z on #28: the room's
+RO_DELAY modes, no new setting): "adaptive", then "fixed" at 12, then "fixed" at 15. Fixed N here is the delay held at N
+for the whole window (the room's DM_FIXED instead freezes a measured delay; the lab compares against a set N, as
+agreed). Adaptive is a model of #28's ask on the lab's own timeline (it is not sbhelper's Lockstep code, which this
+release logic is not): every released run r gives a loop sample, the delay that would have brought r to the console in
+time (its release less its sample's time on the console's timeline, plus the modem round trip, in fields); the ask is
+the 95th percentile of the last 600 samples plus LS_DELAY_MARGIN (#28). A run released late with the ask above the
+delay raises it to the ask (at most DELAY_CAP); a whole LS_LOWER_RUNS of runs that all had LS_LOWER_SPARE + 1 fields
+spare or more lowers it by the spare past LS_LOWER_SPARE (never under LS_DELAY_MIN); a late run within LS_LOWER_RUNS of
+a lowering puts it back and backs lowering off (LS_LOWER_BACKOFF_S), as the room's host does. It starts at LS_DELAY.
+A change takes effect DELAY_AHEAD runs past our console's run, so both consoles change at the same run: lab console A
+(the lab host) decides, from its own asks and B's, and the schedule rides in every LAB_SEAT datagram to B with A's
+pads; B sends its ask back in its own. A raise repeats the row before it for the runs added (no pad is sampled for
+them); a lowering skips the samples it takes out. Every seats log row carries the step's seats, mode and delay.
+
+Inputs are decided by each seat's owner at a deadline (edge-decided, #20):
   - the console's timeline is the lower envelope of (arrival - run x T) of its own up packets over the last 2 s, so
     it carries the up leg's floor and follows a console that stalled (each slip is logged);
   - a seat samples its pad for run n on that timeline and it plays at run n + DELAY;
@@ -27,6 +46,7 @@ missing one is made from the profile's seeded model (PROFILES) and written there
 """
 
 import collections
+import math
 import os
 import random
 import struct
@@ -35,9 +55,16 @@ import zlib
 import labwire as lw
 import lab_session as ls
 
-SEATS = 10
+SEATS = 10                  # lsnet's seats on the disc (LS_SEATS): the 10-seat config, and the hash's row always
+SEAT_CONFIGS = (10, 4)      # S5's configs: 2 real + 8 virtual (a watcher among them), 2 real + 2 virtual
 PADW = 2
-DELAY = 10                  # input delay in runs (#20: a fixed 7-11; a step's meta "delay" sets its own)
+DELAY = 10                  # input delay in runs when a step names none (fixed)
+DELAY_MODES = ("adaptive", "fixed")     # the room's RO_DELAY modes S5 runs with (fixed: held at the step's delay)
+FIXED_DELAYS = (12, 15)     # the agreed comparison: adaptive, then fixed 12, then fixed 15, per config
+LOOP_SAMPLES = 600          # #28: the ask is a percentile of this many of the latest loop samples
+LOOP_SHARE = 0.95           # #28: ... the 95th
+DELAY_CAP = 30              # LS_QN 32 on the disc, less 2: the most an adaptive raise asks
+DELAY_AHEAD = 60            # runs past our console's run a delay change takes effect (1 s: the other helper hears)
 WATCHER = 9
 IDLE = 0                   # no button: a pad's set bits are presses (labseat.c counts pad & ~prev)
 BLOB_SEAT, BLOB_DECODE = 1, 2
@@ -50,6 +77,8 @@ ANCHOR_S = 2.0              # the console's timeline is the lower envelope of it
 RTT_S = 0.09                # the modem leg's round trip when no LINE step has measured it
 QUEUE = 7                   # bundles sent ahead of the Saturn's run (LS_QUEUE - 1)
 REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
+PEER_MOST = 200             # runs in one LAB_SEAT datagram at most (its count is a byte)
+SCHED_SENT = 4              # delay schedule entries repeated in each of the lab host's LAB_SEAT datagrams
 FIFO_READ = 16
 
 # profile models: (modem ms mean, jitter, spike share, spike ms, inet ms mean, jitter, loss share)
@@ -151,15 +180,28 @@ def pad_at(script, run):
     return pad
 
 
-def seat_step(lab, session, profile, fields):
+def seat_name(seats, mode, delay):
+    return "S5 %d seats %s" % (seats, "adaptive" if mode == "adaptive" else "fixed %d" % delay)
+
+
+def seat_step(lab, session, profile, fields, seats=SEATS, mode="fixed", delay=DELAY, name=None):
+    """A SEAT step: seats (10 or 4), mode ("adaptive" or "fixed") and delay (fixed: the delay; adaptive: ignored, it
+    starts at LS_DELAY). name: the plan's; by default "S5 seats <profile>" for a fixed 10 (the old single config)."""
+    if seats not in SEAT_CONFIGS or mode not in DELAY_MODES or not 1 <= int(delay) <= DELAY_CAP:
+        raise ValueError("S5: seats %s, mode %s, delay %s (seats %s, mode %s, delay 1-%d)" % (
+            seats, mode, delay, "/".join(map(str, SEAT_CONFIGS)), "/".join(DELAY_MODES), DELAY_CAP))
     label = lab.label if lab is not None else "A"
     my = 0 if label == "A" else 1
-    script = pad_script(session, my, fields + DELAY + 8)
+    script = pad_script(session, my, fields + DELAY_CAP + 8)
     blob = lw.pad_changes(script)
-    p = dict(wire=1, seats=SEATS, seat=my, padw=PADW, reads=1, second_at=0, fields=fields, silence=180,
+    p = dict(wire=1, seats=seats, seat=my, padw=PADW, reads=1, second_at=0, fields=fields, silence=180,
              blob=BLOB_SEAT, crc=lw.crc32(blob), period=HASH_PERIOD)
-    return ls.Step("S5 seats %s" % profile, 5, lw.P_SEAT, p, budget=int(fields / 60.0) + 30, raw_s=fields / 60.0,
-                   blobs={BLOB_SEAT: blob}, meta=dict(sync=True, profile=profile, my_seat=my))
+    if name is None:
+        name = "S5 seats %s" % profile if (seats, mode, delay) == (SEATS, "fixed", DELAY) else \
+            seat_name(seats, mode, delay)
+    return ls.Step(name, 5, lw.P_SEAT, p, budget=int(fields / 60.0) + 30, raw_s=fields / 60.0,
+                   blobs={BLOB_SEAT: blob}, meta=dict(sync=True, profile=profile, my_seat=my, seats=seats,
+                                                     mode=mode, delay=int(delay) if mode == "fixed" else None))
 
 
 def decode_rows(seed, frames=600):
@@ -243,19 +285,23 @@ class SeatRunner:
 
     def raw_start(self, run, session, now):
         p = run.params
-        prof = run.step.meta.get("profile", "good")
+        meta = run.step.meta
+        prof = meta.get("profile", "good")
         sid = session.session
         my = p["seat"]
         fields = p["fields"]
+        nseats = p.get("seats", SEATS)
+        mode = meta.get("mode", "fixed")
+        d0 = int(meta.get("delay") or DELAY) if mode == "fixed" else self.lab.sb.LS_DELAY
         has_peer = self.lab.peer() is not None
         seats = []
         traces = {}
-        for s in range(SEATS):
+        for s in range(nseats):
             if s == my:
                 kind = "own"
             elif s in (0, 1) and has_peer:
                 kind = "peer"
-            elif s == WATCHER:
+            elif s == WATCHER and nseats == SEATS:
                 kind = "watcher"
             else:
                 kind = "virtual"
@@ -266,19 +312,23 @@ class SeatRunner:
             else:
                 rows = None
             seats.append(dict(kind=kind, rows=rows, floor=min(x[0] for x in rows) if rows else 0.0,
-                              script=pad_script(sid, s, fields + DELAY + 64),
+                              script=pad_script(sid, s, fields + DELAY_CAP + 64),
                               decided={}, arrive={}, last_pad=IDLE, moved1=0, moved_more=0, presses=0,
                               pending=None))
-        self.st = dict(t0=now, p=p, my=my, seats=seats, next_run=0, released=[], prev=bytes(SEATS * PADW),
+        self.st = dict(t0=now, p=p, my=my, seats=seats, next_run=0, released=[], prev=bytes(nseats * PADW),
                        crc=0, crcs=[], up=self.lab.sb.LsUpParser(width=PADW), sat_run=-1, sat_run_full=-1,
                        last_pace=now - PACE_EVERY_S, held=[], late=[], fifo_t=now, fifo_room=FIFO_READ * p["reads"],
                        queue=bytearray(), bytes_field=collections.Counter(), watcher_lag=[], profile=prof,
-                       released_at={}, sent_seat=0, has_peer=has_peer, delay=run.step.meta.get("delay", DELAY),
+                       released_at={}, sent_seat=0, has_peer=has_peer, delay=d0, delay0=d0, mode=mode,
+                       nseats=nseats, sched=[(0, d0, 0)], step=run.step.name,
+                       decider=self.lab.label == "A" or not has_peer, loops=collections.deque(maxlen=LOOP_SAMPLES),
+                       slack=collections.deque(), lowered=None, lower_after=now, backoff=None, peer_ask=None,
+                       ask=None, changes=[], delay_runs=collections.Counter(),
                        rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
                        watcher_waits=0)
-        run.helper["seats"] = dict(profile=prof, traces=traces, has_peer=has_peer, my_seat=my)
-        self.lab.log.write("seats", ev="start", step=run.step.name, profile=prof, traces=traces, has_peer=has_peer,
-                           my_seat=my, delay=DELAY)
+        run.helper["seats"] = dict(profile=prof, traces=traces, has_peer=has_peer, my_seat=my, seats=nseats,
+                                   mode=mode, delay=d0)
+        self._w("start", traces=traces, has_peer=has_peer, my_seat=my, profile=prof)
 
     def raw_due(self, run, session, now):
         return now + FIELD_S / 4 if self.st else None
@@ -304,13 +354,16 @@ class SeatRunner:
             anchor = min(e for _, e in win)
             if "anchor" in st and anchor - st["anchor_logged"] >= FIELD_S:
                 st["slips"].append((full, round((anchor - st["anchor_logged"]) * 1000, 1)))
-                self.lab.log.write("seats", ev="slip", run=full, ms=round((anchor - st["anchor_logged"]) * 1000, 1))
+                self._w("slip", run=full, ms=round((anchor - st["anchor_logged"]) * 1000, 1))
                 st["anchor_logged"] = anchor
             if "anchor" not in st:
                 st["anchor_logged"] = anchor
             st["anchor"] = anchor
-            # our own seat: the pad sampled at run `full`, to play at full + DELAY, reached its owner (us) now
-            self._arrive(st["seats"][st["my"]], full + st["delay"], pad, now, own=True)
+            # our own seat: the pad sampled at run `full`, to play at the run the delay schedule gives it (none: a
+            # lowering took that sample out), reached its owner (us) now
+            r = self.play_of(full)
+            if r is not None:
+                self._arrive(st["seats"][st["my"]], r, pad, now, own=True)
 
     def _watcher_val(self, st, r, w, now):
         """The watcher's entry in run r's row: idle, at once, whatever its line (W4: nothing waits for it)."""
@@ -319,7 +372,7 @@ class SeatRunner:
     def _deadline(self, st, r):
         """The owner's deadline for run r: its sample's time on the console's timeline (whose anchor already carries
         the up leg's floor) plus JITTER fields for the up leg's variation."""
-        return st.get("anchor", st["t0"]) + (r - st["delay"] + JITTER) * FIELD_S
+        return st.get("anchor", st["t0"]) + (self.sample_of(r) + JITTER) * FIELD_S
 
     def _arrive(self, seat, r, pad, t, own=False):
         """A seat's pad for run r reached its owner at t: decide it (edge-decided), counting moved presses."""
@@ -348,7 +401,7 @@ class SeatRunner:
         if "anchor" not in st or seat["kind"] != "own":
             return
         dec = seat["decided"]
-        r = st.setdefault("own_next", st["delay"])
+        r = st.setdefault("own_next", st["delay0"])
         start = r
         while r in dec or now >= self._deadline(st, r):
             if r not in dec:
@@ -356,7 +409,10 @@ class SeatRunner:
             r += 1
         st["own_next"] = r
         if r != start:
-            self._send_peer(st, r - 1)
+            # every run decided now goes, with the REDUNDANT before the last: a console stalled past REDUNDANT runs
+            # has many decided at once, and a run the lab peer never got would hold its release for good
+            for lo in range(min(start, r - REDUNDANT), r, PEER_MOST):
+                self._send_peer(st, lo, min(lo + PEER_MOST, r) - 1)
 
     def _virtual(self, seat, s, r, now):
         """A virtual seat's decided value for run r and when it reaches us. Its owner decides at the deadline with the
@@ -365,7 +421,7 @@ class SeatRunner:
         (an I-lost packet is repaired by the next, a field later)."""
         st = self.st
         rows = seat["rows"]
-        n = r - st["delay"]
+        n = self.sample_of(r)
         if n < 0:
             return (IDLE, st["t0"])
         dl = self._deadline(st, r)
@@ -387,7 +443,7 @@ class SeatRunner:
             c = got                         # the change this pad came with: when it was sampled
             while c > 0 and pad_at(script, c - 1) == pad:
                 c -= 1
-            late = r - (c + st["delay"])
+            late = r - (c + self.delay_at(c))
             if late == 1:
                 seat["moved1"] += 1
             elif late > 1:
@@ -415,15 +471,15 @@ class SeatRunner:
             r = st["next_run"]
             if r - max(0, st["sat_run_full"]) > QUEUE:
                 break
-            if r >= st["delay"] and "anchor" not in st:
+            if r >= st["delay0"] and "anchor" not in st:
                 break                       # deadlines run on the console's timeline: wait for its first run
             row, ready, last_seat, last_t = [], True, None, None
             for s, seat in enumerate(st["seats"]):
                 kind = seat["kind"]
-                if r < st["delay"]:
+                if r < st["delay0"]:
                     val = (IDLE, st["t0"])
                 elif kind == "own":
-                    val = seat["decided"].get(r) if r < st.get("own_next", st["delay"]) else None
+                    val = seat["decided"].get(r) if r < st.get("own_next", st["delay0"]) else None
                 elif kind == "peer":
                     val = self.peer_runs.get(r)
                 elif kind == "watcher":
@@ -460,7 +516,7 @@ class SeatRunner:
             sb = self.lab.sb
             st["queue"] += sb.ls_pad_reset(sb.ls_down(r, st["prev"], cur, PADW))
             st["prev"] = cur
-            st["crc"] = zlib.crc32(cur, st["crc"])
+            st["crc"] = zlib.crc32(cur + bytes((SEATS - st["nseats"]) * PADW), st["crc"])  # the disc's 10 pads
             if (r + 1) % p["period"] == 0:
                 st["crcs"].append(st["crc"] & 0xFFFFFFFF)
             due = st.get("anchor", st["t0"]) + r * FIELD_S - st["rtt"]       # it must reach the console by then
@@ -469,6 +525,9 @@ class SeatRunner:
             if late > 0:
                 st["late"].append((r, round(late * 1000, 1), last_seat, leg))
             st["released_at"][r] = now
+            st["delay_runs"][self.delay_of_run(r)] += 1
+            if r >= st["delay0"] and "anchor" in st:
+                self._loop_sample(st, r, min(now, last_t if last_t is not None else now), now, late > 0)
             st["next_run"] += 1
         # write what the FIFO takes this field
         if st["queue"] and st["fifo_room"] > 0:
@@ -487,8 +546,8 @@ class SeatRunner:
         if now - t < 1.0:
             return
         run = st["sat_run_full"]
-        self.lab.log.write("seats", ev="rate", run=run, released=st["next_run"], queue=len(st["queue"]),
-                           runs_per_s=round((run - k) / (now - t), 1), late=len(st["late"]), held=len(st["held"]))
+        self._w("rate", run=run, released=st["next_run"], queue=len(st["queue"]),
+                runs_per_s=round((run - k) / (now - t), 1), late=len(st["late"]), held=len(st["held"]))
         st["rate_t"], st["rate_run"] = now, run
 
     def _pace(self, st, r, now):
@@ -496,20 +555,26 @@ class SeatRunner:
             return False
         peer_run = max(self.peer_runs) if self.peer_runs else None
         mine = st["sat_run_full"]
-        if peer_run is None or mine < 0 or mine - (peer_run - st["delay"]) < PACE_AHEAD:
+        if peer_run is None or mine < 0 or mine - (peer_run - self.delay_of_run(peer_run)) < PACE_AHEAD:
             return False
         st["last_pace"] = now
         st["held"].append((r, mine, peer_run))
-        self.lab.log.write("seats", ev="pace", run=r, ours=mine, peer=peer_run)
+        self._w("pace", run=r, ours=mine, peer=peer_run)
         return True
 
-    def _send_peer(self, st, r):
+    def _send_peer(self, st, lo, r):
+        """LAB_SEAT: our decided pads for runs lo-r, then our ask (FF: none yet) and the delay
+        schedule's last SCHED_SENT entries (the lab host's: B follows every one)."""
         seat = st["seats"][st["my"]]
-        lo = max(st["delay"], r - REDUNDANT + 1)
+        lo = max(st["delay0"], lo)
         pads = [seat["decided"].get(k, (IDLE, 0))[0] for k in range(lo, r + 1)]
         if pads:
-            self.lab.peer_send_raw(0x14, struct.pack(">IB", lo, len(pads)) + b"".join(struct.pack(">H", v)
-                                                                                      for v in pads))
+            sched = st["sched"][-SCHED_SENT:] if st["decider"] else []
+            ask = st["ask"] if st["ask"] is not None else 0xFF
+            self.lab.peer_send_raw(0x14, struct.pack(">IB", lo, len(pads)) +
+                                   b"".join(struct.pack(">H", v) for v in pads) +
+                                   struct.pack(">BB", min(ask, 0xFF), len(sched)) +
+                                   b"".join(struct.pack(">IBB", n, d, k) for n, d, k in sched))
 
     def on_datagram(self, p, b):
         if len(b) < 5:
@@ -522,6 +587,124 @@ class SeatRunner:
             r = lo + i
             if r not in self.peer_runs:
                 self.peer_runs[r] = (struct.unpack(">H", b[5 + 2 * i:7 + 2 * i])[0], now)
+        at = 5 + 2 * n
+        st = self.st
+        if st is None or len(b) < at + 2:
+            return
+        ask, k = b[at], b[at + 1]
+        if ask != 0xFF:
+            st["peer_ask"] = ask
+        if st["decider"]:
+            return
+        for i in range(k):
+            if at + 2 + 6 * i + 6 > len(b):
+                break
+            e = struct.unpack(">IBB", b[at + 2 + 6 * i:at + 8 + 6 * i])
+            if e not in st["sched"] and e[0] > st["sched"][-1][0]:
+                if e[0] <= max(0, st["sat_run_full"]):
+                    self._w("delay_late", entry=list(e), ours=st["sat_run_full"],
+                            why="the lab host's delay change came after our console's run passed it")
+                st["sched"].append(e)
+                self._set_delay(st, e, "the lab host")
+
+    # ---- the delay schedule: entries (first sample N, delay d, samples taken out from N k) ----
+
+    def _entry(self, n):
+        sched = self.st["sched"]
+        for i in range(len(sched) - 1, -1, -1):
+            if sched[i][0] <= n:
+                return i
+        return 0
+
+    def delay_at(self, n):
+        """The delay a pad sampled at run n is played with."""
+        return self.st["sched"][self._entry(n)][1]
+
+    def play_of(self, n):
+        """The run sample n plays at; None: a lowering took it out."""
+        N, d, k = self.st["sched"][self._entry(n)]
+        return None if N <= n < N + k else n + d
+
+    def sample_of(self, r):
+        """The sample run r plays: a raise's added runs repeat the sample before it (below 0: none, idle)."""
+        sched = self.st["sched"]
+        for i in range(len(sched) - 1, -1, -1):
+            N, d, k = sched[i]
+            if r - d >= N + k:
+                return r - d
+            if i > 0 and r - sched[i - 1][1] >= N:
+                return N - 1
+        return r - sched[0][1]
+
+    def delay_of_run(self, r):
+        n = self.sample_of(r)
+        return self.delay_at(n) if n >= 0 else self.st["delay0"]
+
+    def _loop_sample(self, st, r, ready, now, late):
+        """Released run r: the delay that would have brought it in time, the ask's input (#28). ready: when its last
+        player's value was in (a release held for the console's queue is not the loop's)."""
+        n = self.sample_of(r)
+        need = (ready - (st["anchor"] + n * FIELD_S) + st["rtt"]) / FIELD_S
+        st["loops"].append(need)
+        st["slack"].append((r, self.delay_of_run(r) - need))
+        while st["slack"] and st["slack"][0][0] <= r - self.lab.sb.LS_LOWER_RUNS:
+            st["slack"].popleft()
+        q = sorted(st["loops"])
+        st["ask"] = min(DELAY_CAP, int(math.ceil(q[min(len(q) - 1, int(LOOP_SHARE * len(q)))])) +
+                        self.lab.sb.LS_DELAY_MARGIN)
+        if st["mode"] == "adaptive" and st["decider"]:
+            self._adapt(st, r, now, late)
+
+    def _adapt(self, st, r, now, late):
+        sb = self.lab.sb
+        have = st["sched"][-1][1]
+        if st["sched"][-1][0] > max(0, st["sat_run_full"]):
+            return                          # one change at a time: the last one has not taken effect yet
+        asks = [a for a in (st["ask"], st["peer_ask"]) if a is not None]
+        want = min(max(asks), DELAY_CAP) if asks else have
+        if late and st["lowered"] and r - st["lowered"][0] < sb.LS_LOWER_RUNS:
+            back = min(DELAY_CAP, have + st["lowered"][1])      # a run came late after a lowering: put it back
+            st["backoff"] = min(st["backoff"] * 2, sb.LS_LOWER_BACKOFF_S[1]) if st["backoff"] else \
+                sb.LS_LOWER_BACKOFF_S[0]
+            st["lower_after"] = now + st["backoff"]
+            st["lowered"] = None
+            self._change(st, max(back, want), "put back: run %d came late after a lowering" % r)
+            return
+        if late and want > have:
+            self._change(st, want, "run %d came late; the asks %s" % (r, asks))
+            return
+        if st["lowered"] and r - st["lowered"][0] >= sb.LS_LOWER_RUNS:
+            st["lowered"], st["backoff"] = None, None       # it held a whole window
+        if now < st["lower_after"] or len(st["slack"]) < sb.LS_LOWER_RUNS * 0.9:
+            return
+        spare = int(math.floor(min(x for _, x in st["slack"])))
+        k = min(spare - sb.LS_LOWER_SPARE, have - sb.LS_DELAY_MIN)
+        if k > 0:
+            st["lowered"] = (r, k)
+            self._change(st, have - k, "every run of the last %d had %d or more spare" % (sb.LS_LOWER_RUNS, spare))
+
+    def _change(self, st, to, why):
+        have = st["sched"][-1][1]
+        if to == have:
+            return
+        n = max(max(st["sat_run_full"], 0) + DELAY_AHEAD, st["sched"][-1][0] + st["sched"][-1][2] + 1)
+        e = (n, to, max(0, have - to))
+        st["sched"].append(e)
+        st["slack"].clear()
+        self._set_delay(st, e, why)
+
+    def _set_delay(self, st, e, why):
+        old = st["delay"]
+        st["delay"] = e[1]
+        st["changes"].append(dict(sample=e[0], delay=e[1], skip=e[2], was=old))
+        self._w("delay", sample=e[0], was=old, why=why, skip=e[2], ask=st["ask"], peer_ask=st["peer_ask"])
+
+    def _w(self, ev, **kw):
+        """A seats log row: every one carries the step's seats, delay mode and delay now (#20, 22:58Z)."""
+        st = self.st or {}
+        kw.setdefault("step", st.get("step"))
+        now = self.delay_at(max(st["sat_run_full"], 0)) if st else None     # the sample our console takes now
+        self.lab.log.write("seats", ev=ev, seats=st.get("nseats"), delay_mode=st.get("mode"), delay=now, **kw)
 
     def raw_end(self, run, session, now):
         st = self.st
@@ -535,7 +718,9 @@ class SeatRunner:
             presses=[s["presses"] for s in st["seats"]], late_runs=len(st["late"]),
             late_by_leg=dict(collections.Counter(x[3] for x in st["late"])),
             held=len(st["held"]), held_runs=[h[0] for h in st["held"]][:64], slips=st["slips"][:64],
-            delay=st["delay"], rtt_ms=round(st["rtt"] * 1000, 1),
+            delay=st["delay"], delay_mode=st["mode"], seats=st["nseats"], delay_start=st["delay0"],
+            delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
+            ask=st["ask"], rtt_ms=round(st["rtt"] * 1000, 1),
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
                                                  max=round(lag[-1] * 1000, 1)),
             bytes_per_field=dict(mean=round(sum(bf) / max(1, len(bf)), 2), max=bf[-1]),
@@ -547,9 +732,9 @@ class SeatRunner:
             rate = dict(console_fields=fields, window_s=round(now - st["t0"], 3), console_fps=round(fps, 2),
                         console_slow=fps < 55.0)
             summary.update(rate)
-            self.lab.log.write("seats", ev="console_rate", step=run.step.name, **rate)
+            self._w("console_rate", **rate)
         run.helper["seats"].update(summary)
-        self.lab.log.write("seats", ev="end", step=run.step.name, **summary)
+        self._w("end", **{k: v for k, v in summary.items() if k not in ("delay", "seats", "delay_mode")})
         run.helper["seats"]["late_all"] = [x[0] for x in st["late"]]    # every late run, for W7's join only
         self.st = None
 
@@ -566,7 +751,8 @@ class SeatRunner:
             legs["internet" if s["run"] in late else "modem"] += 1
         h["stall_legs"] = dict(legs)
         self.lab.log.write("seats", ev="stalls_by_leg", step=run.step.name, legs=dict(legs),
-                           disc_stalls=r.get("stalls"), disc_stall_fields=r.get("stall_fields"))
+                           disc_stalls=r.get("stalls"), disc_stall_fields=r.get("stall_fields"), seats=h.get("seats"),
+                           delay_mode=h.get("delay_mode"), delay=h.get("delay"))
 
     def next_due(self):
         return None
