@@ -765,6 +765,37 @@ class Peers(LabCase):
         for x in (a, b):
             self.assertGreaterEqual(self.clock.t - x.srv.helper.links.last_touch, 2.5, x.name)
 
+    def test_s5_never_sends_more_than_a_fifo_in_a_field_and_a_half(self):
+        """Our pair after the go-back (#20 fix round): 126 overruns in one 18,000-field window, the go-backs' resends
+        overrunning again. S5 gave 16 bytes at each of its own field edges: 16 just before an edge and 16 just after
+        it reach a FIFO read once a field together, and a console under 60 fields a second reads less than that. As
+        the room's sender does (LS_FIFO bytes in any LS_FIFO_WIN_S), S5 never writes more than a FIFO (16 bytes a
+        read) in a field and a half."""
+        sent = {}
+        orig = lab_seats.SeatRunner.raw_tick
+
+        def tick(self_, run, session, now):
+            port = self_.lab.port
+            if not getattr(port, "_t", None):
+                raw = port.raw
+
+                def counted(data, _raw=raw, _lab=self_.lab):
+                    ok = _raw(data)
+                    if ok:
+                        sent.setdefault(_lab.label, []).append((_lab.clock(), len(data)))
+                    return ok
+                port.raw, port._t = counted, True
+            return orig(self_, run, session, now)
+        lab_seats.SeatRunner.raw_tick = tick
+        try:
+            self.s5_pair(lab_seats.seat_step(None, SES, "typical", 1300, mode="adaptive", name="S5 10 seats adaptive"))
+        finally:
+            lab_seats.SeatRunner.raw_tick = orig
+        win = sb.LS_FIFO_WIN_S
+        for who, w in sent.items():
+            worst = max(sum(n for t, n in w[i:] if t - w[i][0] < win - 1e-9) for i in range(len(w)))
+            self.assertLessEqual(worst, lab_seats.FIFO_READ, who)
+
     def test_s5_sends_a_lost_bundle_again(self):
         """R11's rerun (#20, 11:32Z): 10 of 12 tries ended under 1,000 fields: a bundle lost on the modem leg (an
         overrun) left the console waiting for it, the helper held the runs after it for the console's queue, and the

@@ -87,6 +87,7 @@ REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
 PEER_MOST = 200             # runs in one LAB_SEAT datagram at most (its count is a byte)
 SCHED_SENT = 4              # delay schedule entries repeated in each of the lab host's LAB_SEAT datagrams
 FIFO_READ = 16
+FIFO_WIN = 1.5              # fields (over the reads a field) that may take FIFO_READ bytes at most (LS_FIFO_WIN_S)
 KEEP_ROWS = 64              # released rows kept for a go-back (the console holds QUEUE + 1 at most)
 SLICE_ROWS = 256            # trace rows read or made between looks at the clock while S5's traces load
 WARM_SLICE_S = 0.02         # the most one loop pass spends loading them (rehearsal 3: 4.6 s at once on the MiSTer)
@@ -450,7 +451,7 @@ class SeatRunner:
                               pending=None))
         self.st = dict(t0=now, p=p, my=my, seats=seats, next_run=0, released=[], prev=bytes(nseats * PADW),
                        crc=0, crcs=[], up=self.lab.sb.LsUpParser(width=PADW), sat_run=-1, sat_run_full=-1,
-                       last_pace=now - PACE_EVERY_S, held=[], late=[], fifo_t=now, fifo_room=FIFO_READ * p["reads"],
+                       last_pace=now - PACE_EVERY_S, held=[], late=[], fifo_win=collections.deque(), fifo_used=0,
                        queue=bytearray(), bytes_field=collections.Counter(), watcher_lag=[], profile=prof,
                        released_at={}, sent_seat=0, has_peer=has_peer, delay=d0, delay0=d0, mode=mode,
                        nseats=nseats, sched=[(0, d0, 0)], step=run.step.name,
@@ -603,11 +604,12 @@ class SeatRunner:
         if not st:
             return
         p = st["p"]
-        # the FIFO: 16 bytes a read, reads per field
-        fields = int((now - st["fifo_t"]) / FIELD_S)
-        if fields > 0:
-            st["fifo_t"] += fields * FIELD_S
-            st["fifo_room"] = FIFO_READ * p["reads"]
+        # the FIFO: never more than 16 bytes (a read's) in any FIFO_WIN fields over the reads a field, as the room's
+        # sender (LS_FIFO in LS_FIFO_WIN_S): 16 at each of our own field edges put 32 between two of the console's
+        # reads, and a console under 60 fields a second reads fewer (our pair: 126 overruns in one window)
+        win, span = st["fifo_win"], FIFO_WIN * FIELD_S / p["reads"]
+        while win and win[0][0] <= now - span:
+            st["fifo_used"] -= win.popleft()[1]
         self._decide_own(st, now)
         self._log_rate(st, now)
         # release runs whose every player's decided value is in
@@ -679,12 +681,14 @@ class SeatRunner:
                 self._loop_sample(st, r, ready, now, late > 0)
             st["next_run"] += 1
         # write what the FIFO takes this field
-        if st["queue"] and st["fifo_room"] > 0:
-            n = min(st["fifo_room"], len(st["queue"]))
+        room = FIFO_READ - st["fifo_used"]
+        if st["queue"] and room > 0:
+            n = min(room, len(st["queue"]))
             data = bytes(st["queue"][:n])
             if self.lab.port.raw(data):
                 del st["queue"][:n]
-                st["fifo_room"] -= n
+                win.append((now, n))
+                st["fifo_used"] += n
                 st["bytes_field"][int((now - st["t0"]) / FIELD_S)] += n
                 st["q_out"] += n
                 marks = st["marks"]
