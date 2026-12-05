@@ -181,6 +181,9 @@ class Checker:
                 x = h["delay_late_first"][0]
                 p.append("the lab host's delay change from sample %d moved row %d, which this console had released "
                          "(%d): its rows are not the lab host's" % (x["entry"][0], x["first_row"], x["released"]))
+            if h.get("sched_lost"):
+                x = h["sched_lost"]
+                p.append("%s: this console's rows from run %d are not the lab host's" % (x["why"], x["run"]))
             if "stall_legs" not in h:
                 p.append("stalls not joined by leg (W7)")
         elif probe == lw.P_END:

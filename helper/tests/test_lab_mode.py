@@ -861,6 +861,27 @@ class Peers(LabCase):
         self.assertTrue([m for m in cm.output if "seat 1 is a virtual seat from run 12" in m], cm.output)
         self.assertTrue(all(o == "failed" for _, _, o in b.outcomes()[1:]), b.outcomes())
 
+    def test_s5_adaptive_b_plays_on_when_the_lab_hosts_console_is_gone(self):
+        """Review of d3b0f40: in adaptive mode B releases no run at or past the lab host's horizon, which starts at the
+        first delay and moves only with A's datagrams once A's console runs. A's console lost after IDENT (its helper
+        up) held B at run d0 for good: released 4, horizon_held 1, peer_virtual None, every attempt incomplete on "no
+        rows from the lab peer". The horizon hold is a wait on the lab peer's seat too: after PEER_SEAT_S B's seat 0
+        plays as a virtual seat, B decides its own delay from then on, and B's console plays the window out."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="adaptive", name="S5 4 seats adaptive")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="adaptive", name=seat.name)
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+        self.assertTrue(self.run_until(lambda: a.lab.session is not None and a.outcomes()[:1] == [
+            ("S0 IDENT", 0, "done")], 60), a.outcomes())
+        a.disc.cfg["silent_from"] = self.clock.t           # A's console is gone; its helper stays linked
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 600), (a.outcomes(), b.outcomes()))
+        rb = [r for r in b.lab.session.history if r.step.name == seat.name]
+        self.assertTrue(rb, b.outcomes())
+        h = rb[0].helper["seats"]
+        self.assertGreater(rb[0].result["runs"], 1100, (h.get("released"), h.get("horizon_held"), rb[0].why))
+        self.assertEqual(h["peer_virtual"]["seat"], 0, h["peer_virtual"])
+        self.assertTrue([e for e in b.events("seats") if e["ev"] == "peer_seat" and e["seat"] == 0])
+        self.assertNotIn("no rows from the lab peer", rb[0].why)
+
     def test_s5_run_alone_has_no_peer_seat_and_feeds_no_later_attempt(self):
         """R11's rerun (#20, 12-05 18:06Z, session 3): A's console came 80 s late, so B's helper waited PEER_WAIT_S at
         S5's barrier and ran the step alone, yet with A's seat a peer seat: B stopped at run 4 (peer_max -1). Its pads
@@ -1065,12 +1086,9 @@ class Peers(LabCase):
         r.tag = b"\x00\x01"
         r.peer_runs = r.peer_by_tag[r.tag] = {}
 
-        def dgram(entries, horizon=None):
-            body = r.tag + struct.pack(">IB", 50, 0) + struct.pack(">BB", 0xFF, len(entries)) + \
-                b"".join(struct.pack(">IBB", *e) for e in entries)
-            if horizon is not None:
-                body += struct.pack(">IH", horizon, len(entries))
-            return body
+        def dgram(entries, horizon=0):              # the lab host's end with its horizon and schedule count
+            return r.tag + struct.pack(">IB", 50, 0) + struct.pack(">BB", 0xFF, len(entries)) + \
+                b"".join(struct.pack(">IBB", *e) for e in entries) + struct.pack(">IH", horizon, len(entries))
         for sat, released, late in ((310, 315, False), (300, 321, True)):
             rows.clear()
             r.st = dict(sched=[(0, 20, 0)], decider=False, sat_run_full=sat, next_run=released, peer_ask=None,
@@ -1080,6 +1098,58 @@ class Peers(LabCase):
             self.assertEqual(bool([x for x in rows if x["ev"] == "delay_late"]), late, (sat, released, rows))
             self.assertEqual(len(r.st["delay_late"]), int(late))
             self.assertEqual(r.st["sched"][-1], (300, 12, 8))
+
+    def test_b_never_skips_a_lost_schedule_entry(self):
+        """Review of d3b0f40: B took any entry past its last, so one it missed (the lab host repeats its last
+        SCHED_SENT) was skipped for good: B's schedule then lacked a change A's had, and its horizon (taken only when
+        the counts match) never moved again. Each entry's place is the count less the entries sent: a missed one that is
+        still repeated is taken in order; one that is not is logged (sched_lost), named, and B decides its own delay
+        from then on (its rows from there are its own, and the step says so)."""
+        rows = []
+
+        class Log:
+            def write(self, stream, **rec):
+                rows.append(rec)
+
+        class Lab:
+            label = "B"
+            log = Log()
+            clock = staticmethod(lambda: 1.0)
+
+            class sb:
+                class log:
+                    info = staticmethod(lambda *k: None)
+        r = lab_seats.SeatRunner(Lab())
+        r.tag = b"\x00\x01"
+        r.peer_runs = r.peer_by_tag[r.tag] = {}
+
+        def dgram(entries, n, horizon=500):
+            return (r.tag + struct.pack(">IB", 50, 0) + struct.pack(">BB", 0xFF, len(entries)) +
+                    b"".join(struct.pack(">IBB", *e) for e in entries) + struct.pack(">IH", horizon, n))
+
+        def fresh():
+            rows.clear()
+            r.st = dict(sched=[(0, 20, 0)], decider=False, sat_run_full=100, next_run=105, peer_ask=None, ask=None,
+                        delay=20, changes=[], nseats=10, mode="adaptive", step="S5 x", delay_late=[], peer_horizon=80,
+                        delay0=20, has_peer=True, sched_lost=None)
+        e1, e2, e3 = (200, 24, 0), (300, 18, 6), (400, 22, 0)
+        fresh()                                         # e1's datagrams lost; e2's repeats e1: both taken, in order
+        r.on_datagram(None, dgram([e1, e2], 3))
+        self.assertEqual(r.st["sched"], [(0, 20, 0), e1, e2])
+        self.assertEqual(r.st["peer_horizon"], 500)
+        self.assertIsNone(r.st["sched_lost"])
+        fresh()                                         # e1 no longer repeated: not skipped, logged and named
+        r.on_datagram(None, dgram([e2, e3], 4))
+        self.assertEqual(r.st["sched"], [(0, 20, 0)])
+        self.assertEqual(r.st["peer_horizon"], 80)
+        self.assertEqual(r.st["sched_lost"]["entries"], [1, 1], r.st["sched_lost"])
+        self.assertTrue(r.st["decider"])                # B decides its own delay from here on
+        lost = [x for x in rows if x["ev"] == "sched_lost"]
+        self.assertEqual(len(lost), 1, rows)
+        self.assertIn("entry 1", lost[0]["why"])
+        r.on_datagram(None, dgram([e2, e3], 4))         # A's later entries are not B's any more
+        self.assertEqual(r.st["sched"], [(0, 20, 0)])
+        self.assertEqual(len([x for x in rows if x["ev"] == "sched_lost"]), 1)
 
     def test_s5_adaptive_says_its_delay_changes_in_the_helper_log(self):
         """R11's rerun (#20, 11:32Z): no "input delay N -> M" line in any lab sbhelper.log. S5's adaptive delay is the

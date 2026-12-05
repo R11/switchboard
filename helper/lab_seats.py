@@ -497,7 +497,8 @@ class SeatRunner:
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
                        q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid,
-                       paired=has_peer, peer_horizon=d0, horizon_held=0, delay_late=[], crc_at=[])
+                       paired=has_peer, peer_horizon=d0, horizon_held=0, delay_late=[], crc_at=[],
+                       sched_lost=None)
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -656,10 +657,17 @@ class SeatRunner:
             if r >= st["delay0"] and "anchor" not in st:
                 break                       # deadlines run on the console's timeline: wait for its first run
             if st["mode"] == "adaptive" and st["has_peer"] and not st["decider"] and r >= st["peer_horizon"]:
-                if st.get("horizon_run") != r:          # the lab host's schedule is not fixed for run r yet
-                    st["horizon_run"] = r
-                    st["horizon_held"] += 1
-                break
+                # the lab host's schedule is not fixed for run r yet. Its horizon moves only with its console's run: a
+                # wait on the lab peer's seat as much as a missing pad is (review of d3b0f40: A's console lost after
+                # IDENT held B at run d0 for good, its seat never reached the peer-seat test below)
+                if now - st["peer_t"] >= PEER_SEAT_S:
+                    s = next(i for i, x in enumerate(st["seats"]) if x["kind"] == "peer")
+                    self._peer_gone(st, s, st["seats"][s], r, now, held="horizon")
+                else:
+                    if st.get("horizon_run") != r:
+                        st["horizon_run"] = r
+                        st["horizon_held"] += 1
+                    break
             row, ready, last_seat, last_t = [], True, None, None
             for s, seat in enumerate(st["seats"]):
                 kind = seat["kind"]
@@ -745,21 +753,36 @@ class SeatRunner:
                     st["sent_at"][k] = now
                     st["sent_at"].pop(k - KEEP_ROWS, None)
 
-    def _peer_gone(self, st, s, seat, r, now):
+    def _peer_gone(self, st, s, seat, r, now, held="pad"):
         """The lab peer's seat sent no pad for PEER_SEAT_S and run r waits for it: its console is not in this window
         (R11's pair, #20 12-05 18:06Z: B's console was lost, A's release stopped at the first run that needed B's pad,
         run DELAY, and A's console ended the window on 180 silent fields, every try). From run r the seat plays as a
-        virtual one on its own trace, as with no lab peer; nothing waits for the peer's pace any more."""
+        virtual one on its own trace, as with no lab peer; nothing waits for the peer's pace any more. held: what run r
+        waited for, the peer's pad or (B, adaptive) the lab host's horizon; B then decides its own delay."""
         t = self._trace(self.lab.opts.traces, st["profile"], s, st["p"]["fields"] + 64, st["sid"])
         seat.update(kind="virtual", rows=t["rows"], floor=t["floor"])
         st["has_peer"] = False
         st["peer_virtual"] = dict(seat=s, run=r, quiet_ms=round((now - st["peer_t"]) * 1000, 1),
-                                  peer_max=st["peer_max"])
+                                  peer_max=st["peer_max"], held=held)
         self._w("peer_seat", seat=s, run=r, peer_max=st["peer_max"], quiet_ms=st["peer_virtual"]["quiet_ms"],
-                why="no pad from the lab peer for %.1f s: its console is not in the window; seat %d plays as a "
-                    "virtual seat from run %d" % (now - st["peer_t"], s, r))
+                held=held, why="no %s from the lab peer for %.1f s: its console is not in the window; seat %d plays "
+                               "as a virtual seat from run %d" % ("pad" if held == "pad" else "pad or schedule",
+                                                                  now - st["peer_t"], s, r))
         self.lab.sb.log.info("lab %s %s: no pad from the lab peer for %.1f s; seat %d is a virtual seat from run %d",
                              self.lab.label, st["step"], now - st["peer_t"], s, r)
+        self._lead_alone(st, "the lab peer's seat %d is a virtual seat from run %d" % (s, r))
+
+    def _lead_alone(self, st, why):
+        """With no lab host to follow (its console left the window, or an entry of its schedule is lost for good) B
+        decides its own delay from here on and takes none of A's later entries: its schedule is A's up to here, and its
+        own changes start past its own horizon, past every row it released (_change). One owner, never a mix."""
+        st["peer_ask"] = None
+        if st["decider"]:
+            return
+        st["decider"] = True
+        if st["mode"] == "adaptive":
+            self._w("delay_owner", why="%s: B decides its own delay from here; the lab host's later changes are not "
+                                       "ours" % why, sched=[list(e) for e in st["sched"]])
 
     def _enqueue(self, st, r, prev, cur):
         sb = self.lab.sb
@@ -869,26 +892,42 @@ class SeatRunner:
             st["peer_ask"] = ask
         if st["decider"]:
             return
-        for i in range(k):
-            if at + 2 + 6 * i + 6 > len(b):
-                return
-            e = struct.unpack(">IBB", b[at + 2 + 6 * i:at + 8 + 6 * i])
-            if e not in st["sched"] and e[0] > st["sched"][-1][0]:
-                # its first row: a change from sample N with the delay at d moves row N + d first (sample_of); one we
-                # released already went to our console with the old delay, and the lab host's did not
-                first = e[0] + st["sched"][-1][1]
-                if first < st["next_run"]:
-                    st["delay_late"].append(dict(entry=list(e), first_row=first, released=st["next_run"]))
-                    self._w("delay_late", entry=list(e), first_row=first, released=st["next_run"],
-                            ours=st["sat_run_full"], why="the lab host's delay change moves row %d, and we had "
-                                                         "released it: our rows are not the lab host's" % first)
-                st["sched"].append(e)
-                self._set_delay(st, e, "the lab host")
-        at += 2 + 6 * k
-        if len(b) >= at + 6:
-            horizon, n = struct.unpack(">IH", b[at:at + 6])
-            if n == len(st["sched"]):           # every change it made is ours: the rows under it are fixed
-                st["peer_horizon"] = max(st["peer_horizon"], horizon)
+        if len(b) < at + 2 + 6 * k + 6:
+            return                              # the host's always end with the horizon and its schedule's count
+        entries = [struct.unpack(">IBB", b[at + 2 + 6 * i:at + 8 + 6 * i]) for i in range(k)]
+        horizon, n = struct.unpack(">IH", b[at + 2 + 6 * k:at + 8 + 6 * k])
+        sched = st["sched"]
+        base = n - k                            # the first entry sent is the host's entry `base` (it sends its last k)
+        if base > len(sched):
+            # entries len(sched) to base - 1 never came and are no longer repeated: never skip them (our schedule would
+            # lack a change the host's has), and never hold for them (they cannot come)
+            self._sched_lost(st, len(sched), base - 1, n)
+            return
+        for i, e in enumerate(entries):
+            if base + i < len(sched):
+                continue                        # ours already
+            # its first row: a change from sample N with the delay at d moves row N + d first (sample_of); one we
+            # released already went to our console with the old delay, and the lab host's did not
+            first = e[0] + sched[-1][1]
+            if first < st["next_run"]:
+                st["delay_late"].append(dict(entry=list(e), first_row=first, released=st["next_run"]))
+                self._w("delay_late", entry=list(e), first_row=first, released=st["next_run"],
+                        ours=st["sat_run_full"], why="the lab host's delay change moves row %d, and we had "
+                                                     "released it: our rows are not the lab host's" % first)
+            sched.append(e)
+            self._set_delay(st, e, "the lab host")
+        if n == len(sched):                     # every change it made is ours: the rows under it are fixed
+            st["peer_horizon"] = max(st["peer_horizon"], horizon)
+
+    def _sched_lost(self, st, lo, hi, n):
+        """Entries lo-hi of the lab host's schedule (of n) are lost for good: logged, named in the step's why (the
+        checker), and B decides its own delay from here (_lead_alone): its rows past here are not the host's."""
+        why = "the lab host's delay schedule entry %s never came and is no longer repeated (it sends its last %d of " \
+              "%d)" % ("%d" % lo if lo == hi else "%d-%d" % (lo, hi), SCHED_SENT, n)
+        st["sched_lost"] = dict(entries=[lo, hi], host_entries=n, ours=len(st["sched"]), run=st["next_run"], why=why)
+        self._w("sched_lost", entries=[lo, hi], host_entries=n, released=st["next_run"], why=why)
+        self.lab.sb.log.info("lab %s %s: %s", self.lab.label, st["step"], why)
+        self._lead_alone(st, why)
 
     # ---- the delay schedule: entries (first sample N, delay d, samples taken out from N k) ----
 
@@ -1017,7 +1056,7 @@ class SeatRunner:
             delay=st["delay"], delay_mode=st["mode"], seats=st["nseats"], delay_start=st["delay0"],
             delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
             ask=st["ask"], rtt_ms=round(st["rtt"] * 1000, 1),
-            peer_virtual=st["peer_virtual"], horizon_held=st["horizon_held"],
+            peer_virtual=st["peer_virtual"], horizon_held=st["horizon_held"], sched_lost=st["sched_lost"],
             delay_late=len(st["delay_late"]), delay_late_first=st["delay_late"][:8],
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
                                                  max=round(lag[-1] * 1000, 1)),
