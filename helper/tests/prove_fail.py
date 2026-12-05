@@ -756,6 +756,12 @@ MUTATIONS = [
     (PY, "manifest: Winter Heat seats", '("WINTER HEAT 4P", 4,', '("WINTER HEAT 4P", 5,'),
     (PY, "manifest: read_disc's blob cut short", "    return blob\n", "    return blob[:-4]\n"),
     (PY, "notes: the page skips X-Switchboard", "            if headers.get(\"x-switchboard\") != \"1\" or", "            if False and"),
+    (PY, "lt: an unchanged peer list wakes every step",
+     "max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake)", "self.peers_at + LT_PEERS_MIN_S"),
+    (PY, "lt: a stale peer's flag waits for the resend", "min([self.peers_at + LT_PEERS_S] + stale)",
+     "self.peers_at + LT_PEERS_S"),
+    (PY, "lt: a peer list change waits for the wake", "        if now >= self.peers_at + LT_PEERS_MIN_S:\n            body",
+     "        if now >= max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake):\n            body"),
 ]
 
 
@@ -782,6 +788,8 @@ def main():
                 mods = ["test_switch"]
             elif what.startswith("ls:"):
                 mods = ["test_lockstep"]
+            elif what.startswith("lt:"):
+                mods = ["test_linktest"]
             elif what.startswith("web:"):
                 mods = ["test_web"]
             elif what.startswith("rooms:"):
