@@ -35,6 +35,25 @@ class Gate:
         self.report = dict(console=lab.label, checks=[], ok=None)
         self.mine = None            # what we tell the peer
         self.passed = False
+        self._md5s = {}             # Track 01 path -> (size, mtime, md5): from_files' hashes, made ahead
+        self._prefetch = None
+
+    def start_prefetch(self):
+        """A helper with online folders (a MiSTer) hashes the pinned discs' Track 01s in the background at start, so
+        S0 does not stall its loop for them (SBBOMB's alone is 143 MB, on a MiSTer's SD card)."""
+        shelf = getattr(self.lab.helper, "shelf", None)
+        games = self.games()
+        if shelf is None or not games or shelf.folders == [] and not shelf.games:
+            return                          # no online folders to look in (a DreamPi, or the tests' bench)
+        import threading
+
+        def run():
+            try:
+                self._found(games)
+            except Exception:           # noqa: BLE001 - S0 hashes again what this could not
+                pass
+        self._prefetch = threading.Thread(target=run, daemon=True)
+        self._prefetch.start()
 
     def games(self):
         if self._games is None:
@@ -166,6 +185,11 @@ class Gate:
             if want is None:
                 self._check("disc %s" % disc, True, why="not in games.json: not checked")
                 continue
+            if not _is_md5(want.get(key)) and disc not in REQUIRED:
+                # the pin has no md5 for it on this front (no retail source): noted, not a stop; the session does not
+                # run it
+                self._check("disc %s md5" % disc, True, md5, want.get(key), why="no pinned %s: not checked" % key)
+                continue
             ok = _is_md5(md5) and _is_md5(want.get(key)) and md5.lower() == want.get(key).lower()
             if not self._check("disc %s md5" % disc, ok, md5, want.get(key)):         # 32 hex digits on both sides
                 return "%s: %s Track 01 md5 %s is not the pinned games.json's %s %s" % (X, disc, md5, key,
@@ -185,24 +209,15 @@ class Gate:
     def from_files(self, games):
         """([(disc, match id, md5)], front) read from the helper's online folders, or (None, None): each pinned disc
         by its match id in the shelf (the discs a MiSTer's helper loads), its Track 01 hashed here."""
-        shelf = getattr(self.lab.helper, "shelf", None)
-        if shelf is None:
-            return None, None
-        if not shelf.games and shelf.searched() != []:
-            try:
-                shelf.scan()                # at startup its scan may not have run yet: the gate needs it now
-            except Exception as e:      # noqa: BLE001 - a folder that cannot be read is a gate stop, not a crash
-                self._check("discs from files", False, why="scan: %s" % e)
+        if self._prefetch is not None:
+            self._prefetch.join()           # it is hashing the same files: its answers, not a second pass
+        try:
+            found = self._found(games)
+        except Exception as e:          # noqa: BLE001 - a folder that cannot be read is a gate stop, not a crash
+            self._check("discs from files", False, why="scan: %s" % e)
+            found = []
         rows, fronts, cues = [], set(), {}
-        for d in games.get("discs", []):
-            try:
-                g = shelf.find(int(str(d.get("match_id")), 16))
-            except (TypeError, ValueError):
-                g = None
-            if g is None:
-                continue
-            t1 = _first_track(g["cue"])
-            md5 = _md5(t1) if t1 else None
+        for d, g, md5 in found:
             front = "aether" if md5 and md5 == d.get("track01_md5_aether") else \
                 "switchboard" if md5 and md5 == d.get("track01_md5") else None
             if front:
@@ -213,6 +228,39 @@ class Gate:
             return None, None
         self.report["disc_files"] = cues
         return rows, (fronts.pop() if len(fronts) == 1 else "switchboard")
+
+    def _found(self, games):
+        """[(pinned disc, its shelf entry, Track 01 md5)] for the pinned discs in the helper's online folders."""
+        shelf = getattr(self.lab.helper, "shelf", None)
+        if shelf is None:
+            return []
+        if not shelf.games and shelf.searched() != []:
+            shelf.scan()                    # at startup its scan may not have run yet
+        out = []
+        for d in games.get("discs", []):
+            try:
+                g = shelf.find(int(str(d.get("match_id")), 16))
+            except (TypeError, ValueError):
+                g = None
+            if g is None:
+                continue
+            t1 = _first_track(g["cue"])
+            md5 = None
+            if t1:
+                try:
+                    st = os.stat(t1)
+                    key = (st.st_size, st.st_mtime)
+                except OSError:
+                    key = None
+                had = self._md5s.get(t1)
+                if had and key and had[:2] == key:
+                    md5 = had[2]
+                else:
+                    md5 = _md5(t1)
+                    if key and md5:
+                        self._md5s[t1] = key + (md5,)
+            out.append((d, g, md5))
+        return out
 
     def record_clock(self):
         """NTP now, in the report as data (R2): not a check."""

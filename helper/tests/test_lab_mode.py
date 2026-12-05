@@ -335,6 +335,19 @@ class Gate(LabCase):
         _, why = self.stop_of(disc_cfg(manifest=json.dumps({"format": 2, "front": "aether"}).encode()))
         self.assertEqual(why, "console A: ONLINE.MAN unreadable: run `python -m omsat …`")
 
+    def test_a_disc_the_pin_has_no_md5_for_is_noted_not_a_stop(self):
+        """The pin (a139556) has no Track 01 md5 for SBDAY and SBDEC (no retail source): a card or a MiSTer folder
+        holding one of them was a stop ("not the pinned games.json's None"). Such a disc is noted and not checked;
+        one of the three the session runs must still match."""
+        nomd5 = [d["disc"] for d in GAMES["discs"] if not d.get("track01_md5_aether") and d.get("match_id")]
+        self.assertTrue(nomd5)
+        extra = {d: (PIN[d]["match_id"], "0" * 32) for d in nomd5}
+        b, why = self.stop_of(disc_cfg(manifest=good_manifest(**extra)))
+        self.assertIsNone(why)
+        gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
+        self.assertTrue([c for c in gate["checks"] if c["check"] == "disc %s md5" % nomd5[0] and c["ok"] and
+                         "not checked" in c["why"]], gate["checks"])
+
     def test_a_disc_md5_by_front(self):
         man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], PIN["SBWH4"]["track01_md5"]))   # switchboard's md5
         _, why = self.stop_of(disc_cfg(manifest=man))

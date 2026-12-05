@@ -187,6 +187,7 @@ class Lab:
         self.tx_bytes = 0
         self.stopped = None
         self.gate = lab_gate.Gate(self)
+        self.gate.start_prefetch()
         self.stamps = lab_stamps.Stamps(self)
         self.seats = lab_seats.SeatRunner(self)
         self.fifo = lab_seats.FifoRunner(self)

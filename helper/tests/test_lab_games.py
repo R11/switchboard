@@ -303,6 +303,34 @@ class Mister(Games):
                 x.close()
             self.benches = []
 
+    def test_a_misters_discs_are_hashed_ahead_and_once(self):
+        """S0 must not stall a MiSTer helper's loop on its Track 01s (SBBOMB's alone is 143 MB): they are hashed in
+        the background at start, and the gate uses those hashes while the files are unchanged."""
+        cues, games, path = self.discs()
+        links = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        b = Bench(self.tmp, self.clock, "M", "ALICE", links, plan=[ident()], games_json=path,
+                  cfg=tl.disc_cfg(satiator=False))
+        self.benches.append(b)
+        h = b.lab.helper
+        h.shelf = sb.GameShelf(folders=None, roots=[])
+        h.shelf.games = list(games)
+        import lab_gate
+        calls = []
+        orig = lab_gate._md5
+        lab_gate._md5 = lambda p: calls.append(p) or orig(p)
+        try:
+            b.lab.gate.start_prefetch()
+            b.lab.gate._prefetch.join(10)
+            self.assertEqual(len(calls), 3)
+            rows, front = b.lab.gate.from_files(b.lab.gate.games())
+            self.assertEqual(len(calls), 3)                     # S0 took the hashes made ahead
+            self.assertEqual((sorted(r[0] for r in rows), front), (["SBBOMB", "SBLINK", "SBWH4"], "switchboard"))
+            os.utime(next(iter(cues)).replace(".cue", " (Track 01).bin"), (1, 1))
+            b.lab.gate.from_files(b.lab.gate.games())
+            self.assertEqual(len(calls), 4)                     # a changed file is hashed again
+        finally:
+            lab_gate._md5 = orig
+
     def test_a_mister_without_the_releases_discs_stops_at_the_gate(self):
         a, b = self.mister_pair(lambda: [ident(), line("S1 A/A line", 1)], {})
         a.lab.helper.shelf.games = [g for g in a.lab.helper.shelf.games if g["title"] != "SBBOMB"]
