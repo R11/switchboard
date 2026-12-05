@@ -835,6 +835,32 @@ class Peers(LabCase):
         self.assertEqual(a.lab.session.history[1].helper["seats"]["crcs"],
                          b.lab.session.history[1].helper["seats"]["crcs"])
 
+    def test_s5_plays_on_when_the_lab_peers_console_is_gone(self):
+        """R11's pair (#20, 12-05 18:06Z): every S5 try on A ended "incomplete: SEAT applied N runs of 18000 fields",
+        N the delay, with no go-back. B's console was lost (no PONG) while B's helper stayed linked, so A's seat 1
+        stayed B's: the release stopped at run N, the first run that needs B's pad (released N, peer_max -1), and A's
+        console ended the window on 180 silent fields. No bundle was lost; none was ever sent. A seat whose lab peer
+        sends no pad for PEER_SEAT_S plays on as a virtual seat, and the step says so."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, mode="fixed", delay=12, name=seat.name)
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+        self.assertTrue(self.run_until(lambda: b.lab.session is not None and b.outcomes()[:1] == [
+            ("S0 IDENT", 0, "done")], 60), b.outcomes())
+        b.disc.cfg["silent_from"] = self.clock.t           # B's console is gone; its helper stays linked
+        with self.assertLogs("sbhelper", level="INFO") as cm:
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        self.assertEqual(a.outcomes(), [("S0 IDENT", 0, "done"), ("S5 4 seats fixed 12", 0, "done")],
+                         [r.why for r in a.lab.session.history])
+        r = a.lab.session.history[1]
+        h = r.helper["seats"]
+        self.assertGreater(r.result["runs"], 1100)
+        self.assertEqual((h["peer_virtual"]["seat"], h["peer_virtual"]["run"], h["peer_virtual"]["peer_max"]),
+                         (1, 12, -1))
+        self.assertEqual(h["gobacks"], 0)
+        self.assertTrue([e for e in a.events("seats") if e["ev"] == "peer_seat" and e["run"] == 12])
+        self.assertTrue([m for m in cm.output if "seat 1 is a virtual seat from run 12" in m], cm.output)
+        self.assertTrue(all(o == "failed" for _, _, o in b.outcomes()[1:]), b.outcomes())
+
     def test_s5_adaptive_raises_and_lowers_on_both_consoles_at_the_same_run(self):
         """#20, 22:58Z: S5's adaptive delay (#28's ask on the lab timeline). The lab host decides, B follows its
         schedule; both consoles' rows stay the same (W6), and every seats row says the mode and the delay."""

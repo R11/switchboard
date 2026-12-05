@@ -91,6 +91,8 @@ FIFO_WIN = 1.5              # fields (over the reads a field) that may take FIFO
 KEEP_ROWS = 64              # released rows kept for a go-back (the console holds QUEUE + 1 at most)
 SLICE_ROWS = 256            # trace rows read or made between looks at the clock while S5's traces load
 WARM_SLICE_S = 0.02         # the most one loop pass spends loading them (rehearsal 3: 4.6 s at once on the MiSTer)
+PEER_SEAT_S = 2.0           # the lab peer's seat with no new pad this long holds a release: its console is not in the
+                            # window, and the seat plays on as a virtual one (under the disc's 180 silent fields, 3 s)
 
 # profile models: (modem ms mean, jitter, spike share, spike ms, inet ms mean, jitter, loss share)
 PROFILES = {
@@ -461,7 +463,7 @@ class SeatRunner:
                        rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
-                       q_in=0, q_out=0, sent_at={}, gobacks=[])
+                       q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid)
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -628,6 +630,12 @@ class SeatRunner:
                     val = seat["decided"].get(r) if r < st.get("own_next", st["delay0"]) else None
                 elif kind == "peer":
                     val = self.peer_runs.get(r)
+                    if val is None and now - st["peer_t"] >= PEER_SEAT_S:
+                        self._peer_gone(st, s, seat, r, now)
+                        val = self._virtual(seat, s, r, now)
+                        seat.setdefault("cache", {})[r] = val
+                        if val[1] > now:
+                            val = None
                 elif kind == "watcher":
                     w = self._virtual(seat, s, r, now)
                     val = self._watcher_val(st, r, w, now)      # never waited on: its pad is idle
@@ -696,6 +704,22 @@ class SeatRunner:
                     k = marks.popleft()[0]
                     st["sent_at"][k] = now
                     st["sent_at"].pop(k - KEEP_ROWS, None)
+
+    def _peer_gone(self, st, s, seat, r, now):
+        """The lab peer's seat sent no pad for PEER_SEAT_S and run r waits for it: its console is not in this window
+        (R11's pair, #20 12-05 18:06Z: B's console was lost, A's release stopped at the first run that needed B's pad,
+        run DELAY, and A's console ended the window on 180 silent fields, every try). From run r the seat plays as a
+        virtual one on its own trace, as with no lab peer; nothing waits for the peer's pace any more."""
+        t = self._trace(self.lab.opts.traces, st["profile"], s, st["p"]["fields"] + 64, st["sid"])
+        seat.update(kind="virtual", rows=t["rows"], floor=t["floor"])
+        st["has_peer"] = False
+        st["peer_virtual"] = dict(seat=s, run=r, quiet_ms=round((now - st["peer_t"]) * 1000, 1),
+                                  peer_max=st["peer_max"])
+        self._w("peer_seat", seat=s, run=r, peer_max=st["peer_max"], quiet_ms=st["peer_virtual"]["quiet_ms"],
+                why="no pad from the lab peer for %.1f s: its console is not in the window; seat %d plays as a "
+                    "virtual seat from run %d" % (now - st["peer_t"], s, r))
+        self.lab.sb.log.info("lab %s %s: no pad from the lab peer for %.1f s; seat %d is a virtual seat from run %d",
+                             self.lab.label, st["step"], now - st["peer_t"], s, r)
 
     def _enqueue(self, st, r, prev, cur):
         sb = self.lab.sb
@@ -780,8 +804,10 @@ class SeatRunner:
             r = lo + i
             if r not in runs:
                 runs[r] = (struct.unpack(">H", b[5 + 2 * i:7 + 2 * i])[0], now)
-                if runs is self.peer_runs and self.st is not None and r > self.st.get("peer_max", -1):
-                    self.st["peer_max"] = r
+                if runs is self.peer_runs and self.st is not None:
+                    self.st["peer_t"] = max(self.st["peer_t"], now)
+                    if r > self.st.get("peer_max", -1):
+                        self.st["peer_max"] = r
         at = 5 + 2 * n
         st = self.st
         if st is None or tag != self.tag or len(b) < at + 2:
@@ -929,6 +955,7 @@ class SeatRunner:
             delay=st["delay"], delay_mode=st["mode"], seats=st["nseats"], delay_start=st["delay0"],
             delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
             ask=st["ask"], rtt_ms=round(st["rtt"] * 1000, 1),
+            peer_virtual=st["peer_virtual"],
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
                                                  max=round(lag[-1] * 1000, 1)),
             bytes_per_field=dict(mean=round(sum(bf) / max(1, len(bf)), 2), max=bf[-1]),
