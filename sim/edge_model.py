@@ -414,7 +414,7 @@ class EdgeModel:
         arr = tj + wire.FIFO / Lmod.MODEM_RATE + down[c].eff(tj)
         if dl[c].floor < tj:
             dl[c].floor = tj
-        for u in range(g, f + 1):
+        for u in range(g, min(f + 1, len(avail[c]))):  # past the session's last frame nothing more was sent
             if avail[c][u] < arr or avail[c][u] == INF:
                 avail[c][u] = arr
         lostq[c] = [u for u in lostq[c] if u > f]
