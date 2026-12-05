@@ -573,6 +573,7 @@ class Lab:
                     md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER)
 
     def _step_done(self, run):
+        self.checker.unchecked(run)
         self.log.write("results", step=run.step.name, sstep=run.step.sstep, probe=lw.PROBES[run.step.probe],
                        seq=run.seq, attempt=run.attempt, outcome=run.outcome, why=run.why,
                        params=lab_session._jsonable(run.params), result=lab_session._jsonable(run.result),
@@ -611,7 +612,20 @@ class Lab:
             flags = [] if h1.get("valid") is not False else [h1["why"]]
             self.log.put_json("summary.json", dict(session="%07X" % self.sid, console=self.label,
                                                    steps=self.session.summary(), stopped=self.stopped,
-                                                   counts=self.log.counts, h1=h1, valid=not flags, flags=flags))
+                                                   counts=self.log.counts, h1=h1, valid=not flags, flags=flags,
+                                                   before_end=self._before_end()))
+
+    def _before_end(self):
+        """The summary screen's two counts, of the steps before END, and what each counts (rehearsal 2, O4)."""
+        hist = self.session.history
+        at = next((i for i, r in enumerate(hist) if r.step.probe == lw.P_END), len(hist))
+        end = hist[at].result if at < len(hist) else None
+        return dict(helper=dict(attempts=at, passed=sum(1 for r in hist[:at] if r.outcome == lab_session.DONE)),
+                    disc=dict(ran=end["steps"], status_ok=end["ok"]) if end else None,
+                    what=dict(helper="every attempt before END, sent or not (check.jsonl's entries before END), and "
+                                     "those done: the checker passed them",
+                              disc="the steps the disc ran before END (an attempt it refused, or one never sent, is "
+                                   "not one), and those whose RESULT was status 0"))
 
 
 def _md5_file(path):

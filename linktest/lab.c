@@ -825,14 +825,18 @@ int lab_draw(int r)
     scr_row(r++, 0, C_DIM, b);
     lt_fmt(b, sizeof(b), "written %u B, waiting %u B", (unsigned)labsd_written(), (unsigned)labsd_pending());
     scr_row(r++, 0, C_DIM, b);
-    if (R.ended) {
-        lt_fmt(b, sizeof(b), "SUMMARY steps %u ok %u unacked %u", (unsigned)TOT.steps, (unsigned)TOT.ok,
-               (unsigned)TOT.unacked);
+    if (R.ended && T.probe == LAB_P_END) {
+        /* Both lines count the steps before END (rehearsal 2, O4: the disc's counted END itself): the disc's as END's
+         * body, the steps it ran and their status 0; the helper's from END's params, its attempts and those its
+         * checker passed (N12) */
+        scr_row(r++, 0, C_CYAN, "SUMMARY of the steps before END");
+        lt_fmt(b, sizeof(b), "DISC: ran %u, status ok %u, unacked %u", (unsigned)TOT.steps - 1u,
+               (unsigned)TOT.ok - (T.status == LAB_OK), (unsigned)TOT.unacked);
         scr_row(r++, 0, C_YELLOW, b);
-        int n;                          /* END's params: the helper's checker, done of all (N12: "ok" is status 0) */
+        int n;
         const uint8_t* p = params(&n);
-        if (T.probe == LAB_P_END && n >= 4) {
-            lt_fmt(b, sizeof(b), "HELPER CHECK: %u of %u steps complete", lw_get16(p), lw_get16(p + 2));
+        if (n >= 4) {
+            lt_fmt(b, sizeof(b), "HELPER CHECK: %u of %u attempts passed", lw_get16(p), lw_get16(p + 2));
             scr_row(r++, 0, lw_get16(p) == lw_get16(p + 2) ? C_GREEN : C_RED, b);
         }
     } else {

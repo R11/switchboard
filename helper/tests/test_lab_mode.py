@@ -505,6 +505,31 @@ class Faults(LabCase):
         self.assertIn("no RESULT by the budget", ab[0]["why"])
         self.assertLess(b.disc.steps[xr.seq]["t"] - (lr.started + 20.0), 2.0)   # XOR ran at once, not "busy"
 
+    def test_every_attempt_has_a_check_entry_and_the_counts_are_labelled(self):
+        """Rehearsal 2, O4: the summary screen said "18 of 25" while check.jsonl had 19 of 23 ok: the three S8 lines
+        that timed out with no RESULT had no check entry, and END's own was in it. Every attempt now has one (ok is
+        its outcome done), so the entries before END are the screen's count; summary.json lists the three counts,
+        each labelled."""
+        line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=1200, stamped=1),
+                       budget=10, retry=False)
+        b = self.bench(cfg=disc_cfg(fps=25.0), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line,
+                                                     ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertEqual([x[2] for x in b.outcomes()], ["done", "failed", "done"])
+        checks = b.events("check")
+        self.assertEqual([(c["step"], c["ok"]) for c in checks], [("S0 IDENT", True), ("S1 A/A line", False),
+                                                                  ("S8 END", True)])
+        self.assertFalse(checks[1]["checked"])                       # no RESULT: the checker never saw it
+        self.assertIn("no RESULT by the budget", checks[1]["problems"][0])
+        end = b.lab.session.history[-1]
+        self.assertEqual(end.params, dict(done=1, steps=2))          # the screen's: the check entries before END
+        summ = json.load(open(os.path.join(b.lab.log.dir, "summary.json")))
+        t = summ["before_end"]
+        self.assertEqual(t["helper"], dict(attempts=2, passed=1))
+        self.assertEqual(t["disc"], dict(ran=end.result["steps"], status_ok=end.result["ok"]))
+        self.assertIn("status 0", t["what"]["disc"])
+        self.assertIn("checker", t["what"]["helper"])
+
     def test_a_dial_with_a_refused_command_fails_with_bad_params(self):
         dial = ls.Step("S2 dial bad", 2, lw.P_DIAL, dict(setup=0, ec=0, comp=0, mod=0, rep=0, cmds=[(1, "AT& W")]),
                        budget=30, expect_drop=True)

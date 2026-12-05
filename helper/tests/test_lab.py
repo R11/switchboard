@@ -677,18 +677,29 @@ class Steps(unittest.TestCase):
 
     def test_the_summary_screen_shows_the_helpers_verdict(self):
         """Rehearsal 1, N12: the summary said "steps 37 ok 37" (status 0 each) while the checker passed 3. END's
-        params carry the helper's count, and the screen shows it under the disc's."""
+        params carry the helper's count, and the screen shows it under the disc's.
+        Rehearsal 2, O4: the disc's line counted END itself (26, ok 23) beside the helper's 25 attempts before END.
+        Both lines now count the steps before END, each labelled with what it counts: the disc the steps it ran
+        and their status 0 (END's own body), the helper its attempts and the ones that passed its check."""
         for done, steps, colour in ((3, 37, 5), (37, 37, 4)):
             d = Disc(self.card)
             self.ident(d)
             d.ctrl(lw.grant(SES, 1, 0))
-            d.ctrl(step(2, lw.P_END, struct.pack(">HH", done, steps)))
+            d.ctrl(step(2, lw.P_XOR, lw.xor_params(4, 8, 5)))
+            d.do("poll 3")
+            d.ctrl(lw.grant(SES, 2, 0))
+            d.ctrl(step(3, 0x7F))                       # refused (unsupported): never run
+            d.do("poll 2")
+            d.ctrl(step(4, lw.P_END, struct.pack(">HH", done, steps)))
             d.do("poll 2", "draw")
             d.run()
-            rows = [v for k, v in d.lines if k == "ROW"]
-            self.assertTrue(any(r.startswith("SUMMARY") or " SUMMARY" in r for r in rows), rows)
-            self.assertIn("%d HELPER CHECK: %d of %d steps complete" % (colour, done, steps),
-                          [r.split(" ", 1)[1] for r in rows])
+            rows = [r.split(" ", 1)[1] for r in (v for k, v in d.lines if k == "ROW")]
+            end = [w for w in d.results() if w["probe"] == lw.P_END][0]["result"]
+            self.assertEqual((end["steps"], end["ok"]), (2, 2))         # IDENT and XOR; the refused one never ran
+            self.assertIn("3 SUMMARY of the steps before END", rows)
+            self.assertIn("1 DISC: ran 2, status ok 2, unacked 0", rows)
+            self.assertIn("%d HELPER CHECK: %d of %d attempts passed" % (colour, done, steps), rows)
+            self.assertTrue(all(len(r.split(" ", 1)[1]) <= 40 for r in rows), rows)
 
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""

@@ -1,6 +1,8 @@
 """The per-step completeness check (#20 data plan item 6, data list R1): after every step, every record and field it
 should have made is there and in range. A step that fails it repeats once at once and once more at the end (the
-scheduler does that); every check, passed or not, goes to check.jsonl.
+scheduler does that); every check, passed or not, goes to check.jsonl, and so does every attempt the checker never
+saw (no RESULT, a bad status, unsent, skipped: ok false, checked false), so check.jsonl has one entry per attempt and
+its ok entries are the attempts done (rehearsal 2, O4).
 
 What each probe must give (the disc's result, section 9's layouts as labwire decodes them, and the helper's own):
   every step  the common block: end after start, ticks per field x16 in a video range (0 only with irq 0, or END,
@@ -35,9 +37,18 @@ class Checker:
             problems = self._check(run)
         except (KeyError, TypeError, ValueError, IndexError) as e:
             problems = ["the checker could not read the result: %r" % e]
+        run.checked = True
         self.lab.log.write("check", step=run.step.name, seq=run.seq, attempt=run.attempt, ok=not problems,
-                           problems=problems)
+                           problems=problems, checked=True)
         return problems
+
+    def unchecked(self, run):
+        """An attempt over without the checker (no RESULT, a bad status, unsent, skipped): its entry too, so
+        check.jsonl has one per attempt and its ok ones are the outcomes done (rehearsal 2, O4)."""
+        if getattr(run, "checked", False):
+            return
+        self.lab.log.write("check", step=run.step.name, seq=run.seq, attempt=run.attempt, ok=False,
+                           problems=[run.why or run.outcome], checked=False, outcome=run.outcome)
 
     @staticmethod
     def _end_window(run, r):
