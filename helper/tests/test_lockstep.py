@@ -1255,7 +1255,7 @@ class DelayLoop(unittest.TestCase):
     def test_a_seat_takes_the_pad_frames_and_its_lead_from_the_bundles_trailer(self):
         ls = sb.Lockstep.__new__(sb.Lockstep)
         ls.host, ls.host_hid, ls.sid, ls.seats, ls.width = False, "H", 7, 2, 1
-        ls.host_next, ls.host_pnext = 0, None
+        ls.host_next, ls.host_pnext, ls.solo = 0, None, False
         ls.feed = sb.LsFeed(1, 2, 4, Clock())
         ls.pump = lambda: None
         p = type("P", (), {"hid": "H"})()
@@ -1275,6 +1275,32 @@ class DelayLoop(unittest.TestCase):
         ls._on_bundle(p, struct.pack(">IIBB", 7, 11, 1, 2) + bytes(2) + struct.pack(">I", 9))   # an older host
         self.assertNotIn(11, ls.feed.pframe)
 
+    def test_a_seat_gone_solo_never_takes_the_hosts_bundles_again(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.host, ls.host_hid, ls.sid, ls.seats, ls.width, ls.delay = False, "H", 7, 2, 1, 2
+        ls.relay, ls.ports, ls.src = None, [0, 1], 1
+        ls.host_next, ls.host_pnext, ls.solo, ls.solo_heard, ls.inputs = 0, None, False, False, {}
+        ls.feed = sb.LsFeed(1, 2, 2, Clock())
+        ls.pump = lambda: None
+        p = type("P", (), {"hid": "H"})()
+
+        def bundle(first, rows):
+            return struct.pack(">IIBB", 7, first, len(rows), 2) + b"".join(rows) + struct.pack(">I", first + len(rows))
+        ls._on_bundle(p, bundle(0, [bytes([0x10 + f, 0x20 + f]) for f in range(4)]))
+        ls.inputs = {4: 0x31, 5: 0x32}
+        ls._go_solo("the host's helper is lost")
+        self.assertEqual(ls.feed.have, 6)
+        with self.assertLogs(sb.log, "INFO") as logs:
+            ls._on_bundle(p, bundle(6, [b"\x77\x77", b"\x78\x78"]))     # the host's link back: frames not played yet
+            ls._on_bundle(p, bundle(8, [b"\x79\x79"]))
+        self.assertEqual(sum("came back after we went solo" in m for m in logs.output), 1)
+        ls.inputs.update({6: 0x33, 7: 0x34, 8: 0x35})
+        ls._solo()
+        self.assertEqual(ls.feed.have, 9)
+        self.assertEqual([ls.feed.bundles[f] for f in range(4, 9)],
+                         [bytes([0, 0x31 + f - 4]) for f in range(4, 9)])   # our own pad alone, never the host's rows
+        self.assertEqual(ls.host_next, 4)
+
     def test_the_host_sends_each_seat_its_own_lead(self):
         sent = []
         peer = type("P", (), {"sess": True, "hid": "S"})()
@@ -1292,7 +1318,7 @@ class DelayLoop(unittest.TestCase):
         ls._send_bundles("S", 0)
         seat = sb.Lockstep.__new__(sb.Lockstep)
         seat.host, seat.host_hid, seat.sid, seat.seats, seat.width = False, "H", 7, 2, 1
-        seat.host_next, seat.host_pnext = 0, None
+        seat.host_next, seat.host_pnext, seat.solo = 0, None, False
         seat.feed = sb.LsFeed(1, 2, 1, Clock())
         seat.pump = lambda: None
         seat._on_bundle(type("P", (), {"hid": "H"})(), sent[-1])

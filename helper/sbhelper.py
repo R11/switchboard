@@ -3429,6 +3429,7 @@ class Lockstep:
         self.boot_retry = None          # when its disc was loaded again (LS_BOOT_RETRY_S)
         self.reload_sent = False        # ... a Satiator's switchboard was sent its LOAD (once)
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
+        self.solo_heard = False         # ... and the host's bundles came after: logged once
         self.host_hid = None
         self.recv = {}                  # helper id -> its seat, or None for a watcher (host)
         self.acked = set()
@@ -3996,6 +3997,11 @@ class Lockstep:
 
     def _on_bundle(self, p, body):
         if self.host or p.hid != self.host_hid or len(body) < 10:
+            return
+        if self.solo:                   # our Saturn plays its own rows now: a host back must not mix its rows in
+            if not self.solo_heard:
+                self.solo_heard = True
+                log.info("lockstep %08X: the host's bundles came back after we went solo; ignored", self.sid)
             return
         sid, first, n, seats = struct.unpack(">IIBB", body[:10])
         row = seats * self.width

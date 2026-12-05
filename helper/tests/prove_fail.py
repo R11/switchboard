@@ -708,6 +708,8 @@ MUTATIONS = [
     (PY, "ls: transport: a slot read for P1's START", "self.have >= self.delay and b and self.width != LS_TRANSPORT and", "self.have >= self.delay and b and"),
     (PY, "ls: transport: our own slot sent back", "own = self.seat * self.width if self.width == LS_TRANSPORT and self.seat < self.seats else None", "own = None"),
     (PY, "ls: transport: a watcher loses a slot", "and self.seat < self.seats else None", "else None"),
+    (PY, "ls: a solo seat takes the host's bundles", "        if self.solo:                   # our Saturn plays its own rows",
+     "        if False:                   # our Saturn plays its own rows"),
     (PY, "room rules: countdown: none", "        return self._start(r, START_COUNT_S > 0)", "        return self._start(r)"),
     (PY, "room rules: countdown: only for a pings host", "        return self._start(r, START_COUNT_S > 0)", "        return self._start(r, self.L.pings_client and START_COUNT_S > 0)"),
     (PY, "room rules: countdown: not in STATE's seconds", "            return max(0, int(r.count_end - self.L.clock() + 0.999))", "            return None"),
