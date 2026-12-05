@@ -70,6 +70,9 @@ class FakeDisc:
         seat_fifo=False,            # SEAT reads a 16-byte UART FIFO once a field (labseat.c): more bytes in between
                                     # overrun it, and lsnet.h drops what it holds and resyncs (rx_bad)
         seat_lose=(),               # SEAT runs whose bundle the modem leg loses, once each
+        stall_every_s=0.2,          # SEAT's stall(): LS_STALL as the wait begins, then one every 0x2000 spins; R11's
+                                    # pair (#20, 12-05 18:06Z): a stalled console's packets came 195-200 ms apart on
+                                    # the MiSTer, 160-240 on the Mac's Beetle (the seats log's slips)
         dial_fallback=False,        # every DIAL falls back to the modem's defaults (its result says so)
         missed={},                  # probe name -> the fields missed its common block reports
         satiator_unknown=False,     # IDENT says it could not tell whether a Satiator is there (byte 0)
@@ -585,8 +588,14 @@ class FakeDisc:
                 for f in fields:
                     per[min(p["steps"] - 1, (f - fields[0]) // max(1, p["fields_per_step"]))] += w["per_field"][f]
                 st["per_step"] = per
-            elif silent:
-                self.seat["by_silence"] = True
+            else:
+                s = self.seat
+                s["by_silence"] = s["by_silence"] or silent
+                if s["in_stall"] is not None:   # stall() ends on the window too, and lists itself
+                    r0, f0 = s["in_stall"]
+                    s["stalls"].append((r0, f0, self.field() - f0))
+                    s["stall_fields"] += self.field() - f0
+                    s["in_stall"] = s["stall_next"] = None
             self.raw = None
             self.parser = self.lw.parser()
             self._complete(w["seq"])
@@ -601,50 +610,73 @@ class FakeDisc:
                          changes=changes, crc=0, hashes=[], stall_fields=0, stalls=[], in_stall=None,
                          presses=[0] * p["seats"], prev=[0] * p["seats"], sent_presses=0, local_prev=0,
                          per_field={}, by_silence=False, fifo=bytearray(), overrun=False, overruns=0, lost=set(),
-                         last_row=bytes(2 * p["seats"]), stall_up=None)
+                         last_row=bytes(2 * p["seats"]), stall_next=None, up_pad=0)
         del lw
 
+    def _seat_up(self, info):
+        """lsnet.h's ls_send_up on a v1 hook (lab mode sends no span or rate): sync A5, the run, the pad of the run's
+        first packet, info, check; no LEAD."""
+        s = self.seat
+        self.out.append((self.clock() + self.cfg["delay_s"], self.sb.ls_up(s["run"], s["up_pad"], info, 2)))
+
     def _seat_tick(self):
-        s, lw = self.seat, self.lw
-        while self.field() > s["field"]:
-            s["field"] += 1
-            if s["overrun"]:                # lsnet.h's ls_lsr: the FIFO's bytes go too, and the parser resyncs
-                s["overrun"], s["fifo"] = False, bytearray()
-                s["overruns"] += 1
-                s["down"].st = 0
-            elif s["fifo"]:
-                data, s["fifo"] = bytes(s["fifo"]), bytearray()
-                self._seat_feed(data)
-            if not s["queue"]:
-                s["stall_fields"] += 1
-                if s["in_stall"] is None:
-                    s["in_stall"] = (s["run"], s["field"])
-                if s["stall_up"] is None or s["field"] - s["stall_up"] >= 2:
-                    s["stall_up"] = s["field"]      # labseat.c's stall(): LS_STALL for the run it waits for
-                    self.out.append((self.clock() + self.cfg["delay_s"],
-                                     self.sb.ls_up(s["run"], s["local_prev"], self.sb.LS_STALL, 2)))
-                continue
-            s["stall_up"] = None
-            frame, row = s["queue"].pop(0)
-            if s["in_stall"] is not None:
-                r0, f0 = s["in_stall"]
-                s["stalls"].append((r0, f0, s["field"] - f0))
-                s["in_stall"] = None
-            for i in range(s["p"]["seats"]):
-                pad = row[2 * i] << 8 | row[2 * i + 1]
-                s["presses"][i] += bin(pad & ~s["prev"][i] & 0xFFFF).count("1")
-                s["prev"][i] = pad
-            row = bytes(row) + bytes(2 * (10 - s["p"]["seats"]))       # labseat.c hashes all LS_SEATS (10) pads
-            s["crc"] = zlib.crc32(row[::-1] if self.cfg["seat_hash_bad"] else row, s["crc"]) & 0xFFFFFFFF
-            s["run"] += 1
-            if s["run"] % s["p"]["period"] == 0:
-                s["hashes"].append(s["crc"])
-            pad = lw.pad_at(s["changes"], s["run"])
-            s["sent_presses"] += bin(pad & ~s["local_prev"] & 0xFFFF).count("1")
-            s["local_prev"] = pad
-            lead = 0x20 | min(len(s["queue"]), 31)
-            info = (s["crc"] & 0x3F) if s["run"] % 4 == 0 else 0
-            self.out.append((self.clock() + self.cfg["delay_s"], self.sb.ls_up(s["run"], pad, info, 2, lead=lead)))
+        """labseat.c's lab_seat_run, a field edge at a time: read the FIFO, offer this run's pad (a v1 hook sends
+        every run), then play the run, or stall() until its bundle is in. A stall reads the FIFO every spin, sends
+        LS_STALL as it begins and again every 0x2000 spins (stall_every_s), and plays the run the moment its bundle
+        is in; the loop's next pass then sees a new field at once, so the run after a stall can play in the same
+        field. No field edge is taken while a stall spins."""
+        s = self.seat
+        now = self.clock()
+        if s["stall_next"] is not None:
+            if s["queue"]:
+                self._seat_play()
+            elif now >= s["stall_next"]:
+                s["stall_next"] = now + self.cfg["stall_every_s"]
+                self._seat_up(self.sb.LS_STALL)
+            if s["stall_next"] is not None:
+                return
+        if self.field() == s["field"]:
+            return
+        s["field"] = self.field()
+        if s["overrun"]:                    # lsnet.h's ls_lsr: the FIFO's bytes go too, and the parser resyncs
+            s["overrun"], s["fifo"] = False, bytearray()
+            s["overruns"] += 1
+            s["down"].st = 0
+        elif s["fifo"]:
+            data, s["fifo"] = bytes(s["fifo"]), bytearray()
+            self._seat_feed(data)
+        pad = self.lw.pad_at(s["changes"], s["run"])
+        s["sent_presses"] += bin(pad & ~s["local_prev"] & 0xFFFF).count("1")
+        s["local_prev"] = s["up_pad"] = pad
+        k = s["run"] & 3                    # ls_send_up(0): the hash at run & 3 == 0, else S.aux (stalls, -, rx_bad)
+        v = s["crc"] if not k else len(s["stalls"]) if k == 1 else (s["down"].bad + s["overruns"]) if k == 3 else 0
+        self._seat_up(self.sb.LS_VALID | (v & 0x3F))
+        if s["queue"]:
+            self._seat_play()
+            return
+        s["in_stall"] = (s["run"], self.field())
+        s["stall_next"] = now + self.cfg["stall_every_s"]
+        self._seat_up(self.sb.LS_STALL)
+
+    def _seat_play(self):
+        """apply_run: the run's bundle plays (a stall it ended is listed: its run, first field, fields)."""
+        s = self.seat
+        frame, row = s["queue"].pop(0)
+        if s["in_stall"] is not None:
+            r0, f0 = s["in_stall"]
+            n = self.field() - f0
+            s["stalls"].append((r0, f0, n))
+            s["stall_fields"] += n
+            s["in_stall"] = s["stall_next"] = None
+        for i in range(s["p"]["seats"]):
+            pad = row[2 * i] << 8 | row[2 * i + 1]
+            s["presses"][i] += bin(pad & ~s["prev"][i] & 0xFFFF).count("1")
+            s["prev"][i] = pad
+        row = bytes(row) + bytes(2 * (10 - s["p"]["seats"]))       # labseat.c hashes all LS_SEATS (10) pads
+        s["crc"] = zlib.crc32(row[::-1] if self.cfg["seat_hash_bad"] else row, s["crc"]) & 0xFFFFFFFF
+        s["run"] += 1
+        if s["run"] % s["p"]["period"] == 0:
+            s["hashes"].append(s["crc"])
 
 
 class Client:

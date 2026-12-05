@@ -814,6 +814,27 @@ class Peers(LabCase):
         self.assertEqual(a.lab.session.history[1].helper["seats"]["crcs"],
                          b.lab.session.history[1].helper["seats"]["crcs"])
 
+    def test_s5_goes_back_at_labseats_stall_cadence(self):
+        """R11's pair (#20, 12-05 18:06Z) asked whether the go-back holds at labseat.c's real cadence: stall() sends
+        LS_STALL as its wait begins, then one every 0x2000 spins (195-200 ms apart on the MiSTer), never every 2
+        fields as our fake disc did. The first STALL comes before LS_NAK_S has passed since the bundle went; the next
+        ones do not. A lost bundle is sent again by the third STALL at the latest, well inside the 180 silent fields
+        that would end the window."""
+        a, b = self.s5_pair(lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12,
+                                                name="S5 4 seats fixed 12"), cfg=dict(seat_lose=(300,)))
+        for x in (a, b):
+            self.assertEqual(x.disc.cfg["stall_every_s"], 0.2)
+            r = x.lab.session.history[1]
+            self.assertEqual(r.outcome, "done", (x.name, r.why))
+            gb = [e for e in x.events("seats") if e["ev"] == "goback"]
+            self.assertEqual([e["run"] for e in gb], [300], (x.name, gb))
+            self.assertGreaterEqual(gb[0]["sent_ms_ago"], 1000 * sb.LS_NAK_S)
+            self.assertLess(gb[0]["sent_ms_ago"], 1000 * sb.LS_NAK_S + 250)       # one STALL period past the NAK age
+            lost = [s for s in r.result["stall_list"] if s["run"] == 300]
+            self.assertTrue(lost and lost[0]["fields"] < 60, (x.name, lost))
+        self.assertEqual(a.lab.session.history[1].helper["seats"]["crcs"],
+                         b.lab.session.history[1].helper["seats"]["crcs"])
+
     def test_s5_adaptive_raises_and_lowers_on_both_consoles_at_the_same_run(self):
         """#20, 22:58Z: S5's adaptive delay (#28's ask on the lab timeline). The lab host decides, B follows its
         schedule; both consoles' rows stay the same (W6), and every seats row says the mode and the delay."""
