@@ -197,6 +197,7 @@ class Lab:
         self.peer_hid = None
         self.peer_state = {}        # what the lab peer said: hello, gate, at (step name), stop
         self.at_since = {}
+        self.at_passed = set()      # (step, attempt) barriers passed
         self.at_sent = {}
         self.raw_ctl = None         # in a raw window: a parser for the RESULT that ends it
         self.game_plan = None       # the host's plan for the game step it is at (lab_game.py)
@@ -472,9 +473,10 @@ class Lab:
                 self._peer_send(dict(self.gate.mine, have_yours=True))
             self.gate.peer_changed()
         elif op == "at":
-            self.peer_state.setdefault("at", set()).add(m.get("step"))
-            if m.get("step") in self.at_since and not m.get("reply"):
-                self._peer_send(dict(op="at", step=m.get("step"), reply=True))     # ours may have been lost
+            key = (m.get("step"), m.get("attempt", 0))
+            self.peer_state.setdefault("at", set()).add(key)
+            if key in self.at_since and not m.get("reply"):
+                self._peer_send(dict(op="at", step=key[0], attempt=key[1], reply=True))  # ours may have been lost
         elif op == "game" and self.label != "A":
             self.games.on_peer(m)
         elif op == "game_ok":
@@ -482,7 +484,7 @@ class Lab:
         elif op == "stop":
             self._stop("the other console's helper stopped: %s" % m.get("why"), tell=False)
 
-    def _next_ok(self, step):
+    def _next_ok(self, step, attempt=0):
         """Steps marked sync start on both consoles together; a peer that does not come within PEER_WAIT_S is
         logged and the step runs alone. A game step then waits for its plan (lab_game.py): the host's is sent until
         the other helper has it, the other helper's comes from the host. IDENT waits for the lab peer (_peer_here)."""
@@ -490,7 +492,7 @@ class Lab:
             return False
         if step.probe == lw.P_SEAT and not self.seats.warm(step, self.session.session):
             return False            # S5's traces load first, a slice a pass; the barrier's "at" waits for them
-        if not self._barrier(step):
+        if not self._barrier(step, attempt):
             return False
         if lab_game.is_game(step):
             return self._game_plan_ready(step)
@@ -514,22 +516,29 @@ class Lab:
             return True
         return False
 
-    def _barrier(self, step):
+    def _barrier(self, step, attempt=0):
+        """A sync step's attempt starts with the lab peer's same attempt (rehearsal 3: keyed by the name alone, a retry
+        passed on the first attempt's "at" and ran against the other console's earlier attempt)."""
         if not step.meta.get("sync") or self.peer() is None:
             return True
-        name = step.name
+        key = (step.name, attempt)
+        if key in self.at_passed:
+            return True
         now = self.clock()
-        if name not in self.at_since:
-            self.at_since[name] = now
-        if now - self.at_sent.get(name, -1e9) >= PEER_RESEND_S:
-            self.at_sent[name] = now
-            self._peer_send(dict(op="at", step=name))
-        if name in self.peer_state.get("at", set()):
-            return True
-        if self.clock() - self.at_since[name] >= PEER_WAIT_S:
-            self.log.write("events", ev="peer_not_there", step=name)
-            return True
-        return False
+        if key not in self.at_since:
+            self.at_since[key] = now
+        if now - self.at_sent.get(key, -1e9) >= PEER_RESEND_S:
+            self.at_sent[key] = now
+            self._peer_send(dict(op="at", step=step.name, attempt=attempt))
+        passed = key in self.peer_state.get("at", set())
+        if not passed and now - self.at_since[key] >= PEER_WAIT_S:
+            self.log.write("events", ev="peer_not_there", step=step.name, attempt=attempt)
+            passed = True
+        if passed:
+            self.at_passed.add(key)
+            self.peer_state.get("at", set()).discard(key)
+            self.at_sent.pop(key, None)
+        return passed
 
     def _game_plan_ready(self, step):
         now = self.clock()
@@ -562,10 +571,9 @@ class Lab:
         return False
 
     def take_game_plan(self, step):
-        """The plan a game step runs with (lab_game.Games.prepare), once; the step's barrier is reset for a retry."""
-        for d in (self.at_since, self.at_sent, self.game_since):
-            d.pop(step.name, None)
-        self.peer_state.get("at", set()).discard(step.name)
+        """The plan a game step runs with (lab_game.Games.prepare), once; its wait for a plan starts again for a retry
+        (the barrier is per attempt: a retry's is its own)."""
+        self.game_since.pop(step.name, None)
         if self.label == "A":
             plan, self.game_plan = self.game_plan, None
             if plan is None or plan.get("step") != step.name:

@@ -219,6 +219,11 @@ def pad_at(script, run):
     return pad
 
 
+def seat_tag(name, attempt):
+    """The 2 bytes every LAB_SEAT datagram starts with: which step's attempt its pads are for."""
+    return bytes((zlib.crc32(name.encode("utf-8")) & 0xFF, attempt & 0xFF))
+
+
 def seat_name(seats, mode, delay):
     return "S5 %d seats %s" % (seats, "adaptive" if mode == "adaptive" else "fixed %d" % delay)
 
@@ -310,7 +315,9 @@ class SeatRunner:
     def __init__(self, lab):
         self.lab = lab
         self.st = None
-        self.peer_runs = {}             # run -> (pad, arrival t) from the lab peer's LAB_SEAT
+        self.peer_runs = {}             # run -> (pad, arrival t) from the lab peer's LAB_SEAT, this attempt's
+        self.tag = None                 # this attempt's LAB_SEAT tag: (step name's CRC32 low byte, attempt)
+        self.peer_by_tag = {}           # tag -> runs: a peer's datagrams for an attempt we have not begun are kept
         self.loaded = {}                # (folder, profile, seat, n, seed) -> the trace: rows, path, sha256, floor
         self.scripts = {}               # (seed, seat, runs) -> pad_script
         self.job = None                 # (key, generator, out): the trace being loaded, a slice a loop pass
@@ -382,7 +389,9 @@ class SeatRunner:
         if run.step.probe == lw.P_DECODE:
             run.helper["expect_crc"] = run.step.meta.get("expect_crc")
         if run.step.probe == lw.P_SEAT:
-            self.peer_runs = {}
+            self.tag = seat_tag(run.step.name, run.attempt)
+            self.peer_runs = self.peer_by_tag.get(self.tag, {})
+            self.peer_by_tag = {self.tag: self.peer_runs}
 
     # -- SEAT --
 
@@ -678,25 +687,35 @@ class SeatRunner:
         if pads:
             sched = st["sched"][-SCHED_SENT:] if st["decider"] else []
             ask = st["ask"] if st["ask"] is not None else 0xFF
-            self.lab.peer_send_raw(0x14, struct.pack(">IB", lo, len(pads)) +
+            self.lab.peer_send_raw(0x14, (self.tag or bytes(2)) + struct.pack(">IB", lo, len(pads)) +
                                    b"".join(struct.pack(">H", v) for v in pads) +
                                    struct.pack(">BB", min(ask, 0xFF), len(sched)) +
                                    b"".join(struct.pack(">IBB", n, d, k) for n, d, k in sched))
 
     def on_datagram(self, p, b):
-        if len(b) < 5:
+        """LAB_SEAT: tag (2), first run (4), count (1), pads, ask, schedule. Pads are kept by the tag's attempt: a
+        stale attempt's never feed ours, and our next attempt's that come before it begins wait for it."""
+        if len(b) < 7:
             return
+        tag, b = bytes(b[:2]), b[2:]
+        runs = self.peer_by_tag.get(tag)
+        if runs is None:
+            if len(self.peer_by_tag) >= 4:
+                return
+            runs = self.peer_by_tag[tag] = {}
         lo, n = struct.unpack(">IB", b[:5])
         now = self.lab.clock()
         for i in range(n):
             if 5 + 2 * i + 2 > len(b):
                 break
             r = lo + i
-            if r not in self.peer_runs:
-                self.peer_runs[r] = (struct.unpack(">H", b[5 + 2 * i:7 + 2 * i])[0], now)
+            if r not in runs:
+                runs[r] = (struct.unpack(">H", b[5 + 2 * i:7 + 2 * i])[0], now)
+                if runs is self.peer_runs and self.st is not None and r > self.st.get("peer_max", -1):
+                    self.st["peer_max"] = r
         at = 5 + 2 * n
         st = self.st
-        if st is None or len(b) < at + 2:
+        if st is None or tag != self.tag or len(b) < at + 2:
             return
         ask, k = b[at], b[at + 1]
         if ask != 0xFF:

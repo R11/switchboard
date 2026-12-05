@@ -763,7 +763,54 @@ class Peers(LabCase):
             self.assertGreater(st["next_run"], 200, x.name)
         self.assertLess(max(longest.values()), 0.06, longest)
 
-    def test_an_idle_lab_helper_sleeps_with_or_without_its_lab_peer(self):
+    def test_a_retried_sync_step_waits_for_the_peers_same_attempt(self):
+        """Rehearsal 3: the barrier kept attempt 0's "at", so A's retry of an S5 step started at once, while B was still
+        in attempt 0 (A 731-735 s against B's attempt 0 until 762 s): no two attempts ran together after the first.
+        A retry waits for the lab peer's same attempt; only that one's "at" lets it start."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, name="S5 x")
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat]          # noqa: E731
+        old = lab_mode.PEER_WAIT_S
+        lab_mode.PEER_WAIT_S = 8.0
+        try:
+            a, b = self.pair(plan(), cfg_b=disc_cfg(seat_hash_bad=True))     # B's attempts are incomplete: B retries
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 200), (a.outcomes(), b.outcomes()))
+        finally:
+            lab_mode.PEER_WAIT_S = old
+        self.assertEqual(a.outcomes()[1:], [("S5 x", 0, "done")])
+        self.assertEqual([x[1] for x in b.outcomes()[1:]], [0, 1, 2], (b.outcomes(), [r.why for r in b.lab.session.history]))
+        # B's attempts 1 and 2 have no A to go with: each waits PEER_WAIT_S for A's attempt and says so
+        waits = [e for e in b.events() if e.get("ev") == "peer_not_there"]
+        self.assertEqual([(e["step"], e.get("attempt")) for e in waits], [("S5 x", 1), ("S5 x", 2)])
+        starts = {(e["step"], e["attempt"]): e["h"] for e in b.events() if e.get("ev") == "step"}
+        overs = {(e["step"], e["attempt"]): e["h"] for e in b.events() if e.get("ev") == "step_over"}
+        self.assertGreaterEqual((starts[("S5 x", 1)] - overs[("S5 x", 0)]) / 1e9, 8.0)
+
+    def test_lab_seat_datagrams_from_another_attempt_are_not_this_ones(self):
+        """Rehearsal 3: LAB_SEAT carried no step or attempt, so a peer still in its attempt 0 could feed our attempt 1,
+        and prepare() wiped pads the peer sent before our step began. Each datagram is tagged with its step and
+        attempt: another's are kept apart, and ours that came early are kept."""
+        sent = []
+
+        class Lab:
+            label = "B"
+            clock = staticmethod(lambda: 1.0)
+
+            def peer_send_raw(self, kind, payload):
+                sent.append(payload)
+        step = lab_seats.seat_step(None, SES, "good", 600, seats=4, name="S5 x")
+        a, b = lab_seats.SeatRunner(Lab()), lab_seats.SeatRunner(Lab())
+        run0, run1 = ls.Run(step, 1, 0, 0.0), ls.Run(step, 2, 1, 0.0)
+        a.prepare(run1, None)
+        a.st = dict(seats=[dict(decided={k: (k, 0.0) for k in range(100)})], my=0, delay0=4, decider=False,
+                    sched=[(0, 4, 0)], ask=None)
+        a._send_peer(a.st, 10, 19)                  # attempt 1's pads for runs 10-19
+        early = sent.pop()
+        b.on_datagram(None, early)                  # before B's attempt 1 began: kept for it
+        a.prepare(run0, None)
+        a._send_peer(a.st, 20, 29)                  # the same step's attempt 0 (stale)
+        b.on_datagram(None, sent.pop())
+        b.prepare(run1, None)
+        self.assertEqual(sorted(b.peer_runs), list(range(10, 20)))
         """Rehearsal 2, O1: a linked helper used a whole core. LinkTest's own spin is #33's; lab mode's was its peer
         resend, due at once for ever while no lab peer was linked (one console alone, or before the other links)."""
         b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT)], links=sb.Links(port=0, host="127.0.0.1",
