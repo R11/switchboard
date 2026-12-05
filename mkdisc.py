@@ -94,6 +94,124 @@ def link_or_copy(src, dst):
         shutil.copyfile(src, dst)
 
 
+def cue_sheet(cue):
+    """(lines before the first FILE, files): each file {name, tracks}, each track {no, mode, size (bytes per
+    sector), idx [(n, sector)], other [its other lines: FLAGS, ISRC, PREGAP, ...]}."""
+    head, files = [], []
+    for line in Path(cue).read_text(errors="replace").splitlines():
+        w = line.strip()
+        if not w:
+            continue
+        m = re.match(r'FILE\s+"([^"]+)"', w) or re.match(r"FILE\s+(\S+)", w)
+        if m:
+            files.append(dict(name=m.group(1), tracks=[]))
+            continue
+        if not files:
+            head.append(w)
+            continue
+        m = re.match(r"TRACK\s+(\d+)\s+(\S+)", w)
+        if m:
+            mode = m.group(2).upper()
+            files[-1]["tracks"].append(dict(no=int(m.group(1)), mode=mode, idx=[], other=[],
+                                            size=2048 if mode in ("MODE1/2048", "MODE2/2048") else SECTOR))
+            continue
+        if not files[-1]["tracks"]:
+            raise SystemExit("%s: %r before the file's first TRACK" % (cue, w))
+        m = re.match(r"INDEX\s+(\d+)\s+(\d+):(\d+):(\d+)", w)
+        if m:
+            mm, ss, ff = (int(x) for x in m.groups()[1:])
+            files[-1]["tracks"][-1]["idx"].append((int(m.group(1)), (mm * 60 + ss) * 75 + ff))
+        else:
+            files[-1]["tracks"][-1]["other"].append(w)
+    if not files or not files[0]["tracks"]:
+        raise SystemExit("no FILE/TRACK lines in %s" % cue)
+    return head, files
+
+
+def _cuts(cue, f):
+    """[(track, first byte, end byte)] of each track in file f: from its first INDEX (00 when it has a pregap) to the
+    next track's first INDEX, the way Redump's per-track files cut a disc."""
+    size = (Path(cue).parent / f["name"]).stat().st_size
+    out = []
+    for k, t in enumerate(f["tracks"]):
+        if not t["idx"]:
+            raise SystemExit("%s: track %d has no INDEX" % (cue, t["no"]))
+        start = t["idx"][0][1] * t["size"]
+        end = f["tracks"][k + 1]["idx"][0][1] * t["size"] if k + 1 < len(f["tracks"]) and f["tracks"][k + 1]["idx"] \
+            else size
+        if not 0 <= start < end <= size:
+            raise SystemExit("%s: track %d's INDEX lines do not fit %s" % (cue, t["no"], f["name"]))
+        out.append((t, start, end))
+    if out[0][1]:
+        raise SystemExit("%s: %s has %d bytes before track %d's first INDEX" % (cue, f["name"], out[0][1],
+                                                                                 out[0][0]["no"]))
+    return out
+
+
+def track01(cue):
+    """(path, first byte, length) of Track 01's bytes: the first FILE, or in a FILE holding several tracks (one .bin
+    for the whole disc) its part up to Track 02's first INDEX, the same bytes as Redump's (Track 01).bin."""
+    _, files = cue_sheet(cue)
+    t, start, end = _cuts(cue, files[0])[0]
+    return Path(cue).parent / files[0]["name"], start, end - start
+
+
+def track01_md5(cue):
+    path, start, n = track01(cue)
+    h = hashlib.md5()
+    with open(str(path), "rb") as f:
+        f.seek(start)
+        while n:
+            b = f.read(min(n, 1 << 20))
+            if not b:
+                raise SystemExit("%s: ends inside Track 01" % path)
+            h.update(b)
+            n -= len(b)
+    return h.hexdigest()
+
+
+def needs_split(cue):
+    """True for a cue with a FILE holding more than one track (one .bin for the whole disc)."""
+    return any(len(f["tracks"]) > 1 for f in cue_sheet(cue)[1])
+
+
+def split_cue(cue, outdir):
+    """Write cue's disc to outdir as Redump lays it out: one '<cue stem> (Track N).bin' per track (N two digits
+    from ten tracks up), each from its first INDEX, and a cue of the same name with INDEXes relative to each file.
+    Returns the new cue. Never writes beside cue."""
+    head, files = cue_sheet(cue)
+    parts = [p for f in files for p in ((f, t, a, b) for t, a, b in _cuts(cue, f))]
+    out = Path(outdir)
+    out.mkdir(parents=True, exist_ok=True)
+    stem = Path(cue).stem
+    width = 2 if len(parts) >= 10 else 1
+    lines = list(head)
+    for f, t, a, b in parts:
+        name = "%s (Track %0*d).bin" % (stem, width, t["no"])
+        src, dst = Path(cue).parent / f["name"], out / name
+        if a == 0 and b == src.stat().st_size:
+            link_or_copy(src, dst)
+        else:
+            with open(str(src), "rb") as i, open(str(dst), "wb") as o:
+                i.seek(a)
+                n = b - a
+                while n:
+                    chunk = i.read(min(n, 1 << 20))
+                    if not chunk:
+                        raise SystemExit("%s: ends inside track %d" % (src, t["no"]))
+                    o.write(chunk)
+                    n -= len(chunk)
+        base = a // t["size"]
+        lines += ['FILE "%s" BINARY' % name, "  TRACK %02d %s" % (t["no"], t["mode"])]
+        lines += ["    " + o for o in t["other"]]
+        lines += ["    INDEX %02d %02d:%02d:%02d" % (i, (s - base) // 4500, (s - base) // 75 % 60, (s - base) % 75)
+                  for i, s in t["idx"]]
+    new = out / Path(cue).name
+    with open(str(new), "w", newline="\r\n") as f:
+        f.write("\n".join(lines) + "\n")
+    return new
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cue")
