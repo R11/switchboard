@@ -16,6 +16,11 @@ MODEM = {       # one way, each direction of a Saturn <-> DreamPi call (14400, 8
     "bad": {"base_ms": 58, "jitter_ms": 9, "jitter_corr": 0.95,
             "spikes": {"per_min": 4.0, "ms": [150, 450], "len_ms": [200, 1000]},
             "loss": {"p": 0.002, "burst": 3}},
+    # R11's Beetle rehearsal (#20, 2026-12-05 05:53Z): a Mac Beetle on a 14400-modelled line of ~106 ms round trip
+    # beside a MiSTer on the same LAN; "direct": that MiSTer's own leg, next to nothing
+    "mac106": {"base_ms": 53, "jitter_ms": 4, "jitter_corr": 0.95,
+               "spikes": {"per_min": 1.0, "ms": [60, 150], "len_ms": [100, 300]}},
+    "direct": {"base_ms": 3, "jitter_ms": 0.5, "jitter_corr": 0.5},
     "noisy": {"base_ms": 45, "jitter_ms": 4, "jitter_corr": 0.95,        # error control off: bytes corrupted in bursts
               "loss": {"p": 0.01, "burst": 8}},
 }
@@ -171,7 +176,11 @@ def extra():
     """Scenarios outside the default matrix (name them with --scenarios)."""
     geo = Scenario("us-geo", "2 US East Coast (New York, Boston), 1 Central (Chicago), 1 West (Los Angeles)",
                    _mix("good", "home", 0.3), _home_access, region=lambda c: US_GEO[c % 4], region_table=CITY_MS)
-    return [geo]
+    # R11's 2P A/B (#20, 05:53Z): the MiSTer (player 1) hosts; the Mac Beetle (player 2) is on the modelled modem
+    mac = Scenario("mac-mister", "2P: a MiSTer and a Mac Beetle on a ~106 ms 14400-modelled line, one LAN",
+                   lambda c, r: "mac106" if c == 1 else "direct", lambda c, r: "fiber",
+                   region_table={("e", "e"): 0.5})
+    return [geo, mac]
 
 
 def by_name(name):

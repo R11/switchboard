@@ -9,7 +9,9 @@ was sent max(LS_NAK_S, LS_NAK_RTTS round trips) ago (or at once when the Saturn'
 stall repeat. Up-leg gaps take the pad of the run before (LsFeed.feed).
 
 Simplified, and said so: one ask batch per bundle; no pace-setter exclusion (LS_PACE_STALLS) or floor from quick
-consoles' asks; hooks send every run (v3 on a line under LS_FAST_RTT); adaptive mode only (no fixed or breaks)."""
+consoles' asks in host, host+loop and host+loop/wait (host+loop+pace has them: the helper as it is; host+loop+floor is
+switchboard aether-lower-rule); hooks send every run (v3 on a line under LS_FAST_RTT); adaptive mode only (no fixed
+or breaks)."""
 
 import heapq
 import math
@@ -31,6 +33,11 @@ LS_DELAY_MIN = 2
 LS_LOWER_RUNS = 300
 LS_LOWER_SPARE = 1
 LS_LOWER_BACKOFF_S = (10.0, 80.0)
+LS_PACE_STALLS = 0.02       # a player stalled on more than this share of the last LS_LOWER_RUNS bundles beside one that
+                            # did not is faster than the session: its LEAD and waits do not move the delay, it asks
+                            # without the margin, and that is its floor (Lockstep._adapt_delay)
+LS_PACE_LAST = 0.05         # aether-lower-rule: never a player whose pad was the last in on more than this share
+LS_FLOOR_RUNS = 1800        # aether-lower-rule: every player's ask is a floor this many bundles after its wait
 INF = math.inf
 
 
@@ -39,6 +46,9 @@ class HostModel:
     loop = False    # True: the ask covers the whole loop (switchboard aether-delay-ask), not the modem's round trip
     detach = False  # True: no wait for a watcher at a sync point; one not ready at the release is detached for the rest
                     # of the session (switchboard aether-watcher-detach)
+    pace = False    # True: the helper's pace-setter rule (LS_PACE_STALLS) and its floor from faster consoles' asks
+    floor = False   # True: aether-lower-rule: a player the host waits on is never faster, and every player's ask is a
+                    # floor under a lowering until LS_FLOOR_RUNS after the wait that measured it
 
     def __init__(self, sess, keep_players=False):
         self.sess = sess
@@ -84,6 +94,12 @@ class HostModel:
         held = [deque() for _ in range(n)]
         last_leg = [None] * n
         asks = []
+        stall_b = [deque() for _ in range(N)]      # pace: bundles each player stalled on (last LS_LOWER_RUNS)
+        last_in = deque()                           # pace: (bundle, the player whose pad was the last in)
+        last_n = [0] * N                            # ... bundles in last_in per player
+        ask_of = [0] * N                            # pace: each player's latest ask at the host, and its wait's bundle
+        ask_b = [-INF] * N
+        judged = None
         eff_prev = [0] * N
         eff_run = [-1] * N
         eff_src = [-1] * N
@@ -133,8 +149,17 @@ class HostModel:
             want, batch = 0, []
             while asks and asks[0][0] <= e_prev:
                 batch.append(heapq.heappop(asks))
+            if self.pace and (batch or b % 60 == 0):
+                judged = self._judged(N, alive, stall_b, last_n, b)
             if batch:
                 cap = min(LS_QUEUE2 - 2, cfg.host_delay_cap or LS_QUEUE2)
+                if self.pace:
+                    for a in batch:
+                        if a[1] < N:
+                            ask_of[a[1]], ask_b[a[1]] = a[2], a[3]
+                    # a faster player's ask loses the margin, and its waits never put a lowering back
+                    batch = [a if a[1] >= N or a[1] in judged else (a[0], a[1], a[2] - LS_DELAY_MARGIN, -1)
+                             for a in batch]
                 top = max(batch, key=lambda a: a[2])
                 want = min(top[2], cap)
                 if lowered and any(a[3] >= lowered[0] for a in batch):
@@ -154,7 +179,15 @@ class HostModel:
                 lowered, backoff = None, LS_LOWER_BACKOFF_S[0]
             have = d0 + shift + repeat - lower
             if b % 60 == 0 and not repeat and not lower and e_prev >= lower_after and b - changed >= LS_QUEUE2:
-                k = self._lower_k(held[:N] if self.loop else held, alive, changed, have)
+                if self.pace:
+                    floor = max([LS_DELAY_MIN] + [
+                        ask_of[c] - LS_DELAY_MARGIN * (c not in judged) for c in range(N)
+                        if ask_of[c] and alive[c] and (self.floor or c not in judged) and
+                        (not self.floor or b - ask_b[c] < LS_FLOOR_RUNS)])
+                    k = self._lower_k([held[c] if c in judged else None for c in range(N)], alive, changed, have,
+                                      floor)
+                else:
+                    k = self._lower_k(held[:N] if self.loop else held, alive, changed, have)
                 if k > 0:
                     lower += k
                     lowered, changed = (b, k), b
@@ -224,6 +257,11 @@ class HostModel:
                 m.notes["ended"] = "no console left to bundle for"
                 break
             rows.append(row)
+            if self.pace and run is not None and 0 <= cs < N:
+                last_in.append((b, cs))
+                last_n[cs] += 1
+                while last_in[0][0] <= b - LS_LOWER_RUNS:
+                    last_n[last_in.popleft()[1]] -= 1
             brun.append(run if run is not None else brun[-1])
             lastin.append(t_last if run is not None else lastin[-1])
             rb = K.row_bytes(row, w)
@@ -304,6 +342,8 @@ class HostModel:
                     leg, other = self._why(c, b, s, rdy_at[c], eb, syncs, crit, crit_run, start, upa, host,
                                            base_up, base_dn, base_to, base_from, last_leg, dead_t, rb_t)
                     m.stall(c, s, dur, leg, other)
+                    if self.pace and c < N:
+                        stall_b[c].append(b)
                     if leg in LEGS:
                         last_leg[c] = (leg, rb_t)
                     # its helper times the wait (a bundle sent before a load measures nothing) and asks the host
@@ -361,11 +401,28 @@ class HostModel:
             eff_run[s] = r
         return eff_prev[s], max(eff_src[s], 0)
 
+    def _judged(self, N, alive, stall_b, last_n, b):
+        """The players whose LEAD and waits move the delay (Lockstep._adapt_delay's pace-setter rule)."""
+        players = [c for c in range(N) if alive[c]]
+        if b < LS_LOWER_RUNS:
+            return set(players)
+        share, last = {}, last_n
+        for c in players:
+            q = stall_b[c]
+            while q and q[0] <= b - LS_LOWER_RUNS:
+                q.popleft()
+            share[c] = len(q) / float(LS_LOWER_RUNS)
+        pace = [c for c in players if share[c] <= LS_PACE_STALLS]
+        fast = [c for c in players if share[c] > LS_PACE_STALLS and
+                not (self.floor and last[c] > LS_PACE_LAST * LS_LOWER_RUNS)]
+        return set(c for c in players if c not in fast) if pace and fast else set(players)
+
     @staticmethod
-    def _lower_k(held, alive, changed, have):
+    def _lower_k(held, alive, changed, have, floor=LS_DELAY_MIN):
+        """held[c] None: not judged (pace), its LEAD does not hold a lowering."""
         mins = []
         for c, hq in enumerate(held):
-            if not alive[c]:
+            if not alive[c] or hq is None:
                 continue
             win = [h for r, h in hq if r >= changed + LS_QUEUE2]
             if len(win) < LS_LOWER_RUNS:
@@ -373,7 +430,7 @@ class HostModel:
             mins.append(min(win[-LS_LOWER_RUNS:]))
         if not mins:
             return 0
-        return min(min(mins) - 1 - LS_LOWER_SPARE, have - LS_DELAY_MIN)
+        return min(min(mins) - 1 - LS_LOWER_SPARE, have - floor)
 
     @staticmethod
     def _goback(c, b, ts, size, start, up, dl, rtt, m, upser, base_dn, drop_at):
@@ -449,3 +506,20 @@ class HostLoopWaitModel(HostLoopModel):
     the same seed, it isolates the detach's effect."""
     name = "host+loop/wait"
     detach = False
+
+
+class HostPaceModel(HostLoopModel):
+    """host+loop with the helper's pace-setter rule (LS_PACE_STALLS): a player that stalls on more than 2% of the last
+    300 bundles beside one that does not is faster than the session, so its LEAD and waits do not move the delay, it
+    asks without the margin, and that ask less the margin is the floor of a lowering. The helper as it is (switchboard
+    main 85ae3a0)."""
+    name = "host+loop+pace"
+    pace = True
+
+
+class HostFloorModel(HostPaceModel):
+    """host+loop+pace with switchboard aether-lower-rule: a player whose pad was the last in at the host on more than
+    5% of those bundles is never faster than the session, and every player's ask is a floor under a lowering until
+    1800 bundles after the wait that measured it."""
+    name = "host+loop+floor"
+    floor = True

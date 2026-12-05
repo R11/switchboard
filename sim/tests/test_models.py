@@ -166,5 +166,31 @@ class Models(unittest.TestCase):
                     self.assertAlmostEqual(r["W1_down_bytes_per_field"]["budget_mean"], 2 * 16 / 1.5)
 
 
+    def test_the_pace_rule_and_the_lower_rule(self):
+        """host+loop+pace: a player stalling past 2% of 300 bundles beside one that does not is faster than the
+        session; host+loop+floor: never one whose pad was the last in on more than 5% of them (aether-lower-rule)."""
+        from collections import deque
+        from sim.host_model import HostFloorModel, HostPaceModel
+        stalls = [deque(), deque(range(1000, 1300, 30))]      # player 1 stalled on 10 of the last 300 bundles
+        last = [0, 280]                                         # ... and its pad was the last in on 280 of them
+        pace = HostPaceModel(None)._judged(2, [True, True], [deque(q) for q in stalls], last, 1300)
+        floor = HostFloorModel(None)._judged(2, [True, True], [deque(q) for q in stalls], last, 1300)
+        self.assertEqual((pace, floor), ({0}, {0, 1}))
+        self.assertEqual(HostFloorModel(None)._judged(2, [True, True], [deque(q) for q in stalls], [280, 0], 1300),
+                         {0})                                   # one the host does not wait on is still faster
+        self.assertEqual(HostPaceModel._lower_k([deque((r, 9) for r in range(400)), None], [True, True], 0, 14, 10),
+                         4)                                     # the floor bounds a lowering; None: not judged
+
+    def test_the_mac_mister_pair_runs_every_host_variant(self):
+        cfg = util.small(seats=2, watchers=0, minutes=2.0)
+        for model in ("host+loop+pace", "host+loop+floor"):
+            r = run.run_one(scenarios.by_name("mac-mister"), cfg, 1, model)
+            self.assertEqual(r["W6_desyncs"], 0)
+            d = r["delay_frames"]
+            share = sum(k * n for k, n in d["bundles_at"].items()) / float(sum(d["bundles_at"].values()))
+            self.assertAlmostEqual(share, d["mean"], places=6)  # the time share is the mean's
+            self.assertGreaterEqual(r["delay_frames"]["min"], 4)
+
+
 if __name__ == "__main__":
     unittest.main()

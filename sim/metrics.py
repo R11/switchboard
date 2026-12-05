@@ -130,6 +130,8 @@ class Metrics:
         self.session_s = 0.0
         self.sync_hold_s = 0.0
         self.delay_sum = self.delay_n = 0
+        self.delay_hist = collections.Counter()     # delay -> bundles made at it
+        self.stalls_at = collections.Counter()      # delay -> players' stall episodes that began at it
         self.delay_min, self.delay_max = 10 ** 9, 0
         self.delay_changes = 0
         self.fixed_delay = None
@@ -178,7 +180,7 @@ class Metrics:
             e[4] = e[4] or other
             return
         self._close(c)
-        self.ep[c] = [t, t + dur, dur, {leg: dur}, other]
+        self.ep[c] = [t, t + dur, dur, {leg: dur}, other, getattr(self, "_last_delay", None)]
 
     def _close(self, c):
         e = self.ep[c]
@@ -187,6 +189,7 @@ class Metrics:
             return
         leg = max(e[3], key=e[3].get)
         self.stalls[leg] += 1
+        self.stalls_at[e[5]] += 1
         self.stall_s[leg] += e[2]
         self.seat_stalls[c] += 1
         if e[2] >= self.pause_s - 1e-9:
@@ -230,6 +233,7 @@ class Metrics:
         self._last_delay = d
         self.delay_sum += d
         self.delay_n += 1
+        self.delay_hist[d] += 1
         self.delay_min = min(self.delay_min, d)
         self.delay_max = max(self.delay_max, d)
 
@@ -301,7 +305,9 @@ class Metrics:
             "delay_frames": {"fixed": self.fixed_delay,
                              "mean": self.delay_sum / self.delay_n if self.delay_n else None,
                              "min": self.delay_min if self.delay_n else None, "max": self.delay_max,
-                             "changes": self.delay_changes},
+                             "changes": self.delay_changes,
+                             "bundles_at": {d: n for d, n in sorted(self.delay_hist.items())},
+                             "stalls_at": {d: n for d, n in sorted(self.stalls_at.items()) if d is not None}},
             "W1_down_bytes_per_field": {"mean": mean, "p99": p99, "max": mx, "budget_mean": budget,
                                         "mean_Bps": mean * FIELD_HZ, "budget_Bps": budget * FIELD_HZ},
             "overruns": sum(self.overruns), "down_packets_lost": sum(self.lost_pkts),

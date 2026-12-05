@@ -7,15 +7,17 @@ import time
 
 from . import scenarios as SC
 from .edge_model import EdgeModel
-from .host_model import HostLoopModel, HostLoopWaitModel, HostModel
+from .host_model import HostFloorModel, HostLoopModel, HostLoopWaitModel, HostModel, HostPaceModel
 from .session import Config, Session
 
-MODELS = {"host": HostModel, "host+loop": HostLoopModel, "host+loop/wait": HostLoopWaitModel, "edge": EdgeModel}
+MODELS = {"host": HostModel, "host+loop": HostLoopModel, "host+loop/wait": HostLoopWaitModel,
+          "host+loop+pace": HostPaceModel, "host+loop+floor": HostFloorModel, "edge": EdgeModel}
 VARIANTS = ("host", "edge", "edge@host")    # edge@host: edge-decided at today's model's mean delay (same seed)
 # host+loop: today's, the ask timed over the whole loop; edge@loop: edge-decided at host+loop's mean delay;
 # edge+pp: edge-decided with each seat's own delay (delays.py); edge+pp/med: the same with the median modem budgets.
 # host+loop/wait: host+loop with a sync point still waiting for every watcher (before aether-watcher-detach).
-ORDER = ("host", "host+loop", "host+loop/wait", "edge", "edge@host", "edge@loop", "edge+pp", "edge+pp/med")
+# host+loop+pace: host+loop with the helper's pace-setter rule (main 85ae3a0); host+loop+floor: aether-lower-rule.
+ORDER = ("host", "host+loop", "host+loop/wait", "host+loop+pace", "host+loop+floor", "edge", "edge@host", "edge@loop", "edge+pp", "edge+pp/med")
 LABEL = "synthetic, not measured"
 
 
@@ -79,8 +81,8 @@ def _one(job):
             loop = run_one(sc, cfg, seed, "host+loop")
             loop["variant"] = "host+loop"
             out.append(loop)
-        elif v == "host+loop/wait":
-            r = run_one(sc, cfg, seed, "host+loop/wait")
+        elif v in ("host+loop/wait", "host+loop+pace", "host+loop+floor"):
+            r = run_one(sc, cfg, seed, v)
             r["variant"] = v
             out.append(r)
         elif v == "edge@loop":
@@ -176,7 +178,9 @@ def aggregate(results):
             "presses_lost": sum(r["presses_lost"] for r in rs),
             "delay": {"fixed": sorted({x["fixed"] for x in dl if x["fixed"] is not None}) or None,
                       "mean": sum(x["mean"] * r["player_hours"] for x, r in zip(dl, rs)) / ph,
-                      "min": min(x["min"] for x in dl), "max": max(x["max"] for x in dl)},
+                      "min": min(x["min"] for x in dl), "max": max(x["max"] for x in dl),
+                      "bundles_at": _sum_keys(x.get("bundles_at", {}) for x in dl),
+                      "stalls_at": _sum_keys(x.get("stalls_at", {}) for x in dl)},
             "W1": {"mean": sum(x["mean"] * r["player_hours"] for x, r in zip(w1, rs)) / ph,
                    "p99": max(x["p99"] for x in w1), "max": max(x["max"] for x in w1),
                    "budget_mean": w1[0]["budget_mean"]},
@@ -196,6 +200,14 @@ def aggregate(results):
     out.sort(key=lambda a: (order.get(a["scenario"], 99), ORDER.index(a["variant"])
                             if a["variant"] in ORDER else 9))
     return out
+
+
+def _sum_keys(dicts):
+    out = {}
+    for d in dicts:
+        for k, v in d.items():
+            out[int(k)] = out.get(int(k), 0) + v
+    return dict(sorted(out.items()))
 
 
 def _f(x, nd=1):
