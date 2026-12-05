@@ -204,6 +204,112 @@ class Games(tl.LabCase):
         self.assertIn("no recording NOPE", a.lab.session.history[1].why)
 
 
+class Mister(Games):
+    """R11's rehearsal pair (#20, 00:24Z): a MiSTer on switchboard's own front (no Satiator, no Aether: its helper
+    reloads the core with each disc) beside a Satiator console on Aether's front."""
+
+    def discs(self):
+        """The release's three discs in a MiSTer's online folder (small fakes), and a games.json pinning their Track
+        01 md5s as the switchboard front's; the Aether console's manifest keeps the real aether md5s."""
+        import hashlib
+        online = os.path.join(self.tmp, "online")
+        games = json.loads(json.dumps(tl.GAMES))
+        cues, shelf = {}, []
+        for disc in ("SBLINK", "SBWH4", "SBBOMB"):
+            d = os.path.join(online, disc)
+            os.makedirs(d, exist_ok=True)
+            data = (disc.encode() * 1000)[:2352 * 4]
+            with open(os.path.join(d, disc + " (Track 01).bin"), "wb") as f:
+                f.write(data)
+            cue = os.path.join(d, disc + ".cue")
+            with open(cue, "w") as f:
+                f.write('FILE "%s (Track 01).bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n' % disc)
+            pin = next(x for x in games["discs"] if x["disc"] == disc)
+            pin["track01_md5"] = hashlib.md5(data).hexdigest()
+            gid = int(pin["match_id"], 16)
+            cues[cue] = gid
+            shelf.append(dict(id=gid, title=disc, cue=cue, mtime=0.0))
+        path = os.path.join(self.tmp, "games.json")
+        with open(path, "w") as f:
+            json.dump(games, f)
+        return cues, shelf, path
+
+    def mister_pair(self, plan, recs, mister="A"):
+        cues, games, path = self.discs()
+        self.recs = os.path.join(self.tmp, "recordings")
+        os.makedirs(self.recs, exist_ok=True)
+        for rid, data in recs.items():
+            write_rec(os.path.join(self.recs, rid + ".lsrec"), data)
+        la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        out = []
+        for role, name, player, links in (("A", "A", "ALICE", la), ("B", "B", "BOB", lb)):
+            m = role == mister
+            x = Bench(self.tmp, self.clock, name, player, links, plan=plan(), role=role, recordings=self.recs,
+                      games_json=path, cfg=tl.disc_cfg(satiator=False) if m else None)
+            if m:
+                x.client.close()
+                x.client = fake_front.MisterConsole(x.srv.addr[1], self.clock, cfg=tl.disc_cfg(satiator=False),
+                                                    sb=sb, cues=cues)
+                x.disc = x.client.disc
+                h = x.lab.helper
+                h.shelf = sb.GameShelf(folders=[])
+                h.shelf.games = list(games)
+                h.launcher = fake_front.FakeLauncher(x.client)
+            out.append(x)
+        self.benches += out
+        la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
+        lb.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", la.port))
+        self.run_until(lambda: out[0].lab.peer() is not None and out[1].lab.peer() is not None, 10, dt=0.01)
+        return out
+
+    def test_a_mister_and_an_aether_console_run_the_game_steps(self):
+        wh, bomb = rows(400), rows(250, salt=9)
+
+        def plan():
+            return [ident(), lab_seats.seat_step(None, SES, "good", 600, seats=4, mode="fixed", delay=12),
+                    game(6, "SBWH4", "WH", 300), game(7, "SBBOMB", "BOMB", None), line("S8 A/A line", 8),
+                    ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
+        for mister in ("A", "B"):
+            a, b = self.mister_pair(plan, {"WH": wh, "BOMB": bomb}, mister=mister)
+            self.both_end(a, b, 900)
+            m, o = (a, b) if mister == "A" else (b, a)
+            for x in (a, b):
+                self.assertEqual([(n, oc) for n, _, oc in x.outcomes()],
+                                 [("S0 IDENT", "done"), ("S5 4 seats fixed 12", "done"), ("S6 EXIT to SBWH4", "done"),
+                                  ("S0 IDENT again", "done"), ("S7 EXIT to SBBOMB", "done"),
+                                  ("S0 IDENT again", "done"), ("S8 A/A line", "done"), ("S8 END", "done")],
+                                 (mister, x.lab.label, x.outcomes()))
+                g6, g7 = x.client.games
+                self.assertEqual((g6["game"], g6["reset_at_run"] if x is o else len(g6["bundles"])), (WH4, 300))
+                self.assertEqual(g6["bundles"], wh[:300])
+                self.assertEqual(g7["bundles"], bomb)
+            # the MiSTer: its core reloaded with each disc, never a T_LOAD; no front; the gate read its discs here
+            self.assertEqual(m.client.reloads, [WH4, sb.LT_MATCH, BOMB, sb.LT_MATCH])
+            self.assertEqual(m.client.loads, [])
+            self.assertEqual(o.client.loads, [("front", WH4), ("game", sb.LT_MATCH), ("front", BOMB),
+                                              ("game", sb.LT_MATCH)])
+            gate = json.load(open(os.path.join(m.lab.log.dir, "gate.json")))
+            self.assertTrue(gate["ok"], gate)
+            self.assertEqual((gate["front"], gate["discs_from"]), ("switchboard", "files"))
+            self.assertEqual(sorted(gate["disc_files"]), ["SBBOMB", "SBLINK", "SBWH4"])
+            self.assertFalse(m.disc.sd)                                     # no Satiator: no SD record, none needed
+            self.assertFalse([r for r in m.lab.session.history if r.helper.get("sddone")])
+            self.assertTrue(all(c["ok"] for c in m.events("check")), m.events("check"))
+            self.assertTrue(o.disc.sd)
+            for x in self.benches:
+                x.close()
+            self.benches = []
+
+    def test_a_mister_without_the_releases_discs_stops_at_the_gate(self):
+        a, b = self.mister_pair(lambda: [ident(), line("S1 A/A line", 1)], {})
+        a.lab.helper.shelf.games = [g for g in a.lab.helper.shelf.games if g["title"] != "SBBOMB"]
+        self.both_end(a, b, 120)
+        self.assertIn("console A: SBBOMB is not in the helper's online folders", a.lab.stopped)
+
+
 class Alone(tl.LabCase):
     def test_a_game_step_with_no_lab_peer_is_skipped(self):
         links = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())

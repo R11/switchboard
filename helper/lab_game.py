@@ -2,7 +2,10 @@
 
 The flow, on each helper:
 1. The EXIT step: the disc says BYE and its helper ends the call. The console goes back to its front.
-2. The front calls back by itself (Aether's ONLINE.INI ret=1 path; a MiSTer's core is reloaded here).
+2. The front calls back by itself (Aether's ONLINE.INI ret=1 path). A console with no front of ours (a MiSTer on
+   switchboard's own) has its core reloaded with the disc here instead, once linktest's call is down after EXIT, as
+   switchboard's room starts do; the game's end and the way back to SBLINK are the same core reload (the stop names
+   SBLINK, and a helper that loads discs itself sends no LS_RESET).
 3. The lab host (role A) sends the other helper the step's game: disc, recording, stop frame, session, seats, pad
    width and delay. Each helper answers its front's HELLO with T_LOAD of that disc (LOAD_OWN with a pick, as a PICK
    does), and points its lockstep at a session file of its own under the session's folder.
@@ -178,8 +181,8 @@ class Games:
         self.log("phase", phase=ph)
         if ph == LINK:
             self._restore()         # no start for this game is offered again (a reset game disc would take one)
-        if ph in (FRONT, LINK):
-            self._load_here()
+        if ph == LINK or (ph == FRONT and not self._linktest_up()):
+            self._load_here()           # FRONT with linktest still on the call: at its hang-up (call_closed)
             srv = self.lab.helper
             if srv.saturn_caps:     # a client on the call now (a game disc whose start lapsed): its next POLL
                 self._arm(srv.saturn_caps, srv.game)
@@ -190,6 +193,16 @@ class Games:
         if self.phase == LINK:
             return self.sb().LT_MATCH, "SBLINK"
         return None, None
+
+    def _linktest_up(self):
+        s = self.lab.session
+        return bool(s is not None and s.connected)
+
+    def call_closed(self):
+        """linktest's call is down (EXIT's BYE): a MiSTer's core is reloaded with the game now, not while the disc
+        could still be answering EXIT."""
+        if self.phase == FRONT:
+            self._load_here()
 
     def _load_here(self):
         """A MiSTer with the disc loads it now (its core reload); any other console is answered at its HELLO."""

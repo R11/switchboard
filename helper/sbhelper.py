@@ -7277,6 +7277,9 @@ class Helper:
         if not (self.lobby_return and game and game == self.game and self.shelf.lobby and self.launcher and
                 self.launcher.available() and (self.in_hello or self.away_since is None)):
             return
+        if self.lab:  # lab mode hook (helper/lab_mode.py): the lab loads its own discs (SBLINK after a game step)
+            log.info("game %08X over (%s): lab mode, so no lobby disc", game, why)
+            return
         if self.in_hello and self.saturn_caps & CAP_ROOMS:
             log.info("game %08X over (%s): its switchboard is the lobby panel; no reload", game, why)
             return

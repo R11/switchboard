@@ -6,7 +6,9 @@ What is checked, for console X:
 - IDENT: LT_GO v2 and the lab caps; the forwarded /aether/ONLINE.MAN (format 1, front aether|switchboard); every disc
   it lists that games.json has, by Track 01 md5 (track01_md5_aether or track01_md5 by front) and match id; SBLINK,
   SBWH4 and SBBOMB must be there; its switchboard_commit and games_json_schema against the pin.
-- No Satiator (MiSTer): the helper reads the discs itself from its game folders (as mkmanifest.py --check).
+- No Satiator (a MiSTer on switchboard's own front): the helper reads the discs itself, as mkmanifest.py --check
+  does: each pinned disc is found in the helper's online folders by its match id (the shelf a MiSTer loads its cores
+  from), and its Track 01 is hashed here; the front is the one whose md5 it matches (switchboard on a MiSTer).
 - linktest's build (IDENT's version and commit) against the pin's release.
 - This helper: sbhelper.py's md5 and the commit it is pinned to; the other helper's must be the same.
 The clock is not checked (#20, 19:43Z): NTP's offset, root distance and jitter go in the report and ntp.jsonl as
@@ -147,9 +149,9 @@ class Gate:
         # no Satiator: the helper reads the discs itself
         rows, front = self.from_files(games)
         if rows is None:
-            self._check("discs from files", False, why="no game folders with the discs")
-            return "%s: no Satiator and no disc files to check: put the release's discs in the helper's game " \
-                   "folders" % X
+            self._check("discs from files", False, why="no pinned disc in the helper's online folders")
+            return "%s: no Satiator and none of the release's discs in the helper's online folders to check: put " \
+                   "them there (a MiSTer's games/Saturn/online)" % X
         self.report.update(front=front, discs_from="files")
         return self.check_discs(rows, front, games)
 
@@ -174,31 +176,42 @@ class Gate:
                 return "%s: %s match id %s is not the pinned games.json's %s" % (X, disc, match, wm)
         for disc in REQUIRED:
             if not self._check("disc %s present" % disc, disc in seen):
+                if self.report.get("discs_from") == "files":
+                    return "%s: %s is not in the helper's online folders (no Satiator: the helper loads it)" % (
+                        X, disc)
                 return "%s: %s is not on the card (ONLINE.MAN): %s" % (X, disc, OMSAT)
         return None
 
     def from_files(self, games):
-        """([(disc, match id, md5)], front) read from the helper's game folders, or (None, None)."""
+        """([(disc, match id, md5)], front) read from the helper's online folders, or (None, None): each pinned disc
+        by its match id in the shelf (the discs a MiSTer's helper loads), its Track 01 hashed here."""
         shelf = getattr(self.lab.helper, "shelf", None)
-        folders = list(getattr(shelf, "folders", None) or [])
-        rows, fronts = [], set()
+        if shelf is None:
+            return None, None
+        if not shelf.games and shelf.searched() != []:
+            try:
+                shelf.scan()                # at startup its scan may not have run yet: the gate needs it now
+            except Exception as e:      # noqa: BLE001 - a folder that cannot be read is a gate stop, not a crash
+                self._check("discs from files", False, why="scan: %s" % e)
+        rows, fronts, cues = [], set(), {}
         for d in games.get("discs", []):
-            for folder in folders:
-                cue = os.path.join(folder, d["disc"], d["disc"] + ".cue")
-                if not os.path.isfile(cue):
-                    continue
-                t1 = _first_track(cue)
-                if t1 is None:
-                    continue
-                md5 = _md5(t1)
-                front = "aether" if md5 == d.get("track01_md5_aether") else \
-                    "switchboard" if md5 == d.get("track01_md5") else None
-                if front:
-                    fronts.add(front)
-                rows.append((d["disc"], d.get("match_id"), md5))
-                break
+            try:
+                g = shelf.find(int(str(d.get("match_id")), 16))
+            except (TypeError, ValueError):
+                g = None
+            if g is None:
+                continue
+            t1 = _first_track(g["cue"])
+            md5 = _md5(t1) if t1 else None
+            front = "aether" if md5 and md5 == d.get("track01_md5_aether") else \
+                "switchboard" if md5 and md5 == d.get("track01_md5") else None
+            if front:
+                fronts.add(front)
+            rows.append((d["disc"], "%08X" % g["id"], md5))
+            cues[d["disc"]] = g["cue"]
         if not rows:
             return None, None
+        self.report["disc_files"] = cues
         return rows, (fronts.pop() if len(fronts) == 1 else "switchboard")
 
     def record_clock(self):

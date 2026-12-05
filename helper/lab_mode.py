@@ -283,6 +283,7 @@ class Lab:
         if self.session is not None:
             self.session.call_closed(why)
         self.raw_ctl = None
+        self.games.call_closed()
 
     def line_down(self):
         """Server: the far end closed the call (a DreamPi's modem hung up)."""

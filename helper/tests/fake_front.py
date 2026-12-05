@@ -230,3 +230,86 @@ class Console(fake.Client):
     def close(self):
         self._close()
         super().close()
+
+
+class MisterConsole(Console):
+    """A MiSTer on switchboard's own front: no Satiator, no front of ours. linktest's EXIT leaves it with nothing that
+    calls (the BIOS). The helper's launcher (FakeLauncher) reloads its core with a disc: SBLINK boots linktest afresh,
+    a game disc its switchboard (one HELLO: no Satiator, no LOADS_DISCS). A reload ends whatever ran, its call too.
+    cues: the MGL's path for each disc -> its match id."""
+
+    def __init__(self, port, clock, cfg=None, sb=None, console=None, cues=None, boot_s=6.0):
+        super().__init__(port, clock, cfg=cfg, sb=sb, console=console)
+        self.cues = dict(cues or {})
+        self.boot_s = boot_s
+        self.reloads = []           # the match id of every core reload, in order
+
+    def reload(self, path):
+        game = self.cues[path]
+        self.reloads.append(game)
+        if self.sock is not None:   # the core restarts: linktest's call ends with it
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+            self.disc.connected = False
+        self._close()
+        at = self.clock() + self.boot_s
+        if game == self.sb.LT_MATCH:
+            self._go("linktest", None)
+            self.disc.after_exit = True         # a fresh boot: no session until IDENT
+            self.disc.connect_at = at
+        else:
+            self.disc.connect_at = None
+            self.target = game
+            self._go("game", at)
+
+    def pump(self):
+        if self.mode == "linktest":
+            fake.Client.pump(self)
+            d = self.disc
+            if self.sock is None and sum(1 for e in d.log if e[:2] == ("hangup", "exit")) > self.exits:
+                self.exits += 1
+                d.connect_at = None             # nothing calls back by itself: the helper reloads the core
+                self._go("idle", None)
+            return
+        if self.mode == "idle":
+            return
+        super().pump()
+
+    def _connect(self):
+        if self.mode != "game":
+            return super()._connect()
+        sb = self.sb
+        self.fs = socket.create_connection(self.addr)
+        self.fs.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.fs.setblocking(False)
+        self.dec = sb.Decoder()
+        self.next_at = None
+        self.poll_at = 0.0
+        self.out_q = [(sb.T_HELLO, self._hello(GAME_CAPS, self.target, b"LAB GAME"))]
+        self.stage = "hello"
+
+
+class FakeLauncher:
+    """sbhelper's Launcher on a MiSTer: write_mgl names the disc, load() is load_core; console.reload follows."""
+
+    def __init__(self, console=None):
+        self.console = console
+        self.mgl, self.cmd = None, "/dev/MiSTer_cmd"
+        self.loads = []
+
+    def available(self):
+        return True
+
+    def write_mgl(self, path):
+        self.mgl = path
+
+    def loading(self):
+        return False
+
+    def load(self):
+        self.loads.append(self.mgl)
+        if self.console is not None:
+            self.console.reload(self.mgl)

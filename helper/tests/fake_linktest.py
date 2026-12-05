@@ -661,7 +661,7 @@ class Client:
             except OSError:
                 self._closed()
                 return
-        if d.want_close:
+        if d.want_close and not d.out:     # its last bytes (an ACK, the BYE) go first
             self._closed()
 
     def _closed(self):
