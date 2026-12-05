@@ -30,6 +30,8 @@ import labwire as lw
 
 FRONT, GAME, LINK = "front", "game", "link"    # the phases: load the game, the game, load the link test disc
 INFO_EVERY_S = 1.0
+GAME_MIN_FPS = 36.0         # the slowest console rate a game step is planned for (rehearsal 3: the pair ran 36-60)
+GAME_OVERHEAD_S = 60.0      # the front's return, the two disc loads and linktest's return, at the least
 
 
 def rec_path(lab, rec):
@@ -118,6 +120,13 @@ class Games:
             if why is None:
                 stop = m.get("stop")
                 hold = frames if stop is None else min(stop, frames)
+                need = hold / GAME_MIN_FPS + GAME_OVERHEAD_S
+                if need > step.budget:
+                    # rehearsal 3: full SBBOMB matches (34,506 and 50,213 frames) against S7's 360 s could only time
+                    # out after the EXIT; say so before it, on both consoles
+                    why = "recording %s plays %d frames: %d s at %d fps with the front and the loads, past the " \
+                          "step's %d s budget: record a short one (notes/lab-runbook.md, Recordings)" % (
+                              path, hold, need, GAME_MIN_FPS, step.budget)
                 me = (self.lab.helper.links.local.get("name") or "").upper()
                 plan.update(game_id="%08X" % gid, seats=[me, (peer.name or "").upper()], pad=width, frames=frames,
                             hold=hold, delay=int(m.get("delay") or delay or sb.LS_DELAY), path=path,

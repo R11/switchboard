@@ -157,6 +157,23 @@ class Games(tl.LabCase):
             self.assertEqual(cfg.get("seed"), "0BADC0DE")
             self.assertEqual(x.client.session_seeds, [0x0BADC0DE])
 
+    def test_a_recording_too_long_for_its_steps_budget_is_refused_before_the_exit(self):
+        """Rehearsal 3: R11's SBBOMB recordings were full matches, 50,213 and 34,506 frames: 10-23 minutes at the
+        pair's 36-60 fps, against S7's 360 s, so S7 could only time out. S7 plays a short recording (one 1:00 round,
+        notes/lab-runbook.md); one that cannot play within the step's budget at GAME_MIN_FPS, with GAME_OVERHEAD_S for
+        the front and the loads, is refused on both consoles before EXIT, saying so. A short one runs."""
+        long_rec, short_rec = rows(20000), rows(3000, salt=4)
+        a, b = self.pair(lambda: [ident(), game(7, "SBBOMB", "LONG", None, budget=360),
+                                  game(7, "SBBOMB", "SHORT", None, budget=360)],
+                         {"LONG": long_rec, "SHORT": short_rec})
+        self.both_end(a, b, 600)
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "skipped", "done"], x.outcomes())
+            self.assertEqual(x.client.exits, 1)
+        why = a.lab.session.history[1].why
+        self.assertIn("20000 frames", why)
+        self.assertIn("record a short one", why)
+
     def test_the_stop_frame_is_honoured_on_both_consoles(self):
         data = rows(600)
         a, b = self.pair(lambda: [ident(), game(6, "SBWH4", "WH", 157)], {"WH": data},
@@ -173,7 +190,7 @@ class Games(tl.LabCase):
 
     def test_a_front_that_does_not_come_back_is_logged_and_retried_at_the_end(self):
         def plan():
-            return [ident(), game(6, "SBWH4", "WH", 120, budget=60), line("S7 A/A line", 7),
+            return [ident(), game(6, "SBWH4", "WH", 120, budget=70), line("S7 A/A line", 7),
                     ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
         a, b = self.pair(plan, {"WH": rows(300)}, ca=dict(front_s=(95.0, 3.0)))
         self.both_end(a, b, 900)
