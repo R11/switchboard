@@ -810,6 +810,19 @@ class Peers(LabCase):
                 x.close()
             self.benches = []
 
+    def test_s5_adaptive_says_its_delay_changes_in_the_helper_log(self):
+        """R11's rerun (#20, 11:32Z): no "input delay N -> M" line in any lab sbhelper.log. S5's adaptive delay is the
+        lab's model of #28's ask (lab_seats), not the lockstep's, so its changes were only seats.jsonl's delay rows;
+        each change is a helper log line too, as the lockstep's are."""
+        with self.assertLogs("sbhelper", level="INFO") as cm:
+            a, b = self.s5_pair(lab_seats.seat_step(None, SES, "good", 1500, mode="adaptive",
+                                                    name="S5 10 seats adaptive"), start=2)
+        lines = [m for m in cm.output if "input delay" in m]
+        ch = a.lab.session.history[1].helper["seats"]["delay_changes"]
+        self.assertTrue(ch)
+        self.assertEqual(len([m for m in lines if "lab A S5 10 seats adaptive" in m]), len(ch), lines)
+        self.assertIn("input delay 2 -> %d" % ch[0]["delay"], lines[0])
+
     def test_s5_trace_loading_never_blocks_a_loop_pass(self):
         """R11's rehearsal 3 (#20, 04:39Z): B's helper read S5's 8 trace files (18,064 packets each) inside raw_start,
         4.6 s on the MiSTer (15.4 s the first time, when it made them): its console saw 180 fields of silence and

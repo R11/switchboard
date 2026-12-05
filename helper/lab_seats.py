@@ -898,6 +898,9 @@ class SeatRunner:
         st["delay"] = e[1]
         st["changes"].append(dict(sample=e[0], delay=e[1], skip=e[2], was=old))
         self._w("delay", sample=e[0], was=old, why=why, skip=e[2], ask=st["ask"], peer_ask=st["peer_ask"])
+        # the lab's model of #28 (not the lockstep's): the helper log says it as the lockstep's changes are said
+        self.lab.sb.log.info("lab %s %s: input delay %d -> %d from sample %d (%s)", self.lab.label, st["step"], old,
+                             e[1], e[0], why)
 
     def _w(self, ev, **kw):
         """A seats log row: every one carries the step's seats, delay mode and delay now (#20, 22:58Z)."""
