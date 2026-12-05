@@ -30,8 +30,9 @@ Inputs are decided by each seat's owner at a deadline (edge-decided, #20):
   - the decided value then crosses the internet leg to every helper; a helper releases run r's bundle to its Saturn
     once every player seat's decided value for r is in (never the watcher's);
   - run r must reach the console by its timeline's r less the modem round trip (the last LINE step's median): one
-    released later is late on the internet leg; a stall the Saturn reports on a run released in time is the modem
-    leg's (W7). Pacing (W5): a helper whose Saturn runs ahead of the other console holds one run, at most once a
+    whose last player's value came in later is late on the internet leg; a stall the Saturn reports on any other run
+    is the modem leg's (W7), a run the console's queue held (QUEUE runs ahead of its run) included: with a round trip
+    over QUEUE fields those stalls come by construction, and the step's start row says so (queue_short). Pacing (W5): a helper whose Saturn runs ahead of the other console holds one run, at most once a
     second; our console's own slips are logged beside it.
 The stream into the Saturn is lsnet.h's wire 1 as the hooks take it (sbhelper's ls_down for 10 seats, 2-byte pads,
 ls_pad_reset after each), sent no faster than the console reads it (16 bytes a read, 1 or 2 reads a field). RESET is
@@ -444,7 +445,9 @@ class SeatRunner:
         self.st["rate_t0"] = self.lab.clock()
         run.helper["seats"] = dict(profile=prof, traces=traces, has_peer=has_peer, my_seat=my, seats=nseats,
                                    mode=mode, delay=d0)
-        self._w("start", traces=traces, has_peer=has_peer, my_seat=my, profile=prof)
+        rtt = self.st["rtt"]
+        self._w("start", traces=traces, has_peer=has_peer, my_seat=my, profile=prof, rtt_ms=round(rtt * 1000, 1),
+                queue_short=rtt > QUEUE * FIELD_S)
 
     def raw_due(self, run, session, now):
         return now + FIELD_S / 4 if self.st else None
@@ -636,14 +639,18 @@ class SeatRunner:
             if (r + 1) % p["period"] == 0:
                 st["crcs"].append(st["crc"] & 0xFFFFFFFF)
             due = st.get("anchor", st["t0"]) + r * FIELD_S - st["rtt"]       # it must reach the console by then
-            late = now - due
+            # late: its last player's value came in after that (rehearsal 3: release time counted a run the console's
+            # queue held, QUEUE runs ahead, as late whenever the modem round trip was over QUEUE fields, so the
+            # adaptive delay went to the cap and every lowering was put back; the queue is the modem leg's, W7)
+            ready = min(now, last_t if last_t is not None else now)
+            late = ready - due
             leg = "internet" if last_seat is not None and st["seats"][last_seat]["kind"] != "own" else "modem"
             if late > 0:
                 st["late"].append((r, round(late * 1000, 1), last_seat, leg))
             st["released_at"][r] = now
             st["delay_runs"][self.delay_of_run(r)] += 1
             if r >= st["delay0"] and "anchor" in st:
-                self._loop_sample(st, r, min(now, last_t if last_t is not None else now), now, late > 0)
+                self._loop_sample(st, r, ready, now, late > 0)
             st["next_run"] += 1
         # write what the FIFO takes this field
         if st["queue"] and st["fifo_room"] > 0:

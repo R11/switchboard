@@ -785,6 +785,29 @@ class Peers(LabCase):
         overs = {(e["step"], e["attempt"]): e["h"] for e in b.events() if e.get("ev") == "step_over"}
         self.assertGreaterEqual((starts[("S5 x", 1)] - overs[("S5 x", 0)]) / 1e9, 8.0)
 
+    def test_s5_adaptive_does_not_count_a_run_held_by_the_consoles_queue_as_late(self):
+        """Rehearsal 3, 4 seats adaptive: A's modem round trip (125 ms, 7.5 fields) was over the QUEUE runs the helper
+        sends ahead, so every run released was "late", though its every value was in early: the delay went to the cap
+        (30) and every lowering was put back while A's own ask was 15-16. A run is late when its last player's value
+        came in after its due time; one the console's queue held is not the delay's to fix."""
+        a, b = None, None
+        orig = lab_seats.SeatRunner.raw_start
+
+        def slow_line(self_, run, session, now):
+            self_.lab.line_rtt_s = 0.125
+            orig(self_, run, session, now)
+        lab_seats.SeatRunner.raw_start = slow_line
+        try:
+            a, b = self.s5_pair(lab_seats.seat_step(None, SES, "good", 3000, seats=4, mode="adaptive",
+                                                    name="S5 4 seats adaptive"), start=12)
+        finally:
+            lab_seats.SeatRunner.raw_start = orig
+        ha = a.lab.session.history[1].helper["seats"]
+        self.assertEqual(ha["rtt_ms"], 125.0)
+        self.assertLess(max([12] + [c["delay"] for c in ha["delay_changes"]]), lab_seats.DELAY_CAP, ha["delay_changes"])
+        self.assertFalse([e for e in a.events("seats") if e.get("ev") == "delay" and "put back" in e.get("why", "")])
+        self.assertLess(ha["late_runs"], 100, ha["late_first"][:5])
+
     def test_lab_seat_datagrams_from_another_attempt_are_not_this_ones(self):
         """Rehearsal 3: LAB_SEAT carried no step or attempt, so a peer still in its attempt 0 could feed our attempt 1,
         and prepare() wiped pads the peer sent before our step began. Each datagram is tagged with its step and
