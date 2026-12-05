@@ -368,6 +368,16 @@ class Gate(LabCase):
         _, why = self.stop_of(disc_cfg(manifest=good_manifest(**link)))
         self.assertIn("console A: SBLINK Track 01 md5", why)
 
+    def test_a_stopped_session_is_kept_too(self):
+        """--lab-dir is a temp folder (tmpfs on the MiSTer): a session the gate stops (rehearsals 1-3's usual end) is
+        copied to --lab-keep as END's is, or a reboot loses its evidence."""
+        keep = os.path.join(self.tmp, "keep")
+        b, why = self.stop_of(disc_cfg(manifest=None), keep=keep)
+        self.assertIn("no card manifest", why)
+        kept = os.path.join(keep, os.path.basename(b.lab.log.dir))
+        with open(os.path.join(kept, "events.jsonl")) as f:
+            self.assertTrue(any(json.loads(x).get("ev") == "stop" for x in f))
+
     def test_a_disc_md5_by_front(self):
         man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], PIN["SBWH4"]["track01_md5"]))   # switchboard's md5
         _, why = self.stop_of(disc_cfg(manifest=man), plan="full")

@@ -660,6 +660,7 @@ class Lab:
         if tell:
             self._peer_send(dict(op="stop", why=why))
         self.gate.write_report(stop=why)
+        self.log.keep(self.opts.keep)   # --lab-dir is a temp folder: a stopped session is kept as END's is
 
     def finish(self):
         if self.capture_stop:
@@ -678,7 +679,8 @@ class Lab:
                                                    steps=self.session.summary(), stopped=self.stopped,
                                                    counts=self.log.counts, h1=h1, valid=not flags, flags=flags,
                                                    before_end=self._before_end()))
-        if self.opts.keep and self.log.dir:
+        if self.opts.keep and self.log.dir and \
+                os.path.abspath(os.path.dirname(self.log.dir)) != os.path.abspath(self.opts.keep):
             self.log.write("events", ev="kept", to=os.path.join(self.opts.keep, os.path.basename(self.log.dir)))
             self.log.keep(self.opts.keep)
 
