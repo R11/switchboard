@@ -746,6 +746,25 @@ class Peers(LabCase):
         self.assertTrue(rows and all((e["seats"], e["delay_mode"], e["delay"]) == (4, "fixed", 12) for e in rows),
                         [e for e in rows if (e.get("seats"), e.get("delay_mode")) != (4, "fixed")][:3])
 
+    def test_a_running_lab_session_is_not_idle_in_the_lobby(self):
+        """R11's rerun (#20, 11:32Z): "left the lobby (idle for 10 minutes)" during S5, on both helpers: the lobby
+        counts only POLLs, HELLOs and a lockstep game as touches, and a lab step is none of them, so the lab peer's link
+        was hung up and the session lost S6-S8. A running lab session is activity; once it ends, idleness counts
+        again."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, name="S5 x")
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat])
+        raw = lambda x: x.lab.session and x.lab.session.run and x.lab.session.run.state == "raw"   # noqa: E731
+        self.assertTrue(self.run_until(lambda: raw(a) and raw(b), 60), (a.outcomes(), b.outcomes()))
+        for x in (a, b):
+            x.srv.helper.links.last_touch = self.clock.t - 2 * sb.IDLE_LEAVE_S
+        self.run_until(lambda: False, 1.0)
+        for x in (a, b):
+            self.assertLess(self.clock.t - x.srv.helper.links.last_touch, 0.5, x.name)
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 120), (a.outcomes(), b.outcomes()))
+        self.run_until(lambda: False, 3.0)
+        for x in (a, b):
+            self.assertGreaterEqual(self.clock.t - x.srv.helper.links.last_touch, 2.5, x.name)
+
     def test_s5_sends_a_lost_bundle_again(self):
         """R11's rerun (#20, 11:32Z): 10 of 12 tries ended under 1,000 fields: a bundle lost on the modem leg (an
         overrun) left the console waiting for it, the helper held the runs after it for the console's queue, and the

@@ -428,6 +428,9 @@ class Lab:
     def tick(self):
         if self.session is not None:
             self.session.tick()
+            L = self.helper.links
+            if L is not None and not (self.session.ended or self.session.stopped):
+                L.last_touch = self.clock()     # a lab step is activity: the lobby's idle hang-up never ends one
         self.stamps.tick()
         self.seats.tick()
         self.games.tick()
