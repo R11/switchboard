@@ -46,8 +46,8 @@ sends it and the runs after it again, from the row before it, as the room's lock
 with no go-back one lost bundle ended the window on silence). RESET is never sent. The helper's CRC32 of every released
 row (every hash period) is W6's reference for the disc's. W6 holds each disc to its own helper only, so the two helpers
 also compare their rows on the runs both released (our pair, run27: both "done" with hashes that differed from hash 1
-on): each sends the lab peer its CRC at every XBLOCK runs and at its last; the one that released more judges, at the
-other's last run, and tells it. Rows that differ fail the step on both consoles; the step's end row says where.
+on): each sends the lab peer its CRC at every x_block(fields) runs and at its last; the one that released more judges,
+at the other's last run, and tells it. Rows that differ fail the step on both consoles; the step's end row says where.
 
 Line traces (one file per virtual seat, the same format for every profile):
   # lab trace v1 name=<name>            comment lines start with #
@@ -99,7 +99,9 @@ FIFO_WIN = 1.5              # fields (over the reads a field) that may take FIFO
 KEEP_ROWS = 64              # released rows kept for a go-back (the console holds QUEUE + 1 at most)
 SLICE_ROWS = 256            # trace rows read or made between looks at the clock while S5's traces load
 WARM_SLICE_S = 0.02         # the most one loop pass spends loading them (rehearsal 3: 4.6 s at once on the MiSTer)
-XBLOCK = 60                 # the cross-check's CRC points: the rows' CRC at every this many runs (1 s), and at the last
+XBLOCK = 60                 # the cross-check's CRC points: the rows' CRC at every this many runs (1 s) at least, and at
+XPOINTS = 160               # its last; at most this many points (a helper reads a datagram 2048 bytes at most, and our
+                            # pair's 18,000-field steps at every 60 runs, 300 points in JSON, never came: x_block)
 XCHECK_WAIT_S = 30.0        # a paired S5 step waits this long after its window for the lab peer's rows, then fails
 XCHECK_RESEND_S = 1.0       # our rows go to the lab peer again this often until the verdict is in (datagrams)
 PEER_SEAT_S = 2.0           # the lab peer's seat with no new pad this long holds a release: its console is not in the
@@ -255,6 +257,19 @@ def _change_at(script, runs, run):
 def seat_tag(name, attempt):
     """The 2 bytes every LAB_SEAT datagram starts with: which step's attempt its pads are for."""
     return bytes((zlib.crc32(name.encode("utf-8")) & 0xFF, attempt & 0xFF))
+
+
+def x_block(fields):
+    """Runs between two of the cross-check's CRC points: XBLOCK, or more for a window over XPOINTS of them (the same on
+    both helpers: the step's fields)."""
+    return max(XBLOCK, -(-int(fields) // XPOINTS))
+
+
+def rows_msg(name, attempt, crc_at, fields):
+    """The cross-check's message: our CRC of every row at the last run we released (n), and at every x_block runs."""
+    n, blk = len(crc_at), x_block(fields)
+    return dict(op="seat_rows", step=name, attempt=attempt, n=n, crc=crc_at[n - 1] if n else 0, block=blk,
+                blocks="".join("%08x" % c for c in crc_at[blk - 1::blk]))
 
 
 def seat_name(seats, mode, delay):
@@ -1023,11 +1038,10 @@ class SeatRunner:
                    step=st["step"], **{k: v for k, v in summary.items() if k not in ("delay", "seats", "delay_mode")})
         run.helper["seats"]["late_all"] = [x[0] for x in st["late"]]    # every late run, for W7's join only
         key = (run.step.name, run.attempt)
-        n, at = st["next_run"], st["crc_at"]
+        at = st["crc_at"]
         x = dict(key=key, run=run, end=end, t=now, sent=-1e9, verdict=None, final=False, peer=None, crc_at=at,
-                 rows=dict(op="seat_rows", step=key[0], attempt=key[1], n=n, crc=at[n - 1] if n else 0,
-                           blocks=["%08x" % c for c in at[XBLOCK - 1::XBLOCK]]),
-                 paired=bool(st["paired"]), peer_virtual=st["peer_virtual"])
+                 rows=rows_msg(key[0], key[1], at, st["p"]["fields"]), paired=bool(st["paired"]),
+                 peer_virtual=st["peer_virtual"])
         self.xc[key] = x
         while len(self.xc) > 8:
             self.xc.popitem(last=False)
@@ -1060,9 +1074,9 @@ class SeatRunner:
         ok = m == 0 or x["crc_at"][m - 1] == theirs["crc"]
         v = dict(ok=ok, runs=m, n=mine["n"], peer_n=theirs["n"], by=self.lab.label)
         if not ok:
-            ours = mine["blocks"]
-            k = next((i for i in range(m // XBLOCK) if ours[i] != theirs["blocks"][i]), m // XBLOCK)
-            v["first_rows"] = [k * XBLOCK, min(m, (k + 1) * XBLOCK) - 1]
+            blk, ours, tb = mine["block"], mine["blocks"], theirs.get("blocks", "")
+            k = next((i for i in range(m // blk) if ours[8 * i:8 * i + 8] != tb[8 * i:8 * i + 8]), m // blk)
+            v["first_rows"] = [k * blk, min(m, (k + 1) * blk) - 1]
             v["why"] = "rows 0-%d differ from the lab peer's, first in runs %d-%d (%s's verdict)" % (
                 m - 1, v["first_rows"][0], v["first_rows"][1], self.lab.label)
         x["verdict"] = v

@@ -1029,6 +1029,20 @@ class Peers(LabCase):
             self.assertTrue(ends[1]["xcheck"]["ok"])
             self.assertEqual((ends[0]["seats"], ends[0]["delay_mode"], ends[0]["delay"]), (4, "fixed", 12))
 
+    def test_the_cross_check_fits_in_a_datagram_the_lab_peer_reads(self):
+        """Our pair (run28, first try): every S5 step on both consoles failed "no rows from the lab peer": an 18,000-field
+        window's CRC at every 60 runs was 300 points, a 3.4 KB datagram, and a helper reads 2048 bytes of one at most
+        (Links.on_readable), so none came. A message has XPOINTS points at most, the same on both helpers."""
+        for fields in (600, 1300, 18000, 36000, 100000):
+            at = list(range(0xF0000000, 0xF0000000 + fields))
+            m = lab_seats.rows_msg("S5 10 seats adaptive", 2, at, fields)
+            body = json.dumps(dict(m, op="seat_rows")).encode("utf-8")
+            self.assertLess(len(body) + 64, 2048, (fields, len(body)))     # 64: the datagram's header and tag
+            self.assertEqual(m["block"], lab_seats.x_block(fields))
+            self.assertEqual(int(m["blocks"][:8], 16), at[m["block"] - 1])
+            self.assertEqual(m["crc"], at[-1])
+        self.assertEqual(lab_seats.x_block(1300), 60)
+
     def test_a_late_delay_change_is_one_whose_first_row_was_released(self):
         """The late test compared the change's sample with B's console run, so it fired when no row had changed yet
         (and B's console run is not what B released). A change from sample N with the delay at d first changes row
