@@ -128,11 +128,14 @@ class Games(tl.LabCase):
                                                                     ("S7 EXIT to SBBOMB", 250)])
         self.assertEqual([e["why"] for e in stops], ["the stop frame", "the recording's end"])
         self.assertFalse([e for e in b.games() if e["ev"] == "stop"])
-        for step in ("S6", "S7"):                  # the host logs its console's hashes and compares the seats'
-            f = [n for n in os.listdir(a.lab.log.dir) if n.startswith(step + ".hashes.")]
-            self.assertEqual(len(f), 1, f)
-            with open(os.path.join(a.lab.log.dir, f[0])) as fh:
-                self.assertGreater(len(fh.read().split()), 20)
+        # every console logs its own state hashes (R11's rerun, #20 11:32Z: B's session file named one and none
+        # came, as only the host's lockstep opened it); the host also compares the seats'
+        for x in (a, b):
+            for step in ("S6", "S7"):
+                f = [n for n in os.listdir(x.lab.log.dir) if n.startswith(step + ".hashes.")]
+                self.assertEqual(len(f), 1, (x.lab.label, f))
+                with open(os.path.join(x.lab.log.dir, f[0])) as fh:
+                    self.assertGreater(len(fh.read().split()), 20, (x.lab.label, step))
         ends = [e for e in a.games() if e["ev"] == "ended"]
         self.assertTrue(all("desyncs 0" in e["summary"] for e in ends), ends)
         cfg = json.load(open(os.path.join(a.lab.log.dir, "S6.session.json")))

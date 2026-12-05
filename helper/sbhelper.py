@@ -3681,7 +3681,7 @@ class Lockstep:
         self.feed = LsFeed(src, seats, delay, self.L.clock, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
         self.game_seed = self._replay_seed(sid) or ls_session_seed(sid)
-        if self.relay and not self.rcfg and self.cfg:
+        if not self.rcfg and self.cfg:
             self._bench_inputs(sid, seats, width)
         nm = ("%d PLAYERS" % seats).encode()
         # after the name: the session seed, the same on every seat (a switchboard that predates it ignores it)
@@ -3711,16 +3711,16 @@ class Lockstep:
 
     def _bench_inputs(self, sid, seats, width):
         """A session file's "replay": every seat's bundles from an lsrec file (notes/design.md, *Recorded inputs*), so
-        a match plays again identically; "record": this session's bundles to one; "hashes": our console's state hashes
-        to a file ("%08X" in a name: the session)."""
+        a match plays again identically; "record": this session's bundles to one (both the host's); "hashes": our
+        console's state hashes to a file ("%08X" in a name: the session), on every seat (#20: only the host's was)."""
         try:
-            if self.cfg.get("replay"):
+            if self.relay is not None and self.cfg.get("replay"):
                 n, w, rows = ls_rec_load(self.cfg["replay"])
                 if (n, w) != (seats, width):
                     raise ValueError("it has %d seats of %d bytes; the session %d of %d" % (n, w, seats, width))
                 self.relay.replay = rows
                 log.info("lockstep %08X: every seat replays %s (%d bundles)", sid, self.cfg["replay"], len(rows))
-            if self.cfg.get("record"):
+            if self.relay is not None and self.cfg.get("record"):
                 path = self.cfg["record"].replace("%08X", "%08X" % sid)
                 self.relay.record = LsRecorder(path, seats, width, seed=self.game_seed)
                 log.info("lockstep %08X: bundles recorded to %s", sid, path)
