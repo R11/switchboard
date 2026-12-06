@@ -1471,9 +1471,9 @@ class LoopSim:
     catchup=True: it makes up the runs its waits cost, so a long spell leaves no phase between the consoles).
     last="stalls" makes the host's last-in counts each console's stalls (the host waits on a console only on the runs
     it stalls on). loads=[(console, from s, to s, stalls a second)]: its hook stalls through a load (counted, but
-    such a wait asks for nothing)."""
+    such a wait asks for nothing). fixed: the game's own delay (ROOM_FIXED_DELAY), which nothing moves."""
 
-    def __init__(self, consoles, delay=7, last="relay", loads=(), mod=None):
+    def __init__(self, consoles, delay=7, last="relay", loads=(), mod=None, fixed=None):
         import heapq
         mod = mod or sb
         self.mod, self.cons, self.d0, self.last_mode, self.loads, self.heapq = mod, consoles, delay, last, loads, heapq
@@ -1489,7 +1489,7 @@ class LoopSim:
         ls.lower_after, ls.backoff = 0.0, mod.LS_LOWER_BACKOFF_S[0]
         ls.rcfg, ls.cfg = None, None
         ls.dmode, ls.fixed, ls.t_first = mod.DM_ADAPTIVE, None, clock.t
-        ls.game_fixed, ls.game_capped = None, False
+        ls.game_fixed, ls.game_capped = fixed, False
         ls.stats, ls.stall_hist, ls.paced, ls.need_hist, ls.last_hist = {}, {}, None, {}, {}
         self.lines = []
         for c in consoles:
@@ -1769,6 +1769,22 @@ class LowerRule(AdaptDelay):
         sim.go(120)
         self.assertLessEqual(sim.trace[-1][0], before + 1)  # its ask lapsed (LS_FLOOR_RUNS) and LEAD brought it down
         self.assertLessEqual(sim.stalls[0] - stalls, 5)
+
+    def test_a_game_with_its_own_delay_holds_it_through_spikes_a_slow_spell_and_a_short_path(self):
+        """#19 with #34: a fixed-delay game (Winter Heat 4P at 10) never takes the spike rule's round trip, the
+        floor, the pace-setter's share or LEAD's lowering: through spikes, a 300 ms spell and a LAN pair it stays at
+        10 from its first frame."""
+        fixed = sb.game_fixed_delay("WINTER HEAT 4P")
+        quiet, lan = self.modem(4, base=0.050, mean=0.004, cap=0.080), self.lan(56)
+        spell, spell2 = self.modem(5, base=0.300, mean=0.010, cap=0.360), self.modem(6, base=0.300, mean=0.010, cap=0.360)
+        line = lambda n: spell(n) if 60 * 60 <= n < 80 * 60 else quiet(n)     # noqa: E731
+        line2 = lambda n: spell2(n) if 60 * 60 <= n < 80 * 60 else lan(n)     # noqa: E731
+        for cons in ([self.mac(1, spikes=(15.0, 30.0)), self.mister(1)],
+                     [dict(self.mac(4), line=line, catchup=True), dict(self.mister(6), line=line2, catchup=True)],
+                     [dict(self.mister(7), net=0.0), self.mister(8)]):
+            sim = LoopSim(cons, delay=fixed, fixed=fixed).go(180)
+            self.assertEqual({d for d, _, _ in sim.trace}, {fixed})
+            self.assertEqual(sim.ls.relay.delay_now(), fixed)
 
     def test_a_short_path_seat_still_lowers_to_its_minimum(self):
         sim = LoopSim([dict(self.mister(7), net=0.0), self.mister(8)], delay=12).go(60)
