@@ -9,6 +9,7 @@ Disc: Winter Heat (USA) MK-81129 V1.001 (19980105), NAS `mister/Saturn/Winter He
 ```sh
 ./build.sh                                                            # build/hook.bin (DIAG=1: the bench dump)
 HARNESS=1 ./build.sh && WH_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook    # rig/lsharness.py
+$RIG/.venv/bin/python ../../rig/whphase.py LSH.cue OUT [--spin 300000]          # the phase test (HARNESS=1)
 /usr/bin/python3 -I mkwh.py "SRC.cue" OUT --name SBWH4                # XBAND layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBWH4.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
     --save WINTER_HEAT:002FC000:8C8
@@ -53,7 +54,8 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
   history the events read (0x0604C774 -> 0x0606D4B4), the sound sequencer (0x0603D6A6) and the palette requests
   (0x06031F74); the field counts 0x06061DC4 (+1, the events' clock) and 0x06061DD0 (+109) count by steps too. Its
   frame work (0x06027948 colour offsets, 0x06026AA4 the line window wipe, 0x0602DB24 a VRAM table fill, 0x06042C42 the
-  pad tables) runs when the main loop's flag 0x06056D13 is set; a session runs it at the end of the step instead, and
+  pad tables) runs when the main loop's flag 0x06056D13 is set; a session runs it at the end of the step instead (at
+  slSynch's entry, before its wait), and
   the callback's flag literal 0x06027884 points at a byte that stays 0. In the vblank-in callback it depended on when
   the step ended against vblank-in and vblank-out (slSynch waits on vblank-out), so one console could skip a frame's
   pad work or run it mid-frame. These are runtime literal patches (`patch`), put back when the call drops.

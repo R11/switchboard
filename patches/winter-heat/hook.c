@@ -66,6 +66,7 @@ static struct {
 
 #ifdef HARNESS
 const unsigned long MB_HARNESS = 0x06003E00;         /* hook.ld: the hook must end below it */
+unsigned long phase_ring[64];                        /* rig/whphase.py: the frame work's state at each step's entry */
 #define PRLOG(pr) do { ((volatile unsigned long *)(LS_MBP + 0x160))[G.calls & 31] = (pr); \
         *(volatile unsigned long *)(LS_MBP + 0x1E4) = G.calls + 1; } while (0)
 #else
@@ -185,6 +186,19 @@ void synch_step(unsigned long caller, unsigned long sp)
         arm();
     if (!S.armed)
         return;
+#ifdef HARNESS
+    for (n = *(volatile long *)(LS_MBP + 0x1F0); n > 0; n--)    /* rig/whphase.py: a late step */
+        __asm__ volatile("");
+    {
+        unsigned long h = 0, a;
+
+        for (a = 0x06062D58; a < 0x06062D98; a += 4)
+            h = (h << 5 | h >> 27) ^ L(a);
+        for (a = 0x06061DE0; a < 0x06061E00; a += 4)
+            h = (h << 5 | h >> 27) ^ L(a);
+        phase_ring[S.run & 63] = h;
+    }
+#endif
     S.local = G.f_last | ((G.f_any & ~G.f_last & ~S.up_pad) & 0x0700);
     if (B(FPF) > 1)
         S.local |= (((unsigned int)G.f_prev ^ G.f_last) >> 8) & F1;
@@ -206,14 +220,10 @@ void synch_step(unsigned long caller, unsigned long sp)
     L(FIELDS) += n;
     L(FIELDS109) += 109 * n;
     if (B(FRAME_FLAG)) {
-        unsigned long mach, macl;
-
-        __asm__ volatile("sts mach,%0\n\tsts macl,%1" : "=r"(mach), "=r"(macl));
         FW_FADE();
-        FW_WIPE();                          /* slMulFX: MACH/MACL, which the game keeps across calls */
+        FW_WIPE();
         FW_TABLE();
         FW_PADS();
-        __asm__ volatile("lds %0,mach\n\tlds %1,macl" : : "r"(mach), "r"(macl) : "mach", "macl");
     }
     B(FRAME_FLAG) = 0;
     LS_SNAP();
@@ -431,17 +441,22 @@ T2 void hook_boot(void)
 
 const unsigned long hook_boot_ptr = (unsigned long)hook_boot;
 
-/* In place of slSynch's first 10 bytes (mkwh.py): a session's step, then slSynch's own first instructions. */
-/* 0x060107A0: slSynch past the 10 bytes mkwh.py replaces. */
+/* In place of slSynch's first 10 bytes (mkwh.py): a session's step, then slSynch's own first instructions. The step
+   keeps MACH/MACL: slMulFX clobbers them and the game keeps MACL across calls. 0x060107A0: slSynch past the 10 bytes. */
 __asm__(
     ".section .text.hook_synch,\"ax\"\n"
     ".global _hook_synch\n"
     "_hook_synch:\n"
     "    sts.l   pr,@-r15\n"
+    "    sts.l   mach,@-r15\n"
+    "    sts.l   macl,@-r15\n"
     "    mov.l   2f,r1\n"
-    "    mov.l   @r15,r4\n"
-    "    jsr     @r1\n"
+    "    mov.l   @(8,r15),r4\n"
     "    mov     r15,r5\n"
+    "    jsr     @r1\n"
+    "    add     #8,r5\n"
+    "    lds.l   @r15+,macl\n"
+    "    lds.l   @r15+,mach\n"
     "    mov     #0,r0\n"
     "    mov.b   r0,@(168,gbr)\n"
     "    mov.b   r0,@(166,gbr)\n"

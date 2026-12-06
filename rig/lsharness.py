@@ -220,6 +220,8 @@ class Harness:
         if save:
             self.s.poke(SAVE_ADDR, save)
         self.s.poke(MB, bytes(0x152))
+        if self.game == "wh":
+            self.s.poke(MB + 0x1F0, bytes(4))     # hook.c: the phase test's late-step spin (rig/whphase.py)
         self.seeded = True
 
     def pump(self):
