@@ -284,6 +284,8 @@ LS_PACE_STALLS = 0.02       # stalled on at most this share of the last LS_LOWER
                             # one that stalls more beside it is faster than the session and does not move the delay ...
 LS_PACE_LAST = 0.5          # ... unless the host waited on its pad (the last one in) on this share of its stalls or
                             # more: then its stalls are its own line's (a delay under its loop), and it sets the pace too
+LS_PACE_LAST_KEEP = 1.0     # one counted faster stays so until the host waits on it on this share of its stalls: at its
+                            # floor (its loop) a faster console is late, and last in, on its loop's tail (#34)
 LS_FLOOR_RUNS = 1800        # a console's ask (its loop) is a floor under any lowering until this many runs after the
                             # wait it was measured on (an ask is only remeasured on a wait: a slow spell's must lapse)
 LS_SLOW_SAMPLES = 3         # round trips in a row past LS_SLOW_RTT before a line counts as slow (one is a host stall)
@@ -4145,12 +4147,14 @@ class Lockstep:
         # line's (a delay under its loop), whatever their share, and its waits, ask and LEAD must move the delay (#20:
         # a 106 ms line stalled past 2% at 7 frames, was counted faster, and the delay stayed at its ask less the
         # margin). Its own stalls are the measure: a fixed share of runs would sit between LS_PACE_STALLS and a line
-        # that stalls, and is last in, on 3% of them (#34)
+        # that stalls, and is last in, on 3% of them (#34). One counted faster stays so up to LS_PACE_LAST_KEEP of its
+        # stalls, so its loop's tail does not flip it to setting the pace (+ the margin) and back
         share = {s: self._stall_share(s, r.next) for s in consoles}
         last = {s: self._last_share(s, r.next) for s in consoles}
         pace = [s for s in consoles if share[s] is not None and share[s] <= LS_PACE_STALLS]
+        was = [s for s in consoles if self.paced is not None and s not in self.paced]
         fast = [s for s in consoles if pace and share[s] is not None and share[s] > LS_PACE_STALLS and
-                (last[s] is None or last[s] < LS_PACE_LAST * share[s])]
+                (last[s] is None or last[s] < (LS_PACE_LAST_KEEP if s in was else LS_PACE_LAST) * share[s])]
         judged = [s for s in consoles if s not in fast]
         if judged != self.paced:
             self.paced = judged

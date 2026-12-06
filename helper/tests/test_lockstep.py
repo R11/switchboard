@@ -1294,6 +1294,21 @@ class PaceDelay(AdaptDelay):
         ls._adapt_delay()
         self.assertEqual((r.delay_now(), ls.paced), (10, [0, 1]))
 
+    def test_a_console_counted_faster_stays_so_until_the_host_waits_on_it_as_often_as_it_stalls(self):
+        """#34 review B: a faster console at its floor (its round trip) is late, and last in, on its loop's tail."""
+        ls, clock = self.ls(7)
+        r = ls.relay
+        self.window(ls, {0: 0, 1: 30})                  # B stalled on 10% of the window, last in on 6%
+        r.last[1] = 18
+        ls.paced = [0]                                  # (counted faster at the last look)
+        ls.links_of = {0: self.link(4, 1, wait_run=300), 1: self.link(10, 1, wait_run=300)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (7, [0]))
+        ls.paced = [0, 1]                               # it was not: 6% of 10% is past LS_PACE_LAST
+        ls.links_of[1]["waits"] = 2
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (10, [0, 1]))
+
     def test_a_console_is_faster_only_beside_one_that_sets_the_pace(self):
         """Both stall on half the runs, the host waiting on B's pad: nobody sets the pace, every ask counts (#34)."""
         ls, clock = self.ls(6)
@@ -1575,6 +1590,18 @@ class LowerRule(AdaptDelay):
         for seed in (1, 2, 3):
             sim = LoopSim([self.mac(seed), self.mister(seed)], last="stalls", loads=self.LOAD).go(600)
             self.settles(sim, seed)
+
+    def test_a_faster_console_at_its_floor_stays_faster(self):
+        """#34 review B: a console whose clock runs 5% fast, on a ~106 ms line, beside a short-line host. It stalls
+        on most runs; at its floor (its loop, without the margin) its pad is late, and last in, on its loop's tail.
+        It must not flip to setting the pace (+3 frames) and back (LEAD takes them off) as that tail comes and goes."""
+        for seed in (1, 2, 3):
+            fast = dict(line=self.modem(seed), net=0.004, period=(1 / 60.0) * 0.95)
+            sim = LoopSim([dict(self.mister(seed), net=0.0), fast]).go(600)
+            late = sim.since(60)
+            self.assertEqual({p for _, p, _ in late}, {(0,)}, seed)
+            delays = {d for d, _, _ in late}
+            self.assertLessEqual(max(delays) - min(delays), 1, (seed, delays))
 
     def test_after_a_slow_spell_the_delay_comes_back_down(self):
         quiet, lan = self.modem(4, base=0.050, mean=0.004, cap=0.080), self.lan(56)

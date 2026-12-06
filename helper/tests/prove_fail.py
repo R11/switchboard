@@ -720,6 +720,7 @@ MUTATIONS = [
     (PY, 'ls: delay: no floor under a lowering', 'k = min(min(held) - 1 - LS_LOWER_SPARE, have - floor)', 'k = min(min(held) - 1 - LS_LOWER_SPARE, have - LS_DELAY_MIN)'),
     (PY, 'ls: delay: a console the host waits on counts as faster', '(last[s] is None or last[s] < LS_PACE_LAST * share[s])', 'True'),
     (PY, 'ls: delay: last-in against a fixed share of runs', 'last[s] < LS_PACE_LAST * share[s]', 'last[s] <= 0.05'),
+    (PY, 'ls: delay: no hysteresis on a faster console', '(LS_PACE_LAST_KEEP if s in was else LS_PACE_LAST)', 'LS_PACE_LAST'),
     (PY, 'ls: delay: faster with nobody setting the pace', 'fast = [s for s in consoles if pace and share[s]', 'fast = [s for s in consoles if share[s]'),
     (PY, "ls: delay: only a faster console's ask is a floor", 'for s in consoles if self.need_hist[s]])', 'for s in consoles if self.need_hist[s] and s not in judged])'),
     (PY, 'ls: delay: every floor less the margin', '- LS_DELAY_MARGIN * (s not in judged)', '- LS_DELAY_MARGIN'),
