@@ -20,6 +20,7 @@ DH = 0xA007FED9
 BM = 0xAEE297A9
 LB = 0x299ABC16
 DHL = 0xAC673CD7     # the 2P lockstep disc
+WH4 = 0x8C1C1872     # Winter Heat 4P, which plays at its own fixed delay
 BM_DELAY = sb.game_seats("SATURN BOMBERMAN")[3]
 
 
@@ -202,6 +203,36 @@ class DelayMode(Rooms):
         a.rooms.set_delay_mode(sb.DM_BREAKS)                                 # while it plays: from now on
         self.until(lambda: b.ls.delay_mode() == sb.DM_BREAKS, 5, "B's copy follows")
         self.assertEqual(a.ls.delay_mode(), sb.DM_BREAKS)
+
+    def started(self, game, title):
+        """A two-console room on this game in Breaks mode, started and on the disc: (host, seat)."""
+        a, b = self.group("A", "B", games={game: title})
+        for l in (a, b):
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        a.rooms.create()
+        a.rooms.set_game(game)
+        a.rooms.set_delay_mode(sb.DM_BREAKS)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        for l in (a, b):
+            l.set_local(game=game, where=sb.W_SWITCHBOARD, title=title)
+        self.advance(2.0)
+        self.assertTrue(a.ls.pending and b.ls.pending)
+        a.ls._adapt_delay()
+        return a, b
+
+    def test_a_game_with_its_own_delay_starts_at_it_whatever_the_rooms_mode(self):
+        a, b = self.started(WH4, "WINTER HEAT 4P")
+        self.assertEqual((a.ls.delay, b.ls.delay, a.ls.game_fixed, a.ls.relay.delay_now()), (10, 10, 10, 10))
+        self.assertEqual(a.ls.relay.breaks, 0)                              # Breaks is not acted on
+
+    def test_a_game_without_its_own_delay_follows_the_rooms_mode(self):
+        a, b = self.started(BM, "SATURN BOMBERMAN")
+        self.assertEqual((a.ls.delay, b.ls.delay, a.ls.game_fixed), (BM_DELAY, BM_DELAY, None))
+        self.assertEqual(a.ls.relay.breaks, sb.LS_BREAK_RUNS)
 
     def test_an_older_helpers_room_reads_adaptive_and_an_older_reader_stops_before_the_mode(self):
         a, = self.group("A")

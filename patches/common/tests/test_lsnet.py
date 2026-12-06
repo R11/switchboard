@@ -26,14 +26,14 @@ class Hook:
     """One host build of lsnet.h; run() feeds it commands (see lsnet_host.c)."""
     _exe = {}
 
-    def __init__(self, tmp, seats_max, width, drop=False):
-        key = (seats_max, width, int(drop))
+    def __init__(self, tmp, seats_max, width, drop=False, safe=False):
+        key = (tmp, seats_max, width, int(drop), int(safe))
         if key not in Hook._exe:
-            exe = os.path.join(tmp, "lsnet-%d-%d-%d" % key)
+            exe = os.path.join(tmp, "lsnet-%d-%d-%d-%d" % key[1:])
             subprocess.check_call([shutil.which("cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
                                    "-DLS_SEATS=%d" % seats_max, "-DLS_PADW=%d" % width, "-o", exe] +
                                   ["-DLS_SENDS_SYNC"] * (width == 1) + ["-DLS_DROP_RESETS"] * drop +
-                                  [os.path.join(HERE, "lsnet_host.c")])
+                                  ["-DLS_PARTS", "-DLS_FREEZE"] * safe + [os.path.join(HERE, "lsnet_host.c")])
             Hook._exe[key] = exe
         self.exe, self.width = Hook._exe[key], width
 
@@ -43,7 +43,7 @@ class Hook:
         rows = [(int(l.split()[1]), bytes.fromhex(l.split()[2])) for l in out if l.startswith("B ")]
         sent = [bytes.fromhex(l.split()[1]) for l in out if l.startswith("T ")]
         end = [int(x) for x in next(l for l in out if l.startswith("E ")).split()[1:]]
-        return rows, sent, dict(zip(("rx_bad", "resets", "v2", "v3", "every", "seats"), end))
+        return rows, sent, dict(zip(("rx_bad", "resets", "v2", "v3", "every", "seats", "in_wait", "after"), end))
 
 
 def rx(data, chunk=16):
@@ -235,6 +235,62 @@ class Transport(unittest.TestCase):
                                                               "wait", "take"])
                 self.assertEqual((st["resets"], st["seats"], len(rows) - 1), want)
 
+
+
+def fold(v):
+    v ^= v >> 16
+    v ^= v >> 8
+    return (v ^ v >> 6) & 0x3F
+
+
+class Safeguards(unittest.TestCase):
+    """LS_PARTS: the check at run & 3 == 0 is part (run >> 2) & 3 and a wait's packets say so; LS_FREEZE: ls_waiting()
+    holds inside ls_wait only."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("cc"):
+            raise unittest.SkipTest("no host cc")
+        cls.tmp = tempfile.mkdtemp()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    PARTS = (None, 0x02, 0x12345678, 0x13)
+
+    def checks(self, safe):
+        h = Hook(self.tmp, 2, 2, safe=safe)
+        rows = [bytes(4)] * 17
+        cmds = ["part %d %x" % (p, v) for p, v in enumerate(self.PARTS) if v is not None] * safe
+        data = stream(rows, 2)
+        cmds += ["v 1 1 1"] + ["rx " + data[i:i + 16].hex() for i in range(0, len(data), 16)] + ["pad 0000"] * 17
+        _, sent, _ = h.run(2, cmds)
+        p = sb.LsUpParser(2)
+        return dict((run, info & 0x3F) for run, _, info, _ in p.feed(b"".join(sent))
+                    if info & sb.LS_VALID and run % 4 == 0)
+
+    def test_the_check_comes_in_parts_by_run(self):
+        self.assertEqual(self.checks(True), {0: 0x2A, 4: 0x02, 8: fold(0x12345678), 12: 0x13, 16: 0x2A})
+        self.assertEqual(self.checks(False), dict((r, 0x2A) for r in range(0, 17, 4)))
+
+    def waits(self, safe):
+        h = Hook(self.tmp, 2, 2, safe=safe)
+        bundle = sb.ls_down(0, bytes(4), bytes(4), 2)
+        _, sent, _ = h.run(2, ["v 1 1 0", "dcd 0", "wait", "dcd 1", "rx " + bundle.hex(), "wait"])
+        return [info for _, _, info, _ in sb.LsUpParser(2).feed(b"".join(sent))]
+
+    def test_a_waits_packets_say_parts_only_with_ls_parts(self):
+        """The first wait sees the carrier lost; the second has its bundle in (a v2 hook then says the wait ended)."""
+        self.assertEqual(self.waits(True), [sb.LS_STALL | sb.LS_CAP_PARTS] * 2 + [sb.LS_CAP_PARTS])
+        self.assertEqual(self.waits(False), [sb.LS_STALL] * 2 + [0])
+
+    def test_ls_waiting_holds_inside_the_wait_only(self):
+        h = Hook(self.tmp, 2, 2, safe=True)
+        _, _, end = h.run(2, ["v 1 1 0", "dcd 0", "wait"])
+        self.assertEqual((end["in_wait"], end["after"]), (1, 0))
+        _, _, end = h.run(2, ["v 1 1 0", "dcdseq 1110 00", "wait"])
+        self.assertEqual((end["in_wait"], end["after"]), (4, 0))
 
 
 class TransportSlot(unittest.TestCase):

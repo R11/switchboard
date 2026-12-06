@@ -40,7 +40,8 @@ class Schema(unittest.TestCase):
         keys = ["disc", "match_id", "name", "disc_title", "method", "seats", "min_players", "players_per_saturn",
                 "source", "track01_md5", "track01_md5_aether"]
         for d in m["discs"]:
-            self.assertEqual(list(d), keys, d["disc"])
+            fixed = ["fixed_delay"] if "fixed_delay" in d else []
+            self.assertEqual(list(d), keys[:8] + fixed + keys[8:], d["disc"])
             self.assertRegex(d["track01_md5"], MD5)
             if d["track01_md5_aether"] is not None:
                 self.assertRegex(d["track01_md5_aether"], MD5)
@@ -77,6 +78,7 @@ class Schema(unittest.TestCase):
             seats, kind = sb.game_seats(d["disc_title"])[:2]
             self.assertEqual((d["seats"], d["method"]), (seats, "lockstep" if kind == sb.K_LOCKSTEP else "relay"),
                              d["disc"])
+            self.assertEqual(d.get("fixed_delay"), sb.game_fixed_delay(d["disc_title"]), d["disc"])
 
     def test_the_helpers_lockstep_ids_are_the_manifests(self):
         ids = {int(d["match_id"], 16): d["disc_title"] for d in committed()["discs"] if d["method"] == "lockstep"}

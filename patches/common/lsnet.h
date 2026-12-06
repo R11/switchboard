@@ -3,9 +3,10 @@
  * in an interrupt), LS_KEEPALIVE (LS_KEEPALIVE_INFO LS_STALL: the helper then allows a load's masked VBL a while),
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
- * and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run. S.local is active high,
- * Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT: a slot of the game's own bytes, not a pad; the hook
- * defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue for the FIFO (ls_tx). */
+ * LS_PARTS (it defines ls_part(p) too: the check word's parts 1-3, helper LS_PARTS), LS_FREEZE (its interrupt work
+ * asks ls_waiting()), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run.
+ * S.local is active high, Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT: a slot of the game's own
+ * bytes, not a pad; the hook defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue for the FIFO (ls_tx). */
 
 #ifndef LS_QN
 #define LS_QN 32
@@ -32,7 +33,8 @@
 #define LS_RESETS   0x40            /* LEAD: we take RESET */
 #define LS_LEAVING  0x80            /* LEAD: this pad is A+B+C+Start: our player leaves the game (the helper idles it) */
 #define LS_STALL    0x80            /* info: we wait for this run's bundle */
-#define LS_VALID    0x40            /* info: the low 6 bits are S.aux[run & 3], or the hash at run & 3 == 0 */
+#define LS_VALID    0x40            /* info: the low 6 bits are S.aux[run & 3], or the check at run & 3 == 0 */
+#define LS_CAP_PARTS 0x01           /* info without LS_VALID (a wait's packets): the check is in parts (helper LS_CAP_PARTS) */
 #define LS_UPK      5               /* an unchanged pad goes up every LS_UPK runs (helper LS_UPK) */
 #define LS_STALLS   1               /* S.aux indexes, as helper LS_AUX */
 #define LS_DROPS    2
@@ -87,6 +89,29 @@ static struct {
 
 #if LS_PADW != LS_TRANSPORT
 LS_FN unsigned long ls_hash(void);
+#endif
+
+/* 32 bits to the 6 a check carries. */
+LS_FN unsigned long ls_fold(unsigned long v)
+{
+    v ^= v >> 16;
+    v ^= v >> 8;
+    return v ^ v >> 6;
+}
+
+#ifdef LS_PARTS
+#define LS_CAPS LS_CAP_PARTS
+LS_FN unsigned long ls_part(int p);
+/* The check at run & 3 == 0 is part (run >> 2) & 3: 0 ls_hash(), 1 fields per frame, 2 a field count, 3 the CD status. */
+LS_FN unsigned long ls_check(void)
+{
+    int p = (int)(S.run >> 2) & 3;
+
+    return p ? ls_fold(ls_part(p)) : ls_hash();
+}
+#else
+#define LS_CAPS 0
+#define ls_check ls_hash
 #endif
 
 #define LS_UART  ((volatile unsigned char *)0x25895001)    /* 16550, registers 4 bytes apart */
@@ -436,7 +461,7 @@ LS_FN void ls_send_up(unsigned char info)
         v = S.aux[S.run & 3];               /* no hash: each console runs its own side of a transport game */
         info = S.run & 3 ? LS_VALID | (v & 0x3F) : 0;
 #else
-        v = S.run & 3 ? S.aux[S.run & 3] : ls_hash();
+        v = S.run & 3 ? S.aux[S.run & 3] : ls_check();
         info = LS_VALID | (v & 0x3F);
 #endif
     }
@@ -510,6 +535,20 @@ LS_FN void ls_offer(void)
         S.upk = 0;
 }
 
+#ifdef LS_FREEZE
+#define LS_WAITED (*(volatile unsigned char *)&S.waited)     /* an interrupt reads it */
+#define LS_WAIT_IN() (LS_WAITED = 2)
+#define LS_WAIT_OUT() (LS_WAITED = 1)
+/* In ls_wait: an interrupt must not run game work then (the game's state moves only with runs). */
+LS_FN int ls_waiting(void)
+{
+    return LS_WAITED == 2;
+}
+#else
+#define LS_WAIT_IN() (S.waited = 1)
+#define LS_WAIT_OUT()
+#endif
+
 /* Until this run's bundle is in, or the call is gone: S.seats 0 (play on as the stock disc), or with LS_DROP_RESETS
  * SMPC SYSRES once the carrier reads low twice in a row. */
 LS_FN void ls_wait(void)
@@ -527,13 +566,14 @@ LS_FN void ls_wait(void)
 #ifdef LS_EARLY_WAIT
     S.lo = 0;
 #endif
-    ls_send_up(LS_STALL);                   /* v1: earns the helper's budget for this bundle */
-    S.waited = 1;
+    ls_send_up(LS_STALL | LS_CAPS);         /* v1: earns the helper's budget for this bundle */
+    LS_WAIT_IN();
     for (;;) {
         ls_rx();
         if (S.rx_next > S.run) {
+            LS_WAIT_OUT();
             if (S.v2)
-                ls_send(S.up_pad, 0);   /* the bundle came: the helper times its round trip */
+                ls_send(S.up_pad, LS_CAPS);     /* the bundle came: the helper times its round trip */
             return;
         }
 #ifdef LS_DROP_RESETS
@@ -542,18 +582,20 @@ LS_FN void ls_wait(void)
         } else if (++low == 2) {            /* low on two reads in a row: a one-read glitch is not a lost call */
             ls_sysres();
             S.seats = 0;
+            LS_WAIT_OUT();
             return;
         }
 #else
         if (!(ls_rd(LS_MSR) & 0x80)) {
             S.seats = 0;
+            LS_WAIT_OUT();
             return;
         }
 #endif
         if (++spins == 0x2000) {            /* about 30 ms of A-bus polls */
             spins = 0;
             if (!S.v2 || !(++reps & 15))    /* v2: every ~0.5 s, as every packet queues on a modem line */
-                ls_send_up(LS_STALL);
+                ls_send_up(LS_STALL | LS_CAPS);
 #ifdef DIAG
             if (++held == 64)
                 ls_dump();

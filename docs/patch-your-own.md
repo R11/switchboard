@@ -81,7 +81,9 @@ Never share the output. It contains the game.
 display name, method (lockstep or relay), seats, the source image it needs (with that image's Track 01 md5) and the
 made disc's Track 01 md5, for the default front (`track01_md5`) and for `FRONT=aether` (`track01_md5_aether`; null
 when that front was not built). Both fronts of a disc have one match id and play each other. SBLOBBY and SBLINK
-are listed with method `none`. `switchboard` gives the version and commit the discs were built from.
+are listed with method `none`. `switchboard` gives the version and commit the discs were built from. A game
+that always plays at one input delay, whatever the room's delay mode, also has `fixed_delay` (frames); no other
+disc has the key, and a reader of schema 2 ignores keys it does not know.
 
 A disc's match id moves when its hook changes, so the file holds for one release only. Each release:
 
