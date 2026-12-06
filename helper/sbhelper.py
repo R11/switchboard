@@ -5442,6 +5442,8 @@ class Rooms:
         self.done[r.rid] = st["stamp"]
         me = self.L.hid
         if me not in st["plays"] and me not in st["watchers"]:
+            if me in r.members and not self.has_game(me, st["game"]):
+                self._tell("You don't have %s" % (r.title or "the game"))
             return
         if self.cur:
             self._unstart("a new start")
@@ -5796,6 +5798,10 @@ class Rooms:
         r.ready = []                    # said for this game: the next one is asked afresh
         r.deadline, r.expires = now + START_LOAD_S, now + START_EXPIRE_S
         left = [h for h in r.members if h not in plays and h not in watchers]
+        lack = [self.name_of(h, r) for h in left if not self.has_game(h, r.game)]
+        if lack:
+            self._say(r, "%s %s have %s" % (", ".join(lack), "doesn't" if len(lack) == 1 else "don't",
+                                            r.title or "the game"))
         self._changed(r, "start %08X %s: %d playing, %d watching%s" % (
             r.game, r.title, len(players), len(watchers),
             "; left out: " + ", ".join(self.name_of(h, r) for h in left) if left else ""))
@@ -5823,7 +5829,7 @@ class Rooms:
             r.phase, r.deadline = PH_LOADING, self.L.clock() + START_LOAD_S
             self._changed(r, "the host waits %.0f s more for %s" % (START_LOAD_S, names))
         elif what == DEC_CANCEL:
-            self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+            self._say_cancelled(r)
             self._cancel(r, "the host cancelled it")
         else:
             return E_BAD_BODY, 0
@@ -5840,9 +5846,13 @@ class Rooms:
         if self.cur and st and self.cur[1] == st["stamp"]:
             self._unstart(why)
 
+    def _say_cancelled(self, r):
+        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._tell("Start cancelled")       # else our own "Starting in" stands until NEWS_S
+
     def _stop_count(self, r):
         r.count_end = None
-        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._say_cancelled(r)
         self._changed(r, "the host cancelled the countdown")
         return 0, 0
 
@@ -5857,7 +5867,7 @@ class Rooms:
             return self._stop_count(r)
         name = self.name_of(self.L.hid)
         if r.phase in (PH_LOADING, PH_WAITING):
-            self._say(r, "%s cancelled the start" % name, me_too=False)
+            self._say_cancelled(r)
             self._cancel(r, "the host cancelled it")
             return 0, 0
         if r.phase != PH_PLAYING:
@@ -6068,7 +6078,7 @@ class Rooms:
         rows = []
         for i, s in enumerate(r.seats):
             if s:
-                rows.append((s[0], i))
+                rows.append((s[0], self._seat_shown(r, i)))
         rows += [(h, SEAT_NONE) for h in r.members if r.seat_of(h) is None]
         rows += [(h, SEAT_INVITED) for h in r.invites]
         out = []
@@ -6078,6 +6088,10 @@ class Rooms:
                               r.requests.get(h, SEAT_NONE)]) + _pack_str(self.name_of(h, r), 12))
         return out
 
+    def _seat_shown(self, r, seat):
+        """Aether's menu has no seats past the game's (it reads them as P5 of 4): one there reads as watching."""
+        return SEAT_NONE if self.L.pings_client and seat is not None and seat >= self.used(r) else seat
+
     def room_head(self):
         r = self.room()
         if r is None:
@@ -6086,7 +6100,7 @@ class Rooms:
         me = self.L.hid
         fl = ((RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) | RF_MINE |
               (RF_HOST if r.host == me else 0))
-        seat = r.seat_of(me)
+        seat = self._seat_shown(r, r.seat_of(me))
         host = self._idx(r.host)
         code = self.note[0] if self.L.clock() < self.note[1] else 0
         return struct.pack(">BBIBBBB", self.handle(r.rid), fl, r.game, len(r.seats), SEAT_NONE if seat is None else seat,

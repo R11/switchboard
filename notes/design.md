@@ -462,6 +462,7 @@ member's disc changes.
   past the game's count) are moved into the game's seats that are open or held by a member without it, when there
   are enough of those for all of them (otherwise the host's panel offers "Seat X in Pn"). A newcomer with the game
   takes the first open seat the game uses, one without it the first seat past them.
+  At the start each of them is told "You don't have <game>" and the room "<name> doesn't have <game>".
 - **News.** What just happened in the room, as one line the host sends with it ("R11 left - BOT6 is host now",
   "R11 ended the game - back to the room", "R11 removed BOT3 from the room", "MACEMU to P2: has the game"); each
   member's helper keeps it 30 s for its Saturn (ROOM tail) and page. A member that sees the host change with no news
@@ -522,7 +523,8 @@ link to. Flags 01 private, 02 playing, 04 ours, 08 we host it, 10 it invited us.
 
 ROOM head: `handle u8 (0: not in a room), flags u8, game u32, seats u8, my seat u8 (FF watching), host idx u8,
 note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat order, then watchers, then invites:
-`idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`. Member
+`idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`; a
+caps 4000 client (Aether's menu, which has no seats past the game's) reads a seat past them as FF, head and rows. Member
 flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms,
 40 in the start and not loaded yet, 80 in the start and loaded. After the first page's rows: `phase u8 (0 idle,
 1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes, next host

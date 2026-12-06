@@ -795,6 +795,11 @@ MUTATIONS = [
      "self.peers_at + LT_PEERS_S"),
     (PY, "lt: a peer list change waits for the wake", "        if now >= self.peers_at + LT_PEERS_MIN_S:\n            body",
      "        if now >= max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake):\n            body"),
+    (PY, "room rules: the host's countdown cancel leaves its own news", '        self._tell("Start cancelled")', "        pass"),
+    (PY, "room rules: Aether reads a seat past the game's", "return SEAT_NONE if self.L.pings_client and", "return seat if self.L.pings_client and"),
+    (PY, "room rules: a start says nothing of who lacks the game", "        if lack:\n", "        if False:\n"),
+    (PY, "room rules: a member without the game not told at the start", "                self._tell(\"You don't have %s\"",
+     "                str(\"You don't have %s\""),
 ]
 
 
