@@ -662,6 +662,9 @@ with no session record (the library goes in as on the disc) and leaves both word
  Saturn -> helper, once per game frame (run n): A5 | n & FF | pad | info | chk       pad: R L D U St A C B (pad 1)
  helper -> Saturn, frame g's bundle:            A5 | g & FF | mask | changed pads | chk   (mask: seats 1-8, then 9-12)
  info: 80 a repeat while waiting for bundle n, 40 aux valid, aux (6 bits) by n % 4: state hash, stalls, drops, rx errors
+   a hook in parts (Winter Heat): the state hash at n % 4 == 0 is part (n >> 2) & 3 of its check, the game's hash,
+   fields per frame, its field count, the CD status (a hint: it may differ in a game that has not split); a wait's
+   packets (info without 40) carry 01
  chk: c = 5A; for each byte b after A5: c = rol8(c) ^ b
  pad 2: every pad is two bytes, high first (Guardian Heroes: R L D U St A C B | R X Y Z L 0 0 0, active high)
  v2 hook (Bomberman, Guardian Heroes, Megamix): its packets start A6 instead of A5; it sends run n only when its pad

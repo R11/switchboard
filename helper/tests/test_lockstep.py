@@ -13,6 +13,7 @@ import struct
 import sys
 import threading
 import time
+import types
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -250,6 +251,74 @@ class Relay(unittest.TestCase):
         self.assertEqual((self.r.desync, self.r.first_desync), (2, (8, {0: 5, 1: 5, 2: 6})))
 
 
+class CheckParts(unittest.TestCase):
+    """A hook built with LS_PARTS sends its check in four parts by run (state, fields per frame, a field count, the CD
+    status) and says so in a wait's packets; the host's report names the part that differed first."""
+
+    def test_a_waits_packet_says_parts_and_a_checks_value_never_does(self):
+        f = sb.LsFeed(0, 2, 3, Clock(), 2)
+        f.feed(sb.ls_up(0, 0, sb.LS_VALID | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertFalse(f.parts)                       # a check of 1 at run 0
+        f.feed(sb.ls_up(1, 0, sb.LS_STALL, 2, True, sb.LS_LEAD_NONE))
+        self.assertFalse(f.parts)                       # an older hook's wait
+        f.feed(sb.ls_up(1, 0, sb.LS_STALL | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertTrue(f.parts)
+        self.assertIn("checks in parts", f.hook_text())
+
+    def relay(self):
+        r = sb.LsRelay(2, 2, Clock())
+        r.parts = True
+        return r
+
+    def both(self, r, frame, a, b):
+        r.put_hash(0, frame, a)
+        r.put_hash(1, frame, b)
+
+    def test_the_first_differing_part_and_the_last_equal_check_before_it(self):
+        r = self.relay()
+        for f in (0, 4, 8, 12, 16, 20):                 # state fpf fields cd state fpf
+            self.both(r, f, 3, 3)
+        self.both(r, 24, 5, 6)                          # fields
+        self.both(r, 32, 7, 8)                          # state
+        self.assertEqual(r.desync, 2)
+        self.assertEqual(r.first_desync, (24, {0: 5, 1: 6}))
+        self.assertEqual(r.part_first, {"fields": (24, 8), "state": (32, 16)})
+        self.assertIn("checks first differed: state 32 (equal at 16), fpf -, fields 24 (equal at 8); cd differed 0 "
+                      "times", r.parts_text())
+
+    def test_a_cd_status_that_differs_is_a_hint_not_a_desync(self):
+        r = self.relay()
+        self.both(r, 12, 1, 3)                          # cd
+        self.both(r, 28, 1, 2)
+        self.assertEqual((r.desync, r.first_desync, r.hints), (0, None, 2))
+        self.assertIn("cd differed 2 times (first cd 12)", r.parts_text())
+        old = sb.LsRelay(2, 2, Clock())                 # a hook with one check: run 12 is the state's
+        self.both(old, 12, 1, 3)
+        self.assertEqual((old.desync, old.hints, old.parts_text()), (1, 0, ""))
+
+    def test_a_check_is_equal_only_once_every_console_has_sent_it(self):
+        r = sb.LsRelay(3, 2, Clock())
+        r.parts = True
+        for s in range(3):
+            r.put_hash(s, 0, 1)
+        r.put_hash(0, 16, 1)
+        r.put_hash(1, 16, 1)                            # the third console's check for 16 is not in yet
+        r.put_hash(2, 32, 2)
+        r.put_hash(0, 32, 1)
+        self.assertEqual(r.part_first, {"state": (32, 0)})
+
+    def test_the_host_takes_parts_from_its_own_saturn(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.feed = sb.LsFeed(0, 2, 3, Clock(), 2)
+        ls.relay = self.relay()
+        ls.relay.parts = False
+        ls.host, ls.src, ls.left, ls.stats, ls.inputs = True, 0, False, {}, {}
+        ls.L, ls.end_after = types.SimpleNamespace(clock=Clock()), None    # from_saturn's on_release reads L.clock()
+        ls.pump = ls._emit = lambda: None
+        ls.from_saturn(sb.ls_up(0, 0, sb.LS_STALL | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertTrue(ls.relay.parts)
+
+
 class LiveSeats(unittest.TestCase):
     """A port plays whichever console the host says, from the next frame it bundles; bundles already made never change."""
 
@@ -437,8 +506,11 @@ class Feed(unittest.TestCase):
         self.assertEqual(sb.game_seats("DEATH TANK ZWEI"), (7, sb.K_LOCKSTEP, 2, 6))
 
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
-        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 10))   # starts at its fixed delay
+        self.assertEqual(sb.game_seats("", 0x8C1C1872), (4, sb.K_LOCKSTEP, 2, 10))
+        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x8C1C1872)), (10, 10))
         self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
+        self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
         self.assertFalse(any(k in "WINTER HEAT" for k in sb.TITLE_START))
 
@@ -902,6 +974,7 @@ class AdaptDelay(unittest.TestCase):
         ls.lower_after, ls.backoff = 0.0, sb.LS_LOWER_BACKOFF_S[0]
         ls.rcfg, ls.cfg = None, None
         ls.dmode, ls.fixed, ls.t_first = sb.DM_ADAPTIVE, None, clock.t
+        ls.game_fixed, ls.game_capped = None, False
         ls.stats, ls.stall_hist, ls.paced, ls.need_hist, ls.last_hist = {}, {}, None, {}, {}
         return ls, clock
 
@@ -1229,7 +1302,7 @@ class DelayLoop(unittest.TestCase):
     def test_a_seat_takes_the_pad_frames_and_its_lead_from_the_bundles_trailer(self):
         ls = sb.Lockstep.__new__(sb.Lockstep)
         ls.host, ls.host_hid, ls.sid, ls.seats, ls.width = False, "H", 7, 2, 1
-        ls.host_next, ls.host_pnext = 0, None
+        ls.host_next, ls.host_pnext, ls.solo = 0, None, False
         ls.feed = sb.LsFeed(1, 2, 4, Clock())
         ls.pump = lambda: None
         p = type("P", (), {"hid": "H"})()
@@ -1249,6 +1322,32 @@ class DelayLoop(unittest.TestCase):
         ls._on_bundle(p, struct.pack(">IIBB", 7, 11, 1, 2) + bytes(2) + struct.pack(">I", 9))   # an older host
         self.assertNotIn(11, ls.feed.pframe)
 
+    def test_a_seat_gone_solo_never_takes_the_hosts_bundles_again(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.host, ls.host_hid, ls.sid, ls.seats, ls.width, ls.delay = False, "H", 7, 2, 1, 2
+        ls.relay, ls.ports, ls.src = None, [0, 1], 1
+        ls.host_next, ls.host_pnext, ls.solo, ls.solo_heard, ls.inputs = 0, None, False, False, {}
+        ls.feed = sb.LsFeed(1, 2, 2, Clock())
+        ls.pump = lambda: None
+        p = type("P", (), {"hid": "H"})()
+
+        def bundle(first, rows):
+            return struct.pack(">IIBB", 7, first, len(rows), 2) + b"".join(rows) + struct.pack(">I", first + len(rows))
+        ls._on_bundle(p, bundle(0, [bytes([0x10 + f, 0x20 + f]) for f in range(4)]))
+        ls.inputs = {4: 0x31, 5: 0x32}
+        ls._go_solo("the host's helper is lost")
+        self.assertEqual(ls.feed.have, 6)
+        with self.assertLogs(sb.log, "INFO") as logs:
+            ls._on_bundle(p, bundle(6, [b"\x77\x77", b"\x78\x78"]))     # the host's link back: frames not played yet
+            ls._on_bundle(p, bundle(8, [b"\x79\x79"]))
+        self.assertEqual(sum("came back after we went solo" in m for m in logs.output), 1)
+        ls.inputs.update({6: 0x33, 7: 0x34, 8: 0x35})
+        ls._solo()
+        self.assertEqual(ls.feed.have, 9)
+        self.assertEqual([ls.feed.bundles[f] for f in range(4, 9)],
+                         [bytes([0, 0x31 + f - 4]) for f in range(4, 9)])   # our own pad alone, never the host's rows
+        self.assertEqual(ls.host_next, 4)
+
     def test_the_host_sends_each_seat_its_own_lead(self):
         sent = []
         peer = type("P", (), {"sess": True, "hid": "S"})()
@@ -1266,7 +1365,7 @@ class DelayLoop(unittest.TestCase):
         ls._send_bundles("S", 0)
         seat = sb.Lockstep.__new__(sb.Lockstep)
         seat.host, seat.host_hid, seat.sid, seat.seats, seat.width = False, "H", 7, 2, 1
-        seat.host_next, seat.host_pnext = 0, None
+        seat.host_next, seat.host_pnext, seat.solo = 0, None, False
         seat.feed = sb.LsFeed(1, 2, 1, Clock())
         seat.pump = lambda: None
         seat._on_bundle(type("P", (), {"hid": "H"})(), sent[-1])
@@ -1390,6 +1489,7 @@ class LoopSim:
         ls.lower_after, ls.backoff = 0.0, mod.LS_LOWER_BACKOFF_S[0]
         ls.rcfg, ls.cfg = None, None
         ls.dmode, ls.fixed, ls.t_first = mod.DM_ADAPTIVE, None, clock.t
+        ls.game_fixed, ls.game_capped = None, False
         ls.stats, ls.stall_hist, ls.paced, ls.need_hist, ls.last_hist = {}, {}, None, {}, {}
         self.lines = []
         for c in consoles:
@@ -1788,6 +1888,83 @@ class DelayModes(AdaptDelay):
         self.mode(ls, sb.DM_ADAPTIVE)
         ls._adapt_delay()
         self.assertEqual((ls.dmode, ls.relay.breaks), (sb.DM_ADAPTIVE, 0))
+
+    def wait(self, ls, s, need, run):
+        ls.links_of[s].update(waits=ls.links_of[s]["waits"] + 1, wait_run=run, need=need)
+
+    def test_a_game_with_its_own_delay_plays_at_it_from_frame_0_and_nothing_moves_it(self):
+        for m in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):
+            ls, clock = self.ls(sb.game_seats("WINTER HEAT 4P")[3])
+            ls.game_fixed = sb.game_fixed_delay("WINTER HEAT 4P")
+            self.mode(ls, m)
+            r = ls.relay
+            self.assertEqual(r.delay_now(), 10, m)          # the start's delay is the game's
+            ls._adapt_delay()                               # no console has reported: nothing to do
+            ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
+            seen = set()
+            for step in range(40):
+                clock.t += 5
+                if step % 3 == 0:
+                    self.wait(ls, step % 2, 20 + step, 100 * step)  # waits asking far past it
+                if step % 3 == 1:
+                    self.settle(ls, held_from=100 * step + 1000, held=25)   # LEAD: bundles to spare
+                if step % 3 == 2:
+                    self.settle(ls, held_from=100 * step + 1000, held=0)
+                ls._adapt_delay()
+                r.changed = r.next = 100 * step
+                seen.add(r.delay_now())
+            self.assertEqual(seen, {10}, m)
+            self.assertEqual((r.repeat, r.lower, r.breaks, ls.fixed), (0, 0, 0, None), m)
+            for m2 in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):     # the host changes the mode mid-game
+                self.mode(ls, m2)
+                self.wait(ls, 0, 25, 9000)
+                ls._adapt_delay()
+                self.assertEqual((r.delay_now(), r.breaks), (10, 0), (m, m2))
+
+    def test_a_game_delay_a_start_disagrees_with_is_made_the_games_at_once(self):
+        ls, clock = self.ls(6)                          # an older room host's start
+        ls.game_fixed = 10
+        ls._adapt_delay()
+        self.assertEqual((ls.relay.delay_now(), ls.relay.repeat), (10, 4))
+
+    def test_a_game_delay_past_a_hook_queue_is_clamped_once(self):
+        ls, clock = self.ls(10)
+        ls.game_fixed = 10
+        r = ls.relay
+        a5 = lambda: dict(self.link(9, 1), queue=sb.LS_QUEUE)
+        ls.links_of = {0: self.link(9, 1), 1: a5()}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.game_capped), (10, False))    # B may yet say A6: not judged
+        clock.t += sb.LS_FIX_MIN_S
+        with self.assertLogs(sb.log, "WARNING"):
+            ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.game_fixed), (sb.LS_QUEUE - 2, sb.LS_QUEUE - 2))
+        ls.links_of[1] = self.link(9, 1)                # it says A6 later: the clamp stands
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), sb.LS_QUEUE - 2)
+        ls, clock = self.ls(10)
+        ls.game_fixed = 10
+        ls.links_of = {0: self.link(9, 1), 1: self.link(9, 1)}
+        ls._adapt_delay()                               # every queue known and big enough: judged, kept
+        self.assertEqual((ls.relay.delay_now(), ls.game_capped), (10, True))
+
+    def test_a_game_without_its_own_delay_still_follows_the_rooms_mode(self):
+        self.assertIsNone(sb.game_fixed_delay("FIGHTERS MEGAMIX"))
+        for m, want in ((sb.DM_ADAPTIVE, 14), (sb.DM_FIXED, 14), (sb.DM_BREAKS, 14)):
+            ls, clock = self.ls(sb.game_seats("FIGHTERS MEGAMIX")[3])
+            self.mode(ls, m)
+            r = ls.relay
+            ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
+            ls._adapt_delay()
+            self.assertEqual((r.delay_now(), r.breaks), (want, sb.LS_BREAK_RUNS if m == sb.DM_BREAKS else 0), m)
+            r.repeat, r.shift, r.changed = 0, 8, 100
+            clock.t += sb.LS_FIX_MIN_S
+            self.settle(ls)
+            ls._adapt_delay()
+            self.assertEqual(ls.fixed, 14 if m == sb.DM_FIXED else None, m)
+            self.wait(ls, 1, 20, 2000)
+            ls._adapt_delay()
+            self.assertEqual(r.delay_now(), 14 if m == sb.DM_FIXED else 20, m)   # fixed froze; the others raise
 
     def test_the_health_report_says_the_delay_in_play_not_one_waiting_for_a_break(self):
         ls, clock = self.ls(6)

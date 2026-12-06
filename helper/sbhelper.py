@@ -303,6 +303,9 @@ LS_REPORT_S = 10.0
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
+LS_CAP_PARTS = 0x01         # info without LS_VALID (a wait's packets): the hook's check comes in parts (lsnet LS_PARTS)
+LS_PARTS = ("state", "fpf", "fields", "cd")     # ... the check at run r is part (r >> 2) & 3
+LS_HINTS = ("cd",)          # parts that may differ in a game that has not split: counted apart, never a desync
 LS_SYNC = {1: 0xFF, 2: 0xFFFF, LS_TRANSPORT: (1 << 96) - 1}  # a pad no D-pad can press: the console waits at one of
                                                              # its game's sync points (a transport hook sends none)
 LS_ABSENT = {1: 0xFE, 2: 0xFFFE, LS_TRANSPORT: (1 << 96) - 2}    # no console in this seat at the start: no pad
@@ -343,9 +346,11 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
                                                                     # disc WARCRAFT II XBAND takes the default)
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
+# input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
+ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 10}
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x885D2558: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
-                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0xAF77040D: "WINTER HEAT 4P"}
+                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0x8C1C1872: "WINTER HEAT 4P"}
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -2837,6 +2842,10 @@ class LsRelay:
         self.absent = set()             # ports with nobody at the start: their pad is unplugged for the session
         self.desync = 0
         self.first_desync = None
+        self.parts = False              # the hooks check in parts (LS_PARTS), as the host's own Saturn says
+        self.part_first = {}            # part -> (the frame it first differed at, the last frame it was equal or None)
+        self.part_ok = {}               # part -> the last frame every console's check of it was equal
+        self.hints = 0                  # LS_HINTS checks that differed
         self.late = 0
         self.last = [0] * self.nsrc     # frames each source's pad was the last one in
         self.hold = None                # bundle nothing from this frame on: every console stops at the same run
@@ -2975,6 +2984,19 @@ class LsRelay:
             out.append(self.next - 1)
         return out
 
+    def parts_text(self):
+        """Each part's first differing check (and the last equal one before it), when the hooks check in parts."""
+        if not self.parts:
+            return ""
+        def one(p):
+            if p not in self.part_first:
+                return "%s -" % p
+            f, ok = self.part_first[p]
+            return "%s %d%s" % (p, f, "" if ok is None else " (equal at %d)" % ok)
+        return "; checks first differed: %s; %s differed %d times" % (
+            ", ".join(one(p) for p in LS_PARTS if p not in LS_HINTS), "/".join(LS_HINTS), self.hints) + \
+            "".join(" (first %s)" % one(p) for p in LS_HINTS if p in self.part_first)
+
     def lead_of(self, frame, src):
         """How long before the last played pad in for the pad frame bundle `frame` plays this source's came in, s
         (None: not known). A console ahead of the session waits that long at the host, and no delay covers it."""
@@ -3026,11 +3048,20 @@ class LsRelay:
             return
         row = self.hashes.setdefault(frame, {})
         row[src] = h
-        if len(set(row.values())) > 1 and not row.get("bad"):
+        part = LS_PARTS[frame >> 2 & 3] if self.parts else None
+        vals = [v for k, v in row.items() if k != "bad"]
+        if len(set(vals)) > 1 and not row.get("bad"):
             row["bad"] = True
-            self.desync += 1
-            if self.first_desync is None:
-                self.first_desync = (frame, dict((k, v) for k, v in row.items() if k != "bad"))
+            if part is not None and part not in self.part_first:
+                self.part_first[part] = (frame, self.part_ok.get(part))
+            if part in LS_HINTS:
+                self.hints += 1
+            else:
+                self.desync += 1
+                if self.first_desync is None:
+                    self.first_desync = (frame, dict((k, v) for k, v in row.items() if k != "bad"))
+        elif part is not None and part not in self.part_first and len(vals) >= max(2, len(self.consoles)):
+            self.part_ok[part] = max(frame, self.part_ok.get(part, -1))
         for f in [f for f in self.hashes if f < self.next - LS_KEEP]:
             del self.hashes[f]
 
@@ -3063,6 +3094,7 @@ class LsFeed:
         self.aux_raw = {}
         self.aux = dict((k, 0) for k in LS_AUX[1:])
         self.hashes = []                # (frame, hash) not yet passed on
+        self.parts = False              # its hook's checks come in parts (LS_CAP_PARTS in a wait's packet)
         self.digest = hashlib.sha1()
         self.digests = []               # (frames, hex) at each LS_DIGEST_EVERY
         self.last_rx = clock()
@@ -3117,6 +3149,8 @@ class LsFeed:
         for fr8, pad, info, lead in self.parser.feed(data):
             self.packets += 1
             self.stalled = bool(info & LS_STALL)
+            if info & LS_CAP_PARTS and not info & LS_VALID:
+                self.parts = True
             if self.parser.v2 and not self.v2:
                 self.v2, self.queue = True, self.queue_v2
             if not self.v2:
@@ -3241,8 +3275,9 @@ class LsFeed:
         if not self.v3:
             return "A6 (queue %d)" % self.queue
         h = sorted(x for _, x in self.held)
-        return "A4 (queue %d, %s, bundles held over the last %d runs: fewest %s, median %s, most %s)" % (
-            self.queue, "every run" if self.every else "every %d runs" % LS_UPK, LS_LOWER_RUNS,
+        return "A4 (queue %d, %s%s, bundles held over the last %d runs: fewest %s, median %s, most %s)" % (
+            self.queue, "every run" if self.every else "every %d runs" % LS_UPK,
+            ", checks in parts" if self.parts else "", LS_LOWER_RUNS,
             *(("-",) * 3 if not h else (h[0], h[len(h) // 2], h[-1])))
 
     def want_every(self):
@@ -3416,6 +3451,7 @@ class Lockstep:
         self.boot_retry = None          # when its disc was loaded again (LS_BOOT_RETRY_S)
         self.reload_sent = False        # ... a Satiator's switchboard was sent its LOAD (once)
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
+        self.solo_heard = False         # ... and the host's bundles came after: logged once
         self.host_hid = None
         self.recv = {}                  # helper id -> its seat, or None for a watcher (host)
         self.acked = set()
@@ -3431,6 +3467,8 @@ class Lockstep:
         self.last_hist = {}             # source -> deque of (frame, frames its pad was the last in) (host)
         self.dmode = DM_ADAPTIVE        # the delay mode acted on (host)
         self.fixed = None               # fixed: the delay it froze at (host)
+        self.game_fixed = None          # the game's own delay, which no mode moves (host; ROOM_FIXED_DELAY)
+        self.game_capped = False        # ... checked against every played console's hook queue
         self.t_first = None             # when bundle 0 went out (host)
         self.host_pnext = None          # the host's next pad frame, when it says (a seat)
         self.inputs = collections.OrderedDict()     # frame -> our pad, until the host's bundles cover it
@@ -3836,8 +3874,8 @@ class Lockstep:
                      "%.0f ms" % (f.loop * 1000) if f.loop else "unknown", f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
         if self.relay:
             r = self.relay
-            s += "; desyncs %d%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
-                r.desync, " (first at frame %d: %r)" % r.first_desync if r.first_desync else "",
+            s += "; desyncs %d%s%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
+                r.desync, " (first at frame %d: %r)" % r.first_desync if r.first_desync else "", r.parts_text(),
                 sorted(x + 1 for x in r.dead) or "none", r.late, "/".join(map(str, r.last)),
                 " ".join("%s:%s" % (k + 1 if isinstance(k, int) else k, "/".join(str(v.get(x, "-")) for x in LS_AUX[1:]))
                          for k, v in sorted(self.stats.items(), key=lambda kv: str(kv[0]))))
@@ -3857,6 +3895,7 @@ class Lockstep:
         if self.host:
             for frame, pad in new:
                 self.relay.put(self.src, frame, pad)
+            self.relay.parts = self.relay.parts or f.parts     # every console runs the host's disc
             for fr, h in f.hashes:
                 self.relay.put_hash(self.src, fr, h)
             f.hashes = []
@@ -3981,6 +4020,11 @@ class Lockstep:
 
     def _on_bundle(self, p, body):
         if self.host or p.hid != self.host_hid or len(body) < 10:
+            return
+        if self.solo:                   # our Saturn plays its own rows now: a host back must not mix its rows in
+            if not self.solo_heard:
+                self.solo_heard = True
+                log.info("lockstep %08X: the host's bundles came back after we went solo; ignored", self.sid)
             return
         sid, first, n, seats = struct.unpack(">IIBB", body[:10])
         row = seats * self.width
@@ -4125,7 +4169,9 @@ class Lockstep:
         in frames and a margin), within what every console's hook holds; put back after a lowering that a console
         then waited on; lowered when every console's hook held more bundles than it needed for LS_LOWER_RUNS runs.
         Every change is made in the bundles, so every console makes it at the same frame."""
-        r, f = self.relay, self.feed
+        if self.game_fixed is not None:
+            return self._hold_game_delay()
+        r = self.relay
         now = self.L.clock()
         mode = self.delay_mode()
         if mode != self.dmode:
@@ -4138,14 +4184,8 @@ class Lockstep:
         if mode == DM_FIXED and self.fixed is None and self.t_first is not None and \
                 now - self.t_first >= LS_FIX_MAX_S:
             self._fix(now)
-        links = dict(self.links_of)
-        if f and self.src is not None:
-            links[self.src] = f.link()
-        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
-        # queue move nothing; if it cannot keep up it waits on its own)
-        played = set(r._played())
-        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
-        if not consoles or any(s not in links for s in consoles):
+        consoles, links = self._console_links()
+        if consoles is None:
             return
         if self.fixed is not None:
             for s in consoles:
@@ -4231,6 +4271,41 @@ class Lockstep:
             log.info("lockstep %08X: input delay %d -> %d frames from frame %d (fewest bundles held over %d runs: %s)",
                      self.sid, have, have - k, r.next, LS_LOWER_RUNS,
                      ", ".join("%s %s" % (self._src_name(s), links[s]["held"]) for s in judged))
+
+    def _console_links(self):
+        """(consoles a port plays, source -> its link), or (None, links) while one of them has not reported."""
+        r, f = self.relay, self.feed
+        links = dict(self.links_of)
+        if f and self.src is not None:
+            links[self.src] = f.link()
+        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
+        # queue move nothing; if it cannot keep up it waits on its own)
+        played = set(r._played())
+        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
+        if not consoles or any(s not in links for s in consoles):
+            return None, links
+        return consoles, links
+
+    def _hold_game_delay(self):
+        """Host: the game's own delay from frame 0, whatever the room's mode. Only a hook queue too short for it lowers
+        it, once: when every played console says its queue, or LS_FIX_MIN_S in (an A5 hook never says)."""
+        r = self.relay
+        consoles, links = self._console_links()
+        if not self.game_capped and consoles is not None and (
+                all(links[s]["queue"] >= LS_QUEUE2 for s in consoles) or
+                self.t_first is not None and self.L.clock() - self.t_first >= LS_FIX_MIN_S):
+            self.game_capped = True
+            cap = min(links[s]["queue"] for s in consoles) - 2
+            if self.game_fixed > cap:
+                log.warning("lockstep %08X: the game's input delay %d is past what a hook's queue holds (%s): "
+                            "%d from frame %d", self.sid, self.game_fixed, ", ".join(
+                                "%s %d" % (self._src_name(s), links[s]["queue"]) for s in consoles), cap, r.next)
+                self.game_fixed = cap
+        have = r.delay_now()
+        if have != self.game_fixed:
+            r.add_delay(self.game_fixed - have)
+            log.info("lockstep %08X: input delay %d -> %d frames at frame %d (the game's own)", self.sid, have,
+                     self.game_fixed, r.next)
 
     def _fix(self, now):
         self.fixed = self.relay.delay_now()
@@ -4362,8 +4437,14 @@ class Lockstep:
         if waiting:
             log.info("lockstep: room session %08X starts without %s (not on the disc)", c["sid"],
                      ", ".join(L.rooms.name_of(h) for h in waiting))
+        r = L.rooms.room()
+        fixed = game_fixed_delay(r.title if r is not None and r.game == c["game"] else "", c["game"])
         self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_src(), L.hid, c["pad"], srcs)
         self.recv = ready
+        if fixed is not None:
+            self.game_fixed = fixed
+            log.info("lockstep %08X: this game plays at input delay %d from its first frame, whatever the room's "
+                     "mode", self.sid, fixed)
         for i, h in enumerate(srcs):
             if h is None or (h != L.hid and h not in ready):
                 self.relay.dead.add(i)
@@ -4497,13 +4578,24 @@ class Lockstep:
 
 # -- rooms: a host, a game picked in the room, and seats; the host's helper holds the room (notes/design.md) --
 
+def _room_game(title, game=0):
+    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
+    return next((g for g in ROOM_GAMES if g[0] in t), None)
+
+
 def game_seats(title, game=0):
     """(seats, kind, bytes per pad, lockstep delay) for a game, by its match id, else by its title."""
-    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
-    for key, seats, kind, pad, delay in ROOM_GAMES:
-        if key in t:
-            return seats, kind, pad, delay
-    return 2, K_RELAY, 1, 0
+    g = _room_game(title, game)
+    if g is None:
+        return 2, K_RELAY, 1, 0
+    key, seats, kind, pad, delay = g
+    return seats, kind, pad, ROOM_FIXED_DELAY.get(key, delay)
+
+
+def game_fixed_delay(title, game=0):
+    """The input delay this game always plays at, or None: the room's delay mode decides."""
+    g = _room_game(title, game)
+    return ROOM_FIXED_DELAY.get(g[0]) if g else None
 
 
 class Room:
@@ -8143,7 +8235,8 @@ class Companion:
                    "host": L.rooms.name_of(ls.host_hid), "you_host": ls.host, "started": ls.active,
                    "you": {"seat": None if ls.seat is None else ls.seat + 1, "stalls": f.aux["stalls"],
                            "drops": f.aux["drops"], "rx_bad": f.aux["rx_bad"], "runs": f.run + 1},
-                   "report": None, "desyncs": ls.relay.desync if ls.relay else None, "sid": "%08x" % ls.sid}
+                   "report": None, "desyncs": ls.relay.desync if ls.relay else None, "sid": "%08x" % ls.sid,
+                   "first_differed": dict((p, f) for p, (f, _) in ls.relay.part_first.items()) if ls.relay else None}
             h = ls.health
             if h:
                 rows = [dict(x, seat=i + 1, name=names[i]) for i, x in enumerate(h["rows"][:len(names)])]
