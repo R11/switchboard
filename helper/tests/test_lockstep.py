@@ -504,8 +504,8 @@ class Feed(unittest.TestCase):
 
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
         self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 10))   # starts at its fixed delay
-        self.assertEqual(sb.game_seats("", 0x8C1C1872), (4, sb.K_LOCKSTEP, 2, 10))
-        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x8C1C1872)), (10, 10))
+        self.assertEqual(sb.game_seats("", 0xD0539405), (4, sb.K_LOCKSTEP, 2, 10))
+        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0xD0539405)), (10, 10))
         self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
         self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
