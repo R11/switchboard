@@ -954,6 +954,24 @@ class AdaptDelay(unittest.TestCase):
         ls._adapt_delay()
         self.assertEqual((r.delay_now(), ls.backoff), (2, sb.LS_LOWER_BACKOFF_S[0]))
 
+    def test_a_lowering_a_whole_window_held_is_not_put_back_by_a_later_wait(self):
+        ls, clock = self.ls(10)
+        r = ls.relay
+        r.next = r.pnext = 500
+        ls.links_of = {0: self.link(2, 1, held=8, held_from=600), 1: self.link(2, 1, held=8, held_from=600)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.lowered), (4, (500, 6)))
+        r.lower, r.shift, r.changed = 0, -6, 505
+        for x in (0, 1):
+            ls.links_of[x].update(held=2)               # (nothing more to take)
+        r.next = r.pnext = 500 + sb.LS_LOWER_RUNS       # a whole window, no wait: it held
+        ls._adapt_delay()
+        self.assertIsNone(ls.lowered)
+        ls.links_of[1].update(waits=2, wait_run=900, need=5)    # a later wait asks for its own need, not 10
+        r.next = r.pnext = 905
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 5)
+
     def test_a_watchers_ask_never_moves_the_players_delay(self):
         ls, clock = self.ls(10)
         r = ls.relay
@@ -1046,6 +1064,7 @@ class DelayTuning(unittest.TestCase):
         f.feed(sb.ls_up(20, 0, sb.LS_STALL, 1, v2=True))   # a stall on a run already sent: a go-back
         self.assertEqual(f.naks, 1)
         clock.t += 2.0                                  # the Saturn was loading
+        f.spike = (clock.t - 3.0, clock.t - 0.1)        # (amid a slow spell: past LS_SPIKE_S, no spike)
         f._waited(clock.t)
         self.assertEqual(f.need, need)
 
