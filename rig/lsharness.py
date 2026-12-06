@@ -166,7 +166,8 @@ DIRS = ("right", "right", None, "left", "down", None, None, "up")
 
 
 class Harness:
-    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2):
+    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2,
+                 bdir=None):
         from beetle import Saturn       # the kit's venv (PIL); the tests only call run()
         global MB, SAVE_ADDR
         self.g = GAMES[game]
@@ -174,7 +175,7 @@ class Harness:
         MB, SAVE_ADDR = self.g.get("mb", 0x06002800), self.g.get("save", 0x06003A58)
         self.seats = seats
         self.s = Saturn(cue, out, pads=1, cache=cache)
-        bdir = SWB / "patches" / self.g["dir"] / "build-harness"
+        bdir = Path(bdir) if bdir else SWB / "patches" / self.g["dir"] / "build-harness"
         sym = dict((l.split()[2], int(l.split()[0], 16)) for l in (bdir / "hook.sym").read_text().splitlines()
                    if len(l.split()) == 3)
         self.hook = (bdir / "hook.bin").read_bytes()
