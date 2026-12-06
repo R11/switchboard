@@ -788,16 +788,18 @@ class FeedV3(unittest.TestCase):
             f.sent_at[r] = clock.t
             clock.t += rtt
             self.feed(f, r, every=True)
-        for r, rtt in enumerate((0.1, 0.1, 0.5, 0.5, 0.5, 0.5, 0.5), 1):
-            wait(r, rtt)
+        for r, rtt in enumerate((0.1, 0.1, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5), 1):
+            wait(r, rtt)                                # (the first 1 s of it a spike: LS_SPIKE_S)
         self.assertGreater(f.rtt, sb.LS_FAST_RTT)       # smoothed: past the threshold, but the line was fast once
         self.assertTrue(f.want_every())
         clock.t += sb.LS_RTT_STALE_S                    # the spell is over; the next wait is 0.1 s again
-        wait(8, 0.1)
+        wait(9, 0.1)
         self.assertAlmostEqual(f.rtt, 0.1, places=3)
         self.assertLessEqual(f.need, 7 + sb.LS_DELAY_MARGIN)
-        wait(9, 0.4)                                    # within a burst: smoothed, not taken whole
-        self.assertAlmostEqual(f.rtt, 0.16, places=3)
+        wait(10, 0.14)                                  # within a burst: smoothed, not taken whole
+        self.assertAlmostEqual(f.rtt, 0.108, places=3)
+        wait(11, 0.4)                                   # a spike (past LS_SPIKE_X): not the line
+        self.assertAlmostEqual(f.rtt, 0.108, places=3)
 
     def test_an_older_v2_hook_is_asked_a_few_times_then_only_now_and_then(self):
         clock = Clock()
@@ -1013,6 +1015,26 @@ class DelayTuning(unittest.TestCase):
         self.assertTrue(f.slow_line)
         self.wait_once(f, clock, 40, 0.05)
         self.assertFalse(f.slow_line)
+
+    def test_a_spikes_waits_leave_the_round_trip_and_a_spell_moves_it(self):
+        """#34 review C: a 250 ms spike's waits come one after another; smoothed in, they took a 106 ms line's round
+        trip to the spike (and its ask to 18), and with the delay then covering the line, no other wait brought it
+        back. A spell past LS_SPIKE_S is the line."""
+        f, clock = self.feed()
+        for r in range(5):
+            self.wait_once(f, clock, r, 0.106)
+        need = f.need
+        for r in range(10, 18):                         # a spike: 8 waits of 250 ms ending within 0.3 s
+            f.sent_at[r], f.waiting = clock.t - 0.25, r
+            f._waited(clock.t)
+            clock.t += 0.04
+        self.assertEqual(f.need, need)
+        self.assertEqual(f.waits, 13)                   # each still a wait (it puts a lowering back)
+        clock.t += 20.0
+        for r in range(20, 40):                         # a spell: 0.3 s round trips for 3 s
+            self.wait_once(f, clock, r, 0.3)
+            clock.t += 0.05
+        self.assertGreater(f.need, 15)
 
     def test_a_wait_spanning_a_go_back_asks_for_nothing(self):
         f, clock = self.feed()
@@ -1590,6 +1612,15 @@ class LowerRule(AdaptDelay):
         for seed in (1, 2, 3):
             sim = LoopSim([self.mac(seed), self.mister(seed)], last="stalls", loads=self.LOAD).go(600)
             self.settles(sim, seed)
+
+    def test_a_106_ms_line_with_spikes_settles_at_its_ask(self):
+        """#34 review C: a 250 ms spike every 15-30 s. Its waits took the round trip to the spike, the ask to 16-19,
+        and the floor held that ask for LS_FLOOR_RUNS after each spike."""
+        for seed in (1, 2, 3):
+            sim = LoopSim([self.mac(seed, spikes=(15.0, 30.0)), self.mister(seed)]).go(600)
+            delays = collections.Counter(d for d, _, _ in sim.since(30))
+            self.assertGreaterEqual(min(delays), 9, (seed, delays))
+            self.assertLessEqual(max(delays), 12, (seed, delays))
 
     def test_a_faster_console_at_its_floor_stays_faster(self):
         """#34 review B: a console whose clock runs 5% fast, on a ~106 ms line, beside a short-line host. It stalls

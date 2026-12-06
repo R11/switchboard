@@ -274,6 +274,8 @@ LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for wa
 LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
 LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
 LS_RTT_STALE_S = 10.0       # a wait this long after the last: the round trip restarts from the lower of the two
+LS_SPIKE_X = 1.5            # a wait's round trip past this many times the line's is a spike ...
+LS_SPIKE_S = 1.0            # ... until waits that slow have gone on this long (gaps under it): then the line is slow
 LS_LOOP_RUNS = 600          # a seat's loop: its last this many bundles' times from its pad in to the bundle back ...
 LS_LOOP_Q = 0.95            # ... this share of them, plus its modem's round trip
 LS_DELAY_MIN = 2
@@ -3072,6 +3074,7 @@ class LsFeed:
         self.waiting = None             # the run our Saturn said it waits for
         self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it (the modem)
         self.rtt_t = 0.0                # when the last wait was measured
+        self.spike = None               # (first, last) wait of the current spell of spike round trips
         self.loops = collections.deque(maxlen=LS_LOOP_RUNS)   # each bundle: our pad in to it back, less our lead
         self.loop = None                # at the last wait: LS_LOOP_Q of those plus the modem's round trip
         self.need = 0                   # frames of input delay its loop asks for (0: it has not waited)
@@ -3259,9 +3262,22 @@ class LsFeed:
             return
         if self.waiting in self.sent_at:
             x = now - self.sent_at[self.waiting]
-            if self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
-                self.rtt = min(self.rtt, x)     # from a slower spell long gone, or this wait is the odd one
-            self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
+            # a spike (a few hundred ms) is not the line: its waits come one after another, and once the delay covers
+            # the line they are its only waits, so smoothed in (or quantiled: they are most of the samples) they take
+            # the round trip, the ask and the floor under any lowering to the spike for good (#34). Its waits still
+            # count (they put a lowering back); only waits that slow for LS_SPIKE_S move the round trip
+            spike = False
+            if self.rtt is not None and x > LS_SPIKE_X * self.rtt:
+                first = now if self.spike is None or now - self.spike[1] > LS_SPIKE_S else self.spike[0]
+                self.spike, spike = (first, now), now - first < LS_SPIKE_S
+            else:
+                self.spike = None
+            if spike:
+                pass
+            elif self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
+                self.rtt = 0.8 * min(self.rtt, x) + 0.2 * x     # from a slower spell long gone, or this wait is the
+            else:                                               # odd one
+                self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
             self.rtt_t = now
             self.fast = self.fast or self.rtt <= LS_FAST_RTT
             if self.loops:

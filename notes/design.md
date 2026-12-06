@@ -693,7 +693,10 @@ bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trip
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
 Saturn's waits from the bundle's send to the wait's end: the modem's round trip, which paces the line and its
 go-backs (a wait on a bundle sent before a load or a go-back measures nothing; a wait 10 s after the one before restarts
-the round trip from the lower of the two, so a slow spell's does not outlive it). It also times every bundle's loop
+the round trip from the lower of the two, so a slow spell's does not outlive it; a wait past 1.5 x the round trip is a
+spike and leaves it until waits that slow have gone on for 1 s: a spike's waits come one after another, and once the
+delay covers the line they are its only waits, so smoothed in they took the round trip, the ask and its floor to the
+spike for good). It also times every bundle's loop
 outside the modem: its Saturn's pad reaching it to the bundle that plays that pad coming back from the host (to the
 host, the host's gather, back), less its lead on that frame: how long before the last played pad in its own pad came in
 at the host. LS_BUNDLE's trailer says which pad frame each bundle plays and the seat's lead (the host's own seat reads
