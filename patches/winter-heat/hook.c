@@ -6,6 +6,10 @@
 #define PAD_HIST   ((void (*)(void))0x0604C774)     /* per-field 3-deep pad history 0x0606D4B4 (the events' input) */
 #define SOUND      ((void (*)(void))0x0603D6A6)     /* per-field voice and effect sequencing (timers 0x06062C88-) */
 #define PALETTE    ((void (*)(void))0x06031F74)     /* per-field palette requests (flags 0x06062B4B-) */
+#define FW_FADE    ((void (*)(void))0x06027948)     /* the callback's frame work: colour offsets, */
+#define FW_WIPE    ((void (*)(void))0x06026AA4)     /* the line window wipe, */
+#define FW_TABLE   ((void (*)(void))0x0602DB24)     /* a flagged table fill, */
+#define FW_PADS    ((void (*)(void))0x06042C42)     /* and the pad tables 0x06062D5C- */
 #define BIOS_BUP_INIT (*(void (**)(long, long, long))0x06000358)
 #define BIOS_BUP_TBL  (*(unsigned long *)0x06000354)
 
@@ -48,7 +52,7 @@ struct per {                        /* SGL PerDigital */
 
 /* bss in the IP's security code and AIP (hook.ld), zeroed by hook_boot. */
 static struct {
-    unsigned char go, ready;
+    unsigned char off, ready;                          /* off: always 0, the callback's frame flag in a session */
     unsigned short f_any, f_last, f_prev;              /* this console's port 1 since the last step, per field */
     unsigned long seed, fc, f109;
     unsigned short held[PLAYERS];
@@ -125,9 +129,9 @@ T2 static void fill(int first_field)
     }
 }
 
-/* Literals a session points elsewhere: the callback's frame flag and field counts, the per-field work a session runs
-   at a step instead (pad history, sound, palette requests), the title's countdown to the attract demo, and the
-   A+B+C+Start exit's mask (0x0700 -> U+D: a press no pad makes). */
+/* Literals a session points elsewhere: the callback's frame flag and field counts, the per-field and frame work a
+   session runs at a step instead (pad history, sound, palette requests), the title's countdown to the attract demo, and
+   the A+B+C+Start exit's mask (0x0700 -> U+D: a press no pad makes). */
 #define NLIT 8
 static const unsigned long lits[NLIT] T2R = { 0x06027884, 0x060278A0, 0x060278A4, 0x06027894, 0x0602789C,
                                                0x06027898, 0x06028BEC, 0x06025340 };
@@ -146,7 +150,7 @@ T2 static void patch(int on)
     unsigned int i;
 
     for (i = 0; i < NLIT; i++)
-        L(lits[i]) = !on ? stock[i] : i == 0 ? (unsigned long)&G.go : i == 1 ? (unsigned long)&G.fc :
+        L(lits[i]) = !on ? stock[i] : i == 0 ? (unsigned long)&G.off : i == 1 ? (unsigned long)&G.fc :
                      i == 2 ? (unsigned long)&G.f109 : i == 6 ? 0x7FFFFFFF : i == 7 ? 0x00093000 : (unsigned long)nop;
 }
 
@@ -163,7 +167,7 @@ static void arm(void);
 void hook_idle(void);
 
 /* A session's input step, at every slSynch: the run's bundle becomes SGL's records, the per-field pad history and
-   the field counts advance by the frame's fields, and the frame flag passes to the callback. */
+   the field counts advance by the frame's fields, and the frame's work runs if the main loop flagged it. */
 void synch_step(unsigned long caller, unsigned long sp)
 {
     int n, k;
@@ -201,9 +205,18 @@ void synch_step(unsigned long caller, unsigned long sp)
         fill(0);
     L(FIELDS) += n;
     L(FIELDS109) += 109 * n;
-    LS_SNAP();
-    G.go = B(FRAME_FLAG);
+    if (B(FRAME_FLAG)) {
+        unsigned long mach, macl;
+
+        __asm__ volatile("sts mach,%0\n\tsts macl,%1" : "=r"(mach), "=r"(macl));
+        FW_FADE();
+        FW_WIPE();                          /* slMulFX: MACH/MACL, which the game keeps across calls */
+        FW_TABLE();
+        FW_PADS();
+        __asm__ volatile("lds %0,mach\n\tlds %1,macl" : : "r"(mach), "r"(macl) : "mach", "macl");
+    }
     B(FRAME_FLAG) = 0;
+    LS_SNAP();
     S.run++;
 }
 

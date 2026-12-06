@@ -52,9 +52,11 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
   work that a session moves to the step, once per field of the frame (SGL's fields per frame, gbr+18): the 3-deep pad
   history the events read (0x0604C774 -> 0x0606D4B4), the sound sequencer (0x0603D6A6) and the palette requests
   (0x06031F74); the field counts 0x06061DC4 (+1, the events' clock) and 0x06061DD0 (+109) count by steps too. Its
-  frame work (0x06042C42, the pad tables, and three more) runs when the main loop's flag 0x06056D13 is set; a session
-  takes that flag at the step and hands it to the callback, so a vblank between the main loop setting it and the step
-  cannot run the frame's pad work early. These are runtime literal patches (`patch`), put back when the call drops.
+  frame work (0x06027948 colour offsets, 0x06026AA4 the line window wipe, 0x0602DB24 a VRAM table fill, 0x06042C42 the
+  pad tables) runs when the main loop's flag 0x06056D13 is set; a session runs it at the end of the step instead, and
+  the callback's flag literal 0x06027884 points at a byte that stays 0. In the vblank-in callback it depended on when
+  the step ended against vblank-in and vblank-out (slSynch waits on vblank-out), so one console could skip a frame's
+  pad work or run it mid-frame. These are runtime literal patches (`patch`), put back when the call drops.
 - Pads: SGL-style digital bits active high, `R L D U St A C B | R X Y Z L` and three low bits: A C B as the frame's
   first field read them, XORed with the second field (so a pad from a console without them reads as steady). The
   history gets the first field's pad, then the second's: a tap inside one frame still makes its two edges, as it does
