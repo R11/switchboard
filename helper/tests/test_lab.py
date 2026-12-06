@@ -229,6 +229,16 @@ class Steps(unittest.TestCase):
         res = d.results()[0]
         self.assertEqual((res["status"], res["result"]["satiator"]), (11, False))
 
+    def test_a_manifest_over_4096_bytes_is_status_13(self):
+        """Agreed on #20 (17:10Z, 17:23Z): over 4,096 B is 13, "manifest too big" (a writer bug), not 10."""
+        with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:
+            f.write(b"x" * 4097)
+        d = Disc(self.card)
+        self.ident(d)
+        d.run()
+        res = d.results()[0]
+        self.assertEqual((res["status"], res["result"]["manifest_status"], res["result"]["manifest"]), (13, 13, b""))
+
     def test_a_big_manifest_comes_in_parts(self):
         self.man = bytes(range(256)) * 16
         with open(os.path.join(self.card, "aether", "ONLINE.MAN"), "wb") as f:
@@ -529,6 +539,37 @@ class Steps(unittest.TestCase):
                          [(2, "OK", "AT&V1\nOK\n"), (1, "OK", "AT%C0\nOK\n"), (0, "OK", "ATI3\nOK\n")])
         self.assertEqual((r["connect"], r["atd_fields"], r["fallback"]), ("CONNECT 14400/LAPM", 600, False))
 
+    def test_dial_reports_the_fields_its_modem_io_kept_from_the_polled_count(self):
+        """Rehearsal 1, N1: the polled count stops inside saturn-io's blocking dial (its UART writes wait on THRE at
+        14,400 bps) while the interrupt counts on, so every DIAL read as "fields missed". The disc says how many of
+        them the dial's own span holds (the checker exempts exactly those), and ATD -> CONNECT is the interrupt's
+        count: 0 is a time, FFFF is "not measured"."""
+        for atd, want in ((600, 600), (0, 0), (0xFFFFFFFF, None)):
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            d.do("atd %d" % atd, "dialblock 15")
+            d.ctrl(step(2, lw.P_DIAL, lw.dial_params(7, 0, 0, 0, 0, [])))
+            d.do("poll 3")
+            d.run()
+            w = [w for w in d.results() if w["probe"] == lw.P_DIAL][0]
+            self.assertEqual((w["result"]["atd_fields"], w["result"]["dial_missed"]), (want, 15), atd)
+            self.assertEqual(w["common"]["missed"], 15)
+
+    def test_a_dials_error_counts_start_again_with_its_new_call(self):
+        """Rehearsal 1, N11: a new call zeroes the link test's counters (reset_test), so a DIAL's common block read
+        end less start below zero: 65533 overruns and bad packets. A counter the new call reset counts from that
+        call."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.do("errors 5 4 6 2 0 1")
+        d.ctrl(step(2, lw.P_DIAL, lw.dial_params(7, 0, 0, 0, 0, [])))
+        d.do("poll 3")
+        d.run()
+        c = [w for w in d.results() if w["probe"] == lw.P_DIAL][0]["common"]
+        self.assertEqual((c["overruns"], c["framing"], c["bad"]), (2, 0, 1))
+
     def test_dial_refuses_a_command_that_changes_a_modem_for_good(self):
         bad = ["AT&W", "at&w0", "ATZ&Y1", "AT&Z0=5551212", "AT**", "AT%!0102FF", "ATI3%!1", "at%!zz",
                "AT& W", "AT* *", "AT%!0A 1234", "AT&\tW"]      # a modem ignores spaces (V.250); a tab is no better
@@ -575,11 +616,139 @@ class Steps(unittest.TestCase):
                 self.assertEqual(acks[-1], 0, (lw.PROBES[probe], irq))
                 self.assertTrue([w for w in d.results() if w["probe"] == probe], (lw.PROBES[probe], irq))
 
+    def test_a_step_that_ends_on_a_field_edge_misses_no_field(self):
+        """Rehearsal 1, N3: the interrupt counts a field at its edge, the polled count at the next tick_quiet; a probe
+        that ends the moment the interrupt counted (labclk_next_field, FIFO's last field) froze its block one polled
+        field short, "1 field missed". The block's ends take both counts after a poll."""
+        blob = lw.down_stream([bytes(20)] * 4)
+        for probe, params in ((lw.P_XOR, lw.xor_params(4, 8, 5)), (lw.P_DECODE, lw.decode_params(10, 3, lw.crc32(blob), 1)),
+                              (lw.P_FIFO, lw.fifo_params(1, 0, 48, 1200, 0, 1, 20))):
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            for p in lw.load(SES, 3, blob):
+                d.ctrl(p)
+            d.ctrl(step(2, probe, params))
+            d.do("poll 3")
+            d.run()
+            w = [w for w in d.results() if w["probe"] == probe]
+            self.assertTrue(w, lw.PROBES[probe])
+            self.assertEqual(w[0]["common"]["missed"], 0, lw.PROBES[probe])
+
+    def test_the_stream_parser_starts_clean_after_a_raw_window_and_after_a_silent_second(self):
+        """Rehearsal 1, N6: after an S5 raw window the disc ignored 13 GRANTs (22 s and more). Its stream parser was
+        left inside a packet the window cut off (a LAB_LOAD's 191 bytes, from rig.log: any cut there swallows 2 to 13
+        GRANTs of 12 bytes), and took the GRANTs as that packet's bytes. A raw window's end drops a packet in
+        progress, and so does a second with no byte while no step runs (a packet's bytes come together; the helper
+        sends a GRANT every 2 s)."""
+        blob = lw.down_stream([bytes(20)] * 4)
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.do("poll 2", "mark fifo")
+        d.ctrl(step(2, lw.P_FIFO, lw.fifo_params(1, 0, 48, 1200, 0, 1, 20)))
+        d.do("poll 1", "mark idle")
+        d.ctrl(lw.grant(SES, 2, 0))
+        d.do("poll 30", "mark quiet", "poll 40", "mark end")
+        d.run()
+        parts, at = {}, None
+        for k, v in d.lines:
+            if k == "MARK":
+                at = v.strip()
+            elif k == "PARSER":
+                parts[at] = parts.get(at, 0) + 1
+        self.assertGreaterEqual(parts.get("fifo", 0), 1)          # the FIFO's raw window ended
+        self.assertEqual(parts.get("idle", 0), 0)                 # under a second with no byte
+        self.assertGreaterEqual(parts.get("quiet", 0), 1)         # a second and more
+
+    def test_a_stopped_session_says_so_on_the_screen(self):
+        """Rehearsal 1, N7: the gate's stop left "S0 IDENT done: ok" on the screen. ABORT FFFF reason 2 says it."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.abort(SES, 0xFFFF, 1))
+        d.do("mark stop")
+        d.ctrl(lw.abort(SES, 0xFFFF, 2))
+        d.do("poll 1")
+        d.run()
+        at = d.lines.index(["MARK", "stop"])
+        said = [v for k, v in d.lines if k == "SAY"]
+        self.assertNotIn("helper stopped", " ".join(v for k, v in d.lines[:at] if k == "SAY"))
+        self.assertIn("5 Lab: the helper stopped (see its log)", said)           # C_RED
+
+    def test_the_summary_screen_shows_the_helpers_verdict(self):
+        """Rehearsal 1, N12: the summary said "steps 37 ok 37" (status 0 each) while the checker passed 3. END's
+        params carry the helper's count, and the screen shows it under the disc's.
+        Rehearsal 2, O4: the disc's line counted END itself (26, ok 23) beside the helper's 25 attempts before END.
+        Both lines now count the steps before END, each labelled with what it counts: the disc the steps it ran
+        and their status 0 (END's own body), the helper its attempts and the ones that passed its check."""
+        for done, steps, colour in ((3, 37, 5), (37, 37, 4)):
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            d.ctrl(step(2, lw.P_XOR, lw.xor_params(4, 8, 5)))
+            d.do("poll 3")
+            d.ctrl(lw.grant(SES, 2, 0))
+            d.ctrl(step(3, 0x7F))                       # refused (unsupported): never run
+            d.do("poll 2")
+            d.ctrl(step(4, lw.P_END, struct.pack(">HH", done, steps)))
+            d.do("poll 2", "draw")
+            d.run()
+            rows = [r.split(" ", 1)[1] for r in (v for k, v in d.lines if k == "ROW")]
+            end = [w for w in d.results() if w["probe"] == lw.P_END][0]["result"]
+            self.assertEqual((end["steps"], end["ok"]), (2, 2))         # IDENT and XOR; the refused one never ran
+            self.assertIn("3 SUMMARY of the steps before END", rows)
+            self.assertIn("1 DISC: ran 2, status ok 2, unacked 0", rows)
+            self.assertIn("%d HELPER CHECK: %d of %d attempts passed" % (colour, done, steps), rows)
+            self.assertTrue(all(len(r.split(" ", 1)[1]) <= 40 for r in rows), rows)
+
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""
         block = lambda missed: struct.pack(">IHIHhIHIHHH", 10, 1, 20, 2, missed, 3730 * 16, 0, 0, 0, 0, 0)  # noqa
         self.assertEqual(lw.common(block(-3))["missed"], -3)
         self.assertEqual(lw.common(block(7))["missed"], 7)
+
+
+class LabClk(unittest.TestCase):
+    def clk(self, *args):
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        tmp = tempfile.mkdtemp()
+        try:
+            exe = os.path.join(tmp, "clabclk")
+            subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-O1", "-DLAB_HOST_TEST", "-I", REPO, "-I",
+                                   os.path.join(REPO, "linktest"), "-include",
+                                   os.path.join(HERE, "stub", "labclk_io.h"), "-o", exe,
+                                   os.path.join(HERE, "clabclk_main.c"), os.path.join(REPO, "linktest", "labclk.c")])
+            return subprocess.run([exe] + list(args), stdout=subprocess.PIPE, universal_newlines=True, check=True,
+                                  timeout=60).stdout.split()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_with_the_interrupt_off_the_next_field_is_the_polled_edge(self):
+        """irq 0 (R16): labclk_next_field polls tick_quiet, so it ends on the polled field edge, not after its whole
+        bound with nothing read (review of #27, finding 5)."""
+        self.assertEqual(self.clk(), ["40", "1"])
+
+    def test_ticks_per_field_survive_timed_spans_in_every_field(self):
+        """Rehearsal 1, N2: XOR and DECODE time a span at phi/8 every few microseconds, and each span dropped the next
+        field's sample, so their ticks per field read 0 with the interrupt on. A span's extra ticks (15 of every 16
+        counted at phi/8) come off the field's instead, so every field is a sample and the rate is the field's."""
+        for spans in ("0", "1", "30"):
+            self.assertEqual(self.clk("tpf", spans), [str(3730 * 16)], spans)
+
+    def test_the_next_field_waits_for_the_polled_edge_too(self):
+        """Rehearsal 2, N3's residual: DECODE and XOR (irq on) missed 1 field on some attempts (A's XOR, B's DECODE
+        and XOR; their retries passed, so "the first attempt" was only which ones got retried). Both end with
+        labclk_next_field, which returned the moment the interrupt counted the field, then sort their samples for
+        ~4 ms with no poll: VBlank (~2.5 ms) was over before the polled count looked, when the interrupt came just
+        after a tick_quiet's TVSTAT read. It now polls on until the polled edge is seen too."""
+        self.assertEqual(self.clk("race"), ["1", "1"])
+
+    def test_the_interrupt_back_on_does_not_count_the_field_the_polled_edge_did(self):
+        """Rehearsal 1, N3: every irq 0 step said "1 field missed". The VBlank-IN latched while it was masked is taken
+        at once on unmask, a field the polled edge had already counted; labclk_on clears that latch first."""
+        self.assertEqual(self.clk("offon"), ["9", "9"])
 
 
 if __name__ == "__main__":

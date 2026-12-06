@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """linktest.py: the link test disc (SBLINK) on the Mac rig. Up to two Beetle players boot it straight away, each behind
-its own modelled line (rig/dlink.py --drop-on-boot, --line), plus headless bots (a helper and a scripted lobby Saturn
+its own modelled line (emu/dlink.py --drop-on-boot, --line), plus headless bots (a helper and a scripted lobby Saturn
 each, no link test of their own: their helpers echo our packets back). Mac-only: a local matchmaker and STUN, links and
 LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTer never sees these players.
 
@@ -65,7 +65,7 @@ def start(out, disc, players, bots, lines, refuse=None):
                        "--stun 127.0.0.1:%d\n" % (p["tcp"], SWB / "helper/sbhelper.py", mac / "sbhelper_state.json",
                                                   p["udp"], lan, p["web"], MM_HTTP, MM_STUN))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(k), NLB=str(NLB))
-        q = subprocess.Popen([str(k / ".venv/bin/python"), str(HERE / "dlink.py"), str(m3u), "--out", str(mac),
+        q = subprocess.Popen([str(k / ".venv/bin/python"), str(SWB / "emu/dlink.py"), str(m3u), "--out", str(mac),
                               "--control", str(p["ctl"]), "--ini", str(ini), "--drop-on-boot", "22"] +
                              (["--line", lines[n]] if lines.get(n) else []) + (["--refuse", refuse] if refuse else []),
                              stdout=open(mac / "stdout.log", "w"), stderr=subprocess.STDOUT, env=env,

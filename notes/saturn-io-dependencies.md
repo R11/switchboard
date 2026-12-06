@@ -18,4 +18,4 @@ The default `SATURN_LIBS` is the main checkout, `retro/saturn/libs`.
 
 ## Other outside dependencies (rig only, not the build)
 
-The `rig/` scripts use the Beetle paired-modem kit and the daemon bridge copy from `retro/mister/cores/Saturn_NetLink` (`RIG`, `NLB`). `rig/dlink.py` imports that daemon's own `front_door` module, whose name is unchanged.
+The `rig/` and `emu/` scripts use the Beetle paired-modem kit and the daemon bridge copy from `retro/mister/cores/Saturn_NetLink` (`RIG`, `NLB`). `emu/dlink.py` imports that daemon's own `front_door` module, whose name is unchanged.

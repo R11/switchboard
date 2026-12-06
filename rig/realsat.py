@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """realsat.py: two to five real-Saturn players on the Mac, each the Satiator menu in Beetle with a real NetLink behind a
-DreamPi (rig/dlink.py --drop-on-boot): a reset or an image boot drops the call, and the far end holds the dead call
+DreamPi (emu/dlink.py --drop-on-boot): a reset or an image boot drops the call, and the far end holds the dead call
 until the helper ends it or the DreamPi notices (~22 s). Mac-only: a local matchmaker and STUN (rig/fakemm.py), links
 and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTer on the LAN never sees these players.
 
@@ -75,7 +75,7 @@ def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=N
                        "--stun 127.0.0.1:%d\n" % (p["tcp"], helper, mac / "sbhelper_state.json", p["udp"], lan,
                                                   p["web"], MM_HTTP, MM_STUN))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RIG=str(k), NLB=str(NLB), SS_SATIATOR_DIR=str(d / "sd"))
-        q = subprocess.Popen([str(k / ".venv/bin/python"), str(HERE / "dlink.py"), str(m3u), "--out", str(mac),
+        q = subprocess.Popen([str(k / ".venv/bin/python"), str(SWB / "emu/dlink.py"), str(m3u), "--out", str(mac),
                               "--control", str(p["ctl"]), "--ini", str(ini), "--drop-on-boot", str(stale)] +
                              (["--line", lines[n]] if lines and lines.get(n) else []) +
                              (["--fifo-hold"] if fifo_hold else []),

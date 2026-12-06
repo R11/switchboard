@@ -142,6 +142,89 @@ class Echo(unittest.TestCase):
         self.assertEqual(len(why), 1)
 
 
+class StubPeer:
+    def __init__(self, idx, hid, name, state="linked"):
+        self.idx, self.hid, self.name, self.state = idx, hid, name, state
+
+
+class StubLinks:
+    def __init__(self):
+        self.peers = {}
+
+    def _peer_by_idx(self, idx):
+        return next((p for p in self.peers.values() if p.idx == idx), None)
+
+
+class PeersNotice(unittest.TestCase):
+    """LTC_PEERS goes out when the list changes (at most every LT_PEERS_MIN_S) or every LT_PEERS_S; between those the
+    helper sleeps: next_due is not 0 while the list stands still (a link test idle used a whole core, O1)."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.links = StubLinks()
+        self.lt = sb.LinkTest(self.links, self.clock)
+        self.out = []
+        self.lt.deliver = lambda b: self.out.append(b) or True
+        self.lt.begin(b"\x01\x00\x00")
+
+    def peers_sent(self):
+        got = []
+        for b in self.out:
+            got += [h[1:] for s, h, n in sb.LtParser().feed(b) if s == sb.LT_CTRL and h[0] == sb.LTC_PEERS]
+        self.out.clear()
+        return got
+
+    def test_an_unchanged_list_sleeps_until_it_is_due_again(self):
+        self.lt.tick()
+        self.assertEqual(len(self.peers_sent()), 1)
+        start = self.clock.t
+        self.clock.t += sb.LT_PEERS_MIN_S
+        self.lt.tick()
+        self.assertEqual(self.peers_sent(), [])
+        self.assertGreater(self.lt.next_due(), 0.5)
+        self.lt.next_report = float("inf")              # the PEERS resend alone
+        self.assertAlmostEqual(self.lt.next_due(), sb.LT_PEERS_S - sb.LT_PEERS_MIN_S)
+        self.clock.t = start + sb.LT_PEERS_S
+        self.assertEqual(self.lt.next_due(), 0.0)
+        self.lt.tick()
+        self.assertEqual(len(self.peers_sent()), 1)
+
+    def test_a_change_while_it_sleeps_goes_out_on_the_next_step(self):
+        self.lt.tick()
+        self.peers_sent()
+        self.clock.t += sb.LT_PEERS_MIN_S
+        self.lt.tick()
+        self.assertEqual(self.peers_sent(), [])
+        self.clock.t += 0.01
+        self.links.peers[b"h1"] = StubPeer(3, b"h1", "BOB")
+        self.lt.tick()                                  # the step that brought the peer
+        got = self.peers_sent()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][0], 1)
+        self.assertIn(b"BOB", got[0])
+
+    def test_a_peer_going_stale_wakes_the_helper_to_say_so(self):
+        self.links.peers[b"h1"] = StubPeer(3, b"h1", "BOB")
+        self.lt.from_peer[b"h1"] = (1, self.clock.t)    # its Saturn's packets
+        self.lt.tick()
+        self.assertEqual(self.peers_sent()[0][2] & sb.LTP_SATURN, sb.LTP_SATURN)
+        self.clock.t += 5.0
+        self.lt.from_peer[b"h1"] = (1, self.clock.t)    # more of them: the list is the same
+        self.lt.tick()
+        self.clock.t += sb.LT_PEERS_S - 5.0              # the resend, still fresh
+        self.lt.tick()
+        self.assertEqual(self.peers_sent()[0][2] & sb.LTP_SATURN, sb.LTP_SATURN)
+        self.clock.t += sb.LT_PEERS_MIN_S
+        self.lt.tick()
+        self.lt.next_report = float("inf")
+        self.assertAlmostEqual(self.lt.next_due(), 5.0 - sb.LT_PEERS_MIN_S)   # its packets stop counting, not the resend
+        self.clock.t += self.lt.next_due()
+        self.lt.tick()
+        sent = self.peers_sent()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][2] & sb.LTP_SATURN, 0)
+
+
 class Window(unittest.TestCase):
     """What the helper hands the Saturn's line stays within a window: a backlog can neither hold a page's command
     back nor fill a DreamPi's netlink.py queue."""
@@ -336,6 +419,52 @@ class Call(unittest.TestCase):
         self.s.close()
         self.srv.step(0.05)
         self.assertEqual(self.srv.lingering, {})
+
+    def test_an_idle_link_test_sleeps_in_select(self):
+        """O1: past LT_PEERS_MIN_S with the peer list unchanged, step() must block, not spin."""
+        self.go()
+        self.exchange(b"", rounds=2)
+        self.srv.helper.lt.peers_at -= sb.LT_PEERS_MIN_S + 0.1       # the window after a PEERS, list unchanged
+        n, end = 0, time.monotonic() + 0.3
+        while time.monotonic() < end:
+            self.srv.step(0.1)
+            n += 1
+        self.assertLessEqual(n, 10)
+
+    def test_the_echo_still_goes_out_at_once(self):
+        """The Saturn's packet wakes select: its echo is back in well under a field (median and p90 over 50,
+        a field apart, inside the unacknowledged window)."""
+        import statistics
+        import threading
+        self.go()
+        self.srv.helper.lt.peers_at -= sb.LT_PEERS_MIN_S + 0.1
+        stop = []
+        th = threading.Thread(target=lambda: [self.srv.step(0.5) for _ in iter(lambda: bool(stop), True)],
+                              daemon=True)
+        th.start()
+        try:
+            self.s.settimeout(0.2)
+            try:
+                while self.s.recv(65536):
+                    pass
+            except socket.timeout:
+                pass
+            self.s.settimeout(2)
+            p, lat = sb.LtParser(), []
+            for i in range(50):
+                t = time.perf_counter()
+                self.s.sendall(up(i, i, 16))
+                got = False
+                while not got:
+                    got = any(s == sb.LT_ECHO and h[0] == i for s, h, n in p.feed(self.s.recv(65536)))
+                lat.append(time.perf_counter() - t)
+                time.sleep(0.016)
+        finally:
+            stop.append(1)
+            th.join(2)
+        lat.sort()
+        self.assertLess(statistics.median(lat), 0.002, lat)
+        self.assertLess(lat[44], 0.005, lat)
 
     def test_a_lingering_call_closes_after_its_time(self):
         clock = Clock()

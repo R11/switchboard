@@ -1,11 +1,12 @@
-"""rig/modem.py's UART for rig/simtime.py with the hook's hot register accesses (LSR, RBR, MSR reads, the quirk write)
+"""emu/modem.py's UART for rig/simtime.py with the hook's hot register accesses (LSR, RBR, MSR reads, the quirk write)
 answered without the kit's general path; every result and state change is the same (SIMTIME_SLOW_MODEM=1 A/Bs it).
 absent: the scratch register reads 0xFF, so a stock disc's NetLink launcher boots the game rather than its menu."""
 import importlib.util
 import os
 
 _spec = importlib.util.spec_from_file_location(
-    "rig_modem", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modem.py"))
+    "rig_modem", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "emu",
+                              "modem.py"))
 rig = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rig)
 kit = rig.kit

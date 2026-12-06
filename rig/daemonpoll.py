@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How often the MiSTer daemon (NLB's SaturnPort, as rig/dlink.py runs it) reads what its Saturn sent: dlink's Wire has
+"""How often the MiSTer daemon (NLB's SaturnPort, as emu/dlink.py runs it) reads what its Saturn sent: dlink's Wire has
 no fd, so a read with an empty buffer sleeps out its timeout. Feeds the port a 7-byte packet every field, reads it as
 netlink.py's serial_reader does (timeout 0.05, one byte, then what waits), and prints the reads' spacing and size.
 rig/simtime.py --deliver rig models this as DAEMON_POLL_S.

@@ -179,6 +179,7 @@ static void result_pump(void)
 static void step_start(void)
 {
     int o = 0;
+    tick_quiet();                       /* the polled count sees an edge the interrupt already counted (N3) */
     labclk_put(T.start, &o);
     T.start_irq = lab_fields;
     T.start_polled = g_frames;
@@ -193,10 +194,14 @@ static void step_start(void)
     R.rx_field = lab_fields;
 }
 
+/* A counter since the step's start; one a new call reset (reset_test, a DIAL) counts from that call (N11). */
+static uint32_t since(uint32_t now, uint32_t was) { return now >= was ? now - was : now; }
+
 static void step_finish(int status, int len)
 {
     lt_counts_t c;
     int o = 0;
+    tick_quiet();                       /* a probe ends the moment the interrupt counted: poll that edge first */
     uint32_t irq = lab_fields - T.start_irq, polled = g_frames - T.start_polled;
     lt_counts(&c, 1);
     memcpy(T.common, T.start, LAB_STAMP);
@@ -207,9 +212,9 @@ static void step_finish(int status, int len)
     lw_put32(T.common, &o, labclk_tpf16(0));
     lw_put16(T.common, &o, c.gap_max > lab_probe_gap ? c.gap_max : lab_probe_gap);
     lw_put32(T.common, &o, c.draw_ticks - T.c0.draw_ticks);
-    lw_put16(T.common, &o, c.oe - T.c0.oe + lab_probe_ovr);
-    lw_put16(T.common, &o, c.fe - T.c0.fe);
-    lw_put16(T.common, &o, c.bad - T.c0.bad);
+    lw_put16(T.common, &o, since(c.oe, T.c0.oe) + lab_probe_ovr);
+    lw_put16(T.common, &o, since(c.fe, T.c0.fe));
+    lw_put16(T.common, &o, since(c.bad, T.c0.bad));
     T.status = (uint8_t)status;
     T.len = len;
     T.parts = (uint8_t)(len ? (len + LAB_PART_MAX - 1) / LAB_PART_MAX : 1);
@@ -430,6 +435,7 @@ static int dial_run(const uint8_t* p, int* len)
     uint32_t atd = 0;
     uint8_t fell = 0;
     int o = 0;
+    int32_t m0 = (int32_t)(lab_fields - g_frames);      /* the dial's blocking modem I/O stops the polled count */
     for (int i = 0; i < D.n; i++) { D.res[i] = 0; dial_text(i)[0] = '\0'; }
     lt_hang_up();
     if (lt_modem_open())
@@ -440,6 +446,7 @@ static int dial_run(const uint8_t* p, int* len)
     lab_dial_hook = dial_hook;
     int up = lt_redial(p[1], p[2], p[3], p[4], &atd, &fell);
     lab_dial_hook = 0;
+    m0 = (int32_t)(lab_fields - g_frames) - m0;
     lab_body[o++] = p[0];
     lab_body[o++] = D.n;
     for (int i = 0; i < D.n; i++) {
@@ -451,8 +458,9 @@ static int dial_run(const uint8_t* p, int* len)
         o += n;
     }
     o = put_str(lab_body, o, lt_connect_line(), 40);
-    lw_put16(lab_body, &o, atd > 0xFFFF ? 0xFFFF : atd);
+    lw_put16(lab_body, &o, atd == 0xFFFFFFFFu ? 0xFFFF : atd > 0xFFFE ? 0xFFFE : atd);
     lab_body[o++] = fell;
+    lw_put16(lab_body, &o, (uint16_t)(m0 > 32767 ? 32767 : m0));
     *len = o;
     if (!up) R.redial_at = g_frames + 20u * g_fps;
     return up ? LAB_OK : LAB_CALL_LOST;
@@ -547,6 +555,7 @@ static void run_step(void)
     default: st = LAB_UNSUPPORTED; break;
     }
     labclk_on();                        /* back on for the step's end (nothing when it was never off) */
+    if (T.flags & LAB_ACK_RAW) lt_parser_lab(1);    /* a packet the window cut off is not the stream's (N6) */
     step_finish(st, len);
 }
 
@@ -599,6 +608,7 @@ void lab_ctrl(uint8_t type, const uint8_t* b, int n)
     switch (type) {
     case LAB_T_ABORT:
         if (n >= 7 && (lw_get16(b + 4) == 0xFFFF || lw_get16(b + 4) == T.seq)) R.abort = 1;
+        if (n >= 7 && b[6] == 2) lt_say(C_RED, "Lab: the helper stopped (see its log)");    /* N7 */
         break;
     case LAB_T_PING:
         if (n < 6) break;
@@ -757,6 +767,11 @@ void lab_poll(void)
             R.redial_at = g_frames + 20u * g_fps;
     }
     if (!lt_online()) return;
+    /* A packet's bytes come together: one left part-read through a second with no byte is junk (a raw window's
+     * leftovers), and the GRANTs the helper sends 2 s apart must not fill it (rehearsal 1, N6). */
+    uint32_t rx = lt_rx_bytes();
+    if (rx != R.rx_bytes) { R.rx_bytes = rx; R.rx_field = lab_fields; }
+    else if (fields_up(R.rx_field, g_fps)) { R.rx_field = lab_fields; lt_parser_lab(1); }
     if (R.step) { R.step = 0; begin_step(); }
     if (T.phase == PH_WAIT_SD && T.budget && fields_up(T.start_field, (uint32_t)T.budget * g_fps)) {
         if (T.probe == LAB_P_IDENT) { ident_finish(); T.status = LAB_BUDGET; }
@@ -810,10 +825,20 @@ int lab_draw(int r)
     scr_row(r++, 0, C_DIM, b);
     lt_fmt(b, sizeof(b), "written %u B, waiting %u B", (unsigned)labsd_written(), (unsigned)labsd_pending());
     scr_row(r++, 0, C_DIM, b);
-    if (R.ended) {
-        lt_fmt(b, sizeof(b), "SUMMARY steps %u ok %u unacked %u", (unsigned)TOT.steps, (unsigned)TOT.ok,
-               (unsigned)TOT.unacked);
+    if (R.ended && T.probe == LAB_P_END) {
+        /* Both lines count the steps before END (rehearsal 2, O4: the disc's counted END itself): the disc's as END's
+         * body, the steps it ran and their status 0; the helper's from END's params, its attempts and those its
+         * checker passed (N12) */
+        scr_row(r++, 0, C_CYAN, "SUMMARY of the steps before END");
+        lt_fmt(b, sizeof(b), "DISC: ran %u, status ok %u, unacked %u", (unsigned)TOT.steps - 1u,
+               (unsigned)TOT.ok - (T.status == LAB_OK), (unsigned)TOT.unacked);
         scr_row(r++, 0, C_YELLOW, b);
+        int n;
+        const uint8_t* p = params(&n);
+        if (n >= 4) {
+            lt_fmt(b, sizeof(b), "HELPER CHECK: %u of %u attempts passed", lw_get16(p), lw_get16(p + 2));
+            scr_row(r++, 0, lw_get16(p) == lw_get16(p + 2) ? C_GREEN : C_RED, b);
+        }
     } else {
         scr_row(r++, 0, C_DIM, "B aborts a running step");
     }

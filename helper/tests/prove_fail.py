@@ -369,6 +369,30 @@ MUTATIONS = [
      "        return self.rtt <= LS_FAST_RTT and not self.slow_line"),
     (PY, "ls: a slow spell's round trip outlives it", "                self.rtt = min(self.rtt, x)     #",
      "                pass  #"),
+    (PY, "ls: the loop is timed from the bundle back, not the pad in", "self.loops.append(max(0.0, self.clock() - pad - lead))",
+     "self.loops.append(0.0)"),
+    (PY, "ls: a pad in before a load is a loop", "                if pad is not None and (self.load_t is None or pad > self.load_t):",
+     "                if pad is not None:"),
+    (PY, "ls: the ask is the modem's round trip alone", "            ask = max(self.loop or 0.0, self.rtt)",
+     "            ask = self.rtt"),
+    (PY, "ls: the ask is the latest bundle's loop", "                self.loop = q[min(len(q) - 1, int(LS_LOOP_Q * len(q)))] + self.rtt",
+     "                self.loop = self.loops[-1] + self.rtt"),
+    (PY, "ls: the ask is the longest loop", "                self.loop = q[min(len(q) - 1, int(LS_LOOP_Q * len(q)))] + self.rtt",
+     "                self.loop = q[-1] + self.rtt"),
+    (PY, "ls: a loop keeps the seat's lead", "self.clock() - pad - lead))", "self.clock() - pad))"),
+    (PY, "ls: the lead is on the first pad in", "        last = max([arr[s] for s in self._played()",
+     "        last = min([arr[s] for s in self._played()"),
+    (PY, "ls: the host sends no lead", "struct.pack(\">H\", 0xFFFF if lead(f) is None else min(",
+     "struct.pack(\">H\", 0xFFFF if True else min("),
+    (PY, "ls: a repeat plays no pad frame", "                self.pframes[self.next] = self.pframes.get(self.next - 1)",
+     "                pass"),
+    (PY, "ls: a seat's pad frames ignore the delay the host added", "None if shift is None else first + i - shift",
+     "None if shift is None else first + i"),
+    (PY, "ls: a seat's pad frame taken from every copy", "lead is not None and frame not in self.pframe:",
+     "lead is not None:"),
+    (PY, "ls: an older host's bundle starts a loop", "            if pframe is not None and lead is not None and",
+     "            if pframe is not None and"),
+    (PY, "ls: a watcher's ask moves the delay", "s not in r.dead and s in played]", "s not in r.dead]"),
     (PY, "ls: the backoff never resets", "                self.backoff = LS_LOWER_BACKOFF_S[0]\n", "                pass\n"),
     (PY, "ls: a full line stays every run", "            if self.every and not self.slow_line and self.slow_n >= LS_SLOW_SAMPLES:",
      "            if False:"),
@@ -699,6 +723,10 @@ MUTATIONS = [
     (PY, 'ls: delay: a keepalive marks no load', 'self.load_t = now               # an old run', 'pass  # an old run'),
     (PY, 'ls: delay: a faster console moves the delay', 'judged = [s for s in consoles if s not in fast] if pace and fast else consoles', 'judged = consoles'),
     (PY, 'ls: delay: no floor under a lowering', 'k = min(min(held) - 1 - LS_LOWER_SPARE, have - floor)', 'k = min(min(held) - 1 - LS_LOWER_SPARE, have - LS_DELAY_MIN)'),
+    (PY, 'ls: delay: a console the host waits on counts as faster', 'not (last[s] is not None and last[s] > LS_PACE_LAST)', 'True'),
+    (PY, "ls: delay: only a faster console's ask is a floor", 'for s in consoles if self.need_hist[s]])', 'for s in consoles if self.need_hist[s] and s not in judged])'),
+    (PY, 'ls: delay: every floor less the margin', '- LS_DELAY_MARGIN * (s not in judged)', '- LS_DELAY_MARGIN'),
+    (PY, 'ls: delay: an ask is a floor for ever', ' and r.next - links[s]["wait_run"] < LS_FLOOR_RUNS:', ':'),
     (PY, 'ls: delay: a lowering that held is put back', 'self.lowered = None         # a whole window', 'pass  # a whole window'),
     (PY, 'room rules: drain: never reads before the silence', '        if quiet():\n            self.L.drain_saturn()', '        if quiet():\n            pass'),
     (PY, 'room rules: drain: the server reads nothing', '            if not ready:\n                return\n            self._read()', '            if not ready:\n                return\n            return'),
@@ -781,6 +809,12 @@ MUTATIONS = [
     (PY, "replay: no checkpoint lines", "        if row != self.prev or not self.n % LS_DIGEST_EVERY:", "        if row != self.prev:"),
     (PY, "replay: a state hash logged against the next run", 'self.hash_log.write("%d %02x\\n" % (r, v))',
      'self.hash_log.write("%d %02x\\n" % (r + 1, v))'),
+    (PY, "lt: an unchanged peer list wakes every step",
+     "max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake)", "self.peers_at + LT_PEERS_MIN_S"),
+    (PY, "lt: a stale peer's flag waits for the resend", "min([self.peers_at + LT_PEERS_S] + stale)",
+     "self.peers_at + LT_PEERS_S"),
+    (PY, "lt: a peer list change waits for the wake", "        if now >= self.peers_at + LT_PEERS_MIN_S:\n            body",
+     "        if now >= max(self.peers_at + LT_PEERS_MIN_S, self.peers_wake):\n            body"),
 ]
 
 LAB_ENV = {LW: "LABWIRE_UNDER_TEST", NLC: "NLC_UNDER_TEST", LTC: "LTC_UNDER_TEST"}
@@ -810,6 +844,8 @@ def main():
                 mods = ["test_switch"]
             elif what.startswith("ls:"):
                 mods = ["test_lockstep"]
+            elif what.startswith("lt:"):
+                mods = ["test_linktest"]
             elif what.startswith("web:"):
                 mods = ["test_web"]
             elif what.startswith("rooms:"):

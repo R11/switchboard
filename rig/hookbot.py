@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """A headless console that plays a lockstep session as patches/bomberman/hook.c does, behind a modeled call
-(rig/modemline.py): one run a field (59.94 a second), frozen while it waits for a bundle; up packets by the hook's rules
+(emu/modemline.py): one run a field (59.94 a second), frozen while it waits for a bundle; up packets by the hook's rules
 (A5 until a span of 0, A6 until a RATE, then A4 with LEAD); bundles parsed byte for byte with its 32-bundle window. The
 down stream crosses the line, then the Saturn's modem hands it to a 16550 at the call's DTE rate, and the FIFO is read
 once a field (the pad read and the step come together) and continuously while waiting, so a field that receives more
 than 16 bytes overruns, as the hook's FIFO does."""
 
+import os
 import socket
+import sys
 import time
 
-from modemline import ModemLine, Uart16550
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "emu"))
+from modemline import ModemLine, Uart16550  # noqa: E402
 
 SYNC, SPAN, UPSYNC2, RATE, UPSYNC3, RESET = 0xA5, 0xA7, 0xA6, 0xA8, 0xA4, 0xA9
 NONE, EVERY, LEAVING = 31, 0x20, 0x80

@@ -25,6 +25,7 @@ if [ -n "$HOST" ]; then
     ssh "$HOST" 'rm -rf /tmp/sbhelper-install && mkdir /tmp/sbhelper-install'
     scp -q "$HERE/install-dreampi.sh" "$HERE/sbhelper.py" "$HERE/dreampi_answer.py" "$HOST:/tmp/sbhelper-install/"
     [ -d "$HERE/themes" ] && scp -qr "$HERE/themes" "$HOST:/tmp/sbhelper-install/"
+    for f in "$HERE"/labwire.py "$HERE"/lab_*.py "$HERE"/../games.json; do [ -f "$f" ] && scp -q "$f" "$HOST:/tmp/sbhelper-install/"; done
     exec ssh "$HOST" "sudo bash /tmp/sbhelper-install/install-dreampi.sh ${flags[*]-}; rc=\$?; rm -rf /tmp/sbhelper-install; exit \$rc"
 fi
 
@@ -185,6 +186,15 @@ if [ -d "$HERE/themes" ]; then
         say "installed $DEST/themes/$(basename "$t")"
     done
 fi
+
+# lab mode's files (#20): read only when the helper runs with --lab, so a change to them needs no restart
+# and the pinned games.json its S0 gate checks against (--lab-games-json's default: beside sbhelper.py)
+for f in "$HERE"/labwire.py "$HERE"/lab_*.py "$HERE"/games.json "$HERE"/../games.json; do
+    [ -f "$f" ] || continue
+    cmp -s "$f" "$DEST/$(basename "$f")" && continue
+    install -m 644 -o "$SB_USER" -g "$(id -gn "$SB_USER")" "$f" "$DEST/$(basename "$f")"
+    say "installed $DEST/$(basename "$f")"
+done
 
 unit="[Unit]
 Description=Saturn switchboard helper (dial $CODE)

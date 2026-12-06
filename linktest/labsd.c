@@ -9,7 +9,7 @@
 #include "nlc.h"
 #include "satcmd.h"
 
-#define REC_MAX      (256u * 1024u)
+#define REC_MAX      (255u * 1024u)
 #define FILE_MAX     (4u * 1024u * 1024u)
 #define WRITES       8               /* 2 KB writes in one window */
 #define CHUNK        2048u
@@ -177,9 +177,10 @@ static void card_facts(void)
     memcpy(s_path + o, ".LAB", 5);
     if (!lab_card.aether) return;
     if (s_stat("/aether/ONLINE.MAN", &size, &attr)) return;
+    if (size > LAB_MAN_MAX) { lab_card.man_status = LAB_MAN_TOO_BIG; return; }     /* 13: a writer's bug */
     int fd = s_open("/aether/ONLINE.MAN", FA_READ);
     lab_card.man_status = LAB_SD_ERROR;
-    if (fd < 0 || size > LAB_MAN_MAX) { if (fd >= 0) s_close(fd); return; }
+    if (fd < 0) return;
     uint32_t got = 0;
     while (got < size) {
         int r = s_read(fd, lab_man() + got, size - got < CHUNK ? size - got : CHUNK);

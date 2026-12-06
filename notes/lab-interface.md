@@ -35,7 +35,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 | Type | Name | Body after session |
 |---|---|---|
 | 20 | LAB_STEP | seq u16, sstep u8 (0-8 = S0-S8), probe u8, attempt u8, H-stamp, budget s u16, params len u16 + params |
-| 21 | LAB_ABORT | seq u16 (FFFF: whatever runs), reason u8 |
+| 21 | LAB_ABORT | seq u16 (FFFF: whatever runs), reason u8 (1 this step; 2 the session stopped, as the S0 gate does: seq FFFF, and the disc's screen says so. Its pending SDREQ still gets its window, so the record holds what the gate stopped on) |
 | 22 | LAB_PING | n u16, H-stamp |
 | 23 | LAB_GRANT | seq u16 (the result or SDREQ being answered), window ms u16 (0: an ack only, no write now) |
 | 24 | LAB_LOAD | blob u8, total u16, off u16, piece (at most 512 bytes) |
@@ -52,7 +52,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 | 2C | LAB_SDDONE | status u8, bytes u32, commands u16, fields during u16, slowest command (fields u16, frt u16), overruns during u16 |
 | 2D | LAB_DATA | off u32, bytes: LAB_GET's answer |
 
-**Status codes (ACK and RESULT):** 0 ok, 1 aborted (helper), 2 aborted (button B on the console), 3 budget spent, 4 unsupported probe, 5 bad params, 6 busy, 7 blob missing or bad CRC (arg: the first missing offset), 8 call lost, 9 helper silent, 10 SD error, 11 no Satiator, 12 manifest absent.
+**Status codes (ACK and RESULT):** 0 ok, 1 aborted (helper), 2 aborted (button B on the console), 3 budget spent, 4 unsupported probe, 5 bad params, 6 busy, 7 blob missing or bad CRC (arg: the first missing offset), 8 call lost, 9 helper silent, 10 SD error, 11 no Satiator, 12 manifest absent, 13 manifest too big (over 4,096 B: a writer bug).
 
 **Common result block (30 bytes):**
 - the step's start and end S-stamps;
@@ -60,7 +60,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 - ticks per field ×16 u32: the FRT's referent, calibrated against video fields;
 - longest UART service gap in ticks u16 (C4);
 - drawing ticks in the step u32 (C4);
-- overruns u16, framing u16, bad packets u16.
+- overruns u16, framing u16, bad packets u16 (a counter a new call reset, as a DIAL's, counts from that call).
 
 ### Probes
 
@@ -74,7 +74,16 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 | 05 XOR | C3 | k u8 (frames per group), bytes per frame u8, groups u16 | ticks per repair (min, median, max; φ/8), empty-loop ticks, repaired-correctly count |
 | 06 SEAT | W1-W3, W6 (Saturn side), C4 | §3 | §3 |
 | 07 EXIT | S6/S7 hand-off | why u8 | none (the disc sends BYE, then goes back to the front, as Exit does today) |
-| 08 END | S8 | none | the totals; the disc then shows the summary screen |
+| 08 END | S8 | done u16, steps u16: the helper's checker, attempts done of all its attempts before END, sent or not (absent: none) | the totals; the disc then shows the summary screen (below) |
+
+**The summary screen** (rehearsal 2, O4) counts only the steps before END, each line saying what it counts:
+- `SUMMARY of the steps before END`
+- `DISC: ran N, status ok K, unacked U`: as END's body, the steps the disc ran (an attempt it refused at its ACK, or
+  one the helper never sent, is not one) and those whose RESULT was status 0; results unacked over the session.
+- `HELPER CHECK: D of A attempts passed`: END's params, every attempt the helper made before END and those its checker
+  passed. check.jsonl has one entry per attempt (one the checker never saw, such as a step with no RESULT, has
+  `checked` false and `ok` false), so its entries before END are A and their ok ones D. summary.json's `before_end`
+  holds both counts with these labels. They differ only by the attempts the disc never ran.
 
 C5 is not a step; it comes from the stamps of every step (§4). The disc's own pads in DECODE, XOR and SEAT come from the helper (LAB_LOAD, checked by CRC32), so the helper's encoder is the reference. The disc's CRC32 of what it decoded is the independent second path.
 
@@ -97,7 +106,7 @@ C5 is not a step; it comes from the stamps of every step (§4). The disc's own p
 
 SEAT params:
 - wire u8 (1 = `lsnet.h` as compiled: today's bundles; wire 2 is the #20 compact coding once it lands in lsnet.h, run beside wire 1 in one session if ready, §8);
-- seats u8 (10), my seat u8, padw u8 (2);
+- seats u8 (10 or 4, the two configs below), my seat u8, padw u8 (2);
 - reads per field u8 and second-read offset u16 (as FIFO, so S5 can use C1's answer);
 - fields u32;
 - silence end, fields u16;
@@ -106,7 +115,7 @@ SEAT params:
 
 **What the disc runs:** `lsnet.h`'s own parser and sender, compiled with `LS_SEATS 10`, `LS_PADW 2`, v3 up packets (LEAD included), and `ls_rx` called at the read schedule given. So what is measured is the code the hooks run.
 - **One run per field.** A field whose run has no bundle yet is a stall field (the hook's wait), and the step resumes when the bundle arrives.
-- **The hash** is CRC32 over every applied run's 10 pads. Its low 6 bits go up every 4th run, as `ls_hash` does in a hook.
+- **The hash** is CRC32 over every applied run's 10 pads (all of `LS_SEATS`, whatever the seats param: a 4-seat window's seats 4-9 are 0 in it, and the helper's W6 hash pads its rows the same way). Its low 6 bits go up every 4th run, as `ls_hash` does in a hook.
 - **Ending:** RESET (A9 52 53 9E) must never be sent in S5. The window ends by count or silence.
 
 | Result | Data id |
@@ -117,6 +126,21 @@ SEAT params:
 | runs applied, last run, presses decoded per seat (0-to-1 bit edges, 10 × u32), presses sent up | W3 |
 | CRC32 every hash period (in the SD record; the last 8 in the result) | W6 |
 | longest service gap, drawing ticks | C4 |
+
+**S5's runs** (#20, 19:03Z and 22:58Z; helper side, nothing new on the disc): two seat configs, 10 seats (2 real + 8 virtual, seat 9 a watcher) and 4 seats (2 real + 2 virtual), each run with the input delay **adaptive**, then **fixed 12**, then **fixed 15**, all six on the same lines (one virtual-seat profile, `typical`, and the same traces). The modes are the room's `RO_DELAY` ones, with no new setting: fixed N holds the delay at N for the whole window (the room's `DM_FIXED` freezes a measured delay instead; the lab compares against a set N, as agreed), and adaptive is a model of #28's ask on the lab's timeline (`helper/lab_seats.py` says how; the two lab helpers change it at the same run, lab console A deciding). Every row of the helper's `seats.jsonl` carries `seats`, `delay_mode` and `delay` (the delay of the sample its console takes then), and each window's result carries the mode, its first delay, every change and the runs played at each delay.
+
+| Step | seats | delay |
+|---|---|---|
+| S5 10 seats adaptive | 10 | adaptive (from `LS_DELAY`, 4) |
+| S5 10 seats fixed 12 | 10 | 12 |
+| S5 10 seats fixed 15 | 10 | 15 |
+| S5 4 seats adaptive | 4 | adaptive |
+| S5 4 seats fixed 12 | 4 | 12 |
+| S5 4 seats fixed 15 | 4 | 15 |
+
+Each is 5 min (18,000 fields), so S5 takes 30 min of windows, 15 more than the three 10-seat profiles it replaces (the agreed +15-20 min). The three profiles' coverage (good, typical, bad) is traded for the delay comparison; a plan file can give any S5 step another profile.
+
+**The plan file** (`--lab-plan FILE`): a JSON list. A string names a step of the full plan to run (kept in the full plan's order; anything not named is left out). An object sets an S5 step's own settings: `{"step": "S5 4 seats fixed 12", "seats": 4, "mode": "fixed", "delay": 12, "profile": "typical"}` (seats 10 or 4; mode `adaptive` or `fixed`; delay 1-30, fixed only; any key left out stays the full plan's). An object naming a step the full plan does not have adds an S5 step with those settings, after the full plan's S5 steps, in the file's order. Anything else (an unknown name, settings on a step that is not S5, a key not listed) stops the helper with the entry named.
 
 **For the SD record only (§5):** per run, the field and frt when its bundle's check byte was read, the field it was applied, and the S-stamp of its up packet. That is 10 bytes a run, about 180 KB for 5 min. The helper logs its own per-run H-stamps, and the two join on the run number. lsnet's wire carries no stamps, so S5 traffic is byte-for-byte what a hook gets. W4, W5 and W7 are helper-side.
 
@@ -129,7 +153,7 @@ SEAT params:
   - The polled count is kept beside it, and every result reports their difference as "fields missed". That is a second path: if it is non-zero outside SD windows, the readout is wrong, not the line.
   - The interrupt's cost is measured once in S4, as C4 with it on and off.
 - **H, the helper:** CLOCK_MONOTONIC ns.
-- **W, wall time:** CLOCK_REALTIME ns, disciplined by NTP. The helpers log (H, W) pairs with the NTP offset and its uncertainty (that part is theirs).
+- **W, wall time:** CLOCK_REALTIME ns, disciplined by NTP. The helpers log (H, W) pairs with NTP's offset, root distance and jitter as data, never as a check (#20, 19:43Z).
 
 **Stamped packets (lab mode only):**
 
@@ -159,7 +183,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 - **S accuracy (continuous polling):** the true arrival is bracketed by the service gap before the read, reported as the step's longest gap (C4).
 - **S accuracy in raw windows read once or twice a field (C1, S5):** the stamp is when the game would see the byte. The true arrival is only known to within that read interval (16.7 or 8.3 ms). This is deliberate, not a flaw.
 - **C5 (drift):** the slope of S fields against H ns, fitted on the lower envelope of the PONG and B5 samples, per call (each call has its own delay floor). At an 80 min session with a stable floor of a few ms, that is about 1 ppm. The fit itself will state its spread.
-- **The split of the modem leg by direction has no referent.** The Saturn and its helper share no clock, so the offset between S and H cancels only in the round trip. For L2 we report each direction's delay *variation* (its delay minus its own minimum), which is exact, and the round-trip minimum. Any absolute up/down split (e.g. half each) is labelled uncalibrated (agreed, §8). Helper↔helper one-way delays are NTP-mapped, within the run's 2 ms uncertainty rule.
+- **The split of the modem leg by direction has no referent.** The Saturn and its helper share no clock, so the offset between S and H cancels only in the round trip. For L2 we report each direction's delay *variation* (its delay minus its own minimum), which is exact, and the round-trip minimum. Any absolute up/down split (e.g. half each) is labelled uncalibrated (agreed, §8). The helper↔helper leg gets the same treatment (#20, 19:43Z): H1's round trip and each direction's variation, a linear drift removed, with no absolute one-way delay claimed; R2's validity check is the drift rate between the Pis, fitted from H1 over the run, under 50 ppm, else the run is flagged in summary.json (still bundled).
 
 ## 5. The SD record
 
@@ -194,7 +218,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 
 **Write points:** after each step's RESULT is granted, before EXIT, at END, and after every 5-minute S5 profile.
 
-**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 256 KB (§7). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
+**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 255 KB (§7). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
 
 ## 6. The S0 gate: IDENT's result
 
@@ -225,7 +249,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 **The lab adds at most:**
 - 24 KB of code (lsnet.h at 10 seats, the probes, the Satiator file calls);
 - 8 KB of state;
-- the 256 KB record buffer;
+- the 255 KB record buffer;
 - 32 KB of blobs (LAB_LOAD).
 
 That ends below 0x06070000, leaving over 500 KB under the stack.
@@ -294,12 +318,12 @@ Where sections 1-7 left a choice open, the disc does the following. Each is a re
 |---|---|
 | IDENT | version len+bytes, commit len+bytes, LT_GO ver u8 (2), lab ver u8, lab caps u32, wire u8, Satiator u8 (1 present, 2 none, 0 unknown), firmware len+bytes, `/aether` u8, manifest status u8, length u16, CRC32 u32, bytes. RESULT status: 0, 11 no Satiator, 12 no manifest, 10 read error, 3 budget |
 | LINE | up bytes, down bytes, up packets, down packets, lost, resent, not sent, CTS-low fields (FFFFFFFF: CTS never seen high), all u32; round trip n u16 (samples seen, saturating), min, median, p90, p99, max u16 in 1/256 field. Stamped: from B5's tx stamp to its B6's rx stamp; unstamped: whole fields × 256 |
-| DIAL | setup u8, n u8; per command in list order: flags u8, result u8 (0 none, 1 OK, 2 ERROR, 3 CONNECT, 4 NO CARRIER), response len u8 + every line the modem sent, each ending `\n` (at most 200); CONNECT line len+bytes; fields ATD → CONNECT u16; fallback u8. Status 8 when no helper answered |
+| DIAL | setup u8, n u8; per command in list order: flags u8, result u8 (0 none, 1 OK, 2 ERROR, 3 CONNECT, 4 NO CARRIER), response len u8 + every line the modem sent, each ending `\n` (at most 200); CONNECT line len+bytes; fields ATD → CONNECT u16 (the interrupt's count; FFFF: not measured); fallback u8; fields the dial's blocking modem I/O kept from the polled count i16 (the checker exempts exactly these from "fields missed"). Status 8 when no helper answered |
 | FIFO | steps done u8; per step: bytes taken u32, pattern bytes lost u32 (counted mod 64 per gap), overruns u16, fields with an overrun u16, most in one read u8, histogram of bytes per read 0-48 (49 × u16) |
 | DECODE | frames u16; min, median, max u16 (φ/8 per run; the runs of one span share its packet's time); total ticks u32; empty-loop ticks u16 (fewest of 8); CRC32 u32 of the first repeat's decoded pads (`seats` × 2 bytes per run) |
 | XOR | min, median, max u16 (φ/8 per repair); empty-loop ticks u16 (fewest); repaired correctly u16; groups u16 |
 | SEAT | bytes per field histogram 0-63 (64 × u16), mean ×100 u16, p99 u16, max u16; overruns u16, fields with an overrun u16, RX_BAD u16; stall fields u32, stalls u16, longest u16, listed u8 + listed × {run u32, field u32, fields u16}; runs applied u32, last run u32, seats u8 + presses per seat (u32 each), presses sent up u32; hashes u16, last n u8 + n × u32; longest gap between reads u16 (φ/128); drawing ticks u32 (0: nothing is drawn in a window); RESETs seen u8; ended u8 (0 by count, 1 by silence) |
-| END | steps u16, ok u16, results unacked u16, SD bytes written u32, windows u16, SD errors u16, bytes still waiting u32 |
+| END | steps u16, ok u16, results unacked u16, SD bytes written u32, windows u16, SD errors u16, bytes still waiting u32 (what was buffered when END's body was made: the last window's SDW record, END's own STEP record, and any RESULT never granted a window, such as an aborted step's stale one. END's own window writes it with the END record and END's RESULT, so its SDDONE bytes are exactly waiting + 25 + END's RESULT records; the helper's checker holds END to that. Rehearsal 2, O3: A 212 + 25 + 68 = 305 B, B 68 + 25 + 68 = 161 B, as the windows said) |
 | EXIT | no RESULT: ACK with flag 02, the SD window, then BYE and the front |
 
 **LAB_SDDONE's `commands`** counts every Satiator call in the window: the knock, info, stat, mkdir, open, seek, each
@@ -313,6 +337,9 @@ field low 16, up packet's field low 16, frt} (FFFF FFFF: no up packet that run);
 u16, then CRC32 u32 each. SDW: LAB_SDDONE's body after the session. NOTE: what u8 (1 call lost, 2 redial, 3 helper
 silent, 4 B abort, 5 result unacked, 6 BULK dropped, 7 RESET seen in S5, 8 EXIT), arg u32, S-stamp. END: END's body.
 
-**Memory (release build):** image 72,569 B at 0x06010000, RAM ends at 0x0606FFD8: the 256 KB record buffer, 32 KB of
+**Memory (release build):** image 73,105 B at 0x06010000 (73,221 B since rehearsal 2), RAM ends at 0x0606FE70: the 255 KB record buffer, 32 KB of
 blobs, and the lab's state fit under 0x06070000 (the Makefile refuses a build that does not). R16 and R17 fit by
-keeping 640 timing samples (1,280 B, was 768) and logging S5's runs in BULKs of 120 (was 150): 40 B are left.
+keeping 640 timing samples (1,280 B, was 768) and logging S5's runs in BULKs of 120 (was 150); the polled field wait
+(irq 0) took 32 B more, leaving 8 B. The rehearsal 1 fixes (N1-N3, N6, N7, N11, N12) took 508 B more; the record
+buffer went from 256 KB to 255 KB to make room, and 524 B are left. Rehearsal 2's fixes (N3's polled edge after
+labclk_next_field, O4's summary lines) took 124 B more: RAM ends at 0x0606FE70, 400 B left.

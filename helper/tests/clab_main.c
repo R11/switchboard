@@ -4,14 +4,20 @@
  *   card DIR | nocard         the Satiator's SD folder, or none
  *   ctrl HEX                  an LT_CTRL head (type, body) for lab_ctrl, as svc() passes it
  *   stamped HEX               a B6 or B7 packet's sync then head, for lab_stamped_rx
- *   poll [N]                  lab_poll() N times, a field apart
+ *   poll [N]                  lab_poll() N times, a field apart (a tick_quiet before each, as the main loop)
  *   line N                    the line brings N bytes a field from now on
  *   send HEX / sendat F HEX   bytes on the line, now or from F fields from now
+ *   atd N | dialblock N        lt_redial's ATD -> CONNECT fields (4294967295: not measured), and the fields its
+ *                             blocking modem I/O keeps from the polled count
+ *   errors O F B NO NF NB      the link test's overruns, framing errors and bad packets now, and after a redial
+ *   draw                      lab_draw: "ROW row colour text" each
  *   press | dcd 0/1 | now | mark NAME (prints "MARK NAME") | exists PATH (in the card: "EXISTS 0/1")
  *   crc HEX | seal TYPE HEX | stats V... | hist V... | span FA TA FB TB TPF16 | padat RUN HEX | rand SEED N
  *                             labwire.c's pure functions, one answer line each
+ * The interrupt counts a field at its edge; the polled count (g_frames) at the next tick_quiet, as on the Saturn.
  * stdout: "TX hex" (every control head sent), "PKT hex" (lt_queue), "UP hex" (UART writes since the last command),
- * "F field frt", "EXIT", "REDIAL". */
+ * "F field frt", "EXIT", "REDIAL", "SAY colour text", "PARSER 1" (the stream parser set to lab mode, a packet in
+ * progress dropped). */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,12 +39,14 @@
 
 uint32_t g_frames, g_fps = 60;
 volatile uint32_t lab_fields;
+static uint32_t s_edges;            /* field edges the polled count has not seen yet: tick_quiet sees them */
 volatile uint8_t lab_clk_on;
 static uint64_t s_now, s_field_at;
 static uint8_t s_fifo[16], s_fn, s_oe, s_dcd = 1, s_press;
 static uint8_t s_line[1 << 16];
 static uint64_t s_line_t[1 << 16], s_line_last;
-static uint32_t s_ln, s_lh, s_per_field = 24, s_rx_bytes;
+static uint32_t s_ln, s_lh, s_per_field = 24, s_rx_bytes, s_atd = 600, s_dial_block;
+static uint32_t s_err[3], s_err_call[3];    /* the link test's oe, fe, bad; and what a new call's start leaves */
 static uint8_t s_up[1 << 16];
 static uint32_t s_upn;
 static saturn_uart16550_t s_uart;
@@ -60,8 +68,8 @@ static void advance(uint32_t ticks)
     }
     while (s_now - s_field_at >= FIELD) {
         s_field_at += FIELD;
-        lab_fields++;
-        g_frames++;
+        lab_fields++;               /* the interrupt counts the field at once */
+        s_edges++;
     }
 }
 
@@ -120,7 +128,7 @@ void labclk_put(uint8_t* b, int* o)
 uint32_t labclk_tpf16(int restart) { (void)restart; return FIELD * 16u; }
 void labclk_fast(int on) { (void)on; }
 void labclk_next_field(void) { uint32_t f = lab_fields; while (lab_fields == f) advance(16); }
-void tick_quiet(void) { advance(40); }
+void tick_quiet(void) { advance(40); g_frames += s_edges; s_edges = 0; }
 void tick(void) { tick_quiet(); }
 bool before(uint32_t d) { return (int32_t)(g_frames - d) < 0; }
 
@@ -142,11 +150,16 @@ void lt_ctl(uint8_t type, const uint8_t* body, int n)
     hex("TX", h, n + 1);
 }
 void lt_ctl_head(const uint8_t* head, int n, uint8_t* pkt) { (void)pkt; hex("TX", head, n); }
-void lt_counts(lt_counts_t* c, int restart) { (void)restart; memset(c, 0, sizeof(*c)); }
+void lt_counts(lt_counts_t* c, int restart)
+{
+    (void)restart;
+    memset(c, 0, sizeof(*c));
+    c->oe = s_err[0]; c->fe = s_err[1]; c->bad = s_err[2];
+}
 uint16_t lt_presses(void) { uint16_t p = s_press ? 1 : 0; s_press = 0; return p; }
-void lt_say(int colour, const char* m) { (void)colour; (void)m; }
+void lt_say(int colour, const char* m) { printf("SAY %d %s\n", colour, m); }
 void lt_draw(void) {}
-void lt_parser_lab(int on) { (void)on; }
+void lt_parser_lab(int on) { printf("PARSER %d\n", on); }
 void lt_on_echo(uint8_t seq, uint16_t t) { (void)seq; (void)t; }
 void lt_on_peer(uint8_t idx, uint8_t seq, uint16_t t, uint8_t flags) { (void)idx; (void)seq; (void)t; (void)flags; }
 void lt_line_begin(uint16_t size, uint8_t rate, uint8_t dir, uint8_t mode) { (void)size; (void)rate; (void)dir; (void)mode; }
@@ -158,14 +171,21 @@ int lt_redial(uint8_t ec, uint8_t comp, uint8_t mod, uint8_t rep, uint32_t* atd,
     (void)ec; (void)comp; (void)mod; (void)rep;
     printf("REDIAL\n");
     if (lab_dial_hook) lab_dial_hook();
-    *atd = 600;
+    lab_fields += s_dial_block;         /* the interrupt counts on while the polled count waits in the dial */
+    memcpy(s_err, s_err_call, sizeof(s_err));      /* reset_test() on the new call, and its own errors */
+    *atd = s_atd;
     *fell = 0;
     return 1;
 }
 const char* lt_connect_line(void) { return "CONNECT 14400/LAPM"; }
 int lt_modem_open(void) { return 1; }
 void lt_exit(void) { printf("EXIT\n"); }
-void scr_row(int row, int col, int colour, const char* s) { (void)row; (void)col; (void)colour; (void)s; }
+static int s_rows;                  /* "draw": scr_row prints its rows */
+void scr_row(int row, int col, int colour, const char* s)
+{
+    (void)col;
+    if (s_rows) printf("ROW %d %d %s\n", row, colour, s);
+}
 nlc_result_t nlc_cmd_text(const char* cmd, char* info, int info_max, char* text, int text_max)
 {
     (void)info; (void)info_max;
@@ -310,13 +330,19 @@ int main(void)
         else if (!strncmp(line, "stamped ", 8)) { int n = unhex(a, b); lab_stamped_rx(b[0], b + 1, n - 1); }
         else if (!strncmp(line, "poll", 4)) {
             int n = atoi(a) > 0 ? atoi(a) : 1;
-            for (int i = 0; i < n; i++) { lab_poll(); labclk_next_field(); }
+            for (int i = 0; i < n; i++) { tick_quiet(); lab_poll(); labclk_next_field(); }
         } else if (!strncmp(line, "line ", 5)) s_per_field = (uint32_t)atoi(a);
         else if (!strncmp(line, "send ", 5)) { int n = unhex(a, b); line_add(s_now, b, n); }
         else if (!strncmp(line, "sendat ", 7)) {
             int f = atoi(a), n = unhex(strchr(a, ' ') + 1, b);
             line_add(s_field_at + (uint64_t)f * FIELD, b, n);
         } else if (!strncmp(line, "press", 5)) s_press = 1;
+        else if (!strncmp(line, "draw", 4)) { s_rows = 1; (void)lab_draw(4); s_rows = 0; }
+        else if (!strncmp(line, "atd ", 4)) s_atd = (uint32_t)strtoul(a, 0, 10);
+        else if (!strncmp(line, "dialblock ", 10)) s_dial_block = (uint32_t)atoi(a);
+        else if (!strncmp(line, "errors ", 7))
+            sscanf(a, "%u %u %u %u %u %u", &s_err[0], &s_err[1], &s_err[2], &s_err_call[0], &s_err_call[1],
+                   &s_err_call[2]);
         else if (!strncmp(line, "dcd ", 4)) s_dcd = (uint8_t)atoi(a);
         else if (!strncmp(line, "mark ", 5)) printf("MARK %s", a);
         else if (!strncmp(line, "exists ", 7)) {

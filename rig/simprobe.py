@@ -1,4 +1,4 @@
-"""rig/beetle_probe.py (worker_probe.py, no cartridge) for rig/simtime.py, plus {"modem_set": {attr: value}}: the call's
+"""emu/beetle_probe.py (worker_probe.py, no cartridge) for rig/simtime.py, plus {"modem_set": {attr: value}}: the call's
 UART state a switchboard front stage would have left (divisor, DCD), set on the modem model directly; and each reply's
 "hz", the CPU clock the modem's ticks count."""
 import os
@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SRC = Path(os.environ.get("PROBE_SRC", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/scripts/"
-                                       "link-probe/worker_probe.py"))
+SRC = Path(os.environ.get("PROBE_SRC") or
+           Path(os.environ["KIT_RIG"]).parent / "scripts" / "link-probe" / "worker_probe.py")
 ANCHOR = "   if b'jit' in v[i].key:opts[v[i].key]=b'disabled'\n"
 CART = "   if v[i].key==b'beetle_saturn_cart':opts[v[i].key]=b'None'\n"
 SET_AT = "  if 'rx_capacity' in q:\n"
