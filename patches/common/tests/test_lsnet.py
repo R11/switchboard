@@ -292,6 +292,21 @@ class Safeguards(unittest.TestCase):
         _, _, end = h.run(2, ["v 1 1 0", "dcdseq 1110 00", "wait"])
         self.assertEqual((end["in_wait"], end["after"]), (4, 0))
 
+    def test_a_hold_keeps_its_run_says_waiting_and_leaves_the_uart_alone(self):
+        """ls_hold (a watcher's step released before its own load is done): done() asked until it says yes, waiting
+        said at every ask and not after, no UART access, and the run's bundle is still the next one played."""
+        h = Hook(self.tmp, 2, 2, safe=True)
+        rows = [bytes([0xFF] * 4), bytes([0x12, 0x34, 0, 0])]
+        for n in (1, 5):
+            with self.subTest(asks=n):
+                out = subprocess.run([h.exe], input="seats 2\nv 1 1 0\n%s\nhold %d\ntake\n" % (
+                    "\n".join(rx(stream(rows, 2))[::2]), n), stdout=subprocess.PIPE, universal_newlines=True,
+                    check=True).stdout.split("\n")
+                hold = [int(x) for x in next(l for l in out if l.startswith("H ")).split()[1:]]
+                self.assertEqual(hold, [n, n, 0, 0, 2])
+                self.assertEqual([l for l in out if l.startswith("B ")], ["B 0 ffffffff", "B 1 12340000"])
+                self.assertEqual(next(l for l in out if l.startswith("E ")).split()[-1], "0")
+
 
 class TransportSlot(unittest.TestCase):
     """LS_PADW LS_TRANSPORT (WarCraft II's library): a 12-byte slot of the game's own bytes per seat, never a pad. The

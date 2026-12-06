@@ -72,7 +72,10 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   2, every other task runs), and once this console's stream is ready it sends pad 0xFF; the wait ends at the first
   bundle with 0xFF in every seat (the host puts 0xFF in every seat without a console, empty or a bench player, while
   any console sends it). Every console therefore plays the same runs with the same pads through the wait, however long
-  its own drive took (watching consoles too: the helper holds the bundle until they are ready). A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
+  its own drive took. A watching console is safe either way: the helper still holds the bundle until it is ready, and
+  a console released before its own stream is done holds that run's step, interrupts open and every game task frozen,
+  calling the stream task's own pass (server, then its finish at status 5) until the stream is done (lsnet `ls_hold`;
+  with LS_FREEZE the pad read counts no tick meanwhile), then plays the release as the others did. A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
   syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
 - The soft reset is off: the vblank pad read (0x06007150) calls 0x060293A4, which ends in SYS_EXECDMP, when the pads
   it reads hold A+B+C and START; in a session they are every console's, so its literal 0x060071EC points at an rts
@@ -255,6 +258,8 @@ with a frame longer than a field, overlapping; the rest are the next frame's sha
 
 ## Open
 
+- The state check is the RNG alone, which a battle with no COMs never draws: a watcher released 39 steps early (the old
+  hook, harness.py `--replay`) ran 39 steps behind on the battle clock with every check equal. LS_PARTS would add a clock.
 - The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate; 16 of them in v2) is uncalibrated on
   hardware.
 - A packet every run (v3, a short round trip) on a real 14400 line: the rig's line model only.
