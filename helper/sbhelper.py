@@ -282,8 +282,8 @@ LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held
 LS_LOWER_BACKOFF_S = (10.0, 80.0)  # no lowering this long after one was put back; doubles, and resets once one held
 LS_PACE_STALLS = 0.02       # stalled on at most this share of the last LS_LOWER_RUNS runs: the console sets the pace;
                             # one that stalls more beside it is faster than the session and does not move the delay ...
-LS_PACE_LAST = 0.05         # ... unless the host waited on its pad (the last one in) on more than this share of them:
-                            # then its stalls are its own line's, not the session's rate, and it sets the pace too
+LS_PACE_LAST = 0.5          # ... unless the host waited on its pad (the last one in) on this share of its stalls or
+                            # more: then its stalls are its own line's (a delay under its loop), and it sets the pace too
 LS_FLOOR_RUNS = 1800        # a console's ask (its loop) is a floor under any lowering until this many runs after the
                             # wait it was measured on (an ask is only remeasured on a wait: a slow spell's must lapse)
 LS_SLOW_SAMPLES = 3         # round trips in a row past LS_SLOW_RTT before a line counts as slow (one is a host stall)
@@ -4138,18 +4138,20 @@ class Lockstep:
         for s in fresh:
             self.asked[s] = links[s]["waits"]
         have = r.delay_now()
-        # a console faster than the session (stalls past LS_PACE_STALLS beside one that sets the pace) does not move
-        # the delay; when every console stalls (the line is late for all), every one counts
-        # a console the host waits on is never faster than the session, however much it stalls: its stalls are its
-        # own line's (a delay under its loop), and its waits, ask and LEAD must move the delay (#20: a 106 ms line
-        # stalled past 2% at 7 frames, was counted faster, and the delay stayed at its ask less the margin)
+        # a console faster than the session (stalls past LS_PACE_STALLS beside one that stalls no more than that, which
+        # sets the pace) does not move the delay; when no console is that steady (the line is late for all), every
+        # one counts. A faster console's stalls are its clock's and its pads come in early; when the host waits on a
+        # console's pad (the last one in) on LS_PACE_LAST of the runs it stalls on or more, its stalls are its own
+        # line's (a delay under its loop), whatever their share, and its waits, ask and LEAD must move the delay (#20:
+        # a 106 ms line stalled past 2% at 7 frames, was counted faster, and the delay stayed at its ask less the
+        # margin). Its own stalls are the measure: a fixed share of runs would sit between LS_PACE_STALLS and a line
+        # that stalls, and is last in, on 3% of them (#34)
         share = {s: self._stall_share(s, r.next) for s in consoles}
         last = {s: self._last_share(s, r.next) for s in consoles}
         pace = [s for s in consoles if share[s] is not None and share[s] <= LS_PACE_STALLS]
-        fast = [s for s in consoles if share[s] is not None and share[s] > LS_PACE_STALLS and
-                not (last[s] is not None and last[s] > LS_PACE_LAST)]
-        pace += [s for s in consoles if share[s] is not None and s not in pace and s not in fast]
-        judged = [s for s in consoles if s not in fast] if pace and fast else consoles
+        fast = [s for s in consoles if pace and share[s] is not None and share[s] > LS_PACE_STALLS and
+                (last[s] is None or last[s] < LS_PACE_LAST * share[s])]
+        judged = [s for s in consoles if s not in fast]
         if judged != self.paced:
             self.paced = judged
             if fast and pace:

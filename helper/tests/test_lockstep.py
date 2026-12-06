@@ -1283,6 +1283,27 @@ class PaceDelay(AdaptDelay):
         self.assertEqual(r.delay_now(), 10)             # B's whole ask, not 10 - 3 = 7
         self.assertEqual(ls.paced, [0, 1])
 
+    def test_a_console_the_host_waits_on_as_often_as_it_stalls_is_not_faster(self):
+        """R11's #34 review: if the host waits on a console's pad only on the runs it stalls on, a line stalling on
+        3% of runs is last in on 3%: past LS_PACE_STALLS, under a fixed share like 5%. Its own stalls are the measure."""
+        ls, clock = self.ls(7)
+        r = ls.relay
+        self.window(ls, {0: 0, 1: 9})                   # B stalled on 3% of the window ...
+        r.last[1] = 9                                   # ... and the host waited on its pad on those same runs
+        ls.links_of = {0: self.link(4, 1, wait_run=300), 1: self.link(10, 1, wait_run=300)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (10, [0, 1]))
+
+    def test_a_console_is_faster_only_beside_one_that_sets_the_pace(self):
+        """Both stall on half the runs, the host waiting on B's pad: nobody sets the pace, every ask counts (#34)."""
+        ls, clock = self.ls(6)
+        r = ls.relay
+        self.window(ls, {0: 150, 1: 150})
+        r.last[1] = sb.LS_LOWER_RUNS
+        ls.links_of = {0: self.link(14, 1, wait_run=300), 1: self.link(5, 1, wait_run=300)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (14, [0, 1]))     # not A's 14 - 3 = 11
+
 
 class LoopSim:
     """A closed loop around the host's own relay and delay: its LsRelay (put, emit: last-in counted as the host counts
@@ -1546,6 +1567,13 @@ class LowerRule(AdaptDelay):
     def test_a_106_ms_line_settles_where_it_does_not_stall_and_never_drops_to_7(self):
         for seed in (1, 2, 3):
             sim = LoopSim([self.mac(seed), self.mister(seed)], loads=self.LOAD).go(600)
+            self.settles(sim, seed)
+
+    def test_where_the_host_waits_on_a_console_only_as_it_stalls_it_still_settles(self):
+        """R11's premise for #34 (the host's last-in counts are each console's stalls): the Mac at 7 is last in on
+        as few runs as it stalls on, so a fixed share (5%) between LS_PACE_STALLS and that counts it faster."""
+        for seed in (1, 2, 3):
+            sim = LoopSim([self.mac(seed), self.mister(seed)], last="stalls", loads=self.LOAD).go(600)
             self.settles(sim, seed)
 
     def test_after_a_slow_spell_the_delay_comes_back_down(self):

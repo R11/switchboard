@@ -719,8 +719,10 @@ down after a slow spell. A console that waits on a run from a lowering on puts t
 waits 10 s longer (doubling up to 80 s; back to 10 once a lowering is not put back). A console that stalls on more than
 2% of the last 300 runs while another stalls on at most 2% is faster than the session (its clock outruns the others'):
 its waits and LEAD do not move the delay, it asks for its loop without the margin, and that is its floor. Never a
-console whose pad the host waited on (the last one in) on more than 5% of those runs: its stalls are its own line's. With
-a seat's helper older than this (no LEAD) the host never lowers.
+console whose pad the host waited on (the last one in) on half the runs it stalled on or more: its stalls are its own
+line's (a faster console's pads come in early). Its own stalls are the measure, not a fixed share of runs: a line that
+stalls on 3% of runs and is last in on those is past 2% and under any such share (#34). When no console stalls on 2% or
+less, every one counts. With a seat's helper older than this (no LEAD) the host never lowers.
 
 The room's host picks how the delay moves (ROOM_DO 16, the page's Input delay); every member's copy of the room
 carries it and the game's lockstep host acts on it, from the moment it changes, in the bundles alone, so seats, hooks
