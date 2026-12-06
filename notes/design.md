@@ -696,7 +696,10 @@ bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trip
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
 Saturn's waits from the bundle's send to the wait's end: the modem's round trip, which paces the line and its
 go-backs (a wait on a bundle sent before a load or a go-back measures nothing; a wait 10 s after the one before restarts
-the round trip from the lower of the two, so a slow spell's does not outlive it). It also times every bundle's loop
+the round trip from the lower of the two, so a slow spell's does not outlive it; a wait past 1.5 x the round trip is a
+spike and leaves it until waits that slow have gone on for 1 s: a spike's waits come one after another, and once the
+delay covers the line they are its only waits, so smoothed in they took the round trip, the ask and its floor to the
+spike for good). It also times every bundle's loop
 outside the modem: its Saturn's pad reaching it to the bundle that plays that pad coming back from the host (to the
 host, the host's gather, back), less its lead on that frame: how long before the last played pad in its own pad came in
 at the host. LS_BUNDLE's trailer says which pad frame each bundle plays and the seat's lead (the host's own seat reads
@@ -713,11 +716,20 @@ for the rest of the session once it rose past 0.6 s doing so (a line that cannot
 answers with A4 the helper sends A8 every 0.5 s eight times, then every 5 s (an A8 lost to the FIFO while the game boots
 must not leave a v3 hook on every 5th run; an older v2 hook ignores A8). Each helper keeps
 the fewest bundles its hook held over the last 300 runs; when every console's covers only runs from 32 past the last
-change, the host lowers the delay by that fewest - 2 (one bundle spare), down to 2, by leaving out pad frames equal to
-the bundle before them, so no press or release is lost and every console gets the same bundles. A console that waits
-on a run from a lowering on puts the lowering back at once, and the next waits 10 s longer (doubling up to 80 s; back
-to 10 once a lowering is not put back). With a seat's
-helper older than this (no LEAD) the host never lowers.
+change, the host lowers the delay by that fewest - 2 (one bundle spare), by leaving out pad frames equal to the bundle
+before them, so no press or release is lost and every console gets the same bundles. It never lowers below 2, nor below
+any console's ask for 1800 runs (30 s) after the wait that measured it: LEAD's fewest over a quiet 300 runs is no
+measure of a jittery line's tail, and the ask is (#20: a 106 ms line, asking 10, was lowered to 7 and stalled 8 times a
+second there). An ask is remeasured only on a wait, so after 30 s with none it lapses and LEAD alone brings the delay
+down after a slow spell. A console that waits on a run from a lowering on puts the lowering back at once, and the next
+waits 10 s longer (doubling up to 80 s; back to 10 once a lowering is not put back). A console that stalls on more than
+2% of the last 300 runs while another stalls on at most 2% is faster than the session (its clock outruns the others'):
+its waits and LEAD do not move the delay, it asks for its loop without the margin, and that is its floor. Never a
+console whose pad the host waited on (the last one in) on half the runs it stalled on or more: its stalls are its own
+line's (a faster console's pads come in early). Its own stalls are the measure, not a fixed share of runs: a line that
+stalls on 3% of runs and is last in on those is past 2% and under any such share (#34). One counted faster stays so until
+the host waits on it on as many runs as it stalls on: at its floor it is late on its loop's tail, and must not flip to
+setting the pace (+3 frames) and back. When no console stalls on 2% or less, every one counts. With a seat's helper older than this (no LEAD) the host never lowers.
 
 The room's host picks how the delay moves (ROOM_DO 16, the page's Input delay); every member's copy of the room
 carries it and the game's lockstep host acts on it, from the moment it changes, in the bundles alone, so seats, hooks
