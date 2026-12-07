@@ -10,6 +10,8 @@ Disc: Winter Heat (USA) MK-81129 V1.001 (19980105), NAS `mister/Saturn/Winter He
 ./build.sh                                                            # build/hook.bin (DIAG=1: the bench dump)
 HARNESS=1 ./build.sh && WH_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook    # rig/lsharness.py
 $RIG/.venv/bin/python ../../rig/whphase.py LSH.cue OUT [--spin 300000]          # the phase test (HARNESS=1)
+../../rig/whphase-8257e3d.sh "SRC.cue" OUT                            # its failing half: 8257e3d's hook
+../../rig/whwipe.sh "SRC.cue" OUT [--runs 12000]                      # the frame work in FRT ticks, wipes
 /usr/bin/python3 -I mkwh.py "SRC.cue" OUT --name SBWH4                # XBAND layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBWH4.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
     --save WINTER_HEAT:002FC000:8C8
