@@ -370,7 +370,9 @@ class FakeDisc:
         elif probe in (lw.P_FIFO, lw.P_SEAT):
             total = p["fields"] if probe == lw.P_SEAT else p["steps"] * p["fields_per_step"]
             silence = (p.get("silence") or 180) * FIELD_S if probe == lw.P_SEAT else 3.0
-            self.raw = dict(seq=seq, probe=probe, p=p, until=now + total * FIELD_S, last=now, per_field={},
+            # seat_fps: a SEAT window ends on the console's own field count (labseat.c), a slower console's later
+            per = self.fs() if probe == lw.P_SEAT and self.cfg.get("seat_fps") else FIELD_S
+            self.raw = dict(seq=seq, probe=probe, p=p, until=now + total * per, last=now, per_field={},
                             silence=silence)
             if probe == lw.P_SEAT:
                 self._seat_start(p)

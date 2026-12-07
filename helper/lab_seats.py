@@ -118,7 +118,9 @@ XPOINTS = 160               # its last; at most this many points (a helper reads
                             # pair's 18,000-field steps at every 60 runs, 300 points in JSON, never came: x_block)
 XCHECK_SHARE = 0.5          # the cross-check passes only with at least this share of the step's fields compared (the
                             # rows both released; the disc's own floor, lab_check.SEAT_RUN_SHARE, is the same)
-XCHECK_WAIT_S = 30.0        # a paired S5 step waits this long after its window for the lab peer's rows, then fails
+XCHECK_WAIT_S = 30.0        # a paired S5 step waits this long for the lab peer's rows after the later of its own
+                            # window's end and the peer's last LAB_SEAT for the attempt (its window still running: a
+                            # slower console ends the same fields later; run43, 54 s), within the step's budget
 XCHECK_RESEND_S = 1.0       # our rows go to the lab peer again this often until the verdict is in (datagrams)
 PEER_SEAT_S = 2.0           # a run that has waited this long on the lab peer's seat (its pad, or B's horizon) with no
                             # pad for it: the peer's console is not in the window, and the seat plays on as a virtual
@@ -396,6 +398,7 @@ class SeatRunner:
         self.job = None                 # (key, generator, out): the trace being loaded, a slice a loop pass
         self.xc = collections.OrderedDict()     # (step, attempt) -> the cross-check with the lab peer's rows
         self.xc_early = {}              # (step, attempt) -> the lab peer's rows or verdict that came before our end
+        self.peer_seen = collections.OrderedDict()  # LAB_SEAT tag -> when the lab peer last sent one (its window)
 
     # -- S5's traces and pad scripts, loaded before the step's barrier (rehearsal 3: raw_start read them at once) --
 
@@ -922,6 +925,10 @@ class SeatRunner:
         if len(b) < 7:
             return
         tag, b = bytes(b[:2]), b[2:]
+        self.peer_seen[tag] = self.lab.clock()      # the peer is in that attempt's window (the cross-check's wait)
+        self.peer_seen.move_to_end(tag)
+        while len(self.peer_seen) > 8:
+            self.peer_seen.popitem(last=False)
         runs = self.peer_by_tag.get(tag)
         if runs is None:
             if len(self.peer_by_tag) >= 4:
@@ -1226,7 +1233,11 @@ class SeatRunner:
         run.helper["seats"]["late_all"] = [x[0] for x in st["late"]]    # every late run, for W7's join only
         key = (run.step.name, run.attempt)
         at = st["crc_at"]
+        # the wait for the lab peer's rows never runs past the step's budget from its window's start
+        start = run.raw_until - run.step.raw_s if getattr(run, "raw_until", None) is not None else now
+        until = max(now + XCHECK_WAIT_S, start + run.step.budget)
         x = dict(key=key, run=run, end=end, t=now, sent=-1e9, verdict=None, final=False, peer=None, crc_at=at,
+                 tag=self.tag, until=until,
                  fields=st["p"]["fields"],
                  rows=rows_msg(key[0], key[1], at, st["p"]["fields"], st["peer_virtual"]), paired=bool(st["paired"]),
                  peer_virtual=st["peer_virtual"])
@@ -1319,15 +1330,20 @@ class SeatRunner:
         self.lab.log.write("seats", **x["end"])
         x["run"] = x["end"] = None      # neither is kept past the verdict; our CRCs stay for its re-sends
 
+    def _x_due(self, x):
+        """When the wait for the lab peer's rows (or verdict) ends: XCHECK_WAIT_S after the later of our window's end
+        and the peer's last LAB_SEAT for this attempt (it is still in its window), never past x["until"]."""
+        return min(max(x["t"], self.peer_seen.get(x["tag"], x["t"])) + XCHECK_WAIT_S, x["until"])
+
     def _x_timeout(self, x, now):
-        if x["final"] or now - x["t"] < XCHECK_WAIT_S:
+        if x["final"] or now < self._x_due(x):
             return False
         if x["peer_virtual"] is not None:
             pv = x["peer_virtual"]
             v = dict(ok=False, why="the lab peer's console left the window (%s) and no verdict came" % switched(
                 self.lab.label, [pv["seat"], pv["run"]]))
         else:
-            v = dict(ok=False, why="no %s from the lab peer in %.0f s" % (
+            v = dict(ok=False, why="no %s from the lab peer in %.0f s after its window and ours" % (
                 "verdict" if x["peer"] is not None else "rows", XCHECK_WAIT_S))
         self._x_final(x, v)
         return True
@@ -1358,7 +1374,7 @@ class SeatRunner:
                            delay_mode=h.get("delay_mode"), delay=h.get("delay"))
 
     def next_due(self):
-        due = [min(x["sent"] + XCHECK_RESEND_S, x["t"] + XCHECK_WAIT_S) for x in self.xc.values() if not x["final"]]
+        due = [min(x["sent"] + XCHECK_RESEND_S, self._x_due(x)) for x in self.xc.values() if not x["final"]]
         return max(0.0, min(due) - self.lab.clock()) if due else None
 
     def tick(self):

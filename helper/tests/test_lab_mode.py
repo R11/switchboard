@@ -1145,6 +1145,27 @@ class Peers(LabCase):
             self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], [r.why for r in x.lab.session.history])
             self.assertTrue(x.lab.session.history[1].helper["seats"]["xcheck"]["ok"], x.name)
 
+    def test_s5_cross_check_waits_for_a_slower_peer_still_in_its_window(self):
+        """Our pair (run43, S5 10 seats fixed 12): A's console at 44.7 fields/s and B's at 51.5 ended the same 18,002
+        fields 54 s apart. B waited XCHECK_WAIT_S (30 s) from its own end for A's rows, gave up 24 s before A's window
+        ended, and both failed with rows that were the same. The wait counts from the lab peer's end (its LAB_SEAT
+        traffic says it is still in the window), within the step's budget."""
+        seat = lab_seats.seat_step(None, SES, "good", 4200, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 4200, seats=4, mode="fixed", delay=12, name=seat.name)
+        for st in (seat, seat_b):                   # the window and budget for a console at 40 fields a second
+            st.raw_s, st.budget = st.raw_s * 1.5, int(st.budget * 1.5)
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b],
+                         cfg_a=disc_cfg(fps=40.0, seat_fps=True))
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 600), (a.outcomes(), b.outcomes()))
+        ends = {}
+        for x in (a, b):
+            h = x.lab.session.history[1].helper["seats"]
+            ends[x.name] = h["window_s"]
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], (x.name, h.get("xcheck")))
+            self.assertTrue(h["xcheck"]["ok"], (x.name, h["xcheck"]))
+            self.assertEqual(x.lab.session.history[1].attempt, 0)
+        self.assertGreater(abs(ends[a.name] - ends[b.name]), lab_seats.XCHECK_WAIT_S, ends)
+
     def test_s5_fails_on_both_consoles_when_their_rows_differ(self):
         """Our pair (run27): S5's checker compared each disc with its own helper only, so A and B both said "done"
         with different rows from hash 1 on. The two helpers compare their rows on the runs both released (a CRC of
