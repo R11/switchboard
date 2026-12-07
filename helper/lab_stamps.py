@@ -139,10 +139,11 @@ class Stamps:
         if rtt_ns > 0:
             self.modem.extend((self.lab.mono_ns(), int(rtt_ns), 0))
 
-    def modem_recent(self, window_s, least):
-        """The median of the modem leg's round trips (s) over the last window_s, or None with fewer than least."""
-        a, since = self.modem, self.lab.mono_ns() - int(window_s * 1e9)
-        v = sorted(a[i + 1] for i in range(0, len(a), 3) if a[i] >= since)
+    def modem_recent(self, last, least):
+        """The median of the modem leg's last `last` round trips (s), or None with fewer than least (our Beetle pair:
+        "the last 2 min" held none on console A after two HOLD steps and an S5 window, all raw windows)."""
+        a = self.modem
+        v = sorted(a[i + 1] for i in range(max(0, len(a) - 3 * int(last)), len(a), 3))
         return v[len(v) // 2] / 1e9 if len(v) >= least else None
 
     def modem_summary(self):

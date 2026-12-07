@@ -23,7 +23,7 @@ virtual seats ask for nothing). What it is fed stands in for each console's LsFe
     (a bundle held is a field to spare), once that many runs are in; the queue: the disc's LS_QN (32), so the cap is
     DELAY_CAP;
   - the modem round trip (R11, #20 22:01Z): a window starts from the modem leg's round trip as measured all session
-    (lab_stamps: the median of its PONGs and LINE echoes over the last RTT_RECENT_S; else the last LINE step's
+    (lab_stamps: the median of its last RTT_RECENT_N PONGs and LINE echoes; else the last LINE step's
     median; else RTT_S), and every wait of the console moves it as the host's _waited does: the wait's time from our
     send of its bundle to the console's next run in, smoothed 0.8/0.2, the lower of the two after LS_RTT_STALE_S;
     the spike rule (#34) keeps a wait over LS_SPIKE_X round trips out of it until such waits have gone on
@@ -103,7 +103,7 @@ PACE_AHEAD = 4              # runs our Saturn holds past the slowest console bef
 JITTER = 1.5                # fields an up leg may vary past its floor before its pad moves to a later run
 ANCHOR_S = 2.0              # the console's timeline is the lower envelope of its last ANCHOR_S of runs
 RTT_S = 0.09                # the modem leg's round trip when nothing has measured it
-RTT_RECENT_S = 120.0        # S5 starts from the median of the modem leg's round trips this recent ...
+RTT_RECENT_N = 300          # S5 starts from the median of the modem leg's last this many round trips ...
 RTT_RECENT_MIN = 5          # ... when there are at least this many
 QUEUE = 7                   # bundles sent ahead of the Saturn's run (LS_QUEUE - 1)
 REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
@@ -332,6 +332,12 @@ def stress_step(lab, session, fields=STRESS_FIELDS, delay=STRESS_DELAY, name="S5
                    blobs={BLOB_SEAT: mine, BLOB_PEER: theirs},
                    meta=dict(sync=True, profile="good", my_seat=my, seats=2, mode="fixed", delay=int(delay),
                              stress=True, lockstep=True))
+
+
+def stress_tail_run(delay):
+    """The first run of the stress window's idle tail: every seat's last change has played (each console ends its
+    window on its own field count, so the one with fewer stalls plays on alone there, its peer seat idle either way)."""
+    return max(r for r, _ in stress_script(0, 0)[0] + stress_script(0, 1)[0]) + int(delay) + 1
 
 
 def stress_report(result, session, delay):
@@ -1129,7 +1135,7 @@ class SeatRunner:
         """(the modem round trip an S5 window starts from in s, its source): the measured leg's recent median, else the
         last LINE step's median, else RTT_S."""
         stamps = getattr(self.lab, "stamps", None)
-        got = stamps.modem_recent(RTT_RECENT_S, RTT_RECENT_MIN) if stamps is not None else None
+        got = stamps.modem_recent(RTT_RECENT_N, RTT_RECENT_MIN) if stamps is not None else None
         if got is not None:
             return got, "measured"
         line = getattr(self.lab, "line_rtt_s", None)
@@ -1532,8 +1538,10 @@ class SeatRunner:
         # window's own (its fields at RAW_MIN_FPS: a slower console's same fields end later)
         start = run.raw_until - run.step.raw_s if getattr(run, "raw_until", None) is not None else now
         until = max(now + XCHECK_WAIT_S, start + max(run.step.budget, getattr(run, "raw_cap", 0.0)))
+        tail = stress_tail_run(run.step.meta.get("delay") or STRESS_DELAY) if run.step.meta.get("stress") else None
+        run.helper["seats"]["stress_tail"] = tail
         x = dict(key=key, run=run, end=end, t=now, sent=-1e9, verdict=None, final=False, peer=None, crc_at=at,
-                 tag=self.tag, until=until,
+                 tag=self.tag, until=until, tail=tail,
                  fields=st["p"]["fields"],
                  rows=rows_msg(key[0], key[1], at, st["p"]["fields"], st["peer_virtual"]), paired=bool(st["paired"]),
                  peer_virtual=st["peer_virtual"])
@@ -1582,7 +1590,12 @@ class SeatRunner:
             v["why"] = "rows 0-%d differ from the lab peer's, first in runs %d-%d (%s's verdict)" % (
                 m - 1, v["first_rows"][0], v["first_rows"][1], self.lab.label)
         other = "B" if self.lab.label == "A" else "A"
-        sw = [w for w in (switched(self.lab.label, mine.get("pv")), switched(other, theirs.get("pv"))) if w]
+        # the stress window's idle tail: a console still in it after its peer's window ended plays the peer seat as a
+        # virtual idle one, the same pads (stress_tail_run)
+        tail = x.get("tail")
+        pvs = [(lbl, pv) for lbl, pv in ((self.lab.label, mine.get("pv")), (other, theirs.get("pv")))
+               if pv and (tail is None or pv[1] < tail)]
+        sw = [w for w in (switched(lbl, pv) for lbl, pv in pvs) if w]
         if sw and ok:               # one side played the peer seat virtual and the rows still agree: not paired
             ok = v["ok"] = False
             v["why"] = "the rows agree, but a lab peer seat was virtual (%s's verdict)" % self.lab.label

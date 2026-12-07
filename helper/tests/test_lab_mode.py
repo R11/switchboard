@@ -1866,6 +1866,23 @@ class RawCap(unittest.TestCase):
         self.assertEqual(r.deadline - p.now(), 2.0 + ls.RAW_GRACE_S)    # no field count: as before
 
 
+class BlobPing(unittest.TestCase):
+    def test_no_ping_is_missed_behind_a_steps_blobs(self):
+        """Our Beetle pair: the input stress's two scripts (9 KB) took ~6 s down the line, the PINGs behind them went
+        unanswered three times, and the console was "lost (no PONG)". No PING goes until the line has carried them."""
+        p = _Port()
+        step = lab_seats.stress_step(None, SES)
+        s = ls.Session(p, SES, [step])
+        s.connected = True
+        s.ping_out = (7, p.now())
+        r = ls.Run(step, 1, 0, p.now())
+        s._send_blobs(r)
+        total = sum(len(b) for b in step.blobs.values())
+        self.assertGreater(total, 8000)
+        self.assertIsNone(s.ping_out)
+        self.assertAlmostEqual(s.last_tx, p.now() + total / ls.BLOB_LINE_BPS)
+
+
 class Holds(unittest.TestCase):
     """The scheduler's own holds, each by itself (review of #27, low: the SD hold had no direct test, and the raw
     window's and SDREQ's were covered only by guards elsewhere). Interface section 2: in an SD window, and in a raw
@@ -2123,9 +2140,10 @@ class AdaptRules(unittest.TestCase):
         r.lab.stamps = lab_stamps.Stamps(r.lab)
         r.lab.line_rtt_s = 0.2
         self.assertEqual(r.start_rtt(), (0.2, "line"))                  # nothing measured yet: the LINE step's
-        for i in range(100):                                            # a minute of PONGs at 1 Hz, 90-110 ms
-            r.lab.stamps.modem.extend((now_ns[0] - (100 - i) * 10 ** 9, (90 + i % 21) * 10 ** 6, 0))
-        r.lab.stamps.modem.extend((now_ns[0] - 400 * 10 ** 9, 900 * 10 ** 6, 0))     # long ago: not recent
+        for i in range(lab_seats.RTT_RECENT_N):                         # long ago: not the recent ones
+            r.lab.stamps.modem.extend((now_ns[0] - (2000 - i) * 10 ** 9, 900 * 10 ** 6, 0))
+        for i in range(lab_seats.RTT_RECENT_N):                         # the last ones, 90-110 ms
+            r.lab.stamps.modem.extend((now_ns[0] - (300 - i) * 10 ** 9, (90 + i % 21) * 10 ** 6, 0))
         rtt, src = r.start_rtt()
         self.assertEqual((round(rtt, 3), src), (0.1, "measured"))
         del r.lab.line_rtt_s
@@ -2319,6 +2337,25 @@ class AdaptRules(unittest.TestCase):
         self.assertFalse(r._x_timeout(x, 199.9))
         self.assertTrue(r._x_timeout(x, 200.0))
         self.assertFalse(ended[0]["ok"])
+
+    def test_the_stress_windows_idle_tail_is_no_virtual_seat_failure(self):
+        """Our Beetle pair: each console ends the stress window on its own fields; A, with fewer stalls, played on alone
+        past B's end, its peer seat virtual from run 3688, and the step failed with rows that agreed. Past every
+        seat's last change (stress_tail_run) the peer seat is idle either way: no failure there, one before it is."""
+        tail = lab_seats.stress_tail_run(8)
+        self.assertEqual(tail, max(r for r, _ in lab_seats.stress_script(0, 0)[0]) + 9)
+        for pv_run, ok in ((tail + 700, True), (tail - 1, False)):
+            r = self.runner()
+            sent, ended = [], []
+            r.lab._peer_send = sent.append
+            r._x_final = lambda x_, v: ended.append(v)
+            crc = list(range(1, 4001))
+            rows = lab_seats.rows_msg("S5 input stress", 0, crc, 4200, dict(seat=1, run=pv_run))
+            peer = lab_seats.rows_msg("S5 input stress", 0, crc[:3700], 4200)
+            x = dict(key=("S5 input stress", 0), verdict=None, final=False, rows=rows, peer=peer, crc_at=crc,
+                     fields=4200, tail=tail)
+            r._x_judge(x)
+            self.assertEqual(ended[0]["ok"], ok, ended[0])
 
     def test_bs_report_reaches_the_lab_host(self):
         sent = []

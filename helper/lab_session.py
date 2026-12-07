@@ -30,6 +30,7 @@ import labwire as lw
 STEP_RESEND_S = 1.0
 PING_IDLE_S = 1.0
 PONG_WAIT_S = 3.0
+BLOB_LINE_BPS = 1000.0      # LAB_LOAD bytes a second the line is taken to carry (no PING behind them before then)
 PONG_FIELD_NS, PONG_TICK_NS = 1e9 * 1001 / 60000, 1e9 * 128 / 28636360     # the disc's S-stamps (NTSC, nominal)
 PONG_MISSES = 3
 RAW_GRACE_S = 5.0
@@ -481,10 +482,18 @@ class Session:
         self._send_step(r)
 
     def _send_blobs(self, r):
+        total = 0
         for blob, data in sorted(r.step.blobs.items()):
             for pkt in lw.load(self.session, blob, data):
                 self._send(pkt)
             r.helper.setdefault("blobs", {})[blob] = dict(total=len(data), crc=lw.crc32(data))
+            total += len(data)
+        if total:
+            # the line takes a while to carry them (the input stress's two scripts, 9 KB, ~6 s at 14400): no PING
+            # until then, and one already out is not missed behind them (our Beetle pair: "lost console (no PONG)")
+            now = self.port.now()
+            self.last_tx = max(self.last_tx or now, now + total / BLOB_LINE_BPS)
+            self.ping_out = None
 
     def _send_step(self, r):
         hs = self.port.hstamp()

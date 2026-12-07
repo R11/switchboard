@@ -185,6 +185,8 @@ class Checker:
                 p.append("S5's rows differ from the lab peer's or were not compared: %s" % (
                     (xc or {}).get("why") or "no cross-check verdict"))
             pv = h.get("peer_virtual")
+            if pv and h.get("stress_tail") is not None and pv["run"] >= h["stress_tail"]:
+                pv = None                           # the stress window's idle tail (lab_seats.stress_tail_run)
             if pv:
                 p.append("the lab peer's seat %d played as a virtual seat from run %d (run %d waited %.1f s on the lab "
                          "peer's %s): this console played the window without it" % (
