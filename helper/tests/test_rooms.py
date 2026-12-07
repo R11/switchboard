@@ -374,7 +374,7 @@ class Grace(Rooms):
         a, b, c = self.room3()
         rid = a.rooms.mine
         self.off(a)
-        self.advance(1.0)
+        self.advance(sb.RECONNECT_SAY_S + 1)
         self.assertEqual(b.rooms.news_now()[1], "A is reconnecting...")
         self.assertEqual(b._row_where(b.peers[a.hid], True, True), (sb.W_RECONNECTING, 0))
         self.assertEqual(self.row(b, "A")[0][0], sb.W_RETURNING)             # a Saturn knows "Returning"
@@ -404,7 +404,7 @@ class Grace(Rooms):
     def test_a_members_saturn_going_off_keeps_its_seat_and_the_host_hears_it(self):
         a, b, c = self.room3()
         self.off(b)
-        self.advance(1.0)
+        self.advance(sb.RECONNECT_SAY_S + 1)
         self.assertEqual((a.rooms.news_now()[1], c.rooms.news_now()[1]), ("B is reconnecting...", "B is reconnecting..."))
         self.advance(sb.GONE_LEAVE_S + 10)
         self.assertEqual(self.seats(a)[:3], ["A", "B", "C"])
@@ -419,7 +419,7 @@ class Grace(Rooms):
         ha.handle(ca, sb.T_BYE, 9, b"\0")
         ha.call_ended(ca)
         a.set_present(False)
-        self.advance(1.0)
+        self.advance(sb.RECONNECT_SAY_S + 1)
         self.assertNotIn("reconnecting", b.rooms.news_now()[1])
         self.assertFalse(b.peers[a.hid].xflags & sb.X_RECONNECTING)
         self.advance(sb.GONE_LEAVE_S + 5)
@@ -436,13 +436,13 @@ class Grace(Rooms):
         self.advance(1.0)
         ha.call_ended(ca)
         a.set_present(False)
-        self.advance(1.0)
+        self.advance(sb.RECONNECT_SAY_S + 1)
         self.assertEqual(b.rooms.news_now()[1], "A is reconnecting...")
 
     def test_a_member_kicked_while_reconnecting_is_held_no_longer(self):
         a, b, c = self.room3()
         self.off(b)
-        self.advance(1.0)
+        self.advance(sb.RECONNECT_SAY_S + 1)
         self.assertEqual(a.rooms.kick(b.hid), (0, 0))
         self.until(lambda: b.rooms.mine is None, 5, "B out of the room")
         self.advance(sb.GONE_LEAVE_S + 5)
@@ -470,6 +470,115 @@ class Grace(Rooms):
         self.assertEqual((t, head[0] != 0, head[1] & sb.RF_MINE), (sb.T_ROOM, True, sb.RF_MINE))   # Aether: Rejoin?
         self.assertFalse(b.held_away())
         self.assertEqual(c.rooms.news_now()[1], "B is back")
+
+    def test_a_short_silence_is_not_told_as_reconnecting(self):
+        a, b, c = self.room3()
+        self.off(b)
+        self.advance(sb.RECONNECT_SAY_S - 2)                                   # past PRESENT_S, inside the margin
+        self.assertTrue(b.held_away())
+        self.assertFalse(a.peers[b.hid].xflags & sb.X_RECONNECTING)
+        self.assertNotIn("B is", c.rooms.news_now()[1])
+        self.on(b)
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.assertNotIn("B is", c.rooms.news_now()[1])                         # nor "back" from what was never said
+        self.off(b)
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.assertEqual(c.rooms.news_now()[1], "B is reconnecting...")
+
+    def test_two_members_dropping_together_are_both_in_the_news(self):
+        a, b, c = self.room3()
+        self.off(b)
+        self.off(c)
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.assertEqual(a.rooms.news_now()[1], "B and C are reconnecting...")
+        self.on(b)
+        self.on(c)
+        self.advance(2.0)
+        self.assertEqual(a.rooms.news_now()[1], "B and C are back")
+
+    def test_long_names_dropping_together_are_counted_not_cut_off(self):
+        a, b, c = self.room3()
+        for l, n in ((b, "BBBBBBBBBBBB"), (c, "CCCCCCCCCCCC")):
+            l.set_local(name=n)
+            l._info_all()
+        self.advance(2.0)
+        self.off(b)
+        self.off(c)
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.assertEqual(a.rooms.news_now()[1], "2 players are reconnecting...")
+
+    def test_a_new_host_is_never_a_saturn_that_is_off(self):
+        a, b, c = self.room3()
+        rid = a.rooms.mine
+        self.off(b)
+        self.advance(130.0)
+        a.rooms.leave()                                                         # host A presses Leave
+        self.until(lambda: c.rooms.hosting(), 5, "C hosts")
+        r = c.rooms.room()
+        self.assertEqual((r.rid, r.host, b.rooms.mine), (rid, c.hid, rid))
+        self.assertIn(b.hid, r.members)                                         # B's seat waits for it
+        self.assertEqual(c.rooms.room().news[1], "A left - C is host now")
+
+    def test_the_hosts_grace_ending_passes_over_a_next_member_that_is_off(self):
+        a, b, c = self.room3()
+        rid = a.rooms.mine
+        self.off(a)
+        self.advance(20.0)
+        self.off(b)
+        self.advance(sb.LOAD_HOLD_S - 25)
+        self.assertTrue(a.rooms.hosting())
+        self.until(lambda: c.rooms.hosting(), 15, "C hosts when A's grace ends")
+        self.assertTrue(b.held_away())                                          # B's own grace still runs
+        self.assertEqual((c.rooms.mine, b.rooms.mine), (rid, rid))
+
+    def test_a_silent_host_is_followed_by_a_member_whose_saturn_is_on(self):
+        a, b, c = self.room3()
+        rid = a.rooms.mine
+        self.off(b)
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.net.down.add(a.sock)                                              # A's helper vanishes, no handover
+        self.until(lambda: c.rooms.hosting(), sb.LOSS_S + sb.ROOM_LOST_S + 5, "C hosts", dt=0.5)
+        self.assertEqual((c.rooms.mine, c.rooms.news_now()[1]), (rid, "A is gone - you are the host now"))
+        self.assertEqual(b.rooms.room().host, c.hid)
+
+    def test_a_saturn_that_is_off_still_hosts_when_nobody_else_is_left(self):
+        a, b, c = self.room3()
+        self.off(b)
+        self.off(c)
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.assertEqual(a.rooms.next_host(a.rooms.room()), b.hid)
+        a.rooms.leave()
+        self.until(lambda: b.rooms.hosting(), 5, "B hosts")
+
+    def test_a_bomberman_start_leaves_out_a_seat_that_is_off_and_keeps_it(self):
+        a, b, c = self.room3()
+        self.off(c)
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.assertEqual(a.rooms.start(), (0, 2))
+        r = a.rooms.room()
+        self.assertEqual((r.start["plays"], r.start["watchers"]), ([a.hid, b.hid], []))
+        self.assertNotIn(c.hid, a.rooms.missing(r))
+        self.assertEqual(self.seats(a)[:3], ["A", "B", "C"])                  # its seat stays for the next game
+
+    def test_a_lockstep_start_never_waits_for_a_watcher_that_is_off(self):
+        a, b, c = self.group("A", "B", "C", games={DHL: "DIE HARD ARCADE 2P"})
+        a.rooms.create()
+        a.rooms.set_game(DHL)
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        self.off(c)                                                             # C, past the 2 ports, watches
+        self.advance(sb.RECONNECT_SAY_S + 1)
+        self.assertEqual(a.rooms.start(), (0, 2))
+        r = a.rooms.room()
+        self.assertEqual((r.start["plays"], r.start["watchers"]), ([a.hid, b.hid], []))
+        for l in (a, b):
+            l.set_local(game=DHL, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        self.assertEqual(a.rooms.missing(r), [])                                # A and B loaded: nothing waits
+        self.assertIn(c.hid, r.members)
 
 
 class Start(Rooms):

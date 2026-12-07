@@ -221,6 +221,7 @@ PRESENT_S = 4.0             # a Saturn in control mode that sends nothing for th
 BYE_LINGER_S = 5.0          # after the Saturn's BYE its hang-up, not our close, ends a DreamPi's session
 LOADING_DROP_S = 3.0        # silent this long after LOADING: it is booting the disc, and a real modem's line is gone
 LOAD_HOLD_S = 240.0         # a Saturn that said LOADING keeps its room, seat and start this long while it calls back in
+RECONNECT_SAY_S = 8.0       # a held Saturn is said to be reconnecting only once silent this long (PRESENT_S and a margin)
 HOUSE_BLOCK_S = 150.0       # a household member whose Saturn left this recently may be in a stock wait (120 s)
 WANT_S = 300.0              # a picked game waits this long for both systems to load it
 DECLINED_S = 10.0
@@ -966,7 +967,7 @@ class Links:
         # then our stamp, the echo of its last one and how long we held it (ms): its round trip to us. An
         # older helper stops reading at the members.
         hold = min(0xFFFF, int((now - p.echo_at) * 1000)) if p.echo else 0
-        xf = (X_RETURNING if self.returning else 0) | (X_RECONNECTING if self.held_away() else 0)
+        xf = (X_RETURNING if self.returning else 0) | (X_RECONNECTING if self.away_said() else 0)
         body += struct.pack(">IIH", self._ms(now), p.echo, hold) + bytes([xf])
         body += struct.pack(">H", self.ext[1] if self.ext else 0)     # HELLO's may predate our STUN answer
         self._send(D_INFO, body, p)
@@ -2362,6 +2363,11 @@ class Links:
     def held_away(self):
         """Our Saturn's call dropped unexpectedly and we are still in its room: held for it to call back."""
         return self.reconnecting and not self.present and self.rooms.mine is not None
+
+    def away_said(self):
+        """Held away and silent past RECONNECT_SAY_S: told to peers, left out of starts and of the host's place."""
+        return (self.held_away() and self.absent_since is not None and
+                self.clock() - self.absent_since >= RECONNECT_SAY_S)
 
     def set_returning(self, on):
         if on:
@@ -4963,8 +4969,14 @@ class Rooms:
         return self.room_of(hid) is not None
 
     def next_host(self, r):
-        """Who takes the room if its host leaves: the first member after it in join order that is still linked."""
-        return next((h for h in r.members if h != r.host and self._linked(h)), None)
+        """Who takes the room if its host leaves: the first member after it in join order that is still linked, one
+        whose Saturn is reconnecting only when nobody else is."""
+        linked = [h for h in r.members if h != r.host and self._linked(h)]
+        return next((h for h in linked if not self.reconnecting(h)), linked[0] if linked else None)
+
+    def _can_play(self, h):
+        """Linked and its Saturn not reconnecting: a start includes it (a reconnecting member keeps its seat)."""
+        return self._linked(h) and not self.reconnecting(h)
 
     def room_of(self, hid):
         return next((r for r in self.rooms.values() if not r.closed and hid in r.members), None)
@@ -5125,22 +5137,32 @@ class Rooms:
     def reconnecting(self, hid):
         """That member's Saturn dropped its call unexpectedly and its helper holds its seat for it to call back."""
         if hid == self.L.hid:
-            return self.L.held_away()
+            return self.L.away_said()
         p = self.L.peers.get(hid)
         return p is not None and p.state == "linked" and bool(p.xflags & X_RECONNECTING)
 
     def _say_away(self, r):
         """Host: the room hears who is reconnecting and who is back. True when it was told something."""
         away = {h for h in r.members if self.reconnecting(h)}
-        said = False
-        for h in r.members:
-            if (h in away) != (h in r.away):
-                name = self.name_of(h, r)
-                self._say(r, "%s is reconnecting..." % name if h in away else "%s is back" % name,
-                          me_too=h != self.L.hid)
-                said = True
+        gone = [h for h in r.members if h in away and h not in r.away]
+        back = [h for h in r.members if h in r.away and h not in away]
         r.away = away
-        return said
+        if not gone and not back:
+            return False
+        def line(named):
+            parts = []
+            for hs, verb in ((back, "back"), (gone, "reconnecting...")):
+                names = [self.name_of(h, r) for h in hs]
+                if len(names) == 1:
+                    parts.append("%s is %s" % (names[0], verb))
+                elif names:
+                    who = ", ".join(names[:-1]) + " and " + names[-1] if named else "%d players" % len(names)
+                    parts.append("%s are %s" % (who, verb))
+            return ", ".join(parts)
+        text = line(True)               # one news slot: every member that changed this tick is in the one line
+        text = text if len(text) <= NEWS_MAX else line(False)
+        self._say(r, text, me_too=any(h != self.L.hid for h in gone + back))
+        return True
 
     def _in_game_seat(self, r, h):
         s = r.seat_of(h)
@@ -5538,6 +5560,7 @@ class Rooms:
             if self.cur and self.cur[0] == r.rid:
                 self._unstart("the room closed")
             return
+        r.away = {h for h in r.members if self.reconnecting(h)}    # a member made host does not say it again
         if old is not None:
             r.start_t = old.start_t if old.stamp == r.stamp else now
         elif r.start:
@@ -5646,8 +5669,8 @@ class Rooms:
             if r.rid != self.mine:
                 self.rooms.pop(r.rid, None)
                 continue
-            nxt = [h for h in r.members if h != r.host and self._linked(h)]
-            if not nxt:
+            nxt = self.next_host(r)
+            if nxt is None:
                 self.rooms.pop(r.rid, None)
                 self.mine = None
                 if self.cur and self.cur[0] == r.rid:
@@ -5655,7 +5678,7 @@ class Rooms:
                 continue
             old = r.host
             r.heard = now
-            r.host = nxt[0]
+            r.host = nxt
             self._tell("%s is gone - %s the host now" % (self.name_of(old, r), "you are" if r.host == me else
                                                          self.name_of(r.host, r) + " is"))
             if r.host == me:
@@ -5911,13 +5934,13 @@ class Rooms:
         if r.playing:
             return E_PLAYING, 0
         used, kind, pad, delay = game_seats(r.title, r.game)
-        plays = [s[0] if s and self._linked(s[0]) and self.has_game(s[0], r.game) else None for s in r.seats[:used]]
+        plays = [s[0] if s and self._can_play(s[0]) and self.has_game(s[0], r.game) else None for s in r.seats[:used]]
         while kind == K_LOCKSTEP and len(plays) > 1 and plays[-1] is None:
             plays.pop()                 # the pads past the last seated player are not plugged in
         players = [h for h in plays if h]
         # every other member with the game runs it too (seated past the game's ports or watching), so the host can
         # seat it while it plays
-        watchers = [h for h in r.members if kind == K_LOCKSTEP and h not in players and self._linked(h) and
+        watchers = [h for h in r.members if kind == K_LOCKSTEP and h not in players and self._can_play(h) and
                     self.has_game(h, r.game)]
         if (kind == K_RELAY and len(players) != 2) or not players or len(set(players) | set(watchers)) < 2:
             return E_NOBODY, 0      # a host alone waits for someone
@@ -8301,7 +8324,7 @@ class Companion:
         L, H = self.L, self.H
         if L.returning:
             return "Returning to the room"
-        if L.held_away():
+        if L.away_said():
             return "Reconnecting"
         if H.lobby_loading or (H.launch_at is not None and H.launch_lobby):
             return "Loading the lobby"
