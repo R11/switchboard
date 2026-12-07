@@ -227,6 +227,9 @@ DECLINED_S = 10.0
 MESH_RETRY_S = 30.0
 MESH_SETTLE_S = 2.0
 LAN_FAST_S, LAN_SLOW_S, LAN_FAST_FOR = 5.0, 60.0, 60.0
+LAN_HELLO_S, LAN_HELLO_ROUNDS = 2.0, 5      # an introduction's LAN copy: a broadcast, so slow and few
+LAN_HELLO_TARGETS = 2       # introductions sending it at once
+LAN_HELLO_MAX = 15          # rounds per public port until one of its introductions links (carrier NAT, isolation)
 GAMES_ASK_S = 3.0
 GAMES_ROWS = 40             # entries per D_GAMES datagram
 
@@ -717,6 +720,7 @@ class Vouch:
     def __init__(self, token, addr, name, by, now):
         self.token, self.addr, self.name, self.by = token, addr, name, by
         self.until, self.next_hello, self.n, self.hid = now + VOUCH_S, now, os.urandom(8), None
+        self.lan_next, self.lan_rounds = now, 0
 
 
 class Links:
@@ -811,6 +815,8 @@ class Links:
         self.lan_ports = LAN_PORTS
         self.lan_addr = "255.255.255.255"
         self.lan_n, self.lan_since, self.lan_next = NO_NONCE, 0.0, 0.0
+        self.suffixes = {}              # hid -> the id bytes (hex) shown after its name, kept for the session
+        self.lan_tries = {}             # public port -> introductions' LAN rounds sent to it, until one links
         self.intro_seen = {}            # (hid, hid) -> when we first saw that pair unlinked
         self.hung_up = {}               # hid -> until when we refuse it (INFO lists it so nobody introduces it)
         # asking to play, and the pending start
@@ -1030,12 +1036,36 @@ class Links:
         return sorted(self.peers.values(), key=lambda p: p.idx)
 
     def shown_name(self, p):
-        """p's name, or with its helper id's first byte when ours or another player's is the same."""
+        """p's name, with its helper id's first bytes once ours or another player's is the same (then all session)."""
+        sfx = self.suffixes.get(p.hid)
         u = p.name.upper()
-        if u and (u == self.local["name"].upper() or
-                  any(q is not p and q.state != "gone" and q.name.upper() == u for q in self.peers.values())):
-            return "%s-%02X" % (p.name[:9], p.hid[0])
-        return p.name
+        if sfx is None and u and (u == self.local["name"].upper() or
+                                  any(q is not p and q.state != "gone" and q.name.upper() == u
+                                      for q in self.peers.values())):
+            sfx = self.suffixes[p.hid] = self._suffix(p)
+        return _suffixed(p.name, sfx) if sfx and p.name else p.name
+
+    def _suffix(self, p):
+        """As few id bytes as keep p's shown name apart from every other name shown, or due to be."""
+        taken = {self.local["name"].upper()}
+        for q in self.peers.values():
+            if q is not p:
+                taken.add(q.name.upper())
+                q_sfx = self.suffixes.get(q.hid) or ("%02X" % q.hid[0] if q.name.upper() == p.name.upper() else None)
+                if q_sfx:
+                    taken.add(_suffixed(q.name, q_sfx).upper())
+        for n in range(1, 4):
+            if _suffixed(p.name, p.hid[:n].hex().upper()).upper() not in taken:
+                break
+        return p.hid[:n].hex().upper()
+
+    def adopt_name(self, p, shown):
+        """The name an introducer showed for p: take its suffix as ours."""
+        base, _, sfx = shown.rpartition("-")
+        name = base if p.name in ("", shown) else p.name
+        if (p.hid not in self.suffixes and base and 2 <= len(sfx) <= 6 and len(sfx) % 2 == 0 and
+                sfx == p.hid[:len(sfx) // 2].hex().upper() and _suffixed(name, sfx) == shown):
+            self.suffixes[p.hid], p.name = sfx, name
 
     def shown(self):
         """The peers a player sees: not one that left the lobby and kept only the household link."""
@@ -1690,6 +1720,8 @@ class Links:
                 self._lobby_linked(p)
             elif h.vouch is not None:
                 p.vouched_by, p.name = h.vouch.by, h.vouch.name
+                self.adopt_name(p, h.vouch.name)
+                self.lan_tries.pop(h.vouch.addr[1], None)
                 if h.vouch in self.vouched:
                     self.vouched.remove(h.vouch)
                 by = self.peers.get(h.vouch.by)
@@ -1751,7 +1783,7 @@ class Links:
             return False
         salt = os.urandom(8)
         pad = _mac(to.sess, b"intro", salt)
-        nm = about.name.encode("ascii", "replace")[:12]
+        nm = self.shown_name(about).encode("ascii", "replace")[:12]
         body = (salt + bytes(a ^ b for a, b in zip(token, pad)) + socket.inet_aton(addr[0]) +
                 struct.pack(">H", addr[1]) + bytes([len(nm)]) + nm)
         for _ in range(3):
@@ -2207,7 +2239,7 @@ class Links:
                 v.next_hello = now + HELLO_S
                 self._hello(v.addr, v.n, key=v.token)
                 if self.ext and v.addr[0] == self.ext[0]:
-                    self._lan_hello(v.addr[1], v.n, key=v.token)    # one household: our router may not hairpin
+                    self._vouch_lan(v, now)     # one household: our router may not hairpin
         for hid, h in list(self.hs.items()):
             if h.until is not None and now >= h.until:
                 del self.hs[hid]
@@ -2257,6 +2289,21 @@ class Links:
             self.next_save = now + SAVE_S
             if any(p.state == "linked" for p in self.peers.values()):
                 self._save_state()
+
+    def _vouch_lan(self, v, now):
+        if now < v.lan_next or v.lan_rounds >= LAN_HELLO_ROUNDS:
+            return
+        port = v.addr[1]
+        if self.lan_tries.get(port, 0) >= LAN_HELLO_MAX:
+            return
+        busy = [w for w in self.vouched if w is not v and w.hid is None and w.lan_rounds and now < w.lan_next]
+        if not v.lan_rounds and len(busy) >= LAN_HELLO_TARGETS:
+            return
+        v.lan_next, v.lan_rounds = now + LAN_HELLO_S, v.lan_rounds + 1
+        if len(self.lan_tries) >= 4 * MAX_PEERS and port not in self.lan_tries:
+            self.lan_tries.clear()
+        self.lan_tries[port] = self.lan_tries.get(port, 0) + 1
+        self._lan_hello(port, v.n, key=v.token)
 
     def _lan_hello(self, target, n, key=None, first=False):
         """HELLO broadcast on our LAN for the helper whose public port is target (its LAN port may differ)."""
@@ -4715,6 +4762,10 @@ def count_ms(r, now):
     if r.count_end is None:
         return 0
     return max(1, min(0xFFFF, int(math.ceil((r.count_end - now) * 1000))))
+
+
+def _suffixed(name, sfx):
+    return "%s-%s" % (name[:11 - len(sfx)], sfx)
 
 
 def room_pack(r, now):
