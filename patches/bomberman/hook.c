@@ -19,6 +19,9 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 #define INPUT_SP   0x060BD064       /* the input task's stack: finds its slot */
 
 #define RNG        ((const unsigned long *)0x060BF4F4)       /* index, then 55 words */
+#define BATTLE_STEP (*(volatile unsigned short *)0x060C0630) /* counts the battle's steps */
+#define BATTLE_CLK  (*(volatile unsigned short *)0x060C1002)
+#define STM_STATE   (*(volatile unsigned char *)0x060B2E84)   /* the stream task's state: differs by drive, a hint */
 /* Code a session changes (row 0) and restores (row 1): waits on the clock or the CD drive would split the consoles. */
 #define NPATCH     15
 static const unsigned short *const patch_at[NPATCH] = {
@@ -51,6 +54,10 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define STREAM_LIT  (*(volatile unsigned long *)0x06009F08)
 #define STREAM_OLD  0xA0020009      /* bra, nop */
 #define STREAM_BUSY ((int (*)(void))0x06009EDA)
+#define STM_HANDLE  (*(volatile unsigned long *)0x060BF4E4)
+#define STM_SERVER  ((void (*)(unsigned long))0x060A476C)
+#define STM_STATUS  ((int (*)(unsigned long))0x060A4AF4)
+#define STM_FINISH  ((void (*)(void))0x06009F4C)            /* stop, close, state 0 */
 #define SLEEP       ((void (*)(int))0x06006D36)
 #define TAP6        0x10            /* SBL port type: six-player tap */
 #define NP          10              /* the game's most players: a full tap on port 1, four pads on port 2 */
@@ -62,6 +69,8 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LS_EARLY_WAIT
 #define LS_SENDS_SYNC
 #define LS_DROP_RESETS              /* the call lost in a wait: SMPC SYSRES, not a game nobody else plays */
+#define LS_FREEZE                   /* hook_getper counts no tick while hook_step holds (ls_hold) */
+#define LS_PARTS                    /* the RNG alone cannot see a console out of step: the clocks are parts 1-2 */
 #ifdef HARNESS
 volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
@@ -93,6 +102,11 @@ static unsigned long ls_hash(void)
     return v ^ v >> 8;
 }
 
+static unsigned long ls_part(int p)
+{
+    return p == 1 ? BATTLE_CLK : p == 2 ? BATTLE_STEP : STM_STATE;
+}
+
 /* SBL's own records for two six-player taps: a pad, or an empty connector (as SBL reads one). */
 static void set_rec(int i, int pad)
 {
@@ -104,6 +118,19 @@ static void set_rec(int i, int pad)
 static void hook_streamwait(void);
 void hook_title(void);
 void hook_title_stub(void);
+
+/* What the stream task does each pass (0x060098D8): the hold must not starve the stream it waits for. Done as
+   STREAM_BUSY says (status 5, finished as the task would, or -1). */
+static int stream_done(void)
+{
+    int s = STM_STATUS(STM_HANDLE);
+
+    if (s == 5)
+        STM_FINISH();                       /* only while the task's state is 2 */
+    else if (s != -1)
+        STM_SERVER(STM_HANDLE);
+    return s == 5 || s == -1;
+}
 
 static void patch(int stock)
 {
@@ -195,7 +222,7 @@ int hook_getper(per_rec **r, unsigned char **p)
         start();
     if (!S.seats)
         return ret;
-    if (!tick_wanted()) {
+    if (ls_waiting() || !tick_wanted()) {
         S.aux[LS_DROPS]++;
         TICKS--;                            /* counted when we return */
     }
@@ -255,7 +282,9 @@ void hook_step(void)
             LOGICAL[i] = b == LS_PAD_SYNC ? 0 : (unsigned short)(b << 8);
         all &= b == LS_PAD_SYNC;
     }
-    if (G.wait && all) {
+    if (G.wait && all && !G.go) {
+        if (!G.ready)
+            ls_hold(stream_done);           /* released before our own stream is done (a late watcher) */
         G.go = 1;
         G.ready = 0;
     }

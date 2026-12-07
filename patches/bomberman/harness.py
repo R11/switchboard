@@ -6,8 +6,10 @@ place of the UART. Seat 1 is this console (Beetle pad 1, scripted); the other se
   RIG=<kit> $RIG/.venv/bin/python harness.py STOCK.cue OUT [--seats 10] [--delay 4] [--prog "..."] [--absent 3,4]
 
 --prog: words run in order: p:BTN (seat 1 presses, + for chords), w:N (fields), s:NAME (screenshot), m:MODE (every bot:
-idle, select, play, abcs: holds A+B+C+START), m:MODE@SEAT, run:N (fields until the hook's run reaches N), peek:ADDR:N. The default program
-plays from the title to a Wide-stage battle and prints a JSON summary line last.
+idle, select, play, abcs: holds A+B+C+START), m:MODE@SEAT, run:N (fields until the hook's run reaches N), peek:ADDR:N, add:ADDR:N (to a 16-bit word). The default program
+plays from the title to a Wide-stage battle and prints a JSON summary line last. --record/--replay: write the bundles
+sent, or play recorded ones as a watcher; --stall-wait/--stall-every: freeze the console in the round's stream wait
+while its drive reads on (a faster drive); --snap: dump work RAM high while waiting for those runs' bundles.
 """
 
 import argparse
@@ -49,8 +51,17 @@ def bot(mode, seat, run):
 
 
 class Harness:
-    def __init__(self, cue, out, seats, delay, absent=(), hook=None, jitter=0.0, slow=0):
+    def __init__(self, cue, out, seats, delay, absent=(), hook=None, jitter=0.0, slow=0, replay=None, stall_wait=0,
+                 snaps=(), stall_every=0):
         self.s = Saturn(cue, out, multitap=(True, True), pads=1)
+        self.out = Path(out)
+        self.rec = {}                   # every bundle sent, by frame
+        self.replay = replay            # bundles to play as a watcher: our own pads go nowhere
+        self.stall_wait, self.withhold = stall_wait, 0      # at each stream wait's start, nothing sent for N fields
+        self.stall_every = stall_every  # then N fields more after each field sent until this console is ready
+        self.snaps = sorted(snaps)      # runs to stop at (waiting for that run's bundle) and dump work RAM high
+        self.wait_seen = self.ready_seen = 0
+        self.syncs = []                 # per stream wait: [run at its start, run when ready, fields held]
         self.seats, self.delay = seats, delay
         self.relay = sb.LsRelay(seats, delay, clock=lambda: 0.0)
         self.relay.consoles = {0, 1} if slow else {0}
@@ -78,6 +89,8 @@ class Harness:
         self.first, self.hashes, self.hash_split = {}, 0, 0  # a run's first packet; state hashes the helper took; of them,
                                                             # not the one the run's step sends
         self.desync_hashes = 0
+        self.checks = {}                # run: the 6-bit check the helper took
+        self.pending, self.next_rp, self.stuck, self.sent_one = [], 0, 0, False
 
     def u32(self, a):
         return int.from_bytes(self.s.peek(a, 4), "big")
@@ -108,6 +121,8 @@ class Harness:
             if r % 4 == 0:                  # the helper takes a run's first packet, its hash if it has one
                 if r not in self.first:
                     self.first[r] = info
+                    if info & sb.LS_VALID:
+                        self.checks.setdefault(r, info & 0x3F)
                     self.hashes += bool(info & sb.LS_VALID)
                 elif info & sb.LS_VALID and not info & sb.LS_STALL and self.first[r] & sb.LS_VALID:
                     self.hash_split += (self.first.pop(r) & 0x3F) != (info & 0x3F)
@@ -117,7 +132,12 @@ class Harness:
                 self.ready_stalls += 1
                 self.ready_bad += pad != sb.LS_SYNC[1]
         self.ready = ready
-        for frame, pad in self.feed.feed(data):
+        self.watch_sync(ready)
+        got = self.feed.feed(data)
+        if self.replay is not None:
+            self.feed_replay()
+            return self.send()
+        for frame, pad in got:
             self.relay.put(0, frame, pad)
             self.synced = self.synced + 1 if pad == sb.LS_SYNC[1] else 0
             while self.bot_next <= frame:
@@ -128,9 +148,47 @@ class Harness:
                     self.relay.put(k, self.bot_next, b)
                 self.bot_next += 1
         for f in self.relay.emit():
-            self.feed.add(f, self.relay.bundles[f])
+            self.pending.append(f)
+        while self.pending and (not self.snaps or self.pending[0] < self.snaps[0]):
+            f = self.pending.pop(0)
+            self.rec[f] = bytes(self.relay.bundles[f])
+            self.feed.add(f, self.rec[f])
+        self.send()
+
+    def feed_replay(self):
+        while self.next_rp < len(self.replay) and (not self.snaps or self.next_rp < self.snaps[0]) and \
+                self.next_rp < self.feed.sent + 64:
+            self.rec[self.next_rp] = self.replay[self.next_rp]
+            self.feed.add(self.next_rp, self.replay[self.next_rp])
+            self.next_rp += 1
+
+    def watch_sync(self, ready):
+        """A stream wait's start, its readiness and the fields its step held (S.waited 2 with the run's bundle in)."""
+        g = self.s.peek(self.G, 3)
+        st = self.state()
+        if g[0] and not self.wait_seen:
+            self.syncs.append([st["run"], None, 0])
+            self.withhold = self.stall_wait
+        if g[0] and not ready and self.stall_every and self.sent_one:
+            self.withhold = self.stall_every    # a console frozen often while its drive reads on: a faster drive
+        self.sent_one = False
+        if g[0] and ready and not self.ready_seen and self.syncs:
+            self.syncs[-1][1] = st["run"]
+        if g[0] and self.s.peek(self.S + 14, 1)[0] == 2 and st["rx_next"] > st["run"] and self.syncs:
+            self.syncs[-1][2] += 1
+        self.wait_seen, self.ready_seen = g[0], g[0] and ready
+        self.stuck = self.stuck + 1 if self.snaps and st["run"] == self.snaps[0] and st["rx_next"] <= st["run"] else 0
+        if self.stuck == 3:             # in its wait for that run's bundle
+            (self.out / ("snap-%d.bin" % self.snaps[0])).write_bytes(self.s.high())
+            print("snap", self.snaps.pop(0), flush=True)
+
+    def send(self):
+        if self.withhold:
+            self.withhold -= 1
+            return
         if self.jitter and self.rng.random() < self.jitter:
             return                      # nothing for the Saturn this field: it waits in the next pad read
+        self.sent_one = True
         rh, rt = self.s.peek(self.MB, 2)
         room = (rt - rh - 1) & 0x7F
         out = self.feed.out()
@@ -171,11 +229,20 @@ def main():
     ap.add_argument("--jitter", type=float, default=0.0,
                     help="fraction of fields the Saturn is sent nothing, with bundles at most one past its run")
     ap.add_argument("--slow", type=int, default=0, help="seat 2 is a console that reaches each sync point N runs later")
+    ap.add_argument("--record", help="write every bundle sent to this JSON file")
+    ap.add_argument("--replay", help="play these recorded bundles as a watcher (our pads go nowhere)")
+    ap.add_argument("--stall-wait", type=int, default=0,
+                    help="send nothing for N fields from each stream wait's start (the drive reads ahead meanwhile)")
+    ap.add_argument("--stall-every", type=int, default=0,
+                    help="in a stream wait, until this console is ready, N fields with nothing after each field sent")
+    ap.add_argument("--snap", default="", help="runs to stop at, waiting for their bundle, and dump work RAM high")
     a = ap.parse_args()
     absent = [int(x) - 1 for x in a.absent.split(",") if x]
     if a.jitter:
         sb.LS_QUEUE = sb.LS_QUEUE2 = 2
-    h = Harness(a.cue, a.out, a.seats, a.delay, absent, a.hook, a.jitter, a.slow)
+    replay = [bytes.fromhex(x) for x in json.loads(Path(a.replay).read_text())] if a.replay else None
+    h = Harness(a.cue, a.out, a.seats, a.delay, absent, a.hook, a.jitter, a.slow, replay, a.stall_wait,
+                [int(x) for x in a.snap.split(",") if x], a.stall_every)
     while not h.armed:
         h.field()
     for w in a.prog.split():
@@ -203,11 +270,18 @@ def main():
             n = next((k for k in range(3000) if h.s.run(1) or h.u32(GETPER_LIT) == GETPER), None)
             h.s.run(240)
             print("reset", json.dumps(dict(fields=n, run=h.state()["run"])), h.s.shot("after_reset.png"), flush=True)
+        elif k == "add":                # add:ADDR:N, to a 16-bit word: knocks a console out of step
+            ad, n = v.split(":")
+            w = int.from_bytes(h.s.peek(int(ad, 16), 2), "big") + int(n)
+            h.s.poke(int(ad, 16), (w & 0xFFFF).to_bytes(2, "big"))
         elif k == "peek":
             ad, n = v.split(":")
             print(ad, h.s.peek(int(ad, 16), int(n)).hex(), flush=True)
+    if a.record:
+        Path(a.record).write_text(json.dumps([h.rec[f].hex() for f in range(len(h.rec))]))
+    (Path(a.out) / "checks.json").write_text(json.dumps(sorted(h.checks.items())))
     st = h.state()
-    st.update(fields=h.fields, count=h.s.peek(COUNT, 1)[0], types=h.s.peek(TYPES, 12).hex(),
+    st.update(syncs=h.syncs, fields=h.fields, count=h.s.peek(COUNT, 1)[0], types=h.s.peek(TYPES, 12).hex(),
               bundles=h.feed.have, digest=h.feed.digest.hexdigest()[:16], up_bad=h.feed.parser.bad,
               ready_stalls=h.ready_stalls, ready_bad=h.ready_bad, hashes=h.hashes, hash_split=h.hash_split,
               v3=h.feed.v3, every=h.feed.every, spare=h.feed.spare(), rtt=h.feed.rtt, packets=h.feed.packets,

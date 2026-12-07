@@ -687,7 +687,8 @@ pad for f is in (frames below the delay are idle pads, and bundle 0 waits until 
 console that boots faster does not wait for the others inside the intro movie), and every seat's helper feeds its Saturn the same bundles
 as deltas on the previous one. At a sync point (a console's pad is FF: its game waits there for the others) every
 port with no console reads FF too, and the host also waits for every watching console's pad: until each is FF, port 1
-reads 0, so no console leaves the wait before a watcher reaches it. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
+reads 0, so no console leaves the wait before a watcher reaches it. A hook that holds its step on its own load
+(Bomberman's, lsnet `ls_hold`) catches up if released before that anyway, so that wait can go per game (#30). A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles past
 its run. To a v2 or v3 hook it sends never more than 16 bytes in any 1.5 fields and never more than 31 bundles past its
 run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has room, 24 in a field, and these hooks

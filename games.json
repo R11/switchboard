@@ -2,7 +2,7 @@
   "schema": 2,
   "switchboard": {
     "version": "261204",
-    "commit": "83273bf"
+    "commit": "c27068b"
   },
   "discs": [
     {
@@ -151,7 +151,7 @@
     },
     {
       "disc": "SBBOMB",
-      "match_id": "885D2558",
+      "match_id": "20EB4DDD",
       "name": "Saturn Bomberman (USA)",
       "disc_title": "SATURN BOMBERMAN",
       "method": "lockstep",
@@ -162,8 +162,8 @@
         "image": "Saturn Bomberman (USA) (1S), Redump",
         "track01_md5": "b0911243c1b96bdab6ecb5a641e81b4b"
       },
-      "track01_md5": "decff893d80822d5f9d85eb509d0d405",
-      "track01_md5_aether": "9db10f3c1da521054b5fa02b6e8cddba"
+      "track01_md5": "66707e1d1d8abdf3af8ae37ccdfa1ed3",
+      "track01_md5_aether": "e7bb415d01d6aed4b93424cfb51030e4"
     },
     {
       "disc": "SBGH",

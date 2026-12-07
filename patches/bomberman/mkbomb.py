@@ -24,7 +24,7 @@ from mkdisc import SECTOR, USER, Track, find, link_or_copy, mode1_sector, parse_
 
 LIB_BASE = 0x06002F00
 HOOK_BASE = 0x06005194
-LIB_END = 0x06005E00             # hook.ld's .bss; the switchboard's seed sits at 0x06005FFC
+LIB_END = 0x06005E34             # hook.ld's _hook_max; the bss follows, below the switchboard's seed (0x06005FFC)
 LIB_HOME = ("THEME00", "XBANDSET.BMP")
 KRNL_BASE = 0x06006000
 KRNL_MD5 = "1838edbb4add33a42f379a8f5e23e1ff"

@@ -4,9 +4,10 @@
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
  * LS_PARTS (it defines ls_part(p) too: the check word's parts 1-3, helper LS_PARTS), LS_FREEZE (its interrupt work
- * asks ls_waiting()), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low 6 bits go up every 4th run.
- * S.local is active high, Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT: a slot of the game's own
- * bytes, not a pad; the hook defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue for the FIFO (ls_tx). */
+ * asks ls_waiting(); ls_hold() holds a step unmasked), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
+ * 6 bits go up every 4th run. S.local is active high, Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT:
+ * a slot of the game's own bytes, not a pad; the hook defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue
+ * for the FIFO (ls_tx). */
 
 #ifndef LS_QN
 #define LS_QN 32
@@ -543,6 +544,16 @@ LS_FN void ls_offer(void)
 LS_FN int ls_waiting(void)
 {
     return LS_WAITED == 2;
+}
+
+/* This run's step held, interrupts open, until done(): the hook's interrupt work asks ls_waiting() and moves no game
+   state meanwhile. No UART access, so it races no interrupt's ls_rx(). */
+LS_FN void ls_hold(int (*done)(void))
+{
+    LS_WAITED = 2;
+    while (!done())
+        ;
+    LS_WAITED = 1;
 }
 #else
 #define LS_WAIT_IN() (S.waited = 1)

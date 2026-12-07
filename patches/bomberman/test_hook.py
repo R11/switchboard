@@ -2,7 +2,7 @@
 """The hook in Beetle (harness.py, one process per run): ten seats reach a ten-player battle, no seat count freezes.
 
   HARNESS=1 ./build.sh && BOMB_CUE="Saturn Bomberman (USA) (1S).cue" /usr/bin/python3 -m unittest -v test_hook
-(about 4 minutes; skipped without BOMB_CUE or the kit)"""
+(a few minutes; skipped without BOMB_CUE or the kit)"""
 
 import json
 import os
@@ -15,15 +15,49 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "rig"))
 from kit import kit  # noqa: E402
+sys.path.insert(0, str(HERE.parent.parent / "helper"))
+import sbhelper as sb  # noqa: E402
 
 CUE = os.environ.get("BOMB_CUE")
 PY = kit() / ".venv" / "bin" / "python"
 SETUP = 0x060C1235          # setup screen, players 9-12 at 2 bits each (1: MAN); harness.py peeks it there
 PAD_TYPES = "00" * 10 + "f0f0"
+# work RAM high offsets: game clocks a round started at another run would move, and the RNG
+CLOCKS = (("battle step count 0x060C0630", 0xC0630, 4), ("battle clock 0x060C1002", 0xC1002, 2),
+          ("bombers' counts 0x060C06C4", 0xC06C4, 0x24), ("RNG 0x060BF4F4", 0xBF4F4, 224))
 
 
-def harness(seats, prog=None, *extra):
-    out = tempfile.mkdtemp(prefix="bomb-hook-")
+def checks(out):
+    return dict(json.loads(Path(out, "checks.json").read_text()))
+
+
+def relay_of(a, b):
+    """The helper's own verdict on two consoles' checks (LsRelay.put_hash, the hooks checking in parts)."""
+    r = sb.LsRelay(2, 4, clock=lambda: 0.0)
+    r.parts = True
+    for f in sorted(set(a) & set(b)):
+        r.next = f + 1
+        r.put_hash(0, f, a[f])
+        r.put_hash(1, f, b[f])
+    return r
+
+
+_player = []
+
+
+def player():
+    """A player whose drive reads ahead (frozen often in the round start's stream wait): its run and bundles."""
+    if not _player:
+        a = tempfile.mkdtemp(prefix="bomb-hook-")
+        rec = os.path.join(a, "bundles.json")
+        st, _ = harness(10, None, "--stall-wait", "240", "--stall-every", "16", "--snap", "3500", "--record", rec,
+                        out=a)
+        _player.extend((st, a, rec))
+    return _player
+
+
+def harness(seats, prog=None, *extra, out=None):
+    out = out or tempfile.mkdtemp(prefix="bomb-hook-")
     r = subprocess.run([str(PY), str(HERE / "harness.py"), CUE, out, "--seats", str(seats)] +
                        (["--prog", prog] if prog else []) + list(extra), capture_output=True, text=True, timeout=1200)
     lines = r.stdout.splitlines()
@@ -59,6 +93,34 @@ class Hook(unittest.TestCase):
         self.assertGreater(st["hashes"], 0)
         self.assertEqual(st["hash_split"], 0)               # a hash the helper takes is the one the step computes
         self.assertGreater(st["run"], 3500)                 # a 2-bundle window counts from the last run it sent
+
+    def test_a_watcher_released_before_its_stream_is_ready_catches_up(self):
+        """A watcher plays the player's bundles without its drive's help, so it is released while its own stream still
+        loads. Its step holds until the stream is done; at run 3500 its game clocks and RNG equal the player's, and
+        every check the helper took agrees."""
+        st, a, rec = player()
+        b = tempfile.mkdtemp(prefix="bomb-hook-")
+        wt, _ = harness(10, "run:3600", "--replay", rec, "--snap", "3500", out=b)
+        self.assertIsNotNone(st["syncs"][0][1])            # the player was ready, then released
+        self.assertIsNone(wt["syncs"][0][1])                # the watcher was released before it was ready
+        ram = [Path(d, "snap-3500.bin").read_bytes() for d in (a, b)]
+        for name, at, n in CLOCKS:
+            self.assertEqual(ram[0][at:at + n].hex(), ram[1][at:at + n].hex(), name)
+        self.assertGreater(wt["syncs"][0][2], 0)            # by holding its step
+        r = relay_of(checks(a), checks(b))
+        self.assertEqual((r.desync, r.hints), (0, 0), r.parts_text())
+
+    def test_a_watcher_out_of_step_fails_the_check(self):
+        """The same watcher with its battle step count one ahead from run 3000: the helper's check says so, by the
+        clock part, though the RNG part agrees."""
+        _, a, rec = player()
+        b = tempfile.mkdtemp(prefix="bomb-hook-")
+        harness(10, "run:3000 add:060C0630:1 run:3600", "--replay", rec, out=b)
+        r = relay_of(checks(a), checks(b))
+        self.assertGreater(r.desync, 0)
+        self.assertIn("fields", r.part_first)
+        self.assertGreaterEqual(r.part_first["fields"][0], 3000)
+        self.assertNotIn("state", r.part_first)
 
     def test_a_seat_empty_at_the_start_is_an_empty_connector(self):
         st, _ = harness(3, "w:1200", "--absent", "2")

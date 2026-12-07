@@ -13,6 +13,8 @@
  *   leave N        (-DLS_PADW=12) LS_LEAVE_OF from now on: 1 our player leaves, 0 not
  *   tx             ls_tx(): the up queue's next FIFO window (-DLS_PADW=12; a pad or slot is HEX of its bytes)
  *   part P HEX     (-DLS_PARTS) ls_part(P) from now on
+ *   hold N         (-DLS_FREEZE) ls_hold() until its N-th ask; prints "H asks waiting io run rx_next" (waiting: the
+ *                  asks ls_waiting() said yes to; io: UART reads and writes meanwhile)
  * stdout: "B run pads" per bundle consumed, "T bytes" per command that sent, then
  * "E rx_bad resets v2 v3 every seats in_wait after": in_wait the MSR reads ls_waiting() said yes to, after its answer at
  * the end (-1 -1 without -DLS_FREEZE). -DLS_DROP_RESETS builds it as a hook that resets on a lost call. */
@@ -29,10 +31,11 @@ static int ntx;
 
 static void hex_in(const char *h);
 static int waiting_now(void);
-static int in_wait;
+static int in_wait, io;
 
 static unsigned char ls_rd(int r)
 {
+    io++;
     if (r == 20) {
         r = overrun;
         overrun = 0;
@@ -52,6 +55,7 @@ static unsigned char ls_rd(int r)
 
 static void ls_wr(unsigned char v)
 {
+    io++;
     tx[ntx++] = v;
 }
 
@@ -81,6 +85,15 @@ static unsigned long ls_part(int p)
 static int waiting_now(void)
 {
     return ls_waiting();
+}
+
+static int hold_left, hold_asks, hold_waiting;
+
+static int hold_done(void)
+{
+    hold_asks++;
+    hold_waiting += ls_waiting();
+    return --hold_left <= 0;
 }
 #else
 static int waiting_now(void)
@@ -197,6 +210,14 @@ int main(void)
             dcd = (int)a;
         } else if (!strncmp(line, "wait", 4)) {
             ls_wait();
+#ifdef LS_FREEZE
+        } else if (sscanf(line, "hold %u", &a) == 1) {
+            hold_left = (int)a;
+            hold_asks = hold_waiting = 0;
+            b = (unsigned int)io;
+            ls_hold(hold_done);
+            printf("H %d %d %d %lu %lu\n", hold_asks, hold_waiting, io - (int)b, S.run, S.rx_next);
+#endif
         }
         flush_tx();
     }
