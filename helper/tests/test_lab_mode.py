@@ -1168,11 +1168,12 @@ class Peers(LabCase):
         """Our pair (run43, S5 10 seats fixed 12): A's console at 44.7 fields/s and B's at 51.5 ended the same 18,002
         fields 54 s apart. B waited XCHECK_WAIT_S (30 s) from its own end for A's rows, gave up 24 s before A's window
         ended, and both failed with rows that were the same. The wait counts from the lab peer's end (its LAB_SEAT
-        traffic says it is still in the window), within the step's budget."""
+        traffic says it is still in the window), within the step's cap.
+        R11's step 1 review, 3: with seat_step's own timing (no scaled raw_s or budget, as this test had) a console
+        under ~59 fields/s failed S5 at raw_until + 5 s: the window is judged in fields, its wall-clock cap
+        proportional to them (RAW_MIN_FPS)."""
         seat = lab_seats.seat_step(None, SES, "good", 4200, seats=4, mode="fixed", delay=12, name="S5 4 seats fixed 12")
         seat_b = lab_seats.seat_step(Lab_B, SES, "good", 4200, seats=4, mode="fixed", delay=12, name=seat.name)
-        for st in (seat, seat_b):                   # the window and budget for a console at 40 fields a second
-            st.raw_s, st.budget = st.raw_s * 1.5, int(st.budget * 1.5)
         a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b],
                          cfg_a=disc_cfg(fps=40.0, seat_fps=True))
         self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 600), (a.outcomes(), b.outcomes()))
@@ -1830,6 +1831,32 @@ def _result_msg(seq, probe=lw.P_XOR):
     com = lw.common_block((1, 0), (2, 0), 0, 59660, 40, 1200)
     pkts = lw.result_packets(SES, seq, 4, probe, 0, 0, com, lw.xor_result((1, 1, 1), 0, 10, 10))
     return lw.parse(lw.T_RESULT, sb.LtParser(lw.LAB_MIN).feed(pkts[0])[0][1][1:])
+
+
+class RawCap(unittest.TestCase):
+    """R11's step 1 review, 3: a raw window ends on the disc's own field count, so the helper waits for its RESULT by
+    a wall-clock cap proportional to the window's fields (a console down to RAW_MIN_FPS), not raw_s + 5 s."""
+
+    def test_a_raw_windows_cap_follows_its_fields(self):
+        p = _Port()
+        seat = lab_seats.seat_step(None, SES, "good", 18000, seats=10, mode="fixed", delay=12)
+        fifo = ls.Step("S4 HOLD x1", 4, lw.P_FIFO, dict(lab_matrix.HOLD, reads=1, second_at=0), budget=164,
+                       raw_s=72.0)
+        for step, fields in ((seat, 18000), (fifo, 6 * 720)):
+            s = ls.Session(p, SES, [step])
+            r = ls.Run(step, 1, 0, p.now())
+            r.ack = dict(flags=lw.ACK_RAW)
+            s.run = r
+            s._begin_running(r)
+            self.assertEqual(r.raw_until, p.now() + step.raw_s)
+            self.assertAlmostEqual(r.deadline - p.now(), fields / ls.RAW_MIN_FPS + ls.RAW_CAP_S, places=6)
+            self.assertGreater(r.deadline - p.now(), fields / 51.0)       # a console at 51 fields/s gets there
+        x = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=60, raw_s=2.0)
+        s = ls.Session(p, SES, [x])
+        r = ls.Run(x, 1, 0, p.now())
+        r.ack = dict(flags=lw.ACK_RAW)
+        s._begin_running(r)
+        self.assertEqual(r.deadline - p.now(), 2.0 + ls.RAW_GRACE_S)    # no field count: as before
 
 
 class Holds(unittest.TestCase):

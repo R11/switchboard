@@ -1528,9 +1528,10 @@ class SeatRunner:
         run.helper["seats"]["late_all"] = [x[0] for x in st["late"]]    # every late run, for W7's join only
         key = (run.step.name, run.attempt)
         at = st["crc_at"]
-        # the wait for the lab peer's rows never runs past the step's budget from its window's start
+        # the wait for the lab peer's rows never runs past the step's cap from its window's start: its budget, or the
+        # window's own (its fields at RAW_MIN_FPS: a slower console's same fields end later)
         start = run.raw_until - run.step.raw_s if getattr(run, "raw_until", None) is not None else now
-        until = max(now + XCHECK_WAIT_S, start + run.step.budget)
+        until = max(now + XCHECK_WAIT_S, start + max(run.step.budget, getattr(run, "raw_cap", 0.0)))
         x = dict(key=key, run=run, end=end, t=now, sent=-1e9, verdict=None, final=False, peer=None, crc_at=at,
                  tag=self.tag, until=until,
                  fields=st["p"]["fields"],

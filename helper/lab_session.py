@@ -7,7 +7,8 @@ The rules it keeps (interface sections 2 and 5, our answers of 15:20Z, section 9
 - LAB_PING after 1 s with nothing else sent (STEP resends do not count), never in a raw or SD window; 3 PINGs in a
   row with no PONG within 3 s each is a lost console.
 - A raw window (ACK flag 01): nothing goes to the console but the probe's own stream; its RESULT is awaited for the
-  window's length + 5 s. A step with no RESULT by then (or by its budget + 10 s) fails and is aborted on the disc.
+  window's length + 5 s, or, for a window of a field count (SEAT, FIFO: the disc ends it on its own fields), those
+  fields at RAW_MIN_FPS + RAW_CAP_S when that is longer. A step with no RESULT by then (or by its budget + 10 s) fails and is aborted on the disc.
 - SD windows only between steps: a RESULT's GRANT, a pending SDREQ's before the next step (R4: a seq that is no
   result's or step's, here 0), and an ACK's flag 02 before its step runs (IDENT, EXIT). Everything to the console,
   control and peer packets included, is held for the window + 2 s or until LAB_SDDONE.
@@ -32,6 +33,9 @@ PONG_WAIT_S = 3.0
 PONG_FIELD_NS, PONG_TICK_NS = 1e9 * 1001 / 60000, 1e9 * 128 / 28636360     # the disc's S-stamps (NTSC, nominal)
 PONG_MISSES = 3
 RAW_GRACE_S = 5.0
+RAW_MIN_FPS = 40.0          # a raw window with a field count (SEAT, FIFO) ends on the disc's own count: its RESULT is
+RAW_CAP_S = 30.0            # waited for its fields at this rate, plus this (R11's step 1 review, 3: a console under
+                            # ~59 fields/s failed S5 at raw_s + 5 s, before its cross-check; NTSC is 59.94)
 SD_GRACE_S = 2.0
 SD_WINDOW_MS = 3000
 RESULT_GRACE_S = 10.0       # past a step's budget: the disc ends it itself (status 3), its RESULT may still be coming
@@ -68,6 +72,18 @@ def encode_params(probe, p):
     if probe == lw.P_END and p:
         return lw.end_params(p["done"], p["steps"], p.get("lines") or ())
     return b""
+
+
+def window_fields(probe, p):
+    """The fields a raw window lasts on the disc's own count (SEAT, FIFO), or None."""
+    try:
+        if probe == lw.P_SEAT:
+            return int(p["fields"])
+        if probe == lw.P_FIFO:
+            return int(p["steps"]) * int(p["fields_per_step"])
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
 class Step:
@@ -326,7 +342,9 @@ class Session:
         if raw:
             r.state = "raw"
             r.raw_until = now + r.step.raw_s
-            r.deadline = r.raw_until + RAW_GRACE_S
+            fields = window_fields(r.step.probe, r.params)
+            r.raw_cap = max(r.step.raw_s + RAW_GRACE_S, fields / RAW_MIN_FPS + RAW_CAP_S if fields else 0.0)
+            r.deadline = now + r.raw_cap
             if runner is not None and hasattr(runner, "raw_start"):
                 runner.raw_start(r, self, now)
         else:
@@ -610,7 +628,7 @@ class Session:
                 if runner is not None and hasattr(runner, "raw_end"):
                     runner.raw_end(r, self, now)
                 r.state = "result"
-                why = "no RESULT in the raw window + %.0f s" % RAW_GRACE_S
+                why = "no RESULT in the raw window's cap (%.0f s)" % getattr(r, "raw_cap", r.step.raw_s + RAW_GRACE_S)
             else:
                 why = "no RESULT by the budget + %.0f s" % RESULT_GRACE_S
             # the disc may still be running it (its budget is in its own fields): ended there too, so the next step
