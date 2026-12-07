@@ -2019,10 +2019,11 @@ class Off(unittest.TestCase):
 
 
 class AdaptRules(unittest.TestCase):
-    """S5's adaptive model follows the room host's rules (sbhelper's _adapt_delay since #34), on the lab's two
-    consoles: an ask is remeasured only on a wait, a console's highest recent ask is a floor under any lowering, a
-    console faster than the session counts less the margin unless the helper waits on it as often as it is late (with
-    hysteresis), and B's waits, late runs and spare reach the lab host in its report."""
+    """S5's adaptive delay is the room host's own sbhelper.Lockstep._adapt_delay (lab_seats.HostModel; R11's step 1
+    review), on the lab's two consoles: an ask is remeasured only on a wait, a console's highest recent ask is a floor
+    under any lowering, a console faster than the session counts less the margin unless the helper waits on it as
+    often as it is late (with hysteresis), only a judged console's wait puts a lowering back, and B's waits (with its
+    own wait run), late runs and LEAD reach the lab host in its report."""
 
     R = 1000                                        # the run each look is made at
 
@@ -2042,28 +2043,33 @@ class AdaptRules(unittest.TestCase):
         return r
 
     def st(self, r, have=12, own=None, peer=None, paced=None):
-        """own / peer: dict(late=runs late of the last LS_LOWER_RUNS, last=runs last in, spare, ask, waits,
-        wait_run); no peer: B is not in the window."""
+        """own / peer: dict(late=runs late of the last LS_LOWER_RUNS, last=runs last in, spare (LEAD: held = spare +
+        1, over a whole window), ask, waits, wait_run); no peer: B is not in the window. The host model's share
+        histories start a window back at 0, so the counts are the window's."""
         import collections
         n = sb.LS_LOWER_RUNS
         R = self.R
         own = dict(dict(late=0, last=0, spare=None, ask=None, waits=0, wait_run=None), **(own or {}))
         late_win = collections.deque((R - n + 1 + i, i < own["late"]) for i in range(n))
-        lasts = ["own"] * own["last"] + ["peer"] * (peer or {}).get("last", 0)
-        last_win = collections.deque((R - n + 1 + i, lasts[i] if i < len(lasts) else None) for i in range(n))
         slack = collections.deque((R - n + 1 + i, 50.0) for i in range(n)) if own["spare"] is not None else \
             collections.deque()
-        r.st = dict(sched=[(0, have, 0)], sat_run_full=R, delay=have, changes=[], nseats=4, mode="adaptive",
-                    step="S5 x", decider=True, ask=own["ask"], waits=own["waits"], wait_run=own["wait_run"],
-                    late_win=late_win, late_n=own["late"], last_win=last_win,
-                    last_n=collections.Counter(x for _, x in last_win if x), slack=slack,
+        r.st = dict(sched=[(0, have, 0)], sat_run_full=R, delay=have, delay0=have, changes=[], nseats=4,
+                    mode="adaptive", step="S5 x", decider=True, ask=own["ask"], waits=own["waits"],
+                    wait_run=own["wait_run"], late_win=late_win, late_n=own["late"], late_total=own["late"],
+                    last_total=collections.Counter(own=own["last"], peer=(peer or {}).get("last", 0)), slack=slack,
                     slack_min=collections.deque([(R, float(own["spare"]))] if own["spare"] is not None else []),
+                    slack_from=R - n if own["spare"] is not None else None,
                     has_peer=peer is not None, peer_ask=(peer or {}).get("ask"),
-                    peer_rep=None if peer is None else dict(waits=peer.get("waits", 0), late=peer.get("late"),
-                                                            spare=peer.get("spare")),
-                    peer_wait_run=(peer or {}).get("wait_run"), asked={}, paced=paced,
-                    need_hist=dict(own=collections.deque(), peer=collections.deque()), lowered=None,
-                    lower_after=0.0, backoff=sb.LS_LOWER_BACKOFF_S[0], delay_late=[])
+                    peer_rep=None if peer is None else dict(
+                        waits=peer.get("waits", 0), late=peer.get("late"), late_total=peer.get("late", 0),
+                        held=None if peer.get("spare") is None else peer["spare"] + 1, held_from=R - n),
+                    peer_wait_run=(peer or {}).get("wait_run"), paced=paced, delay_late=[], sid=1)
+        h = r.st["host"] = lab_seats.HostModel(r, r.st, 1.0)
+        for c in (0, 1):
+            h.stall_hist[c] = collections.deque([(R - n, 0)])
+            h.last_hist[c] = collections.deque([(R - n, 0)])
+        if paced is not None:
+            h.paced = [h.NAMES.index(x) for x in paced]
         return r.st
 
     def look(self, r, at=None):
@@ -2117,12 +2123,10 @@ class AdaptRules(unittest.TestCase):
     def test_a_quiet_window_never_lowers_under_a_consoles_ask_until_it_lapses(self):
         r = self.runner()
         self.st(r, have=14, own=dict(ask=10, waits=1, wait_run=self.R - 50, spare=9))
-        r.st["asked"]["own"] = 1                    # its wait was looked at: the ask is a floor, not a raise
+        r.st["host"].asked[0] = 1                   # its wait was looked at: the ask is a floor, not a raise
         self.assertEqual(self.look(r), 10)          # the spare alone (9) would take it to 14 - 8 = 6
-        r.st["sched"] = [(0, 14, 0)]
-        r.st["lowered"] = None
         self.st(r, have=14, own=dict(ask=10, waits=1, wait_run=self.R - sb.LS_FLOOR_RUNS, spare=9))
-        r.st["asked"]["own"] = 1
+        r.st["host"].asked[0] = 1
         self.assertEqual(self.look(r), 14 - (9 - sb.LS_LOWER_SPARE))    # no wait for LS_FLOOR_RUNS: it lapsed
 
     def test_a_fresh_ask_raises_whichever_console_waited(self):
@@ -2131,6 +2135,7 @@ class AdaptRules(unittest.TestCase):
         self.assertEqual(self.look(r), 11)          # B's wait, not ours: main raises on any console's fresh ask
         r = self.runner()
         self.st(r, have=6, own=dict(ask=11, waits=0, wait_run=None, spare=0))
+        r.st["host"].asked[0] = 0                   # its waits as last looked at: none since
         self.assertEqual(self.look(r), 6)           # an ask with no wait behind it moves nothing
 
     def test_a_console_faster_than_the_session_asks_less_the_margin(self):
@@ -2167,21 +2172,52 @@ class AdaptRules(unittest.TestCase):
     def test_a_faster_consoles_spare_does_not_hold_a_lowering_back(self):
         r = self.runner()
         self.st(r, have=14, own=dict(spare=6), peer=dict(late=30, last=0, spare=1, waits=0))
-        r.st["asked"]["peer"] = 0
+        r.st["host"].asked.update({0: 0, 1: 0})
         self.assertEqual(self.look(r), 14 - (6 - sb.LS_LOWER_SPARE))   # B's 1 spare is its clock's, not the line's
         r = self.runner()
         self.st(r, have=14, own=dict(spare=6), peer=dict(late=0, last=0, spare=1, waits=0))
-        r.st["asked"]["peer"] = 0
+        r.st["host"].asked.update({0: 0, 1: 0})
         self.assertEqual(self.look(r), 14)          # B sets the pace beside us: its 1 spare holds it
 
     def test_bs_wait_puts_a_lowering_back(self):
         r = self.runner()
         self.st(r, have=10, own=dict(spare=0), peer=dict(ask=8, waits=3, wait_run=self.R - 1, spare=0))
-        r.st["asked"]["peer"] = 2
-        r.st["lowered"] = (self.R - 100, 4)
+        r.st["host"].asked.update({0: 0, 1: 2})
+        r.st["host"].lowered = (self.R - 100, 4)
         self.assertEqual(self.look(r), 14)          # back to 10 + 4, though B asks only 8
         self.assertEqual(r.st["lower_after"], 1.0 + sb.LS_LOWER_BACKOFF_S[0])
         self.assertEqual(r.st["backoff"], 2 * sb.LS_LOWER_BACKOFF_S[0])
+        self.assertTrue([x for x in r.rows if x["ev"] == "delay" and "put back" in x["why"]], r.rows)
+
+    def test_a_faster_consoles_wait_never_puts_a_lowering_back(self):
+        """R11's step 1 review: the lab put a lowering back on any fresh wait (judged or faster), where the host checks
+        only judged consoles: a faster B waiting after a 10 -> 6 lowering took it to 14 in the lab, 10 on main."""
+        r = self.runner()
+        self.st(r, have=6, own=dict(spare=0), peer=dict(ask=8, waits=3, wait_run=self.R - 1, late=30, last=0,
+                                                         spare=0))
+        r.st["host"].asked.update({0: 0, 1: 2})
+        r.st["host"].lowered = (self.R - 100, 4)
+        r.st["host"].paced = [0]
+        self.assertEqual(self.look(r), 8 - sb.LS_DELAY_MARGIN if 8 - sb.LS_DELAY_MARGIN > 6 else 6)
+        self.assertEqual(r.st["host"].lowered, (self.R - 100, 4))      # not put back: B is faster, not judged
+        self.assertEqual(r.st["backoff"], sb.LS_LOWER_BACKOFF_S[0])
+
+    def test_the_lab_runs_the_hosts_own_adapt_delay(self):
+        """The decision is sbhelper's code, not a copy: a change to Lockstep._adapt_delay is the lab's."""
+        r = self.runner()
+        self.st(r, have=6, own=dict(spare=0), peer=dict(ask=11, waits=1, wait_run=self.R - 1, spare=0))
+        called = []
+        orig = sb.Lockstep._adapt_delay
+
+        def spy(self_):
+            called.append(self_)
+            return orig(self_)
+        sb.Lockstep._adapt_delay = spy
+        try:
+            self.assertEqual(self.look(r), 11)
+        finally:
+            sb.Lockstep._adapt_delay = orig
+        self.assertEqual(called, [r.st["host"]])
 
     def test_bs_report_reaches_the_lab_host(self):
         sent = []
@@ -2197,14 +2233,16 @@ class AdaptRules(unittest.TestCase):
         st.update(decider=False, seats=[dict(decided={k: (k, 0.0) for k in range(100)})], my=0, delay0=4)
         b._send_peer(st, 10, 19)
         a.on_datagram(None, sent.pop())
-        self.assertEqual(a.st["peer_rep"], dict(waits=5, late=12, spare=3))
-        self.assertEqual((a.st["peer_ask"], a.st["peer_wait_run"]), (9, 777))
+        self.assertEqual(a.st["peer_rep"], dict(waits=5, late=12, held=4, held_from=self.R - sb.LS_LOWER_RUNS,
+                                                late_total=12))
+        # its wait is dated by B's own run, as D_LS_IN carries it (R11's step 1 review: not when the report came)
+        self.assertEqual((a.st["peer_ask"], a.st["peer_wait_run"]), (9, self.R))
         st["late_win"].clear()                      # no window yet: none, never 0
         st["slack"].clear()
         b._send_peer(st, 10, 19)
         a.on_datagram(None, sent.pop())
-        self.assertEqual(a.st["peer_rep"], dict(waits=5, late=None, spare=None))
-        self.assertEqual(a.st["peer_wait_run"], 777)    # the same wait
+        self.assertEqual(a.st["peer_rep"], dict(waits=5, late=None, held=None, held_from=0, late_total=12))
+        self.assertEqual(a.st["peer_wait_run"], self.R)     # the same wait
 
 
 class Pieces(unittest.TestCase):
