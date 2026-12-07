@@ -957,6 +957,7 @@ class Links:
         # older helper stops reading at the members.
         hold = min(0xFFFF, int((now - p.echo_at) * 1000)) if p.echo else 0
         body += struct.pack(">IIH", self._ms(now), p.echo, hold) + bytes([X_RETURNING if self.returning else 0])
+        body += struct.pack(">H", self.ext[1] if self.ext else 0)     # HELLO's may predate our STUN answer
         self._send(D_INFO, body, p)
         self.stats["info_tx"] += 1
         p.next_info = self.clock() + INFO_S
@@ -1023,6 +1024,14 @@ class Links:
     def listed(self):
         return sorted(self.peers.values(), key=lambda p: p.idx)
 
+    def shown_name(self, p):
+        """p's name, or with its helper id's first byte when ours or another player's is the same."""
+        u = p.name.upper()
+        if u and (u == self.local["name"].upper() or
+                  any(q is not p and q.state != "gone" and q.name.upper() == u for q in self.peers.values())):
+            return "%s-%02X" % (p.name[:9], p.hid[0])
+        return p.name
+
     def shown(self):
         """The peers a player sees: not one that left the lobby and kept only the household link."""
         return [p for p in self.listed() if not p.lflags & L_LEFT]
@@ -1064,7 +1073,7 @@ class Links:
             else:
                 mine = int(self.ready_for == p.hid or self.ask == p.hid)
                 theirs = int(self._they_ready(p) or (p.state == "linked" and p.ask == self.hid))
-            nm = p.name.encode("ascii", "replace")[:12]
+            nm = self.shown_name(p).encode("ascii", "replace")[:12]
             rows += struct.pack(">BBIBB", p.idx, where, game, mine, theirs) + nm + bytes(12 - len(nm))
         fl = self.flags | flags | (F_FINDING if self.phase == "look" else 0)
         if self.lobby_on and self.mm_error:
@@ -1706,17 +1715,32 @@ class Links:
             return
         friends = [q for q in self.listed() if q is not n and q.played and q.state == "linked" and q.sess]
         for q in friends[:MAX_PEERS - 1]:
-            token = os.urandom(TOKEN_LEN)
-            self._send_intro(n, q, token)
-            self._send_intro(q, n, token)
+            if not self._intro_pair(n, q):
+                continue
             log.info("introduced %s to %s (played with them), and them to it", n.label(), q.label())
 
-    def _send_intro(self, to, about, token):
+    def _intro_addr(self, to, about):
+        """Where to reaches about, or None while we cannot say."""
         addr = about.addr
         if _private(addr[0]) and not _private(to.addr[0]):
             if not (self.ext and about.ext_port):
-                return False
+                return None
             addr = (self.ext[0], about.ext_port)    # a helper on our LAN, as the outside reaches it
+        return addr
+
+    def _intro_pair(self, a, b):
+        """Introduce a and b to each other; nothing is sent unless both halves can be (half is a 30 s dead end)."""
+        if self._intro_addr(a, b) is None or self._intro_addr(b, a) is None:
+            return False
+        token = os.urandom(TOKEN_LEN)
+        self._send_intro(a, b, token)
+        self._send_intro(b, a, token)
+        return True
+
+    def _send_intro(self, to, about, token):
+        addr = self._intro_addr(to, about)
+        if addr is None:
+            return False
         salt = os.urandom(8)
         pad = _mac(to.sess, b"intro", salt)
         nm = about.name.encode("ascii", "replace")[:12]
@@ -1791,6 +1815,8 @@ class Links:
                 if echo and x < 60000:
                     p.rtt = x / 1000.0 if p.rtt is None else 0.8 * p.rtt + 0.2 * x / 1000.0
             p.xflags = body[at + 10] if at + 11 <= len(body) else 0
+            ext_port = struct.unpack(">H", body[at + 11:at + 13])[0] if at + 13 <= len(body) else 0
+            p.ext_port = ext_port or p.ext_port
             p.lflags, p.absent = lflags, absent
             p.ext_ip = ext_ip if ext_ip != "0.0.0.0" else None
             p.ask = ask if ask != NO_HID else None
@@ -2164,8 +2190,7 @@ class Links:
                 c.next_hello = now + HELLO_S
                 self._hello(c.addr, c.n, first=True)
                 if c.lan_target:
-                    for port in set(self.broadcast_ports) | {c.lan_target}:
-                        self._hello((self.lan_addr, port), c.n, first=True, target=c.lan_target)
+                    self._lan_hello(c.lan_target, c.n, first=True)
         for v in list(self.vouched):
             if now >= v.until:
                 self.vouched.remove(v)
@@ -2173,6 +2198,8 @@ class Links:
             elif now >= v.next_hello and v.hid is None:
                 v.next_hello = now + HELLO_S
                 self._hello(v.addr, v.n, key=v.token)
+                if self.ext and v.addr[0] == self.ext[0]:
+                    self._lan_hello(v.addr[1], v.n, key=v.token)    # one household: our router may not hairpin
         for hid, h in list(self.hs.items()):
             if h.until is not None and now >= h.until:
                 del self.hs[hid]
@@ -2222,6 +2249,11 @@ class Links:
             self.next_save = now + SAVE_S
             if any(p.state == "linked" for p in self.peers.values()):
                 self._save_state()
+
+    def _lan_hello(self, target, n, key=None, first=False):
+        """HELLO broadcast on our LAN for the helper whose public port is target (its LAN port may differ)."""
+        for port in set(self.lan_ports) | set(self.broadcast_ports) | {target}:
+            self._hello((self.lan_addr, port), n, key=key, first=first, target=target)
 
     def _relink(self, now):
         """HELLO to recent peers we hold no link to (a restart on either side), as the matchmaker's answer would."""
@@ -2600,9 +2632,8 @@ class Links:
                     continue                # lists lag a second: another introduction may already be landing
                 if now - self.intro_sent.get(key, -1e9) < MESH_RETRY_S:
                     continue
-                self.intro_sent[key] = now
-                token = os.urandom(TOKEN_LEN)
-                if self._send_intro(a, b, token) and self._send_intro(b, a, token):
+                if self._intro_pair(a, b):
+                    self.intro_sent[key] = now
                     log.info("introduced %s and %s", a.label(), b.label())
         if len(self.intro_sent) + len(self.intro_seen) > 4 * MAX_PEERS * MAX_PEERS:
             self.intro_sent = {k: t for k, t in self.intro_sent.items() if now - t < MESH_RETRY_S}
@@ -4813,7 +4844,7 @@ class Rooms:
             return self.L.local["name"]
         p = self.L.peers.get(hid)
         if p is not None and p.name:
-            return p.name
+            return self.L.shown_name(p)
         return (r.names.get(hid, "") if r else "") or "PLAYER"
 
     def _linked(self, hid):
@@ -7652,7 +7683,7 @@ class Helper:
             return None
         title = (self.client_games or {}).get(game) or (L.title_for(game) if L else "") or SHORT_TITLES.get(game, "")
         return (struct.pack(">IB", game, why) + _pack_str(title, TITLE_MAX) +
-                _pack_str(p.name if p is not None else "", 12))
+                _pack_str(L.shown_name(p) if p is not None else "", 12))
 
     def _my_games(self, seq, body):
         if len(body) < 5:

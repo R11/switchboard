@@ -212,7 +212,7 @@ class Leave(test_rooms.Rooms):
         self.advance(1.0)
         p = a.peers[b.hid]
         self.assertTrue(p.xflags & sb.X_RETURNING)
-        b._send = (lambda send: lambda t, body, q: send(t, body[:-1] if t == sb.D_INFO else body, q))(b._send)
+        b._send = (lambda send: lambda t, body, q: send(t, body[:-3] if t == sb.D_INFO else body, q))(b._send)
         b._info_all()
         self.advance(1.0)
         self.assertEqual(p.xflags, 0)
