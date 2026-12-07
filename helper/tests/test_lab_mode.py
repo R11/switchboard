@@ -2219,6 +2219,73 @@ class AdaptRules(unittest.TestCase):
             sb.Lockstep._adapt_delay = orig
         self.assertEqual(called, [r.st["host"]])
 
+    def test_an_ask_is_remeasured_only_on_a_wait(self):
+        """R11's step 1 review, 2: `if late:` -> `if True:` was caught by nothing. A run released in time adds a loop
+        sample and moves no ask; a late one remeasures it from the samples, counts a wait and dates it."""
+        import collections
+        r = self.runner()
+        st = r.st = dict(sched=[(0, 12, 0)], delay0=12, anchor=0.0, rtt=0.05, loops=collections.deque(maxlen=600),
+                         loops_sorted=[], slack=collections.deque(), slack_min=collections.deque(), slack_from=None,
+                         late_win=collections.deque(), late_n=0, late_total=0, last_win=collections.deque(),
+                         last_n=collections.Counter(), last_total=collections.Counter(), waits=0, wait_run=None,
+                         ask=None, mode="fixed", decider=True, sat_run_full=0, step="S5 x", nseats=4)
+        for k in range(50):                                             # in time: needs of 3.4 fields, no ask
+            r._loop_sample(st, 100 + k, (100 + k - 12 + 3.4) * lab_seats.FIELD_S - 0.05, 0.0, False)
+        self.assertEqual((st["ask"], st["waits"], st["wait_run"]), (None, 0, None))
+        r._loop_sample(st, 150, (150 - 12 + 9.4) * lab_seats.FIELD_S - 0.05, 0.0, True)     # late: a wait
+        self.assertEqual((st["waits"], st["wait_run"]), (1, 150))
+        self.assertEqual(st["ask"], 4 + sb.LS_DELAY_MARGIN)             # the 95th percentile of the 51 samples (3.4)
+        self.assertEqual(st["late_total"], 1)
+
+    def test_last_in_counts_only_a_run_the_helper_waited_on(self):
+        """R11's step 1 review, 2: last in (#34) is the console whose value completed a row after the run before it
+        went (the helper waited on it); a row whose last value came before that waited on nobody."""
+        r = self.runner()
+        st = dict(seats=[dict(kind="own"), dict(kind="peer"), dict(kind="virtual")], released_at={99: 10.0}, t0=0.0)
+        self.assertEqual(r._last_in(st, 100, 1, 10.5), "peer")         # came after run 99 went: waited on
+        self.assertEqual(r._last_in(st, 100, 0, 10.2), "own")
+        self.assertIsNone(r._last_in(st, 100, 1, 9.9))                  # in before run 99 went: no wait
+        self.assertIsNone(r._last_in(st, 100, 2, 10.5))                 # a virtual seat is no console
+        self.assertIsNone(r._last_in(st, 100, None, None))
+
+    def test_a_delay_change_starts_the_spare_again(self):
+        """R11's step 1 review, 2: LEAD counts from a change on (the host's held_from): _set_delay empties the spare
+        window, so no lowering, here or in B's report, rests on runs played at the old delay."""
+        import collections
+        a, b = self.runner("A"), self.runner("B")
+        st = self.st(b, have=10, own=dict(spare=3, ask=9, waits=5, wait_run=self.R))
+        self.assertEqual(b._held(st), (4, self.R - sb.LS_LOWER_RUNS))
+        b._set_delay(st, (self.R + 60, 12, 0), "test")
+        self.assertEqual((list(st["slack"]), list(st["slack_min"]), st["slack_from"]), ([], [], None))
+        self.assertEqual(b._held(st), (None, 0))
+        for k in range(sb.LS_LOWER_RUNS):                               # a whole window after the change: LEAD again
+            st["slack"].append((self.R + 1 + k, 2.0))
+        st["slack_min"] = collections.deque([(self.R + 1, 2.0)])
+        st["slack_from"] = self.R + 1
+        self.assertEqual(b._held(st), (None, 0))                        # one run short of a window
+        st["slack"].append((self.R + 1 + sb.LS_LOWER_RUNS, 2.0))
+        self.assertEqual(b._held(st), (3, self.R + 1))
+        del a
+
+    def test_the_cross_check_wait_never_runs_past_its_cap(self):
+        """R11's step 1 review, 2: nothing covered the cap. The wait for the lab peer's rows runs XCHECK_WAIT_S past the
+        later of our window's end and its last LAB_SEAT, but never past `until`, however long the peer keeps sending."""
+        import collections
+        r = self.runner()
+        tag = b"\x00\x01"
+        r.peer_seen = collections.OrderedDict([(tag, 100.0)])
+        x = dict(t=100.0, tag=tag, until=200.0, final=False, peer_virtual=None, peer=None)
+        self.assertEqual(r._x_due(x), 100.0 + lab_seats.XCHECK_WAIT_S)
+        r.peer_seen[tag] = 150.0                                        # still in its window: the wait follows it
+        self.assertEqual(r._x_due(x), 150.0 + lab_seats.XCHECK_WAIT_S)
+        r.peer_seen[tag] = 190.0
+        self.assertEqual(r._x_due(x), 200.0)                            # ... up to the cap
+        ended = []
+        r._x_final = lambda x_, v: ended.append(v)
+        self.assertFalse(r._x_timeout(x, 199.9))
+        self.assertTrue(r._x_timeout(x, 200.0))
+        self.assertFalse(ended[0]["ok"])
+
     def test_bs_report_reaches_the_lab_host(self):
         sent = []
         a, b = self.runner("A"), self.runner("B")

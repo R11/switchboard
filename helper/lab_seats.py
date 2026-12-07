@@ -1051,9 +1051,7 @@ class SeatRunner:
             if r >= st["delay0"] and "anchor" in st:
                 # last in (#34): the console whose value completed the row while we waited at this run (it came after
                 # the run before went), as the host counts a pad that completes the frame it waits at (LsRelay.put)
-                kind = st["seats"][last_seat]["kind"] if last_seat is not None else None
-                waited = kind in ("own", "peer") and last_t > st["released_at"].get(r - 1, st["t0"])
-                self._loop_sample(st, r, ready, now, late > 0, kind if waited else None)
+                self._loop_sample(st, r, ready, now, late > 0, self._last_in(st, r, last_seat, last_t))
             st["next_run"] += 1
         # write what the FIFO takes this field
         room = FIFO_READ - st["fifo_used"]
@@ -1071,6 +1069,13 @@ class SeatRunner:
                     k = marks.popleft()[0]
                     st["sent_at"][k] = now
                     st["sent_at"].pop(k - KEEP_ROWS, None)
+
+    @staticmethod
+    def _last_in(st, r, last_seat, last_t):
+        """The console ("own" / "peer") whose value completed run r's row while we waited at it (it came after run r - 1
+        went), as the host counts a pad that completes the frame it waits at (LsRelay.put); else None."""
+        kind = st["seats"][last_seat]["kind"] if last_seat is not None else None
+        return kind if kind in ("own", "peer") and last_t > st["released_at"].get(r - 1, st["t0"]) else None
 
     def _peer_waited(self, st, r, now):
         """How long run r has waited on the lab peer's seat (its pad, or the lab host's horizon): from the first time
