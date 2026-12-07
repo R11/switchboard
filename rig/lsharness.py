@@ -166,7 +166,8 @@ DIRS = ("right", "right", None, "left", "down", None, None, "up")
 
 
 class Harness:
-    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2):
+    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2,
+                 bdir=None):
         from beetle import Saturn       # the kit's venv (PIL); the tests only call run()
         global MB, SAVE_ADDR
         self.g = GAMES[game]
@@ -174,15 +175,17 @@ class Harness:
         MB, SAVE_ADDR = self.g.get("mb", 0x06002800), self.g.get("save", 0x06003A58)
         self.seats = seats
         self.s = Saturn(cue, out, pads=1, cache=cache)
-        bdir = SWB / "patches" / self.g["dir"] / "build-harness"
+        bdir = Path(bdir) if bdir else SWB / "patches" / self.g["dir"] / "build-harness"
         sym = dict((l.split()[2], int(l.split()[0], 16)) for l in (bdir / "hook.sym").read_text().splitlines()
                    if len(l.split()) == 3)
         self.hook = (bdir / "hook.bin").read_bytes()
         self.S = sym["_S"]
         self.fields = 0
+        self.sub = 0.0                  # seconds into the field: the helper's pump wakes within it (pump)
+        self.ring_max = 0               # the most bytes the rx ring held for the hook
         self.relay = sb.LsRelay(seats, delay, clock=lambda: 0.0, width=2)
         self.relay.consoles = {0}
-        self.feed = sb.LsFeed(0, seats, delay, clock=lambda: self.fields * sb.LS_FIELD_S, width=2)
+        self.feed = sb.LsFeed(0, seats, delay, clock=lambda: self.fields * sb.LS_FIELD_S + self.sub, width=2)
         if window:
             self.feed.queue = self.feed.queue_v2 = window
         if rare:
@@ -220,6 +223,8 @@ class Harness:
         if save:
             self.s.poke(SAVE_ADDR, save)
         self.s.poke(MB, bytes(0x152))
+        if self.game == "wh":
+            self.s.poke(MB + 0x1F0, bytes(4))     # hook.c: the phase test's late-step spin (rig/whphase.py)
         self.seeded = True
 
     def pump(self):
@@ -257,15 +262,28 @@ class Harness:
             self.feed.add(f, self.relay.bundles[f])
         if self.jitter and self.rng.random() < self.jitter:
             return st
+        f = self.feed
+        self.send(f.out())
+        # the helper's pump also wakes within the field when its FIFO window frees (next_due, wake_in): those bytes
+        # are in the ring before the field runs
+        while f.v2 and f.sent < f.have:
+            w = f.wake_in(f.clock())
+            if self.sub + w >= sb.LS_FIELD_S:
+                break
+            self.sub += w
+            self.send(f.out())
+        self.sub = 0.0
+        return st
+
+    def send(self, out):
         rh, rt = self.s.peek(MB, 2)
         room = (rt - rh - 1) & 0x7F
-        out = self.feed.out()
         assert len(out) <= room, "rx ring full"
         for b in out:
             self.s.poke(MB + 0x10 + rh, bytes([b]))
             rh = (rh + 1) & 0x7F
         self.s.poke(MB, bytes([rh]))
-        return st
+        self.ring_max = max(self.ring_max, (rh - rt) & 0x7F)
 
     def logic_hash(self):
         """The game's state at a held step: its LOGIC ranges of work RAM, its NOISE bytes zeroed."""
@@ -355,6 +373,7 @@ def main():
     ap.add_argument("--logic", action="store_true", help="each held step's DH_LOGIC hash, in the summary")
     ap.add_argument("--dump-at", type=int, action="append", default=[], help="with --snap or --logic: work RAM at this run")
     ap.add_argument("--scripted", action="store_true", help="seat 1 plays the script by run, not the console's pad")
+    ap.add_argument("--idle", action="store_true", help="no seat presses anything (not even a game's script)")
     ap.add_argument("--boot-every", type=int, default=120, help="fields between boot presses (each console's own boot)")
     ap.add_argument("--seed", type=int, default=1, help="the jitter's random seed")
     ap.add_argument("--cache", default="full", help="Beetle's CPU cache emulation (full, data_only, fast): CPU timing")
@@ -374,6 +393,8 @@ def main():
         h.bot = lambda f, seat=1: a.abcs_pad if seat == 1 and a.abcs_at <= f < a.abcs_at + 240 else bot(f, seat)
     if a.scripted:
         h.local = lambda r: dh_pad(SCRIPTS[a.game][0](r))
+    if a.idle:
+        h.bot = lambda f, seat=1: 0
     h.dump_at = set(a.dump_at)
     if a.snap:
         h.snap = open(a.snap, "wb")
@@ -404,7 +425,9 @@ def main():
             print("the run went from %d to %d: the console restarted" % (h.last_run, st["run"]), flush=True)
             h.s.shot("restarted.png")
             break
-        if a.game in SCRIPTS:
+        if a.idle:
+            h.field(None)
+        elif a.game in SCRIPTS:
             btn = SCRIPTS[a.game][0](st["run"])
             h.field({0: btn} if btn else None)
         elif a.local_abcs_at is not None and a.local_abcs_at <= st["run"] < a.local_abcs_at + 30:
@@ -450,7 +473,7 @@ def main():
                every=f.every, spare=f.spare(), rtt=f.rtt, waits=f.waits, queue=f.queue, aux=f.aux, naks=f.naks,
                bundles=f.have, wait_ends=h.wait_ends, pads_checked=len(runs), pad_bad=len(bad), first_bad=bad[:3],
                changed=sum(1 for r in runs if r and h.taken.get(r - 1) is not None and h.taken[r] != h.taken[r - 1]),
-               leaving=getattr(f, "leaving", None))
+               leaving=getattr(f, "leaving", None), ring_max=h.ring_max)
     if h.logic is not None:
         out.update(logic=h.logic, logic_runs=len(h.logic))
     if h.held:

@@ -462,6 +462,7 @@ member's disc changes.
   past the game's count) are moved into the game's seats that are open or held by a member without it, when there
   are enough of those for all of them (otherwise the host's panel offers "Seat X in Pn"). A newcomer with the game
   takes the first open seat the game uses, one without it the first seat past them.
+  At the start each of them is told "You don't have <game>" and the room "<name> doesn't have <game>".
 - **News.** What just happened in the room, as one line the host sends with it ("R11 left - BOT6 is host now",
   "R11 ended the game - back to the room", "R11 removed BOT3 from the room", "MACEMU to P2: has the game"); each
   member's helper keeps it 30 s for its Saturn (ROOM tail) and page. A member that sees the host change with no news
@@ -522,7 +523,8 @@ link to. Flags 01 private, 02 playing, 04 ours, 08 we host it, 10 it invited us.
 
 ROOM head: `handle u8 (0: not in a room), flags u8, game u32, seats u8, my seat u8 (FF watching), host idx u8,
 note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat order, then watchers, then invites:
-`idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`. Member
+`idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`; a
+caps 4000 client (Aether's menu, which has no seats past the game's) reads a seat past them as FF, head and rows. Member
 flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms,
 40 in the start and not loaded yet, 80 in the start and loaded. After the first page's rows: `phase u8 (0 idle,
 1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes, next host
@@ -690,14 +692,23 @@ reads 0, so no console leaves the wait before a watcher reaches it. A hook that 
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles past
 its run. To a v2 or v3 hook it sends never more than 16 bytes in any 1.5 fields and never more than 31 bundles past its
 run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has room, 24 in a field, and these hooks
-read the 16-byte FIFO once a field. A bundle larger than 16 bytes (Death Tank's seven 2-byte pads: 18) goes in two
-pieces a window apart. A packet that ends in A9 is followed by 00: the hooks take the byte after any A9 they meet outside
+read the 16-byte FIFO once a field. A packet that does not fit what the window has left is cut there and its rest goes
+first in the next window, so every window is full (a transport game's bundle, one window by design, stays whole; the
+hooks' parser takes bytes one at a time; whole packets left 6-8 of a window's 16 bytes unused under 8-12-byte bundles,
+which held Winter Heat's menus to one bundle a window, their own pace, so the lead never built: #38). A v3 hook quiet
+for its gap (a run, or 5 runs if it sends rarely, at the game's pace) and 0.1 s more after a packet that was no wait
+is loading and reads no FIFO: it is sent no more than 16 bytes after that packet until it sends again (a real NetLink
+holds what the FIFO cannot take, so bundles streamed into a load all arrive late after it, ahead of what the game then
+needs: #38). A packet that ends in A9 is followed by 00: the hooks take the byte after any A9 they meet outside
 a packet as RESET's second byte, so a skipped packet ending in A9 would cost the next packet its sync. A repeat for a
 bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trips ago (a modem line holds bundles
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
 Saturn's waits from the bundle's send to the wait's end: the modem's round trip, which paces the line and its
 go-backs (a wait on a bundle sent before a load or a go-back measures nothing; a wait 10 s after the one before restarts
-the round trip from the lower of the two, so a slow spell's does not outlive it). It also times every bundle's loop
+the round trip from the lower of the two, so a slow spell's does not outlive it; a wait past 1.5 x the round trip is a
+spike and leaves it until waits that slow have gone on for 1 s: a spike's waits come one after another, and once the
+delay covers the line they are its only waits, so smoothed in they took the round trip, the ask and its floor to the
+spike for good). It also times every bundle's loop
 outside the modem: its Saturn's pad reaching it to the bundle that plays that pad coming back from the host (to the
 host, the host's gather, back), less its lead on that frame: how long before the last played pad in its own pad came in
 at the host. LS_BUNDLE's trailer says which pad frame each bundle plays and the seat's lead (the host's own seat reads
@@ -714,11 +725,20 @@ for the rest of the session once it rose past 0.6 s doing so (a line that cannot
 answers with A4 the helper sends A8 every 0.5 s eight times, then every 5 s (an A8 lost to the FIFO while the game boots
 must not leave a v3 hook on every 5th run; an older v2 hook ignores A8). Each helper keeps
 the fewest bundles its hook held over the last 300 runs; when every console's covers only runs from 32 past the last
-change, the host lowers the delay by that fewest - 2 (one bundle spare), down to 2, by leaving out pad frames equal to
-the bundle before them, so no press or release is lost and every console gets the same bundles. A console that waits
-on a run from a lowering on puts the lowering back at once, and the next waits 10 s longer (doubling up to 80 s; back
-to 10 once a lowering is not put back). With a seat's
-helper older than this (no LEAD) the host never lowers.
+change, the host lowers the delay by that fewest - 2 (one bundle spare), by leaving out pad frames equal to the bundle
+before them, so no press or release is lost and every console gets the same bundles. It never lowers below 2, nor below
+any console's ask for 1800 runs (30 s) after the wait that measured it: LEAD's fewest over a quiet 300 runs is no
+measure of a jittery line's tail, and the ask is (#20: a 106 ms line, asking 10, was lowered to 7 and stalled 8 times a
+second there). An ask is remeasured only on a wait, so after 30 s with none it lapses and LEAD alone brings the delay
+down after a slow spell. A console that waits on a run from a lowering on puts the lowering back at once, and the next
+waits 10 s longer (doubling up to 80 s; back to 10 once a lowering is not put back). A console that stalls on more than
+2% of the last 300 runs while another stalls on at most 2% is faster than the session (its clock outruns the others'):
+its waits and LEAD do not move the delay, it asks for its loop without the margin, and that is its floor. Never a
+console whose pad the host waited on (the last one in) on half the runs it stalled on or more: its stalls are its own
+line's (a faster console's pads come in early). Its own stalls are the measure, not a fixed share of runs: a line that
+stalls on 3% of runs and is last in on those is past 2% and under any such share (#34). One counted faster stays so until
+the host waits on it on as many runs as it stalls on: at its floor it is late on its loop's tail, and must not flip to
+setting the pace (+3 frames) and back. When no console stalls on 2% or less, every one counts. With a seat's helper older than this (no LEAD) the host never lowers.
 
 The room's host picks how the delay moves (ROOM_DO 16, the page's Input delay); every member's copy of the room
 carries it and the game's lockstep host acts on it, from the moment it changes, in the bundles alone, so seats, hooks

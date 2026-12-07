@@ -260,6 +260,9 @@ LS_BURST = 12               # an A5 hook: bytes earned per packet from the Satur
 LS_BURST_MAX = 24           # ... packets that arrive together have each let the Saturn read its FIFO
 LS_FIFO = 16                # an A6/A4 hook reads its 16-byte FIFO once a field and a 14400 modem hands it 24 bytes a
 LS_FIFO_WIN_S = 1.5 / 60    # field: never more than LS_FIFO bytes in any window this long (a field and send jitter)
+LS_LOAD_S = 0.1             # an A4 hook silent its gap (a run, or LS_UPK if rare) and this long after a packet that was
+LS_LOAD_FPS = 20.0          # no wait is loading (no FIFO read): no more than LS_FIFO bytes after that packet (#38); the
+                            # gap is at the game's measured pace, or this one's before it is measured
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
 LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few fields, silent this long: it was reset
 LS_HELD_UP_S = 1.0          # a tick this long after the last: this process was held up (a loaded machine), and no
@@ -274,6 +277,8 @@ LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for wa
 LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
 LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
 LS_RTT_STALE_S = 10.0       # a wait this long after the last: the round trip restarts from the lower of the two
+LS_SPIKE_X = 1.5            # a wait's round trip past this many times the line's is a spike ...
+LS_SPIKE_S = 1.0            # ... until waits that slow have gone on this long (gaps under it): then the line is slow
 LS_LOOP_RUNS = 600          # a seat's loop: its last this many bundles' times from its pad in to the bundle back ...
 LS_LOOP_Q = 0.95            # ... this share of them, plus its modem's round trip
 LS_DELAY_MIN = 2
@@ -281,7 +286,13 @@ LS_LOWER_RUNS = 300         # runs of every console's LEAD the host watches befo
 LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held console keeps after a lowering
 LS_LOWER_BACKOFF_S = (10.0, 80.0)  # no lowering this long after one was put back; doubles, and resets once one held
 LS_PACE_STALLS = 0.02       # stalled on at most this share of the last LS_LOWER_RUNS runs: the console sets the pace;
-                            # one that stalls more beside it is faster than the session and does not move the delay
+                            # one that stalls more beside it is faster than the session and does not move the delay ...
+LS_PACE_LAST = 0.5          # ... unless the host waited on its pad (the last one in) on this share of its stalls or
+                            # more: then its stalls are its own line's (a delay under its loop), and it sets the pace too
+LS_PACE_LAST_KEEP = 1.0     # one counted faster stays so until the host waits on it on this share of its stalls: at its
+                            # floor (its loop) a faster console is late, and last in, on its loop's tail (#34)
+LS_FLOOR_RUNS = 1800        # a console's ask (its loop) is a floor under any lowering until this many runs after the
+                            # wait it was measured on (an ask is only remeasured on a wait: a slow spell's must lapse)
 LS_SLOW_SAMPLES = 3         # round trips in a row past LS_SLOW_RTT before a line counts as slow (one is a host stall)
 LS_FAST_SAMPLES = 5         # ... and in a row under LS_FAST_RTT before it counts as fast again
 DM_ADAPTIVE, DM_FIXED, DM_BREAKS = 0, 1, 2   # the room's input delay mode, which only the lockstep host acts on
@@ -342,7 +353,7 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
 ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 10}
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x6D28D0CF: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
-                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0x8C1C1872: "WINTER HEAT 4P"}
+                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0x32EDF8AD: "WINTER HEAT 4P"}
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -3071,6 +3082,9 @@ class LsFeed:
         self.win = collections.deque()  # (time, bytes) sent to an A6/A4 hook within the last LS_FIFO_WIN_S
         self.win_bytes = 0
         self.stalled = False            # its last packet said it waits for a bundle
+        self.step_t = None              # when its last packet for a current run came (a step or a wait: a FIFO read)
+        self.since_step = 0             # ... and the bytes sent it since
+        self.loading = False            # it went quiet past a run's gap after that packet (LS_LOAD_S)
         self.run = -1                   # the latest run of the game's input step we have its pad for
         self.pad = 0
         self.bundles = {}
@@ -3098,6 +3112,7 @@ class LsFeed:
         self.waiting = None             # the run our Saturn said it waits for
         self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it (the modem)
         self.rtt_t = 0.0                # when the last wait was measured
+        self.spike = None               # (first, last) wait of the current spell of spike round trips
         self.loops = collections.deque(maxlen=LS_LOOP_RUNS)   # each bundle: our pad in to it back, less our lead
         self.loop = None                # at the last wait: LS_LOOP_Q of those plus the modem's round trip
         self.need = 0                   # frames of input delay its loop asks for (0: it has not waited)
@@ -3147,6 +3162,8 @@ class LsFeed:
             if not self.v2:
                 self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
+            if r >= self.run:
+                self.step_t, self.since_step, self.loading = now, 0, False
             if lead is not None:
                 self._lead(max(r, self.run), lead, now, r >= self.run)
             if self.leaving:
@@ -3288,9 +3305,22 @@ class LsFeed:
             return
         if self.waiting in self.sent_at:
             x = now - self.sent_at[self.waiting]
-            if self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
-                self.rtt = min(self.rtt, x)     # from a slower spell long gone, or this wait is the odd one
-            self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
+            # a spike (a few hundred ms) is not the line: its waits come one after another, and once the delay covers
+            # the line they are its only waits, so smoothed in (or quantiled: they are most of the samples) they take
+            # the round trip, the ask and the floor under any lowering to the spike for good (#34). Its waits still
+            # count (they put a lowering back); only waits that slow for LS_SPIKE_S move the round trip
+            spike = False
+            if self.rtt is not None and x > LS_SPIKE_X * self.rtt:
+                first = now if self.spike is None or now - self.spike[1] > LS_SPIKE_S else self.spike[0]
+                self.spike, spike = (first, now), now - first < LS_SPIKE_S
+            else:
+                self.spike = None
+            if spike:
+                pass
+            elif self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
+                self.rtt = 0.8 * min(self.rtt, x) + 0.2 * x     # from a slower spell long gone, or this wait is the
+            else:                                               # odd one
+                self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
             self.rtt_t = now
             self.fast = self.fast or self.rtt <= LS_FAST_RTT
             if self.loops:
@@ -3320,17 +3350,25 @@ class LsFeed:
         return max(LS_NAK_S, LS_NAK_RTTS * self.rtt) if self.rtt else LS_NAK_S
 
     def room(self, now):
-        """Bytes the Saturn can take now: an A5 hook's credit, or what the FIFO window has left (A6, A4)."""
+        """Bytes the Saturn can take now: an A5 hook's credit, or what the FIFO window has left (A6, A4), and while it
+        loads no more than its FIFO after its last packet."""
         if not self.v2:
             return self.credit
         while self.win and self.win[0][0] <= now - LS_FIFO_WIN_S:
             self.win_bytes -= self.win.popleft()[1]
+        if self.v3 and not self.loading and not self.stalled and self.step_t is not None and \
+                now - self.step_t >= (1 if self.every else LS_UPK) / max(self.fps, LS_LOAD_FPS) + LS_LOAD_S:
+            self.loading = True                     # from its last packet on: a wait that spans it is no round trip
+            self.load_t = max(self.load_t or 0.0, self.step_t)
+        if self.loading:
+            return min(LS_FIFO - self.win_bytes, LS_FIFO - self.since_step)
         return LS_FIFO - self.win_bytes
 
     def _spend(self, now, n):
         if self.v2:
             self.win.append((now, n))
             self.win_bytes += n
+            self.since_step += n
         else:
             self.credit -= n
 
@@ -3381,9 +3419,11 @@ class LsFeed:
                 pkt = ls_down(self.sent, prev, row(self.bundles[self.sent]), self.width)
             pkt = ls_pad_reset(pkt)
             room = self.room(now)
-            if len(pkt) > room and not (self.v2 and len(pkt) > LS_FIFO and room > 0):
+            # a packet is cut at the window, its rest first in the next, so the window stays full (#38); a transport
+            # game's bundle, one window by design, is cut only if it is larger
+            if len(pkt) > room and not (self.v2 and room > 0 and (len(pkt) > LS_FIFO or self.width != LS_TRANSPORT)):
                 break
-            if len(pkt) > room:             # a 16-byte FIFO read once a field takes a larger bundle over two reads
+            if len(pkt) > room:
                 pkt, self.tail = pkt[:room], pkt[room:]
             data += pkt
             self._spend(now, len(pkt))
@@ -3442,6 +3482,7 @@ class Lockstep:
         self.stall_hist = {}            # source -> deque of (frame, its hook's stalls) over the last window (host)
         self.paced = None               # the sources the last lowering judged by (host; logged when it changes)
         self.need_hist = {}             # source -> deque of (frame, its ask) over the last window (host)
+        self.last_hist = {}             # source -> deque of (frame, frames its pad was the last in) (host)
         self.dmode = DM_ADAPTIVE        # the delay mode acted on (host)
         self.fixed = None               # fixed: the delay it froze at (host)
         self.game_fixed = None          # the game's own delay, which no mode moves (host; ROOM_FIXED_DELAY)
@@ -4120,10 +4161,18 @@ class Lockstep:
 
     def _stall_share(self, s, frame):
         """Share of the last LS_LOWER_RUNS frames on which this console's hook stalled, or None (not yet known)."""
-        n = self._stalls_of(s)
+        return self._share(self.stall_hist, s, frame, self._stalls_of(s))
+
+    def _last_share(self, s, frame):
+        """Share of the last LS_LOWER_RUNS frames the host waited on this console's pad (the last one in), or None."""
+        last = self.relay.last
+        return self._share(self.last_hist, s, frame, last[s] if s < len(last) else None)
+
+    def _share(self, hist, s, frame, n):
+        """Share of the last LS_LOWER_RUNS frames a count (16-bit) rose on, from its history in hist, or None."""
         if n is None:
             return None
-        h = self.stall_hist.setdefault(s, collections.deque())
+        h = hist.setdefault(s, collections.deque())
         if not h or h[-1][0] != frame:
             h.append((frame, n))
         while len(h) > 1 and h[1][0] <= frame - LS_LOWER_RUNS:
@@ -4165,12 +4214,22 @@ class Lockstep:
         for s in fresh:
             self.asked[s] = links[s]["waits"]
         have = r.delay_now()
-        # a console faster than the session (stalls past LS_PACE_STALLS beside one that sets the pace) does not move
-        # the delay; when every console stalls (the line is late for all), every one counts
+        # a console faster than the session (stalls past LS_PACE_STALLS beside one that stalls no more than that, which
+        # sets the pace) does not move the delay; when no console is that steady (the line is late for all), every
+        # one counts. A faster console's stalls are its clock's and its pads come in early; when the host waits on a
+        # console's pad (the last one in) on LS_PACE_LAST of the runs it stalls on or more, its stalls are its own
+        # line's (a delay under its loop), whatever their share, and its waits, ask and LEAD must move the delay (#20:
+        # a 106 ms line stalled past 2% at 7 frames, was counted faster, and the delay stayed at its ask less the
+        # margin). Its own stalls are the measure: a fixed share of runs would sit between LS_PACE_STALLS and a line
+        # that stalls, and is last in, on 3% of them (#34). One counted faster stays so up to LS_PACE_LAST_KEEP of its
+        # stalls, so its loop's tail does not flip it to setting the pace (+ the margin) and back
         share = {s: self._stall_share(s, r.next) for s in consoles}
+        last = {s: self._last_share(s, r.next) for s in consoles}
         pace = [s for s in consoles if share[s] is not None and share[s] <= LS_PACE_STALLS]
-        fast = [s for s in consoles if share[s] is not None and share[s] > LS_PACE_STALLS]
-        judged = [s for s in consoles if s not in fast] if pace and fast else consoles
+        was = [s for s in consoles if self.paced is not None and s not in self.paced]
+        fast = [s for s in consoles if pace and share[s] is not None and share[s] > LS_PACE_STALLS and
+                (last[s] is None or last[s] < (LS_PACE_LAST_KEEP if s in was else LS_PACE_LAST) * share[s])]
+        judged = [s for s in consoles if s not in fast]
         if judged != self.paced:
             self.paced = judged
             if fast and pace:
@@ -4179,16 +4238,20 @@ class Lockstep:
                          ", ".join(self._src_name(s) for s in pace), ", ".join(self._src_name(s) for s in fast),
                          ", ".join("%.0f%%" % (100 * share[s]) for s in fast), LS_LOWER_RUNS)
         # a faster console's waits are mostly the rate's; its round trip still delays its pads, so it asks for that
-        # without the margin (its need less LS_DELAY_MARGIN), and that is also the floor of any lowering
+        # without the margin (its need less LS_DELAY_MARGIN), and that is also its floor under any lowering. Every
+        # other console's whole ask (its loop's LS_LOOP_Q x frames/s + the margin) is its floor: LEAD's fewest held
+        # over a quiet window never takes the delay below the loop the console measured, until LS_FLOOR_RUNS after
+        # the wait that measured it (a slow spell's ask lapses, and LEAD brings the delay down)
         quick = [s for s in fresh if s not in judged]
         fresh = [s for s in fresh if s in judged]
         for s in consoles:              # each console's highest ask over the last window: the floor does not
             h = self.need_hist.setdefault(s, collections.deque())     # follow a round trip that wobbles by one
-            h.append((r.next, links[s]["need"]))
+            if links[s]["need"] and r.next - links[s]["wait_run"] < LS_FLOOR_RUNS:
+                h.append((r.next, links[s]["need"]))
             while h and h[0][0] < r.next - LS_LOWER_RUNS:
                 h.popleft()
-        floor = max([LS_DELAY_MIN] + [max(n for _, n in self.need_hist[s]) - LS_DELAY_MARGIN for s in consoles
-                                     if s not in judged and links[s]["need"]])
+        floor = max([LS_DELAY_MIN] + [max(n for _, n in self.need_hist[s]) - LS_DELAY_MARGIN * (s not in judged)
+                                     for s in consoles if self.need_hist[s]])
         # a wait that spans a load asks for nothing (LsFeed._waited); no session-rate gate here, it would block a
         # needed raise
         asking = fresh
@@ -5397,6 +5460,8 @@ class Rooms:
         self.done[r.rid] = st["stamp"]
         me = self.L.hid
         if me not in st["plays"] and me not in st["watchers"]:
+            if me in r.members and not self.has_game(me, st["game"]):
+                self._tell("You don't have %s" % (r.title or "the game"))
             return
         if self.cur:
             self._unstart("a new start")
@@ -5751,6 +5816,10 @@ class Rooms:
         r.ready = []                    # said for this game: the next one is asked afresh
         r.deadline, r.expires = now + START_LOAD_S, now + START_EXPIRE_S
         left = [h for h in r.members if h not in plays and h not in watchers]
+        lack = [self.name_of(h, r) for h in left if not self.has_game(h, r.game)]
+        if lack:
+            self._say(r, "%s %s have %s" % (", ".join(lack), "doesn't" if len(lack) == 1 else "don't",
+                                            r.title or "the game"))
         self._changed(r, "start %08X %s: %d playing, %d watching%s" % (
             r.game, r.title, len(players), len(watchers),
             "; left out: " + ", ".join(self.name_of(h, r) for h in left) if left else ""))
@@ -5778,7 +5847,7 @@ class Rooms:
             r.phase, r.deadline = PH_LOADING, self.L.clock() + START_LOAD_S
             self._changed(r, "the host waits %.0f s more for %s" % (START_LOAD_S, names))
         elif what == DEC_CANCEL:
-            self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+            self._say_cancelled(r)
             self._cancel(r, "the host cancelled it")
         else:
             return E_BAD_BODY, 0
@@ -5795,9 +5864,13 @@ class Rooms:
         if self.cur and st and self.cur[1] == st["stamp"]:
             self._unstart(why)
 
+    def _say_cancelled(self, r):
+        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._tell("Start cancelled")       # else our own "Starting in" stands until NEWS_S
+
     def _stop_count(self, r):
         r.count_end = None
-        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._say_cancelled(r)
         self._changed(r, "the host cancelled the countdown")
         return 0, 0
 
@@ -5812,7 +5885,7 @@ class Rooms:
             return self._stop_count(r)
         name = self.name_of(self.L.hid)
         if r.phase in (PH_LOADING, PH_WAITING):
-            self._say(r, "%s cancelled the start" % name, me_too=False)
+            self._say_cancelled(r)
             self._cancel(r, "the host cancelled it")
             return 0, 0
         if r.phase != PH_PLAYING:
@@ -6023,7 +6096,7 @@ class Rooms:
         rows = []
         for i, s in enumerate(r.seats):
             if s:
-                rows.append((s[0], i))
+                rows.append((s[0], self._seat_shown(r, i)))
         rows += [(h, SEAT_NONE) for h in r.members if r.seat_of(h) is None]
         rows += [(h, SEAT_INVITED) for h in r.invites]
         out = []
@@ -6033,6 +6106,10 @@ class Rooms:
                               r.requests.get(h, SEAT_NONE)]) + _pack_str(self.name_of(h, r), 12))
         return out
 
+    def _seat_shown(self, r, seat):
+        """Aether's menu has no seats past the game's (it reads them as P5 of 4): one there reads as watching."""
+        return SEAT_NONE if self.L.pings_client and seat is not None and seat >= self.used(r) else seat
+
     def room_head(self):
         r = self.room()
         if r is None:
@@ -6041,7 +6118,7 @@ class Rooms:
         me = self.L.hid
         fl = ((RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) | RF_MINE |
               (RF_HOST if r.host == me else 0))
-        seat = r.seat_of(me)
+        seat = self._seat_shown(r, r.seat_of(me))
         host = self._idx(r.host)
         code = self.note[0] if self.L.clock() < self.note[1] else 0
         return struct.pack(">BBIBBBB", self.handle(r.rid), fl, r.game, len(r.seats), SEAT_NONE if seat is None else seat,

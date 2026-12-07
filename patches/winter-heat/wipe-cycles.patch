@@ -1,0 +1,87 @@
+--- a/patches/winter-heat/hook.c
++++ b/patches/winter-heat/hook.c
+@@ -67,6 +67,16 @@
+ #ifdef HARNESS
+ const unsigned long MB_HARNESS = 0x06003E00;         /* hook.ld: the hook must end below it */
+ unsigned long phase_ring[64];                        /* rig/whphase.py: the frame work's state at each step's entry */
++/* rig/whwipe.py: per step [run, SGL's vblank-out count (gbr+34) at entry, the four calls' FRT ticks, vblank-outs
++   entry->work|during work, flags]; FRT ticks from the work's end to slSynch's last idle call; [TCR, FTCSR]. */
++unsigned short fw_log[32][8];
++unsigned long fw_slack[32];
++unsigned short fw_hdr[2];
++static unsigned short fw_last, fw_ve;
++static unsigned long fw_acc;
++static unsigned char fw_track;
++#define FRC() ((unsigned short)(B(0xFFFFFE12) << 8 | B(0xFFFFFE13)))
++#define VOUTS() W(0x060FFC22)
+ #define PRLOG(pr) do { ((volatile unsigned long *)(LS_MBP + 0x160))[G.calls & 31] = (pr); \
+         *(volatile unsigned long *)(LS_MBP + 0x1E4) = G.calls + 1; } while (0)
+ #else
+@@ -91,6 +101,13 @@
+ {
+     ((void (*)(void))G.idle)();
+     ls_rx();
++#ifdef HARNESS
++    if (fw_track) {
++        unsigned short t = FRC();
++        fw_acc += (unsigned short)(t - fw_last);
++        fw_last = t;
++    }
++#endif
+ }
+ 
+ /* A pad record SGL keeps (active low) -> R L D U St A C B | R X Y Z L 0 0 0, active high; 0 if none. */
+@@ -187,6 +204,7 @@
+     if (!S.armed)
+         return;
+ #ifdef HARNESS
++    fw_ve = VOUTS();
+     for (n = *(volatile long *)(LS_MBP + 0x1F0); n > 0; n--)    /* rig/whphase.py: a late step */
+         __asm__ volatile("");
+     {
+@@ -219,12 +237,45 @@
+         fill(0);
+     L(FIELDS) += n;
+     L(FIELDS109) += 109 * n;
++#ifdef HARNESS
++    {
++        volatile unsigned short *e = fw_log[S.run & 31];
++        unsigned short t0 = FRC(), t1 = t0, t2 = t0, t3 = t0, t4 = t0, vs = VOUTS();
++        int fl = (B(FRAME_FLAG) != 0) | (L(0x06061614) < 0x10000) << 1 | B(FPF) << 4;
++
++        fw_slack[(S.run - 1) & 31] = fw_track ? fw_acc : 0xFFFFFFFF;
++        if (B(FRAME_FLAG)) {
++            FW_FADE();
++            t1 = FRC();
++            FW_WIPE();
++            t2 = FRC();
++            FW_TABLE();
++            t3 = FRC();
++            FW_PADS();
++            t4 = FRC();
++        }
++        e[0] = (unsigned short)S.run;
++        e[1] = fw_ve;
++        e[2] = t1 - t0;
++        e[3] = t2 - t1;
++        e[4] = t3 - t2;
++        e[5] = t4 - t3;
++        e[6] = (unsigned short)((vs - fw_ve) << 8 | ((VOUTS() - vs) & 0xFF));
++        e[7] = (unsigned short)(fl | (W(0x25F80004) & 8) << 5);
++        fw_hdr[0] = B(0xFFFFFE16);
++        fw_hdr[1] = B(0xFFFFFE11);
++        fw_last = t4;
++        fw_acc = 0;
++        fw_track = 1;
++    }
++#else
+     if (B(FRAME_FLAG)) {
+         FW_FADE();
+         FW_WIPE();
+         FW_TABLE();
+         FW_PADS();
+     }
++#endif
+     B(FRAME_FLAG) = 0;
+     LS_SNAP();
+     S.run++;
