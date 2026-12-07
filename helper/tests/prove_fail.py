@@ -259,6 +259,18 @@ MUTATIONS = [
     (PY, "every household member holds the entry", "        return min(holders) == self.hid", "        return True"),
     (PY, "household not blocked by a member away", "            if not p.lflags & L_PRESENT and p.absent < "
      "HOUSE_BLOCK_S:\n                return False", "            if False:\n                return False"),
+    (PY, "one-nat: no LAN ports in a LAN HELLO", "set(self.lan_ports) | set(self.broadcast_ports) | {target}",
+     "set(self.broadcast_ports) | {target}"),
+    (PY, "one-nat: a pair marked introduced before it was", "                if self._intro_pair(a, b):\n"
+     "                    self.intro_sent[key] = now\n", "                self.intro_sent[key] = now\n"
+     "                if self._intro_pair(a, b):\n"),
+    (PY, "one-nat: a LAN copy every HELLO", "        if now < v.lan_next or v.lan_rounds >= LAN_HELLO_ROUNDS:\n            return\n", ""),
+    (PY, "one-nat: no cap on LAN targets", "        if not v.lan_rounds and len(busy) >= LAN_HELLO_TARGETS:", "        if False:"),
+    (PY, "one-nat: LAN copies for a pair that never links", "        if self.lan_tries.get(port, 0) >= LAN_HELLO_MAX:",
+     "        if False:"),
+    (PY, "one-nat: INTRO names the raw name", "        nm = self.shown_name(about).encode(", "        nm = about.name.encode("),
+    (PY, "one-nat: a suffix not kept", "        sfx = self.suffixes.get(p.hid)\n", "        sfx = None\n"),
+    (PY, "one-nat: one byte even where it collides", "        for n in range(1, 4):", "        for n in range(1, 2):"),
     (PY, "no mesh introductions", "if min((a.members & b.members) | {self.hid}) != self.hid:", "if True:"),
     (PY, "decline not sent", "                self._send(D_DECLINE, b\"\", p)", "                pass"),
     (PY, "accept starts a game", "        return p.hid if self.want == g else None", "        return p.hid"),
@@ -836,6 +848,8 @@ def main():
                 mods = ["test_linktest"]
             elif what.startswith("web:"):
                 mods = ["test_web"]
+            elif what.startswith("one-nat:"):
+                mods = ["test_lobby"]
             elif what.startswith("rooms:"):
                 mods = ["test_rooms"]
             elif what.startswith("sbc room"):
