@@ -1013,5 +1013,62 @@ class Countdown(Aether):
         self.assertEqual(sb.count_ms(r, 7.5), 1)
 
 
+class GameNews(Aether):
+    """The room's news on a cancelled countdown and for a member without the room's game, and the seat a member
+    past the game's seats reads on Aether's menu (it has no seats past them)."""
+
+    def lacking(self, game):
+        """A hosts game; B and C join; C's card does not have it (A knows C's list)."""
+        a, b, c = self.group("A", "B", "C")
+        test_rooms.lists(c, {DH: "DIE HARD ARCADE"} if game == BM else {BM: "SATURN BOMBERMAN"})
+        c._info_all()
+        for p in a.peers.values():
+            p.games_asked = 0
+        self.advance(sb.GAMES_ASK_S + 2)
+        a.rooms.create()
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+        self.until(lambda: len(self.room_of(a, a).members) == 3, 5, "both joined")
+        self.assertEqual(a.rooms.set_game(game), (0, 1))
+        self.advance(1.0)
+        return a, b, c
+
+    def test_the_hosts_countdown_cancel_is_news_on_its_own_console_too(self):
+        self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
+        sb.START_COUNT_S = 5.0
+        a, b = self.bm_room("A", "B")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        self.assertEqual(a.rooms.news_now()[1], "Starting in 5 s")
+        self.assertEqual(a.rooms.decide(sb.DEC_CANCEL), (0, 0))
+        self.assertEqual(a.rooms.news_now()[1], "Start cancelled")   # not "Starting in 5 s" until it lapses
+        self.advance(1.0)
+        self.assertEqual(b.rooms.news_now()[1], "A cancelled the start")
+
+    def test_a_member_past_the_games_seats_reads_as_watching_on_aether(self):
+        a, b, c = self.lacking(DH)                              # two seats: C, without it, sits in P3
+        self.assertEqual(a.rooms.room().seat_of(c.hid), 2)
+        self.assertTrue(c.rooms.room().mflags[c.hid] & sb.M_NO_GAME)
+        c.pings_client = True                                   # Aether's menu
+        head, rows = c.rooms.room_head(), c.rooms.room_rows()
+        self.assertEqual(head[7], sb.SEAT_NONE)                 # not "YOU P3" of a 2-seat game
+        seats = dict((bytes(x[5:5 + x[4]]).decode(), x[1]) for x in rows)
+        self.assertEqual(seats, {"A": 0, "B": 1, "C": sb.SEAT_NONE})
+        self.assertTrue(all(x[1] < c.rooms.used(c.rooms.room()) or x[1] == sb.SEAT_NONE for x in rows))
+        c.pings_client = False                                  # the lobby disc's panel shows it sitting out
+        self.assertEqual(c.rooms.room_head()[7], 2)
+
+    def test_a_start_tells_a_member_without_the_game_and_the_room(self):
+        a, b, c = self.lacking(BM)
+        title = a.rooms.room().title
+        self.assertTrue(title)
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        self.assertEqual(c.rooms.news_now()[1], "You don't have %s" % title)
+        for l in (a, b):
+            self.assertEqual(l.rooms.news_now()[1], "C doesn't have %s" % title, l.name)
+
+
 if __name__ == "__main__":
     unittest.main()

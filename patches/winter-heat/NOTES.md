@@ -9,6 +9,9 @@ Disc: Winter Heat (USA) MK-81129 V1.001 (19980105), NAS `mister/Saturn/Winter He
 ```sh
 ./build.sh                                                            # build/hook.bin (DIAG=1: the bench dump)
 HARNESS=1 ./build.sh && WH_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook    # rig/lsharness.py
+$RIG/.venv/bin/python ../../rig/whphase.py LSH.cue OUT [--spin 300000]          # the phase test (HARNESS=1)
+../../rig/whphase-8257e3d.sh "SRC.cue" OUT                            # its failing half: 8257e3d's hook
+../../rig/whwipe.sh "SRC.cue" OUT [--runs 12000]                      # the frame work in FRT ticks, wipes
 /usr/bin/python3 -I mkwh.py "SRC.cue" OUT --name SBWH4                # XBAND layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBWH4.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
     --save WINTER_HEAT:002FC000:8C8
@@ -52,9 +55,12 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
   work that a session moves to the step, once per field of the frame (SGL's fields per frame, gbr+18): the 3-deep pad
   history the events read (0x0604C774 -> 0x0606D4B4), the sound sequencer (0x0603D6A6) and the palette requests
   (0x06031F74); the field counts 0x06061DC4 (+1, the events' clock) and 0x06061DD0 (+109) count by steps too. Its
-  frame work (0x06042C42, the pad tables, and three more) runs when the main loop's flag 0x06056D13 is set; a session
-  takes that flag at the step and hands it to the callback, so a vblank between the main loop setting it and the step
-  cannot run the frame's pad work early. These are runtime literal patches (`patch`), put back when the call drops.
+  frame work (0x06027948 colour offsets, 0x06026AA4 the line window wipe, 0x0602DB24 a VRAM table fill, 0x06042C42 the
+  pad tables) runs when the main loop's flag 0x06056D13 is set; a session runs it at the end of the step instead (at
+  slSynch's entry, before its wait), and
+  the callback's flag literal 0x06027884 points at a byte that stays 0. In the vblank-in callback it depended on when
+  the step ended against vblank-in and vblank-out (slSynch waits on vblank-out), so one console could skip a frame's
+  pad work or run it mid-frame. These are runtime literal patches (`patch`), put back when the call drops.
 - Pads: SGL-style digital bits active high, `R L D U St A C B | R X Y Z L` and three low bits: A C B as the frame's
   first field read them, XORed with the second field (so a pad from a console without them reads as steady). The
   history gets the first field's pad, then the second's: a tap inside one frame still makes its two edges, as it does
@@ -76,6 +82,9 @@ and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP,
 - The UART is read only in main-loop context: at the step, while waiting for a bundle, and through SGL's idle
   callback (gbr+972, which slSynch calls while it waits for the vblank), so the 16-byte FIFO is read through an event's
   two-field frame. No interrupt touches the cart.
+- The check (lsnet LS_PARTS) comes in four parts by run: slRandom ^ the main loop's frame clock, SGL's fields per
+  frame, the field count 0x06061DC4, and the drive's status code with HIRQ's PEND (CR1 and HIRQ read at the step).
+- While the step waits for a bundle (lsnet LS_FREEZE) hook_vbl samples port 1 and does not call the game's callback.
 - Built with `-mhitachi` (hook_vbl runs in the vblank-in interrupt).
 
 ## Game facts (stock disc)

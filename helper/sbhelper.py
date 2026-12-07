@@ -96,6 +96,7 @@ F_RESULTS = F_FIND_NONE | F_FIND_ERROR | F_FIND_KNOWN | F_FIND_FOUND
 W_CONNECTING, W_SWITCHBOARD, W_WITH_ME, W_WITH_OTHER, W_AWAY, W_LOST, W_GONE, W_SWITCHING = 0, 1, 2, 3, 4, 5, 6, 7
 W_LOADING, W_IDLE = 8, 9    # STATE to a lobby Saturn only; INFO says them with lobby flags
 W_RETURNING = 10            # ... it left a game for the room and is on its way back (INFO: X_RETURNING)
+W_RECONNECTING = 11         # the page only (a Saturn is sent W_RETURNING): its call dropped, its room is held
 W_PLAYING = W_WITH_ME
 
 # STATE row flags for a lobby Saturn (bytes 6 and 7): ours toward them, then theirs toward us
@@ -124,6 +125,7 @@ L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reache
 L_LEFT = 0x80               # it left the lobby (offline, idle, Saturn off) but kept the link: shown nowhere, never invited
 ABSENT_NEVER = 0xFFFF       # INFO absent seconds: its Saturn has not been on the helper call since it started
 X_RETURNING = 0x01          # INFO's last byte: its Saturn left a game for the room (it also says L_LOADING)
+X_RECONNECTING = 0x02       # ... its Saturn's call dropped without a BYE while in a room: room and seat held LOAD_HOLD_S
 HELLO_REPLY, HELLO_FIRST, HELLO_LAN = 0x01, 0x02, 0x04    # LAN: a lobby member announcing itself on the LAN
 GO_REPLY = 0x01
 BYE_HANGUP, BYE_STOPPING = 0, 1     # stopping: the helper means to come back, so keep it as a recent peer
@@ -219,12 +221,16 @@ PRESENT_S = 4.0             # a Saturn in control mode that sends nothing for th
 BYE_LINGER_S = 5.0          # after the Saturn's BYE its hang-up, not our close, ends a DreamPi's session
 LOADING_DROP_S = 3.0        # silent this long after LOADING: it is booting the disc, and a real modem's line is gone
 LOAD_HOLD_S = 240.0         # a Saturn that said LOADING keeps its room, seat and start this long while it calls back in
+RECONNECT_SAY_S = 8.0       # a held Saturn is said to be reconnecting only once silent this long (PRESENT_S and a margin)
 HOUSE_BLOCK_S = 150.0       # a household member whose Saturn left this recently may be in a stock wait (120 s)
 WANT_S = 300.0              # a picked game waits this long for both systems to load it
 DECLINED_S = 10.0
 MESH_RETRY_S = 30.0
 MESH_SETTLE_S = 2.0
 LAN_FAST_S, LAN_SLOW_S, LAN_FAST_FOR = 5.0, 60.0, 60.0
+LAN_HELLO_S, LAN_HELLO_ROUNDS = 2.0, 5      # an introduction's LAN copy: a broadcast, so slow and few
+LAN_HELLO_TARGETS = 2       # introductions sending it at once
+LAN_HELLO_MAX = 15          # rounds per public port until one of its introductions links (carrier NAT, isolation)
 GAMES_ASK_S = 3.0
 GAMES_ROWS = 40             # entries per D_GAMES datagram
 
@@ -260,6 +266,9 @@ LS_BURST = 12               # an A5 hook: bytes earned per packet from the Satur
 LS_BURST_MAX = 24           # ... packets that arrive together have each let the Saturn read its FIFO
 LS_FIFO = 16                # an A6/A4 hook reads its 16-byte FIFO once a field and a 14400 modem hands it 24 bytes a
 LS_FIFO_WIN_S = 1.5 / 60    # field: never more than LS_FIFO bytes in any window this long (a field and send jitter)
+LS_LOAD_S = 0.1             # an A4 hook silent its gap (a run, or LS_UPK if rare) and this long after a packet that was
+LS_LOAD_FPS = 20.0          # no wait is loading (no FIFO read): no more than LS_FIFO bytes after that packet (#38); the
+                            # gap is at the game's measured pace, or this one's before it is measured
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
 LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few fields, silent this long: it was reset
 LS_HELD_UP_S = 1.0          # a tick this long after the last: this process was held up (a loaded machine), and no
@@ -274,6 +283,8 @@ LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for wa
 LS_NAK_RTTS = 2.5           # ... or this many measured round trips, when that is longer (a modem line)
 LS_DELAY_MARGIN = 3         # frames a seat asks for past its measured round trip, once its Saturn has waited
 LS_RTT_STALE_S = 10.0       # a wait this long after the last: the round trip restarts from the lower of the two
+LS_SPIKE_X = 1.5            # a wait's round trip past this many times the line's is a spike ...
+LS_SPIKE_S = 1.0            # ... until waits that slow have gone on this long (gaps under it): then the line is slow
 LS_LOOP_RUNS = 600          # a seat's loop: its last this many bundles' times from its pad in to the bundle back ...
 LS_LOOP_Q = 0.95            # ... this share of them, plus its modem's round trip
 LS_DELAY_MIN = 2
@@ -282,8 +293,10 @@ LS_LOWER_SPARE = 1          # bundles past the one it plays that the fewest-held
 LS_LOWER_BACKOFF_S = (10.0, 80.0)  # no lowering this long after one was put back; doubles, and resets once one held
 LS_PACE_STALLS = 0.02       # stalled on at most this share of the last LS_LOWER_RUNS runs: the console sets the pace;
                             # one that stalls more beside it is faster than the session and does not move the delay ...
-LS_PACE_LAST = 0.05         # ... unless the host waited on its pad (the last one in) on more than this share of them:
-                            # then its stalls are its own line's, not the session's rate, and it sets the pace too
+LS_PACE_LAST = 0.5          # ... unless the host waited on its pad (the last one in) on this share of its stalls or
+                            # more: then its stalls are its own line's (a delay under its loop), and it sets the pace too
+LS_PACE_LAST_KEEP = 1.0     # one counted faster stays so until the host waits on it on this share of its stalls: at its
+                            # floor (its loop) a faster console is late, and last in, on its loop's tail (#34)
 LS_FLOOR_RUNS = 1800        # a console's ask (its loop) is a floor under any lowering until this many runs after the
                             # wait it was measured on (an ask is only remeasured on a wait: a slow spell's must lapse)
 LS_SLOW_SAMPLES = 3         # round trips in a row past LS_SLOW_RTT before a line counts as slow (one is a host stall)
@@ -299,6 +312,9 @@ LS_REPORT_S = 10.0
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
+LS_CAP_PARTS = 0x01         # info without LS_VALID (a wait's packets): the hook's check comes in parts (lsnet LS_PARTS)
+LS_PARTS = ("state", "fpf", "fields", "cd")     # ... the check at run r is part (r >> 2) & 3
+LS_HINTS = ("cd",)          # parts that may differ in a game that has not split: counted apart, never a desync
 LS_SYNC = {1: 0xFF, 2: 0xFFFF, LS_TRANSPORT: (1 << 96) - 1}  # a pad no D-pad can press: the console waits at one of
                                                              # its game's sync points (a transport hook sends none)
 LS_ABSENT = {1: 0xFE, 2: 0xFFFE, LS_TRANSPORT: (1 << 96) - 2}    # no console in this seat at the start: no pad
@@ -339,9 +355,11 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
                                                                     # disc WARCRAFT II XBAND takes the default)
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
+# input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
+ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 10}
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
-ROOM_GAME_IDS = {0x885D2558: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
-                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0xAF77040D: "WINTER HEAT 4P"}
+ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
+                 0xAC673CD7: "DIE HARD ARCADE 2P", 0x543DEA01: "DEATH TANK ZWEI", 0x32EDF8AD: "WINTER HEAT 4P"}
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -703,6 +721,7 @@ class Vouch:
     def __init__(self, token, addr, name, by, now):
         self.token, self.addr, self.name, self.by = token, addr, name, by
         self.until, self.next_hello, self.n, self.hid = now + VOUCH_S, now, os.urandom(8), None
+        self.lan_next, self.lan_rounds = now, 0
 
 
 class Links:
@@ -771,6 +790,8 @@ class Links:
         self.loading = False            # we sent a load_core; the next HELLO ends it
         self.returning = False          # our Saturn left its game for the room: held as loading, shown returning
         self.returning_until = None
+        self.reconnecting = False       # our Saturn went away unexpectedly while in a room (no BYE, LOADING or leave)
+        self.saturn_bye = False         # our Saturn said BYE on this call: its going away is deliberate
         self.hold_said = False
         self.phase = None               # "look" or "listen" while in the lobby
         self.look_kind = None           # "join", "heal" (once, if the join look found nobody) or "refresh"
@@ -795,6 +816,8 @@ class Links:
         self.lan_ports = LAN_PORTS
         self.lan_addr = "255.255.255.255"
         self.lan_n, self.lan_since, self.lan_next = NO_NONCE, 0.0, 0.0
+        self.suffixes = {}              # hid -> the id bytes (hex) shown after its name, kept for the session
+        self.lan_tries = {}             # public port -> introductions' LAN rounds sent to it, until one links
         self.intro_seen = {}            # (hid, hid) -> when we first saw that pair unlinked
         self.hung_up = {}               # hid -> until when we refuse it (INFO lists it so nobody introduces it)
         # asking to play, and the pending start
@@ -944,7 +967,9 @@ class Links:
         # then our stamp, the echo of its last one and how long we held it (ms): its round trip to us. An
         # older helper stops reading at the members.
         hold = min(0xFFFF, int((now - p.echo_at) * 1000)) if p.echo else 0
-        body += struct.pack(">IIH", self._ms(now), p.echo, hold) + bytes([X_RETURNING if self.returning else 0])
+        xf = (X_RETURNING if self.returning else 0) | (X_RECONNECTING if self.away_said() else 0)
+        body += struct.pack(">IIH", self._ms(now), p.echo, hold) + bytes([xf])
+        body += struct.pack(">H", self.ext[1] if self.ext else 0)     # HELLO's may predate our STUN answer
         self._send(D_INFO, body, p)
         self.stats["info_tx"] += 1
         p.next_info = self.clock() + INFO_S
@@ -1011,6 +1036,38 @@ class Links:
     def listed(self):
         return sorted(self.peers.values(), key=lambda p: p.idx)
 
+    def shown_name(self, p):
+        """p's name, with its helper id's first bytes once ours or another player's is the same (then all session)."""
+        sfx = self.suffixes.get(p.hid)
+        u = p.name.upper()
+        if sfx is None and u and (u == self.local["name"].upper() or
+                                  any(q is not p and q.state != "gone" and q.name.upper() == u
+                                      for q in self.peers.values())):
+            sfx = self.suffixes[p.hid] = self._suffix(p)
+        return _suffixed(p.name, sfx) if sfx and p.name else p.name
+
+    def _suffix(self, p):
+        """As few id bytes as keep p's shown name apart from every other name shown, or due to be."""
+        taken = {self.local["name"].upper()}
+        for q in self.peers.values():
+            if q is not p:
+                taken.add(q.name.upper())
+                q_sfx = self.suffixes.get(q.hid) or ("%02X" % q.hid[0] if q.name.upper() == p.name.upper() else None)
+                if q_sfx:
+                    taken.add(_suffixed(q.name, q_sfx).upper())
+        for n in range(1, 4):
+            if _suffixed(p.name, p.hid[:n].hex().upper()).upper() not in taken:
+                break
+        return p.hid[:n].hex().upper()
+
+    def adopt_name(self, p, shown):
+        """The name an introducer showed for p: take its suffix as ours."""
+        base, _, sfx = shown.rpartition("-")
+        name = base if p.name in ("", shown) else p.name
+        if (p.hid not in self.suffixes and base and 2 <= len(sfx) <= 6 and len(sfx) % 2 == 0 and
+                sfx == p.hid[:len(sfx) // 2].hex().upper() and _suffixed(name, sfx) == shown):
+            self.suffixes[p.hid], p.name = sfx, name
+
     def shown(self):
         """The peers a player sees: not one that left the lobby and kept only the household link."""
         return [p for p in self.listed() if not p.lflags & L_LEFT]
@@ -1025,6 +1082,8 @@ class Links:
             where = W_WITH_OTHER
         if lobby and p.state == "linked" and p.xflags & X_RETURNING:
             return W_RETURNING, 0
+        if lobby and p.state == "linked" and p.xflags & X_RECONNECTING and where in (W_CONNECTING, W_SWITCHBOARD, W_AWAY):
+            return W_RECONNECTING, 0
         if lobby and p.state == "linked" and p.lflags & L_LOADING and where in (W_CONNECTING, W_SWITCHBOARD, W_AWAY):
             return W_LOADING, p.pick or p.want or game
         if switching and p.pick and where in (W_CONNECTING, W_SWITCHBOARD, W_AWAY):
@@ -1044,6 +1103,7 @@ class Links:
         rows = b""
         for p in shown:
             where, game = self._row_where(p, switching, lobby)
+            where = W_RETURNING if where == W_RECONNECTING else where
             if lobby:
                 mine = ((R_ASKED if self.ask == p.hid else 0) | (R_PARTNER if partner is p else 0) |
                         (R_READY if self.ready_for == p.hid else 0))
@@ -1052,7 +1112,7 @@ class Links:
             else:
                 mine = int(self.ready_for == p.hid or self.ask == p.hid)
                 theirs = int(self._they_ready(p) or (p.state == "linked" and p.ask == self.hid))
-            nm = p.name.encode("ascii", "replace")[:12]
+            nm = self.shown_name(p).encode("ascii", "replace")[:12]
             rows += struct.pack(">BBIBB", p.idx, where, game, mine, theirs) + nm + bytes(12 - len(nm))
         fl = self.flags | flags | (F_FINDING if self.phase == "look" else 0)
         if self.lobby_on and self.mm_error:
@@ -1661,6 +1721,8 @@ class Links:
                 self._lobby_linked(p)
             elif h.vouch is not None:
                 p.vouched_by, p.name = h.vouch.by, h.vouch.name
+                self.adopt_name(p, h.vouch.name)
+                self.lan_tries.pop(h.vouch.addr[1], None)
                 if h.vouch in self.vouched:
                     self.vouched.remove(h.vouch)
                 by = self.peers.get(h.vouch.by)
@@ -1694,20 +1756,35 @@ class Links:
             return
         friends = [q for q in self.listed() if q is not n and q.played and q.state == "linked" and q.sess]
         for q in friends[:MAX_PEERS - 1]:
-            token = os.urandom(TOKEN_LEN)
-            self._send_intro(n, q, token)
-            self._send_intro(q, n, token)
+            if not self._intro_pair(n, q):
+                continue
             log.info("introduced %s to %s (played with them), and them to it", n.label(), q.label())
 
-    def _send_intro(self, to, about, token):
+    def _intro_addr(self, to, about):
+        """Where to reaches about, or None while we cannot say."""
         addr = about.addr
         if _private(addr[0]) and not _private(to.addr[0]):
             if not (self.ext and about.ext_port):
-                return False
+                return None
             addr = (self.ext[0], about.ext_port)    # a helper on our LAN, as the outside reaches it
+        return addr
+
+    def _intro_pair(self, a, b):
+        """Introduce a and b to each other; nothing is sent unless both halves can be (half is a 30 s dead end)."""
+        if self._intro_addr(a, b) is None or self._intro_addr(b, a) is None:
+            return False
+        token = os.urandom(TOKEN_LEN)
+        self._send_intro(a, b, token)
+        self._send_intro(b, a, token)
+        return True
+
+    def _send_intro(self, to, about, token):
+        addr = self._intro_addr(to, about)
+        if addr is None:
+            return False
         salt = os.urandom(8)
         pad = _mac(to.sess, b"intro", salt)
-        nm = about.name.encode("ascii", "replace")[:12]
+        nm = self.shown_name(about).encode("ascii", "replace")[:12]
         body = (salt + bytes(a ^ b for a, b in zip(token, pad)) + socket.inet_aton(addr[0]) +
                 struct.pack(">H", addr[1]) + bytes([len(nm)]) + nm)
         for _ in range(3):
@@ -1779,6 +1856,8 @@ class Links:
                 if echo and x < 60000:
                     p.rtt = x / 1000.0 if p.rtt is None else 0.8 * p.rtt + 0.2 * x / 1000.0
             p.xflags = body[at + 10] if at + 11 <= len(body) else 0
+            ext_port = struct.unpack(">H", body[at + 11:at + 13])[0] if at + 13 <= len(body) else 0
+            p.ext_port = ext_port or p.ext_port
             p.lflags, p.absent = lflags, absent
             p.ext_ip = ext_ip if ext_ip != "0.0.0.0" else None
             p.ask = ask if ask != NO_HID else None
@@ -2152,8 +2231,7 @@ class Links:
                 c.next_hello = now + HELLO_S
                 self._hello(c.addr, c.n, first=True)
                 if c.lan_target:
-                    for port in set(self.broadcast_ports) | {c.lan_target}:
-                        self._hello((self.lan_addr, port), c.n, first=True, target=c.lan_target)
+                    self._lan_hello(c.lan_target, c.n, first=True)
         for v in list(self.vouched):
             if now >= v.until:
                 self.vouched.remove(v)
@@ -2161,6 +2239,8 @@ class Links:
             elif now >= v.next_hello and v.hid is None:
                 v.next_hello = now + HELLO_S
                 self._hello(v.addr, v.n, key=v.token)
+                if self.ext and v.addr[0] == self.ext[0]:
+                    self._vouch_lan(v, now)     # one household: our router may not hairpin
         for hid, h in list(self.hs.items()):
             if h.until is not None and now >= h.until:
                 del self.hs[hid]
@@ -2211,6 +2291,26 @@ class Links:
             if any(p.state == "linked" for p in self.peers.values()):
                 self._save_state()
 
+    def _vouch_lan(self, v, now):
+        if now < v.lan_next or v.lan_rounds >= LAN_HELLO_ROUNDS:
+            return
+        port = v.addr[1]
+        if self.lan_tries.get(port, 0) >= LAN_HELLO_MAX:
+            return
+        busy = [w for w in self.vouched if w is not v and w.hid is None and w.lan_rounds and now < w.lan_next]
+        if not v.lan_rounds and len(busy) >= LAN_HELLO_TARGETS:
+            return
+        v.lan_next, v.lan_rounds = now + LAN_HELLO_S, v.lan_rounds + 1
+        if len(self.lan_tries) >= 4 * MAX_PEERS and port not in self.lan_tries:
+            self.lan_tries.clear()
+        self.lan_tries[port] = self.lan_tries.get(port, 0) + 1
+        self._lan_hello(port, v.n, key=v.token)
+
+    def _lan_hello(self, target, n, key=None, first=False):
+        """HELLO broadcast on our LAN for the helper whose public port is target (its LAN port may differ)."""
+        for port in set(self.lan_ports) | set(self.broadcast_ports) | {target}:
+            self._hello((self.lan_addr, port), n, key=key, first=first, target=target)
+
     def _relink(self, now):
         """HELLO to recent peers we hold no link to (a restart on either side), as the matchmaker's answer would."""
         if self.full():
@@ -2252,11 +2352,22 @@ class Links:
         self.present = present
         if present:
             self.ever_present, self.absent_since, self.gone_left = True, None, False
+            self.reconnecting = self.saturn_bye = False
         else:
             self.absent_since, self.hold_said = now, False
+            self.reconnecting = not (self.saturn_bye or self.loading or self.returning)
         log.info("our Saturn is %s", "here" if present else "away")
         self._update_ready(quiet=True)
         self._info_all()
+
+    def held_away(self):
+        """Our Saturn's call dropped unexpectedly and we are still in its room: held for it to call back."""
+        return self.reconnecting and not self.present and self.rooms.mine is not None
+
+    def away_said(self):
+        """Held away and silent past RECONNECT_SAY_S: told to peers, left out of starts and of the host's place."""
+        return (self.held_away() and self.absent_since is not None and
+                self.clock() - self.absent_since >= RECONNECT_SAY_S)
 
     def set_returning(self, on):
         if on:
@@ -2501,14 +2612,16 @@ class Links:
                 # a room member waiting for friends stays: idleness shows, it never drops a seat from a start
                 why, self.idle_left = "idle for %.0f minutes" % (IDLE_LEAVE_S / 60), True
             elif (not self.present and not self._playing() and self.absent_since is not None and
-                  now - self.absent_since >= (LOAD_HOLD_S if self.loading or self.returning else GONE_LEAVE_S)):
+                  now - self.absent_since >= (LOAD_HOLD_S if self.loading or self.returning or self.held_away()
+                                              else GONE_LEAVE_S)):
                 why, self.gone_left = "our Saturn has been away %.0f minutes" % ((now - self.absent_since) // 60), True
-            elif (not self.present and (self.loading or self.returning) and self.absent_since is not None and
+            elif (not self.present and (self.loading or self.returning or self.held_away()) and
+                  self.absent_since is not None and
                   not self.hold_said and
                   now - self.absent_since >= GONE_LEAVE_S):
                 self.hold_said = True
-                log.info("our Saturn has been away %.0f minutes, loading: its room and seat are held up to %.0f minutes",
-                         GONE_LEAVE_S / 60, LOAD_HOLD_S / 60)
+                log.info("our Saturn has been away %.0f minutes, %s: its room and seat are held up to %.0f minutes",
+                         GONE_LEAVE_S / 60, "reconnecting" if self.held_away() else "loading", LOAD_HOLD_S / 60)
             if why:
                 self.leave_lobby(why)
         elif self.online and self.present and not self.idle_left and not self.gone_left:
@@ -2588,9 +2701,8 @@ class Links:
                     continue                # lists lag a second: another introduction may already be landing
                 if now - self.intro_sent.get(key, -1e9) < MESH_RETRY_S:
                     continue
-                self.intro_sent[key] = now
-                token = os.urandom(TOKEN_LEN)
-                if self._send_intro(a, b, token) and self._send_intro(b, a, token):
+                if self._intro_pair(a, b):
+                    self.intro_sent[key] = now
                     log.info("introduced %s and %s", a.label(), b.label())
         if len(self.intro_sent) + len(self.intro_seen) > 4 * MAX_PEERS * MAX_PEERS:
             self.intro_sent = {k: t for k, t in self.intro_sent.items() if now - t < MESH_RETRY_S}
@@ -2897,6 +3009,10 @@ class LsRelay:
         self.absent = set()             # ports with nobody at the start: their pad is unplugged for the session
         self.desync = 0
         self.first_desync = None
+        self.parts = False              # the hooks check in parts (LS_PARTS), as the host's own Saturn says
+        self.part_first = {}            # part -> (the frame it first differed at, the last frame it was equal or None)
+        self.part_ok = {}               # part -> the last frame every console's check of it was equal
+        self.hints = 0                  # LS_HINTS checks that differed
         self.late = 0
         self.last = [0] * self.nsrc     # frames each source's pad was the last one in
         self.hold = None                # bundle nothing from this frame on: every console stops at the same run
@@ -3058,6 +3174,19 @@ class LsRelay:
             self.leads.pop(self.pframes.pop(self.bundles.popitem(last=False)[0], None), None)
         self.next += 1
 
+    def parts_text(self):
+        """Each part's first differing check (and the last equal one before it), when the hooks check in parts."""
+        if not self.parts:
+            return ""
+        def one(p):
+            if p not in self.part_first:
+                return "%s -" % p
+            f, ok = self.part_first[p]
+            return "%s %d%s" % (p, f, "" if ok is None else " (equal at %d)" % ok)
+        return "; checks first differed: %s; %s differed %d times" % (
+            ", ".join(one(p) for p in LS_PARTS if p not in LS_HINTS), "/".join(LS_HINTS), self.hints) + \
+            "".join(" (first %s)" % one(p) for p in LS_HINTS if p in self.part_first)
+
     def lead_of(self, frame, src):
         """How long before the last played pad in for the pad frame bundle `frame` plays this source's came in, s
         (None: not known). A console ahead of the session waits that long at the host, and no delay covers it."""
@@ -3109,11 +3238,20 @@ class LsRelay:
             return
         row = self.hashes.setdefault(frame, {})
         row[src] = h
-        if len(set(row.values())) > 1 and not row.get("bad"):
+        part = LS_PARTS[frame >> 2 & 3] if self.parts else None
+        vals = [v for k, v in row.items() if k != "bad"]
+        if len(set(vals)) > 1 and not row.get("bad"):
             row["bad"] = True
-            self.desync += 1
-            if self.first_desync is None:
-                self.first_desync = (frame, dict((k, v) for k, v in row.items() if k != "bad"))
+            if part is not None and part not in self.part_first:
+                self.part_first[part] = (frame, self.part_ok.get(part))
+            if part in LS_HINTS:
+                self.hints += 1
+            else:
+                self.desync += 1
+                if self.first_desync is None:
+                    self.first_desync = (frame, dict((k, v) for k, v in row.items() if k != "bad"))
+        elif part is not None and part not in self.part_first and len(vals) >= max(2, len(self.consoles)):
+            self.part_ok[part] = max(frame, self.part_ok.get(part, -1))
         for f in [f for f in self.hashes if f < self.next - LS_KEEP]:
             del self.hashes[f]
 
@@ -3131,6 +3269,9 @@ class LsFeed:
         self.win = collections.deque()  # (time, bytes) sent to an A6/A4 hook within the last LS_FIFO_WIN_S
         self.win_bytes = 0
         self.stalled = False            # its last packet said it waits for a bundle
+        self.step_t = None              # when its last packet for a current run came (a step or a wait: a FIFO read)
+        self.since_step = 0             # ... and the bytes sent it since
+        self.loading = False            # it went quiet past a run's gap after that packet (LS_LOAD_S)
         self.run = -1                   # the latest run of the game's input step we have its pad for
         self.pad = 0
         self.bundles = {}
@@ -3146,6 +3287,7 @@ class LsFeed:
         self.aux_raw = {}
         self.aux = dict((k, 0) for k in LS_AUX[1:])
         self.hashes = []                # (frame, hash) not yet passed on
+        self.parts = False              # its hook's checks come in parts (LS_CAP_PARTS in a wait's packet)
         self.digest = hashlib.sha1()
         self.digests = []               # (frames, hex) at each LS_DIGEST_EVERY
         self.hash_log = None            # a bench's file: "run hash" for each state hash our console sent
@@ -3158,6 +3300,7 @@ class LsFeed:
         self.waiting = None             # the run our Saturn said it waits for
         self.rtt = None                 # smoothed: a bundle sent to the end of our Saturn's wait for it (the modem)
         self.rtt_t = 0.0                # when the last wait was measured
+        self.spike = None               # (first, last) wait of the current spell of spike round trips
         self.loops = collections.deque(maxlen=LS_LOOP_RUNS)   # each bundle: our pad in to it back, less our lead
         self.loop = None                # at the last wait: LS_LOOP_Q of those plus the modem's round trip
         self.need = 0                   # frames of input delay its loop asks for (0: it has not waited)
@@ -3200,11 +3343,15 @@ class LsFeed:
         for fr8, pad, info, lead in self.parser.feed(data):
             self.packets += 1
             self.stalled = bool(info & LS_STALL)
+            if info & LS_CAP_PARTS and not info & LS_VALID:
+                self.parts = True
             if self.parser.v2 and not self.v2:
                 self.v2, self.queue = True, self.queue_v2
             if not self.v2:
                 self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
+            if r >= self.run:
+                self.step_t, self.since_step, self.loading = now, 0, False
             if lead is not None:
                 self._lead(max(r, self.run), lead, now, r >= self.run)
             if self.leaving:
@@ -3326,8 +3473,9 @@ class LsFeed:
         if not self.v3:
             return "A6 (queue %d)" % self.queue
         h = sorted(x for _, x in self.held)
-        return "A4 (queue %d, %s, bundles held over the last %d runs: fewest %s, median %s, most %s)" % (
-            self.queue, "every run" if self.every else "every %d runs" % LS_UPK, LS_LOWER_RUNS,
+        return "A4 (queue %d, %s%s, bundles held over the last %d runs: fewest %s, median %s, most %s)" % (
+            self.queue, "every run" if self.every else "every %d runs" % LS_UPK,
+            ", checks in parts" if self.parts else "", LS_LOWER_RUNS,
             *(("-",) * 3 if not h else (h[0], h[len(h) // 2], h[-1])))
 
     def want_every(self):
@@ -3347,9 +3495,22 @@ class LsFeed:
             return
         if self.waiting in self.sent_at:
             x = now - self.sent_at[self.waiting]
-            if self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
-                self.rtt = min(self.rtt, x)     # from a slower spell long gone, or this wait is the odd one
-            self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
+            # a spike (a few hundred ms) is not the line: its waits come one after another, and once the delay covers
+            # the line they are its only waits, so smoothed in (or quantiled: they are most of the samples) they take
+            # the round trip, the ask and the floor under any lowering to the spike for good (#34). Its waits still
+            # count (they put a lowering back); only waits that slow for LS_SPIKE_S move the round trip
+            spike = False
+            if self.rtt is not None and x > LS_SPIKE_X * self.rtt:
+                first = now if self.spike is None or now - self.spike[1] > LS_SPIKE_S else self.spike[0]
+                self.spike, spike = (first, now), now - first < LS_SPIKE_S
+            else:
+                self.spike = None
+            if spike:
+                pass
+            elif self.rtt is not None and now - self.rtt_t >= LS_RTT_STALE_S:
+                self.rtt = 0.8 * min(self.rtt, x) + 0.2 * x     # from a slower spell long gone, or this wait is the
+            else:                                               # odd one
+                self.rtt = x if self.rtt is None else 0.8 * self.rtt + 0.2 * x
             self.rtt_t = now
             self.fast = self.fast or self.rtt <= LS_FAST_RTT
             if self.loops:
@@ -3379,17 +3540,25 @@ class LsFeed:
         return max(LS_NAK_S, LS_NAK_RTTS * self.rtt) if self.rtt else LS_NAK_S
 
     def room(self, now):
-        """Bytes the Saturn can take now: an A5 hook's credit, or what the FIFO window has left (A6, A4)."""
+        """Bytes the Saturn can take now: an A5 hook's credit, or what the FIFO window has left (A6, A4), and while it
+        loads no more than its FIFO after its last packet."""
         if not self.v2:
             return self.credit
         while self.win and self.win[0][0] <= now - LS_FIFO_WIN_S:
             self.win_bytes -= self.win.popleft()[1]
+        if self.v3 and not self.loading and not self.stalled and self.step_t is not None and \
+                now - self.step_t >= (1 if self.every else LS_UPK) / max(self.fps, LS_LOAD_FPS) + LS_LOAD_S:
+            self.loading = True                     # from its last packet on: a wait that spans it is no round trip
+            self.load_t = max(self.load_t or 0.0, self.step_t)
+        if self.loading:
+            return min(LS_FIFO - self.win_bytes, LS_FIFO - self.since_step)
         return LS_FIFO - self.win_bytes
 
     def _spend(self, now, n):
         if self.v2:
             self.win.append((now, n))
             self.win_bytes += n
+            self.since_step += n
         else:
             self.credit -= n
 
@@ -3440,9 +3609,11 @@ class LsFeed:
                 pkt = ls_down(self.sent, prev, row(self.bundles[self.sent]), self.width)
             pkt = ls_pad_reset(pkt)
             room = self.room(now)
-            if len(pkt) > room and not (self.v2 and len(pkt) > LS_FIFO and room > 0):
+            # a packet is cut at the window, its rest first in the next, so the window stays full (#38); a transport
+            # game's bundle, one window by design, is cut only if it is larger
+            if len(pkt) > room and not (self.v2 and room > 0 and (len(pkt) > LS_FIFO or self.width != LS_TRANSPORT)):
                 break
-            if len(pkt) > room:             # a 16-byte FIFO read once a field takes a larger bundle over two reads
+            if len(pkt) > room:
                 pkt, self.tail = pkt[:room], pkt[room:]
             data += pkt
             self._spend(now, len(pkt))
@@ -3488,6 +3659,7 @@ class Lockstep:
         self.boot_retry = None          # when its disc was loaded again (LS_BOOT_RETRY_S)
         self.reload_sent = False        # ... a Satiator's switchboard was sent its LOAD (once)
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
+        self.solo_heard = False         # ... and the host's bundles came after: logged once
         self.host_hid = None
         self.recv = {}                  # helper id -> its seat, or None for a watcher (host)
         self.acked = set()
@@ -3503,6 +3675,8 @@ class Lockstep:
         self.last_hist = {}             # source -> deque of (frame, frames its pad was the last in) (host)
         self.dmode = DM_ADAPTIVE        # the delay mode acted on (host)
         self.fixed = None               # fixed: the delay it froze at (host)
+        self.game_fixed = None          # the game's own delay, which no mode moves (host; ROOM_FIXED_DELAY)
+        self.game_capped = False        # ... checked against every played console's hook queue
         self.t_first = None             # when bundle 0 went out (host)
         self.host_pnext = None          # the host's next pad frame, when it says (a seat)
         self.inputs = collections.OrderedDict()     # frame -> our pad, until the host's bundles cover it
@@ -3951,8 +4125,8 @@ class Lockstep:
                      "%.0f ms" % (f.loop * 1000) if f.loop else "unknown", f.hook_text(), f.aux["stalls"], f.aux["drops"], f.aux["rx_bad"])
         if self.relay:
             r = self.relay
-            s += "; desyncs %d%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
-                r.desync, " (first at frame %d: %r)" % r.first_desync if r.first_desync else "",
+            s += "; desyncs %d%s%s; seats given up %s; late pads %d; last pad in by seat %s; seats %s" % (
+                r.desync, " (first at frame %d: %r)" % r.first_desync if r.first_desync else "", r.parts_text(),
                 sorted(x + 1 for x in r.dead) or "none", r.late, "/".join(map(str, r.last)),
                 " ".join("%s:%s" % (k + 1 if isinstance(k, int) else k, "/".join(str(v.get(x, "-")) for x in LS_AUX[1:]))
                          for k, v in sorted(self.stats.items(), key=lambda kv: str(kv[0]))))
@@ -3972,6 +4146,7 @@ class Lockstep:
         if self.host:
             for frame, pad in new:
                 self.relay.put(self.src, frame, pad)
+            self.relay.parts = self.relay.parts or f.parts     # every console runs the host's disc
             for fr, h in f.hashes:
                 self.relay.put_hash(self.src, fr, h)
             f.hashes = []
@@ -4096,6 +4271,11 @@ class Lockstep:
 
     def _on_bundle(self, p, body):
         if self.host or p.hid != self.host_hid or len(body) < 10:
+            return
+        if self.solo:                   # our Saturn plays its own rows now: a host back must not mix its rows in
+            if not self.solo_heard:
+                self.solo_heard = True
+                log.info("lockstep %08X: the host's bundles came back after we went solo; ignored", self.sid)
             return
         sid, first, n, seats = struct.unpack(">IIBB", body[:10])
         row = seats * self.width
@@ -4240,9 +4420,11 @@ class Lockstep:
         in frames and a margin), within what every console's hook holds; put back after a lowering that a console
         then waited on; lowered when every console's hook held more bundles than it needed for LS_LOWER_RUNS runs.
         Every change is made in the bundles, so every console makes it at the same frame."""
-        r, f = self.relay, self.feed
+        r = self.relay
         if r.replay is not None:
             return                      # the recording carries the delay it played with
+        if self.game_fixed is not None:
+            return self._hold_game_delay()
         now = self.L.clock()
         mode = self.delay_mode()
         if mode != self.dmode:
@@ -4255,14 +4437,8 @@ class Lockstep:
         if mode == DM_FIXED and self.fixed is None and self.t_first is not None and \
                 now - self.t_first >= LS_FIX_MAX_S:
             self._fix(now)
-        links = dict(self.links_of)
-        if f and self.src is not None:
-            links[self.src] = f.link()
-        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
-        # queue move nothing; if it cannot keep up it waits on its own)
-        played = set(r._played())
-        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
-        if not consoles or any(s not in links for s in consoles):
+        consoles, links = self._console_links()
+        if consoles is None:
             return
         if self.fixed is not None:
             for s in consoles:
@@ -4273,18 +4449,22 @@ class Lockstep:
         for s in fresh:
             self.asked[s] = links[s]["waits"]
         have = r.delay_now()
-        # a console faster than the session (stalls past LS_PACE_STALLS beside one that sets the pace) does not move
-        # the delay; when every console stalls (the line is late for all), every one counts
-        # a console the host waits on is never faster than the session, however much it stalls: its stalls are its
-        # own line's (a delay under its loop), and its waits, ask and LEAD must move the delay (#20: a 106 ms line
-        # stalled past 2% at 7 frames, was counted faster, and the delay stayed at its ask less the margin)
+        # a console faster than the session (stalls past LS_PACE_STALLS beside one that stalls no more than that, which
+        # sets the pace) does not move the delay; when no console is that steady (the line is late for all), every
+        # one counts. A faster console's stalls are its clock's and its pads come in early; when the host waits on a
+        # console's pad (the last one in) on LS_PACE_LAST of the runs it stalls on or more, its stalls are its own
+        # line's (a delay under its loop), whatever their share, and its waits, ask and LEAD must move the delay (#20:
+        # a 106 ms line stalled past 2% at 7 frames, was counted faster, and the delay stayed at its ask less the
+        # margin). Its own stalls are the measure: a fixed share of runs would sit between LS_PACE_STALLS and a line
+        # that stalls, and is last in, on 3% of them (#34). One counted faster stays so up to LS_PACE_LAST_KEEP of its
+        # stalls, so its loop's tail does not flip it to setting the pace (+ the margin) and back
         share = {s: self._stall_share(s, r.next) for s in consoles}
         last = {s: self._last_share(s, r.next) for s in consoles}
         pace = [s for s in consoles if share[s] is not None and share[s] <= LS_PACE_STALLS]
-        fast = [s for s in consoles if share[s] is not None and share[s] > LS_PACE_STALLS and
-                not (last[s] is not None and last[s] > LS_PACE_LAST)]
-        pace += [s for s in consoles if share[s] is not None and s not in pace and s not in fast]
-        judged = [s for s in consoles if s not in fast] if pace and fast else consoles
+        was = [s for s in consoles if self.paced is not None and s not in self.paced]
+        fast = [s for s in consoles if pace and share[s] is not None and share[s] > LS_PACE_STALLS and
+                (last[s] is None or last[s] < (LS_PACE_LAST_KEEP if s in was else LS_PACE_LAST) * share[s])]
+        judged = [s for s in consoles if s not in fast]
         if judged != self.paced:
             self.paced = judged
             if fast and pace:
@@ -4344,6 +4524,41 @@ class Lockstep:
             log.info("lockstep %08X: input delay %d -> %d frames from frame %d (fewest bundles held over %d runs: %s)",
                      self.sid, have, have - k, r.next, LS_LOWER_RUNS,
                      ", ".join("%s %s" % (self._src_name(s), links[s]["held"]) for s in judged))
+
+    def _console_links(self):
+        """(consoles a port plays, source -> its link), or (None, links) while one of them has not reported."""
+        r, f = self.relay, self.feed
+        links = dict(self.links_of)
+        if f and self.src is not None:
+            links[self.src] = f.link()
+        # only consoles a port plays: a watcher never delays or affects the players (its asks, waits, LEAD and hook
+        # queue move nothing; if it cannot keep up it waits on its own)
+        played = set(r._played())
+        consoles = [s for s in r.consoles if isinstance(s, int) and s not in r.dead and s in played]
+        if not consoles or any(s not in links for s in consoles):
+            return None, links
+        return consoles, links
+
+    def _hold_game_delay(self):
+        """Host: the game's own delay from frame 0, whatever the room's mode. Only a hook queue too short for it lowers
+        it, once: when every played console says its queue, or LS_FIX_MIN_S in (an A5 hook never says)."""
+        r = self.relay
+        consoles, links = self._console_links()
+        if not self.game_capped and consoles is not None and (
+                all(links[s]["queue"] >= LS_QUEUE2 for s in consoles) or
+                self.t_first is not None and self.L.clock() - self.t_first >= LS_FIX_MIN_S):
+            self.game_capped = True
+            cap = min(links[s]["queue"] for s in consoles) - 2
+            if self.game_fixed > cap:
+                log.warning("lockstep %08X: the game's input delay %d is past what a hook's queue holds (%s): "
+                            "%d from frame %d", self.sid, self.game_fixed, ", ".join(
+                                "%s %d" % (self._src_name(s), links[s]["queue"]) for s in consoles), cap, r.next)
+                self.game_fixed = cap
+        have = r.delay_now()
+        if have != self.game_fixed:
+            r.add_delay(self.game_fixed - have)
+            log.info("lockstep %08X: input delay %d -> %d frames at frame %d (the game's own)", self.sid, have,
+                     self.game_fixed, r.next)
 
     def _fix(self, now):
         self.fixed = self.relay.delay_now()
@@ -4475,8 +4690,14 @@ class Lockstep:
         if waiting:
             log.info("lockstep: room session %08X starts without %s (not on the disc)", c["sid"],
                      ", ".join(L.rooms.name_of(h) for h in waiting))
+        r = L.rooms.room()
+        fixed = game_fixed_delay(r.title if r is not None and r.game == c["game"] else "", c["game"])
         self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_src(), L.hid, c["pad"], srcs)
         self.recv = ready
+        if fixed is not None:
+            self.game_fixed = fixed
+            log.info("lockstep %08X: this game plays at input delay %d from its first frame, whatever the room's "
+                     "mode", self.sid, fixed)
         for i, h in enumerate(srcs):
             if h is None or (h != L.hid and h not in ready):
                 self.relay.dead.add(i)
@@ -4610,13 +4831,24 @@ class Lockstep:
 
 # -- rooms: a host, a game picked in the room, and seats; the host's helper holds the room (notes/design.md) --
 
+def _room_game(title, game=0):
+    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
+    return next((g for g in ROOM_GAMES if g[0] in t), None)
+
+
 def game_seats(title, game=0):
     """(seats, kind, bytes per pad, lockstep delay) for a game, by its match id, else by its title."""
-    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
-    for key, seats, kind, pad, delay in ROOM_GAMES:
-        if key in t:
-            return seats, kind, pad, delay
-    return 2, K_RELAY, 1, 0
+    g = _room_game(title, game)
+    if g is None:
+        return 2, K_RELAY, 1, 0
+    key, seats, kind, pad, delay = g
+    return seats, kind, pad, ROOM_FIXED_DELAY.get(key, delay)
+
+
+def game_fixed_delay(title, game=0):
+    """The input delay this game always plays at, or None: the room's delay mode decides."""
+    g = _room_game(title, game)
+    return ROOM_FIXED_DELAY.get(g[0]) if g else None
 
 
 class Room:
@@ -4646,6 +4878,7 @@ class Room:
         self.ready = []                 # members who said Ready for the next game; a start clears it
         self.count_end = None           # the clock time the host's Start countdown ends (None: none runs)
         self.count_n = 0                # the players that countdown's start had (Start pressed again answers it)
+        self.away = set()               # host: the members whose Saturn the room was told is reconnecting
 
     def seat_of(self, hid):
         return next((i for i, s in enumerate(self.seats) if s and s[0] == hid), None)
@@ -4670,6 +4903,10 @@ def count_ms(r, now):
     if r.count_end is None:
         return 0
     return max(1, min(0xFFFF, int(math.ceil((r.count_end - now) * 1000))))
+
+
+def _suffixed(name, sfx):
+    return "%s-%s" % (name[:11 - len(sfx)], sfx)
 
 
 def room_pack(r, now):
@@ -4816,7 +5053,7 @@ class Rooms:
             return self.L.local["name"]
         p = self.L.peers.get(hid)
         if p is not None and p.name:
-            return p.name
+            return self.L.shown_name(p)
         return (r.names.get(hid, "") if r else "") or "PLAYER"
 
     def _linked(self, hid):
@@ -4867,8 +5104,14 @@ class Rooms:
         return self.room_of(hid) is not None
 
     def next_host(self, r):
-        """Who takes the room if its host leaves: the first member after it in join order that is still linked."""
-        return next((h for h in r.members if h != r.host and self._linked(h)), None)
+        """Who takes the room if its host leaves: the first member after it in join order that is still linked, one
+        whose Saturn is reconnecting only when nobody else is."""
+        linked = [h for h in r.members if h != r.host and self._linked(h)]
+        return next((h for h in linked if not self.reconnecting(h)), linked[0] if linked else None)
+
+    def _can_play(self, h):
+        """Linked and its Saturn not reconnecting: a start includes it (a reconnecting member keeps its seat)."""
+        return self._linked(h) and not self.reconnecting(h)
 
     def room_of(self, hid):
         return next((r for r in self.rooms.values() if not r.closed and hid in r.members), None)
@@ -5024,6 +5267,36 @@ class Rooms:
         log.info("room %08X: %s", r.rid, why)
         if over and r.line:
             self._rotate(r)
+        return True
+
+    def reconnecting(self, hid):
+        """That member's Saturn dropped its call unexpectedly and its helper holds its seat for it to call back."""
+        if hid == self.L.hid:
+            return self.L.away_said()
+        p = self.L.peers.get(hid)
+        return p is not None and p.state == "linked" and bool(p.xflags & X_RECONNECTING)
+
+    def _say_away(self, r):
+        """Host: the room hears who is reconnecting and who is back. True when it was told something."""
+        away = {h for h in r.members if self.reconnecting(h)}
+        gone = [h for h in r.members if h in away and h not in r.away]
+        back = [h for h in r.members if h in r.away and h not in away]
+        r.away = away
+        if not gone and not back:
+            return False
+        def line(named):
+            parts = []
+            for hs, verb in ((back, "back"), (gone, "reconnecting...")):
+                names = [self.name_of(h, r) for h in hs]
+                if len(names) == 1:
+                    parts.append("%s is %s" % (names[0], verb))
+                elif names:
+                    who = ", ".join(names[:-1]) + " and " + names[-1] if named else "%d players" % len(names)
+                    parts.append("%s are %s" % (who, verb))
+            return ", ".join(parts)
+        text = line(True)               # one news slot: every member that changed this tick is in the one line
+        text = text if len(text) <= NEWS_MAX else line(False)
+        self._say(r, text, me_too=any(h != self.L.hid for h in gone + back))
         return True
 
     def _in_game_seat(self, r, h):
@@ -5422,6 +5695,7 @@ class Rooms:
             if self.cur and self.cur[0] == r.rid:
                 self._unstart("the room closed")
             return
+        r.away = {h for h in r.members if self.reconnecting(h)}    # a member made host does not say it again
         if old is not None:
             r.start_t = old.start_t if old.stamp == r.stamp else now
         elif r.start:
@@ -5463,6 +5737,8 @@ class Rooms:
         self.done[r.rid] = st["stamp"]
         me = self.L.hid
         if me not in st["plays"] and me not in st["watchers"]:
+            if me in r.members and not self.has_game(me, st["game"]):
+                self._tell("You don't have %s" % (r.title or "the game"))
             return
         if self.cur:
             self._unstart("a new start")
@@ -5508,6 +5784,8 @@ class Rooms:
                         self._changed(r, "the countdown ended but the start could not (error %d)" % err)
                     if r.rid not in self.rooms:
                         continue
+                if self._say_away(r):
+                    self._changed(r)
                 before = (dict(r.mflags), r.phase)
                 self._step(r, now)
                 self._flags(r)
@@ -5526,8 +5804,8 @@ class Rooms:
             if r.rid != self.mine:
                 self.rooms.pop(r.rid, None)
                 continue
-            nxt = [h for h in r.members if h != r.host and self._linked(h)]
-            if not nxt:
+            nxt = self.next_host(r)
+            if nxt is None:
                 self.rooms.pop(r.rid, None)
                 self.mine = None
                 if self.cur and self.cur[0] == r.rid:
@@ -5535,7 +5813,7 @@ class Rooms:
                 continue
             old = r.host
             r.heard = now
-            r.host = nxt[0]
+            r.host = nxt
             self._tell("%s is gone - %s the host now" % (self.name_of(old, r), "you are" if r.host == me else
                                                          self.name_of(r.host, r) + " is"))
             if r.host == me:
@@ -5791,13 +6069,13 @@ class Rooms:
         if r.playing:
             return E_PLAYING, 0
         used, kind, pad, delay = game_seats(r.title, r.game)
-        plays = [s[0] if s and self._linked(s[0]) and self.has_game(s[0], r.game) else None for s in r.seats[:used]]
+        plays = [s[0] if s and self._can_play(s[0]) and self.has_game(s[0], r.game) else None for s in r.seats[:used]]
         while kind == K_LOCKSTEP and len(plays) > 1 and plays[-1] is None:
             plays.pop()                 # the pads past the last seated player are not plugged in
         players = [h for h in plays if h]
         # every other member with the game runs it too (seated past the game's ports or watching), so the host can
         # seat it while it plays
-        watchers = [h for h in r.members if kind == K_LOCKSTEP and h not in players and self._linked(h) and
+        watchers = [h for h in r.members if kind == K_LOCKSTEP and h not in players and self._can_play(h) and
                     self.has_game(h, r.game)]
         if (kind == K_RELAY and len(players) != 2) or not players or len(set(players) | set(watchers)) < 2:
             return E_NOBODY, 0      # a host alone waits for someone
@@ -5817,6 +6095,10 @@ class Rooms:
         r.ready = []                    # said for this game: the next one is asked afresh
         r.deadline, r.expires = now + START_LOAD_S, now + START_EXPIRE_S
         left = [h for h in r.members if h not in plays and h not in watchers]
+        lack = [self.name_of(h, r) for h in left if not self.has_game(h, r.game)]
+        if lack:
+            self._say(r, "%s %s have %s" % (", ".join(lack), "doesn't" if len(lack) == 1 else "don't",
+                                            r.title or "the game"))
         self._changed(r, "start %08X %s: %d playing, %d watching%s" % (
             r.game, r.title, len(players), len(watchers),
             "; left out: " + ", ".join(self.name_of(h, r) for h in left) if left else ""))
@@ -5844,7 +6126,7 @@ class Rooms:
             r.phase, r.deadline = PH_LOADING, self.L.clock() + START_LOAD_S
             self._changed(r, "the host waits %.0f s more for %s" % (START_LOAD_S, names))
         elif what == DEC_CANCEL:
-            self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+            self._say_cancelled(r)
             self._cancel(r, "the host cancelled it")
         else:
             return E_BAD_BODY, 0
@@ -5861,9 +6143,13 @@ class Rooms:
         if self.cur and st and self.cur[1] == st["stamp"]:
             self._unstart(why)
 
+    def _say_cancelled(self, r):
+        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._tell("Start cancelled")       # else our own "Starting in" stands until NEWS_S
+
     def _stop_count(self, r):
         r.count_end = None
-        self._say(r, "%s cancelled the start" % self.name_of(self.L.hid), me_too=False)
+        self._say_cancelled(r)
         self._changed(r, "the host cancelled the countdown")
         return 0, 0
 
@@ -5878,7 +6164,7 @@ class Rooms:
             return self._stop_count(r)
         name = self.name_of(self.L.hid)
         if r.phase in (PH_LOADING, PH_WAITING):
-            self._say(r, "%s cancelled the start" % name, me_too=False)
+            self._say_cancelled(r)
             self._cancel(r, "the host cancelled it")
             return 0, 0
         if r.phase != PH_PLAYING:
@@ -6089,7 +6375,7 @@ class Rooms:
         rows = []
         for i, s in enumerate(r.seats):
             if s:
-                rows.append((s[0], i))
+                rows.append((s[0], self._seat_shown(r, i)))
         rows += [(h, SEAT_NONE) for h in r.members if r.seat_of(h) is None]
         rows += [(h, SEAT_INVITED) for h in r.invites]
         out = []
@@ -6099,6 +6385,10 @@ class Rooms:
                               r.requests.get(h, SEAT_NONE)]) + _pack_str(self.name_of(h, r), 12))
         return out
 
+    def _seat_shown(self, r, seat):
+        """Aether's menu has no seats past the game's (it reads them as P5 of 4): one there reads as watching."""
+        return SEAT_NONE if self.L.pings_client and seat is not None and seat >= self.used(r) else seat
+
     def room_head(self):
         r = self.room()
         if r is None:
@@ -6107,7 +6397,7 @@ class Rooms:
         me = self.L.hid
         fl = ((RF_PRIVATE if r.private else 0) | (RF_PLAYING if r.playing else 0) | RF_MINE |
               (RF_HOST if r.host == me else 0))
-        seat = r.seat_of(me)
+        seat = self._seat_shown(r, r.seat_of(me))
         host = self._idx(r.host)
         code = self.note[0] if self.L.clock() < self.note[1] else 0
         return struct.pack(">BBIBBBB", self.handle(r.rid), fl, r.game, len(r.seats), SEAT_NONE if seat is None else seat,
@@ -7668,7 +7958,7 @@ class Helper:
             return None
         title = (self.client_games or {}).get(game) or (L.title_for(game) if L else "") or SHORT_TITLES.get(game, "")
         return (struct.pack(">IB", game, why) + _pack_str(title, TITLE_MAX) +
-                _pack_str(p.name if p is not None else "", 12))
+                _pack_str(L.shown_name(p) if p is not None else "", 12))
 
     def _my_games(self, seq, body):
         if len(body) < 5:
@@ -7934,6 +8224,8 @@ class Helper:
             return encode(T_TITLE, seq, body[:4] + _pack_str(title, TITLE_MAX))
         if ftype == T_BYE:
             log.info("BYE reason %d", body[0] if body else 0)
+            if self.links:
+                self.links.saturn_bye = True
             call["close"] = "BYE: the Saturn hangs up"
             call["linger"] = True
             return self._ok(seq)
@@ -8109,7 +8401,7 @@ WEB_ERRORS = {E_NOT_HOST: "Only the host can do that.", E_NO_ROOM: "That room is
               E_NOT_IN_GAME: "They are not in this game: they can play from the next one.",
               E_PORT_OFF: "No pad is plugged in that port this game (a COM or OFF plays it)."}
 WHERE_TEXT = {W_WITH_ME: "Playing with you", W_AWAY: "Off", W_IDLE: "Idle", W_LOST: "Lost", W_GONE: "Gone",
-              W_RETURNING: "Returning"}
+              W_RETURNING: "Returning", W_RECONNECTING: "Reconnecting"}
 MEMBER_FLAGS = ((M_HOST, "HOST"), (M_NO_GAME, "NO GAME"), (M_LOST, "LOST"), (M_OLD, "NO ROOMS ON ITS MENU"),
                 (M_LOADING, "LOADING"), (M_LOADED, "READY"))
 PHASE_TEXT = ("In the room", "Starting", "Starting", "Playing")
@@ -8198,6 +8490,8 @@ class Companion:
         L, H = self.L, self.H
         if L.returning:
             return "Returning to the room"
+        if L.away_said():
+            return "Reconnecting"
         if H.lobby_loading or (H.launch_at is not None and H.launch_lobby):
             return "Loading the lobby"
         if L.loading or H.launch_at is not None:
@@ -8287,7 +8581,8 @@ class Companion:
                    "host": L.rooms.name_of(ls.host_hid), "you_host": ls.host, "started": ls.active,
                    "you": {"seat": None if ls.seat is None else ls.seat + 1, "stalls": f.aux["stalls"],
                            "drops": f.aux["drops"], "rx_bad": f.aux["rx_bad"], "runs": f.run + 1},
-                   "report": None, "desyncs": ls.relay.desync if ls.relay else None, "sid": "%08x" % ls.sid}
+                   "report": None, "desyncs": ls.relay.desync if ls.relay else None, "sid": "%08x" % ls.sid,
+                   "first_differed": dict((p, f) for p, (f, _) in ls.relay.part_first.items()) if ls.relay else None}
             h = ls.health
             if h:
                 rows = [dict(x, seat=i + 1, name=names[i]) for i, x in enumerate(h["rows"][:len(names)])]

@@ -72,7 +72,10 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   2, every other task runs), and once this console's stream is ready it sends pad 0xFF; the wait ends at the first
   bundle with 0xFF in every seat (the host puts 0xFF in every seat without a console, empty or a bench player, while
   any console sends it). Every console therefore plays the same runs with the same pads through the wait, however long
-  its own drive took (watching consoles too: the helper holds the bundle until they are ready). A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
+  its own drive took. A watching console is safe either way: the helper still holds the bundle until it is ready, and
+  a console released before its own stream is done holds that run's step, interrupts open and every game task frozen,
+  calling the stream task's own pass (server, then its finish at status 5) until the stream is done (lsnet `ls_hold`;
+  with LS_FREEZE the pad read counts no tick meanwhile), then plays the release as the others did. A seat that has said ready reads as no buttons until the wait ends. A run's pad goes up once, in the first packet for that run: when the pad read stalls before the run's step, that stall packet is first, so it too carries 0xFF from a ready console, and no state hash (one taken there is from before the step). The game's own network mode
   syncs at 0x06029582 right after this wait (round start, 0x0602F836); in local mode it returns at once.
 - The soft reset is off: the vblank pad read (0x06007150) calls 0x060293A4, which ends in SYS_EXECDMP, when the pads
   it reads hold A+B+C and START; in a session they are every console's, so its literal 0x060071EC points at an rts
@@ -200,7 +203,9 @@ fix, 0 of 17 and 0 of 819. F2DCFC84 also logged one desync (frame 18,980, the ti
 that never repeated in 34,000 frames: the stall packet's hash.
 
 Referents: ticks are the game's own vblank-out count (0x26006038), input steps the hook's run count, 0x06006144 the
-game's own per-step counter; desyncs compare a 6-bit sum of the RNG state computed on each console; digests are
+game's own per-step counter; desyncs compare a 6-bit check computed on each console, in parts by run (lsnet LS_PARTS): the RNG state, the
+battle clock 0x060C1002, the battle step count 0x060C0630, and the stream task's state 0x060B2E84 (a hint, since a drive
+may differ); the clocks are there because a battle with no COMs never draws the RNG; digests are
 SHA-1 over the bundles, computed independently by each helper; the pixel diff is of MiSTer Main's and Beetle's own
 screenshots. Stalls, drops and rx errors are the hook's counts (drops: runs that began 2-8 fields after the last
 one ended; loads are longer and not counted).

@@ -141,14 +141,17 @@ so it never collides with upstream's 20001/20002 or TCP 65432.
   relayed game. A stock session needs the Saturn off the switchboard first, so absence sends
   `timeout` at once and nothing waits until the switchboard is back. Renewals are rare, as above.
 - **Households.** Helpers behind one public address (a MiSTer and a DreamPi at home) cannot both be in
-  the queue. INFO carries each helper's STUN address, whether its Saturn is present, and how long it
+  the queue. INFO carries each helper's STUN address and port, whether its Saturn is present, and how long it
   has been away. Among the members with our address, only the lowest present helper id holds the
   entry, and none does while any member's Saturn left in the last 150 s (a stock wait lasts 120 s).
   Household members find each other with a LAN announce: a lobby member broadcasts a first-contact
   HELLO (flag LAN) to UDP 20011-20019 every 5 s for its first minute, then every minute, and a lobby
   member accepts first contact from a private address. A helper on the LAN is introduced to the
-  outside at our public address and its own external port. Residual risk: a device on our address
-  that runs no helper (a stock DreamPi) cannot be seen; rare renewals bound it.
+  outside at our public address and its own external port, as its INFO gives it (its first HELLO may
+  precede its STUN answer); a pair is introduced only when both halves can be addressed. A helper
+  introduced to one at our own public address also says HELLO on the LAN (routers seldom hairpin).
+  Two players with one name are shown with their helper id's first byte (`R11-5C`). Residual risk: a
+  device on our address that runs no helper (a stock DreamPi) cannot be seen; rare renewals bound it.
 - **Introductions: a mesh.** INFO lists the helper ids each peer is linked to (plus any it hung up on
   in the last hour). For any two of our peers that are not linked, the lowest helper id linked to
   both introduces them, once the lists have been stable for 2 s, at most every 30 s per pair. The
@@ -462,6 +465,7 @@ member's disc changes.
   past the game's count) are moved into the game's seats that are open or held by a member without it, when there
   are enough of those for all of them (otherwise the host's panel offers "Seat X in Pn"). A newcomer with the game
   takes the first open seat the game uses, one without it the first seat past them.
+  At the start each of them is told "You don't have <game>" and the room "<name> doesn't have <game>".
 - **News.** What just happened in the room, as one line the host sends with it ("R11 left - BOT6 is host now",
   "R11 ended the game - back to the room", "R11 removed BOT3 from the room", "MACEMU to P2: has the game"); each
   member's helper keeps it 30 s for its Saturn (ROOM tail) and page. A member that sees the host change with no news
@@ -522,7 +526,8 @@ link to. Flags 01 private, 02 playing, 04 ours, 08 we host it, 10 it invited us.
 
 ROOM head: `handle u8 (0: not in a room), flags u8, game u32, seats u8, my seat u8 (FF watching), host idx u8,
 note u8` (a host's refusal of our last request, 10 s). Rows: seated in seat order, then watchers, then invites:
-`idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`. Member
+`idx u8, seat u8 (FF watching, FE invited), flags u8, request u8 (seat asked for, FF none), name len+bytes`; a
+caps 4000 client (Aether's menu, which has no seats past the game's) reads a seat past them as FF, head and rows. Member
 flags 01 no game, 02 host, 04 asks for a seat, 08 watching by choice, 10 link lost, 20 its screen shows no rooms,
 40 in the start and not loaded yet, 80 in the start and loaded. After the first page's rows: `phase u8 (0 idle,
 1 loading, 2 the host decides, 3 playing), seats the game uses u8, news seq u8 (0: none), news len+bytes, next host
@@ -662,6 +667,9 @@ with no session record (the library goes in as on the disc) and leaves both word
  Saturn -> helper, once per game frame (run n): A5 | n & FF | pad | info | chk       pad: R L D U St A C B (pad 1)
  helper -> Saturn, frame g's bundle:            A5 | g & FF | mask | changed pads | chk   (mask: seats 1-8, then 9-12)
  info: 80 a repeat while waiting for bundle n, 40 aux valid, aux (6 bits) by n % 4: state hash, stalls, drops, rx errors
+   a hook in parts (Winter Heat): the state hash at n % 4 == 0 is part (n >> 2) & 3 of its check, the game's hash,
+   fields per frame, its field count, the CD status (a hint: it may differ in a game that has not split); a wait's
+   packets (info without 40) carry 01
  chk: c = 5A; for each byte b after A5: c = rol8(c) ^ b
  pad 2: every pad is two bytes, high first (Guardian Heroes: R L D U St A C B | R X Y Z L 0 0 0, active high)
  v2 hook (Bomberman, Guardian Heroes, Megamix): its packets start A6 instead of A5; it sends run n only when its pad
@@ -682,18 +690,28 @@ pad for f is in (frames below the delay are idle pads, and bundle 0 waits until 
 console that boots faster does not wait for the others inside the intro movie), and every seat's helper feeds its Saturn the same bundles
 as deltas on the previous one. At a sync point (a console's pad is FF: its game waits there for the others) every
 port with no console reads FF too, and the host also waits for every watching console's pad: until each is FF, port 1
-reads 0, so no console leaves the wait before a watcher reaches it. A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
+reads 0, so no console leaves the wait before a watcher reaches it. A hook that holds its step on its own load
+(Bomberman's, lsnet `ls_hold`) catches up if released before that anyway, so that wait can go per game (#30). A helper sends its Saturn at most 12 bytes per packet the Saturn sent (24 when
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles past
 its run. To a v2 or v3 hook it sends never more than 16 bytes in any 1.5 fields and never more than 31 bundles past its
 run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has room, 24 in a field, and these hooks
-read the 16-byte FIFO once a field. A bundle larger than 16 bytes (Death Tank's seven 2-byte pads: 18) goes in two
-pieces a window apart. A packet that ends in A9 is followed by 00: the hooks take the byte after any A9 they meet outside
+read the 16-byte FIFO once a field. A packet that does not fit what the window has left is cut there and its rest goes
+first in the next window, so every window is full (a transport game's bundle, one window by design, stays whole; the
+hooks' parser takes bytes one at a time; whole packets left 6-8 of a window's 16 bytes unused under 8-12-byte bundles,
+which held Winter Heat's menus to one bundle a window, their own pace, so the lead never built: #38). A v3 hook quiet
+for its gap (a run, or 5 runs if it sends rarely, at the game's pace) and 0.1 s more after a packet that was no wait
+is loading and reads no FIFO: it is sent no more than 16 bytes after that packet until it sends again (a real NetLink
+holds what the FIFO cannot take, so bundles streamed into a load all arrive late after it, ahead of what the game then
+needs: #38). A packet that ends in A9 is followed by 00: the hooks take the byte after any A9 they meet outside
 a packet as RESET's second byte, so a skipped packet ending in A9 would cost the next packet its sync. A repeat for a
 bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trips ago (a modem line holds bundles
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its
 Saturn's waits from the bundle's send to the wait's end: the modem's round trip, which paces the line and its
 go-backs (a wait on a bundle sent before a load or a go-back measures nothing; a wait 10 s after the one before restarts
-the round trip from the lower of the two, so a slow spell's does not outlive it). It also times every bundle's loop
+the round trip from the lower of the two, so a slow spell's does not outlive it; a wait past 1.5 x the round trip is a
+spike and leaves it until waits that slow have gone on for 1 s: a spike's waits come one after another, and once the
+delay covers the line they are its only waits, so smoothed in they took the round trip, the ask and its floor to the
+spike for good). It also times every bundle's loop
 outside the modem: its Saturn's pad reaching it to the bundle that plays that pad coming back from the host (to the
 host, the host's gather, back), less its lead on that frame: how long before the last played pad in its own pad came in
 at the host. LS_BUNDLE's trailer says which pad frame each bundle plays and the seat's lead (the host's own seat reads
@@ -719,8 +737,11 @@ down after a slow spell. A console that waits on a run from a lowering on puts t
 waits 10 s longer (doubling up to 80 s; back to 10 once a lowering is not put back). A console that stalls on more than
 2% of the last 300 runs while another stalls on at most 2% is faster than the session (its clock outruns the others'):
 its waits and LEAD do not move the delay, it asks for its loop without the margin, and that is its floor. Never a
-console whose pad the host waited on (the last one in) on more than 5% of those runs: its stalls are its own line's. With
-a seat's helper older than this (no LEAD) the host never lowers.
+console whose pad the host waited on (the last one in) on half the runs it stalled on or more: its stalls are its own
+line's (a faster console's pads come in early). Its own stalls are the measure, not a fixed share of runs: a line that
+stalls on 3% of runs and is last in on those is past 2% and under any such share (#34). One counted faster stays so until
+the host waits on it on as many runs as it stalls on: at its floor it is late on its loop's tail, and must not flip to
+setting the pace (+3 frames) and back. When no console stalls on 2% or less, every one counts. With a seat's helper older than this (no LEAD) the host never lowers.
 
 The room's host picks how the delay moves (ROOM_DO 16, the page's Input delay); every member's copy of the room
 carries it and the game's lockstep host acts on it, from the moment it changes, in the bundles alone, so seats, hooks
@@ -760,6 +781,15 @@ session (one player's press would reset everyone). Instead A+B+C+Start on this c
 - Until its Saturn is back on the call (a POLL that is not the return to the menu) the helper holds its room, seat and
   lobby place LOAD_HOLD_S (240 s) instead of the 120 s away rule, and peers show it as returning (INFO flags 01, STATE
   where 10).
+
+**A Saturn that drops off while in a room.** When our Saturn goes away with no BYE, no LOADING and not returning (a
+power cycle, a reset, a lost line) while we are in a room, the helper holds its room, seat and lobby place LOAD_HOLD_S
+(240 s) as above and says so in INFO (flags 02). The room's host tells the room "NAME is reconnecting..." and, when it
+calls back, "NAME is back"; a Saturn's STATE shows it as returning (where 10), the page as Reconnecting. A Saturn that
+calls back in time finds itself still in the room (Aether asks "Rejoin?"). Past the hold the away rule acts: a host's
+room goes to the next member. B Leave, the host's end and a BYE are deliberate and get no hold. It is said only
+after RECONNECT_SAY_S (8 s) of silence; from then a start leaves it out (its seat stays for the next game) and the
+room passes it over for host unless nobody else is left.
 
 **A disc booted for a room's start on a Satiator.** WELCOME names a pending start for this disc and a Satiator
 answered: the switchboard shows one wait line ("Waiting for NAME to load", A+B+C+Start), never the room or the lobby.

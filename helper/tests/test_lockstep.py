@@ -13,6 +13,7 @@ import struct
 import sys
 import threading
 import time
+import types
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -250,6 +251,74 @@ class Relay(unittest.TestCase):
         self.assertEqual((self.r.desync, self.r.first_desync), (2, (8, {0: 5, 1: 5, 2: 6})))
 
 
+class CheckParts(unittest.TestCase):
+    """A hook built with LS_PARTS sends its check in four parts by run (state, fields per frame, a field count, the CD
+    status) and says so in a wait's packets; the host's report names the part that differed first."""
+
+    def test_a_waits_packet_says_parts_and_a_checks_value_never_does(self):
+        f = sb.LsFeed(0, 2, 3, Clock(), 2)
+        f.feed(sb.ls_up(0, 0, sb.LS_VALID | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertFalse(f.parts)                       # a check of 1 at run 0
+        f.feed(sb.ls_up(1, 0, sb.LS_STALL, 2, True, sb.LS_LEAD_NONE))
+        self.assertFalse(f.parts)                       # an older hook's wait
+        f.feed(sb.ls_up(1, 0, sb.LS_STALL | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertTrue(f.parts)
+        self.assertIn("checks in parts", f.hook_text())
+
+    def relay(self):
+        r = sb.LsRelay(2, 2, Clock())
+        r.parts = True
+        return r
+
+    def both(self, r, frame, a, b):
+        r.put_hash(0, frame, a)
+        r.put_hash(1, frame, b)
+
+    def test_the_first_differing_part_and_the_last_equal_check_before_it(self):
+        r = self.relay()
+        for f in (0, 4, 8, 12, 16, 20):                 # state fpf fields cd state fpf
+            self.both(r, f, 3, 3)
+        self.both(r, 24, 5, 6)                          # fields
+        self.both(r, 32, 7, 8)                          # state
+        self.assertEqual(r.desync, 2)
+        self.assertEqual(r.first_desync, (24, {0: 5, 1: 6}))
+        self.assertEqual(r.part_first, {"fields": (24, 8), "state": (32, 16)})
+        self.assertIn("checks first differed: state 32 (equal at 16), fpf -, fields 24 (equal at 8); cd differed 0 "
+                      "times", r.parts_text())
+
+    def test_a_cd_status_that_differs_is_a_hint_not_a_desync(self):
+        r = self.relay()
+        self.both(r, 12, 1, 3)                          # cd
+        self.both(r, 28, 1, 2)
+        self.assertEqual((r.desync, r.first_desync, r.hints), (0, None, 2))
+        self.assertIn("cd differed 2 times (first cd 12)", r.parts_text())
+        old = sb.LsRelay(2, 2, Clock())                 # a hook with one check: run 12 is the state's
+        self.both(old, 12, 1, 3)
+        self.assertEqual((old.desync, old.hints, old.parts_text()), (1, 0, ""))
+
+    def test_a_check_is_equal_only_once_every_console_has_sent_it(self):
+        r = sb.LsRelay(3, 2, Clock())
+        r.parts = True
+        for s in range(3):
+            r.put_hash(s, 0, 1)
+        r.put_hash(0, 16, 1)
+        r.put_hash(1, 16, 1)                            # the third console's check for 16 is not in yet
+        r.put_hash(2, 32, 2)
+        r.put_hash(0, 32, 1)
+        self.assertEqual(r.part_first, {"state": (32, 0)})
+
+    def test_the_host_takes_parts_from_its_own_saturn(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.feed = sb.LsFeed(0, 2, 3, Clock(), 2)
+        ls.relay = self.relay()
+        ls.relay.parts = False
+        ls.host, ls.src, ls.left, ls.stats, ls.inputs = True, 0, False, {}, {}
+        ls.L, ls.end_after = types.SimpleNamespace(clock=Clock()), None    # from_saturn's on_release reads L.clock()
+        ls.pump = ls._emit = lambda: None
+        ls.from_saturn(sb.ls_up(0, 0, sb.LS_STALL | sb.LS_CAP_PARTS, 2, True, sb.LS_LEAD_NONE))
+        self.assertTrue(ls.relay.parts)
+
+
 class LiveSeats(unittest.TestCase):
     """A port plays whichever console the host says, from the next frame it bundles; bundles already made never change."""
 
@@ -437,8 +506,11 @@ class Feed(unittest.TestCase):
         self.assertEqual(sb.game_seats("DEATH TANK ZWEI"), (7, sb.K_LOCKSTEP, 2, 6))
 
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
-        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 10))   # starts at its fixed delay
+        self.assertEqual(sb.game_seats("", 0x32EDF8AD), (4, sb.K_LOCKSTEP, 2, 10))
+        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x32EDF8AD)), (10, 10))
         self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
+        self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
         self.assertFalse(any(k in "WINTER HEAT" for k in sb.TITLE_START))
 
@@ -489,15 +561,19 @@ class FeedV2(unittest.TestCase):
             f.add(fr, bytes([fr, fr]))                  # every pad changes: 6-byte bundles, no spans
         self.feed(f, 0)
         clock.t += 10.0
-        first = f.out()                                 # LS_RATE, a span for frame 0, frame 1: frame 2 would pass 16
-        self.assertEqual(len(first), 14)
+        first = f.out()                                 # LS_RATE, a span for frame 0, frame 1, 2 bytes of frame 2
+        self.assertEqual(len(first), 16)
         for _ in range(5):
             self.feed(f, 0, 0, sb.LS_STALL)             # its packets earn nothing
         self.assertEqual(f.out(), b"")
         clock.t += sb.LS_FIFO_WIN_S - 0.001
         self.assertEqual(f.out(), b"")                  # the whole window, however long since the last field
         clock.t += 0.002
-        self.assertEqual(len(f.out()), 12)
+        second = f.out()
+        self.assertEqual(len(second), 16)               # frame 2's other 4 bytes first, then the window full again
+        got = sb.LsDownParser(2)
+        self.assertEqual([fr for fr, _ in got.feed(first + second)], [0, 1, 2, 3, 4])
+        self.assertEqual(got.bad, 0)
 
     def test_ten_busy_seats_never_overrun_a_fifo_read_once_a_field_at_14400(self):
         """The down stream through a 14400 modem (a byte every 10/14400 s, no flow control) into the hook's 16-byte FIFO,
@@ -788,16 +864,18 @@ class FeedV3(unittest.TestCase):
             f.sent_at[r] = clock.t
             clock.t += rtt
             self.feed(f, r, every=True)
-        for r, rtt in enumerate((0.1, 0.1, 0.5, 0.5, 0.5, 0.5, 0.5), 1):
-            wait(r, rtt)
+        for r, rtt in enumerate((0.1, 0.1, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5), 1):
+            wait(r, rtt)                                # (the first 1 s of it a spike: LS_SPIKE_S)
         self.assertGreater(f.rtt, sb.LS_FAST_RTT)       # smoothed: past the threshold, but the line was fast once
         self.assertTrue(f.want_every())
         clock.t += sb.LS_RTT_STALE_S                    # the spell is over; the next wait is 0.1 s again
-        wait(8, 0.1)
+        wait(9, 0.1)
         self.assertAlmostEqual(f.rtt, 0.1, places=3)
         self.assertLessEqual(f.need, 7 + sb.LS_DELAY_MARGIN)
-        wait(9, 0.4)                                    # within a burst: smoothed, not taken whole
-        self.assertAlmostEqual(f.rtt, 0.16, places=3)
+        wait(10, 0.14)                                  # within a burst: smoothed, not taken whole
+        self.assertAlmostEqual(f.rtt, 0.108, places=3)
+        wait(11, 0.4)                                   # a spike (past LS_SPIKE_X): not the line
+        self.assertAlmostEqual(f.rtt, 0.108, places=3)
 
     def test_an_older_v2_hook_is_asked_a_few_times_then_only_now_and_then(self):
         clock = Clock()
@@ -828,6 +906,78 @@ class FeedV3(unittest.TestCase):
         self.assertEqual(len(got), 1)
         f.feed(sb.ls_up(1, 0, 0, lead=sb.LS_LEAD_EVERY | 3))
         self.assertTrue(f.v3 and f.every)
+
+    @staticmethod
+    def busy(fr, seats):
+        """Every 2-byte pad changes every frame (A held, the rest moving): 4 + 2 x seats bytes a bundle."""
+        return b"".join((((fr * (s + 3)) & 0x7F) | 0x0400).to_bytes(2, "big") for s in range(seats))
+
+    def test_a_menu_at_30_runs_a_second_builds_its_lead_with_the_window_read_once_a_field(self):
+        """#38: Winter Heat's menus, three busy seats (10-byte bundles), one run every 2 fields, out() once a field.
+        Whole bundles only, one fits a 16-byte window: one bundle per 2 fields is the menu's own pace, so the lead
+        never builds and every late field is a stall. Cut at the window, the stream fills it and the lead reaches
+        the delay."""
+        clock = Clock()
+        seats, delay = 3, 6
+        f = sb.LsFeed(0, seats, delay, clock, width=2)
+        for fr in range(delay):
+            f.add(fr, self.busy(fr, seats))
+        leads = []
+        for field in range(600):
+            if field % 2 == 0:
+                run = field // 2
+                f.feed(sb.ls_up(run, 0, 0, 2, lead=sb.LS_LEAD_NONE))
+                f.add(run + delay, self.busy(run + delay, seats))
+                if field >= 200:
+                    leads.append(f.sent - run)
+            data = f.out()
+            self.assertLessEqual(len(data), sb.LS_FIFO)
+            clock.t += sb.LS_FIELD_S
+        self.assertEqual(min(leads), delay)
+
+    def stream(self, f, clock, seats, delay, runs, info_last=0):
+        """A hook that sends every run at 60 runs a second, four busy seats: more than the window carries, so the
+        helper is behind when it stops."""
+        for fr in range(delay):
+            f.add(fr, self.busy(fr, seats))
+        for run in range(runs):
+            f.feed(sb.ls_up(run, 0, info_last if run == runs - 1 else 0, 2,
+                            lead=sb.LS_LEAD_NONE | sb.LS_LEAD_EVERY))
+            f.add(run + delay, self.busy(run + delay, seats))
+            f.out()
+            clock.t += sb.LS_FIELD_S
+
+    def test_a_hook_gone_quiet_is_loading_and_is_not_streamed_ahead(self):
+        """#38: the game loads (no step, no FIFO read) with bundles still to send. A real NetLink holds what the FIFO
+        cannot take, so all of it would arrive late after the load, ahead of what the game then needs: once the hook
+        is quiet past a run's gap, nothing more goes until it sends again."""
+        clock = Clock()
+        f = sb.LsFeed(0, 4, 20, clock, width=2)
+        self.stream(f, clock, 4, 20, 200)
+        self.assertLess(f.sent, f.have)                 # bundles still to send when the load starts
+        quiet_t, d0, late = clock.t, f.down_bytes, 0
+        for k in range(120):                            # two seconds of load
+            n = len(f.out())
+            if clock.t - quiet_t >= 0.2:
+                late += n
+            clock.t += sb.LS_FIELD_S
+        self.assertEqual(late, 0)
+        self.assertLessEqual(f.down_bytes - d0, 5 * sb.LS_FIFO)
+        # the load is from its last packet on: a wait that spans it measures no round trip (#34)
+        self.assertAlmostEqual(f.load_t, quiet_t - sb.LS_FIELD_S)
+        f.feed(sb.ls_up(200, 0, 0, 2, lead=sb.LS_LEAD_NONE | sb.LS_LEAD_EVERY))
+        self.assertEqual(len(f.out()), sb.LS_FIFO)      # its next step: the stream goes on at once
+
+    def test_a_hook_waiting_for_a_bundle_is_reading_its_fifo_and_is_fed(self):
+        """A wait sends its stall packet once, then only every ~0.5 s: that silence is no load."""
+        clock = Clock()
+        f = sb.LsFeed(0, 4, 20, clock, width=2)
+        self.stream(f, clock, 4, 20, 200, info_last=sb.LS_STALL)
+        d0 = f.down_bytes
+        for k in range(30):
+            f.out()
+            clock.t += sb.LS_FIELD_S
+        self.assertGreater(f.down_bytes - d0, 10 * sb.LS_FIFO)
 
     def test_lead_is_the_fewest_held_over_the_last_window_and_none_is_no_sample(self):
         f = sb.LsFeed(0, 1, 2, Clock())
@@ -900,6 +1050,7 @@ class AdaptDelay(unittest.TestCase):
         ls.lower_after, ls.backoff = 0.0, sb.LS_LOWER_BACKOFF_S[0]
         ls.rcfg, ls.cfg = None, None
         ls.dmode, ls.fixed, ls.t_first = sb.DM_ADAPTIVE, None, clock.t
+        ls.game_fixed, ls.game_capped = None, False
         ls.stats, ls.stall_hist, ls.paced, ls.need_hist, ls.last_hist = {}, {}, None, {}, {}
         return ls, clock
 
@@ -951,6 +1102,24 @@ class AdaptDelay(unittest.TestCase):
             ls.links_of[s].update(held=4, held_from=1100)
         ls._adapt_delay()
         self.assertEqual((r.delay_now(), ls.backoff), (2, sb.LS_LOWER_BACKOFF_S[0]))
+
+    def test_a_lowering_a_whole_window_held_is_not_put_back_by_a_later_wait(self):
+        ls, clock = self.ls(10)
+        r = ls.relay
+        r.next = r.pnext = 500
+        ls.links_of = {0: self.link(2, 1, held=8, held_from=600), 1: self.link(2, 1, held=8, held_from=600)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.lowered), (4, (500, 6)))
+        r.lower, r.shift, r.changed = 0, -6, 505
+        for x in (0, 1):
+            ls.links_of[x].update(held=2)               # (nothing more to take)
+        r.next = r.pnext = 500 + sb.LS_LOWER_RUNS       # a whole window, no wait: it held
+        ls._adapt_delay()
+        self.assertIsNone(ls.lowered)
+        ls.links_of[1].update(waits=2, wait_run=900, need=5)    # a later wait asks for its own need, not 10
+        r.next = r.pnext = 905
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), 5)
 
     def test_a_watchers_ask_never_moves_the_players_delay(self):
         ls, clock = self.ls(10)
@@ -1014,6 +1183,26 @@ class DelayTuning(unittest.TestCase):
         self.wait_once(f, clock, 40, 0.05)
         self.assertFalse(f.slow_line)
 
+    def test_a_spikes_waits_leave_the_round_trip_and_a_spell_moves_it(self):
+        """#34 review C: a 250 ms spike's waits come one after another; smoothed in, they took a 106 ms line's round
+        trip to the spike (and its ask to 18), and with the delay then covering the line, no other wait brought it
+        back. A spell past LS_SPIKE_S is the line."""
+        f, clock = self.feed()
+        for r in range(5):
+            self.wait_once(f, clock, r, 0.106)
+        need = f.need
+        for r in range(10, 18):                         # a spike: 8 waits of 250 ms ending within 0.3 s
+            f.sent_at[r], f.waiting = clock.t - 0.25, r
+            f._waited(clock.t)
+            clock.t += 0.04
+        self.assertEqual(f.need, need)
+        self.assertEqual(f.waits, 13)                   # each still a wait (it puts a lowering back)
+        clock.t += 20.0
+        for r in range(20, 40):                         # a spell: 0.3 s round trips for 3 s
+            self.wait_once(f, clock, r, 0.3)
+            clock.t += 0.05
+        self.assertGreater(f.need, 15)
+
     def test_a_wait_spanning_a_go_back_asks_for_nothing(self):
         f, clock = self.feed()
         self.wait_once(f, clock, 5, 0.05)
@@ -1024,6 +1213,7 @@ class DelayTuning(unittest.TestCase):
         f.feed(sb.ls_up(20, 0, sb.LS_STALL, 1, v2=True))   # a stall on a run already sent: a go-back
         self.assertEqual(f.naks, 1)
         clock.t += 2.0                                  # the Saturn was loading
+        f.spike = (clock.t - 3.0, clock.t - 0.1)        # (amid a slow spell: past LS_SPIKE_S, no spike)
         f._waited(clock.t)
         self.assertEqual(f.need, need)
 
@@ -1188,7 +1378,7 @@ class DelayLoop(unittest.TestCase):
     def test_a_seat_takes_the_pad_frames_and_its_lead_from_the_bundles_trailer(self):
         ls = sb.Lockstep.__new__(sb.Lockstep)
         ls.host, ls.host_hid, ls.sid, ls.seats, ls.width = False, "H", 7, 2, 1
-        ls.host_next, ls.host_pnext = 0, None
+        ls.host_next, ls.host_pnext, ls.solo = 0, None, False
         ls.feed = sb.LsFeed(1, 2, 4, Clock())
         ls.pump = lambda: None
         p = type("P", (), {"hid": "H"})()
@@ -1208,6 +1398,32 @@ class DelayLoop(unittest.TestCase):
         ls._on_bundle(p, struct.pack(">IIBB", 7, 11, 1, 2) + bytes(2) + struct.pack(">I", 9))   # an older host
         self.assertNotIn(11, ls.feed.pframe)
 
+    def test_a_seat_gone_solo_never_takes_the_hosts_bundles_again(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.host, ls.host_hid, ls.sid, ls.seats, ls.width, ls.delay = False, "H", 7, 2, 1, 2
+        ls.relay, ls.ports, ls.src = None, [0, 1], 1
+        ls.host_next, ls.host_pnext, ls.solo, ls.solo_heard, ls.inputs = 0, None, False, False, {}
+        ls.feed = sb.LsFeed(1, 2, 2, Clock())
+        ls.pump = lambda: None
+        p = type("P", (), {"hid": "H"})()
+
+        def bundle(first, rows):
+            return struct.pack(">IIBB", 7, first, len(rows), 2) + b"".join(rows) + struct.pack(">I", first + len(rows))
+        ls._on_bundle(p, bundle(0, [bytes([0x10 + f, 0x20 + f]) for f in range(4)]))
+        ls.inputs = {4: 0x31, 5: 0x32}
+        ls._go_solo("the host's helper is lost")
+        self.assertEqual(ls.feed.have, 6)
+        with self.assertLogs(sb.log, "INFO") as logs:
+            ls._on_bundle(p, bundle(6, [b"\x77\x77", b"\x78\x78"]))     # the host's link back: frames not played yet
+            ls._on_bundle(p, bundle(8, [b"\x79\x79"]))
+        self.assertEqual(sum("came back after we went solo" in m for m in logs.output), 1)
+        ls.inputs.update({6: 0x33, 7: 0x34, 8: 0x35})
+        ls._solo()
+        self.assertEqual(ls.feed.have, 9)
+        self.assertEqual([ls.feed.bundles[f] for f in range(4, 9)],
+                         [bytes([0, 0x31 + f - 4]) for f in range(4, 9)])   # our own pad alone, never the host's rows
+        self.assertEqual(ls.host_next, 4)
+
     def test_the_host_sends_each_seat_its_own_lead(self):
         sent = []
         peer = type("P", (), {"sess": True, "hid": "S"})()
@@ -1225,7 +1441,7 @@ class DelayLoop(unittest.TestCase):
         ls._send_bundles("S", 0)
         seat = sb.Lockstep.__new__(sb.Lockstep)
         seat.host, seat.host_hid, seat.sid, seat.seats, seat.width = False, "H", 7, 2, 1
-        seat.host_next, seat.host_pnext = 0, None
+        seat.host_next, seat.host_pnext, seat.solo = 0, None, False
         seat.feed = sb.LsFeed(1, 2, 1, Clock())
         seat.pump = lambda: None
         seat._on_bundle(type("P", (), {"hid": "H"})(), sent[-1])
@@ -1283,17 +1499,257 @@ class PaceDelay(AdaptDelay):
         self.assertEqual(r.delay_now(), 10)             # B's whole ask, not 10 - 3 = 7
         self.assertEqual(ls.paced, [0, 1])
 
+    def test_a_console_the_host_waits_on_as_often_as_it_stalls_is_not_faster(self):
+        """R11's #34 review: if the host waits on a console's pad only on the runs it stalls on, a line stalling on
+        3% of runs is last in on 3%: past LS_PACE_STALLS, under a fixed share like 5%. Its own stalls are the measure."""
+        ls, clock = self.ls(7)
+        r = ls.relay
+        self.window(ls, {0: 0, 1: 9})                   # B stalled on 3% of the window ...
+        r.last[1] = 9                                   # ... and the host waited on its pad on those same runs
+        ls.links_of = {0: self.link(4, 1, wait_run=300), 1: self.link(10, 1, wait_run=300)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (10, [0, 1]))
+
+    def test_a_console_counted_faster_stays_so_until_the_host_waits_on_it_as_often_as_it_stalls(self):
+        """#34 review B: a faster console at its floor (its round trip) is late, and last in, on its loop's tail."""
+        ls, clock = self.ls(7)
+        r = ls.relay
+        self.window(ls, {0: 0, 1: 30})                  # B stalled on 10% of the window, last in on 6%
+        r.last[1] = 18
+        ls.paced = [0]                                  # (counted faster at the last look)
+        ls.links_of = {0: self.link(4, 1, wait_run=300), 1: self.link(10, 1, wait_run=300)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (7, [0]))
+        ls.paced = [0, 1]                               # it was not: 6% of 10% is past LS_PACE_LAST
+        ls.links_of[1]["waits"] = 2
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (10, [0, 1]))
+
+    def test_a_console_is_faster_only_beside_one_that_sets_the_pace(self):
+        """Both stall on half the runs, the host waiting on B's pad: nobody sets the pace, every ask counts (#34)."""
+        ls, clock = self.ls(6)
+        r = ls.relay
+        self.window(ls, {0: 150, 1: 150})
+        r.last[1] = sb.LS_LOWER_RUNS
+        ls.links_of = {0: self.link(14, 1, wait_run=300), 1: self.link(5, 1, wait_run=300)}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.paced), (14, [0, 1]))     # not A's 14 - 3 = 11
+
+
+class LoopSim:
+    """A closed loop around the host's own relay and delay: its LsRelay (put, emit: last-in counted as the host counts
+    it), its _adapt_delay, and a real LsFeed (_waited, link) for each console's helper. Each console ticks at its own
+    rate: a tick sends its pad for that run, then plays the run when its bundle is in, or waits for it (a stall; its
+    hook says when the wait ends, which its helper times as a round trip). A console: dict(line=fn(n) -> its Saturn
+    line's round trip for run / bundle n, s; up=the share of it on the way up; net=s each way between its helper and
+    the host's (0: the host's own); period=s a run; burst=runs played at once (an emulator that runs a few frames
+    back to back, as the Mac Beetle's pads come in: the host's last-in count sees one pad in three); phase=s;
+    catchup=True: it makes up the runs its waits cost, so a long spell leaves no phase between the consoles).
+    last="stalls" makes the host's last-in counts each console's stalls (the host waits on a console only on the runs
+    it stalls on). loads=[(console, from s, to s, stalls a second)]: its hook stalls through a load (counted, but
+    such a wait asks for nothing). fixed: the game's own delay (ROOM_FIXED_DELAY), which nothing moves."""
+
+    def __init__(self, consoles, delay=7, last="relay", loads=(), mod=None, fixed=None):
+        import heapq
+        mod = mod or sb
+        self.mod, self.cons, self.d0, self.last_mode, self.loads, self.heapq = mod, consoles, delay, last, loads, heapq
+        self.clock = clock = Clock()
+        self.t0 = clock.t
+        n = len(consoles)
+        ls = self.ls = mod.Lockstep.__new__(mod.Lockstep)
+        ls.L, ls.sid, ls.delay, ls.src, ls.seats = type("L", (), {"clock": clock})(), 1, delay, None, n
+        ls.srcs = ["MAC", "MISTER", "C", "D"][:n]
+        ls.relay, ls.feed = mod.LsRelay(n, delay, clock), None
+        ls.relay.consoles, ls.relay.lined_up = set(range(n)), True
+        ls.links_of, ls.asked, ls.lowered = {}, {}, None
+        ls.lower_after, ls.backoff = 0.0, mod.LS_LOWER_BACKOFF_S[0]
+        ls.rcfg, ls.cfg = None, None
+        ls.dmode, ls.fixed, ls.t_first = mod.DM_ADAPTIVE, None, clock.t
+        ls.game_fixed, ls.game_capped = fixed, False
+        ls.stats, ls.stall_hist, ls.paced, ls.need_hist, ls.last_hist = {}, {}, None, {}, {}
+        self.lines = []
+        for c in consoles:
+            cache = []
+
+            def get(k, cache=cache, fn=c["line"]):
+                while len(cache) <= k:
+                    cache.append(fn(len(cache)))
+                return cache[k]
+            self.lines.append(get)
+        self.feeds = []
+        for i in range(n):
+            f = mod.LsFeed(i, n, delay, clock)
+            f.every, f.fps, f.v2, f.queue = True, 60.0, True, mod.LS_QUEUE2
+            self.feeds.append(f)
+        self.run, self.blocked, self.stalls, self.left = [0] * n, [False] * n, [0] * n, [0] * n
+        self.up_now, self.load_stalls = [0.0] * n, [0.0] * n
+        self.sat = [set() for _ in range(n)]            # bundles at each Saturn
+        self.q, self.seq, self.chunks = [], 0, {}
+        self.trace = []                                 # each 1/60 s at the host: (delay in play, paced, stalls each)
+        self.marks, self.span = [], set()               # every 10 s: (frame, its delay if it held, last-ins, stalls)
+        for i in range(n):
+            self.push(clock.t + consoles[i].get("phase", 0.0), "tick", i)
+        self.push(clock.t, "adapt", None)
+        self.emitted(ls.relay.emit())
+
+    def push(self, t, kind, arg):
+        self.seq += 1
+        self.heapq.heappush(self.q, (t, self.seq, kind, arg))
+
+    def leg(self, c, k, up):
+        u = self.cons[c].get("up", 0.5)
+        return self.lines[c](k) * (u if up else 1.0 - u)
+
+    def emitted(self, frames):
+        r, now = self.ls.relay, self.clock.t
+        for b in frames:
+            pf = r.pframes.get(b)
+            for c in range(len(self.cons)):
+                h = now + self.cons[c]["net"]           # its helper sends it on to its Saturn then (LsFeed.add)
+                f = self.feeds[c]
+                f.sent_at[b] = h
+                lead, pad = r.lead_of(b, c), f.pad_t.get(pf) if pf is not None else None
+                if pad is not None and lead is not None:
+                    f.loops.append(max(0.0, h - pad - lead))
+                self.push(h + self.leg(c, b, False), "bundle", (c, b))
+
+    def tick_at(self, c, t):
+        con = self.cons[c]
+        p, ph = con["period"] * con.get("burst", 1), con.get("phase", 0.0)
+        return self.t0 + ph + math.ceil((t - self.t0 - ph) / p - 1e-9) * p
+
+    def on_tick(self, c):
+        con = self.cons[c]
+        if con.get("catchup"):                          # an emulator keeps to its clock: it makes up the runs a wait
+            self.left[c] += con.get("burst", 1)         # cost, back to back
+            self.push(self.clock.t + con["period"] * con.get("burst", 1), "tick", c)
+            if self.blocked[c]:
+                return
+        else:
+            self.left[c] = con.get("burst", 1)
+        self.up_now[c] = self.leg(c, self.run[c], True)
+        self.step(c)
+
+    def step(self, c):
+        con = self.cons[c]
+        while self.left[c]:
+            n, now = self.run[c], self.clock.t
+            at_helper = now + self.up_now[c]
+            stall = n not in self.sat[c]
+            self.push(at_helper, "up", (c, n, stall))
+            key = (c, at_helper + con["net"])           # pads that come in together are put before one emit
+            if key not in self.chunks:
+                self.chunks[key] = []
+                self.push(key[1], "pads", key)
+            self.chunks[key].append(n + self.d0)
+            if stall:
+                self.stalls[c] += 1
+                self.blocked[c] = True
+                return
+            self.play(c)
+        if not con.get("catchup"):
+            self.push(self.tick_at(c, self.clock.t + 1e-6), "tick", c)
+
+    def play(self, c):
+        n, f = self.run[c], self.feeds[c]
+        held = 0
+        while n + held in self.sat[c]:
+            held += 1
+        if f.held_from is None:
+            f.held_from = n
+        f.held.append((n, min(held, 254)))              # LEAD: the bundles its hook holds at the step
+        while f.held and f.held[0][0] < n - self.mod.LS_LOWER_RUNS:
+            f.held.popleft()
+        self.sat[c].discard(n)
+        self.run[c] += 1
+        self.left[c] -= 1
+
+    def on_up(self, c, n, stall):
+        f = self.feeds[c]                               # LsFeed.feed: a stalled run's packet starts a wait; that run's
+        if f.waiting is not None and (n > f.waiting or n == f.waiting and not stall):  # again, or the next's, ends it
+            f._waited(self.clock.t)
+        if stall and f.waiting is None:
+            f.waiting = n
+        f._pad_in(n + self.d0, self.clock.t)
+
+    def on_adapt(self):
+        ls, r = self.ls, self.ls.relay
+        rel = self.clock.t - self.t0
+        for c, a, b, per_s in self.loads:
+            if a <= rel < b:
+                self.load_stalls[c] += per_s / 60.0
+        counts = [self.stalls[c] + int(self.load_stalls[c]) for c in range(len(self.cons))]
+        ls.stats = {c: {"stalls": counts[c] & 0xFFFF} for c in range(len(self.cons))}
+        if self.last_mode == "stalls":
+            r.last = counts
+        for c, f in enumerate(self.feeds):
+            ln = f.link()
+            ln["waits"] &= 0xFF                         # (one byte on the wire)
+            ls.links_of[c] = ln
+        ls._adapt_delay()
+        self.emitted(r.emit())
+        d = r.delay + r.shift
+        self.trace.append((d, tuple(ls.paced or ()), tuple(self.stalls)))
+        self.span.add(d)
+        if len(self.trace) % 600 == 1:
+            self.marks.append((r.next, d if len(self.span) == 1 else None, list(r.last), list(self.stalls)))
+            self.span = set()
+        self.push(self.clock.t + 1 / 60.0, "adapt", None)
+
+    def go(self, seconds):
+        end = self.clock.t + seconds
+        while self.q and self.q[0][0] <= end:
+            t, _, kind, arg = self.heapq.heappop(self.q)
+            self.clock.t = max(self.clock.t, t)
+            if kind == "tick":
+                self.on_tick(arg)
+            elif kind == "bundle":
+                c, b = arg
+                self.sat[c].add(b)
+                if self.blocked[c] and b == self.run[c]:
+                    self.blocked[c] = False             # its hook says its wait ended (as an A6 hook does)
+                    self.push(self.clock.t + self.leg(c, b, True), "up", (c, b, False))
+                    self.play(c)
+                    self.step(c)
+            elif kind == "up":
+                self.on_up(*arg)
+            elif kind == "pads":
+                for fr in self.chunks.pop(arg):
+                    self.ls.relay.put(arg[0], fr, 0)
+                self.emitted(self.ls.relay.emit())
+            else:
+                self.on_adapt()
+        self.clock.t = end
+        return self
+
+    def hold(self, delay):
+        """No adapting: the session stays at this delay (to read the line's counts at it)."""
+        self.ls._adapt_delay = lambda: None
+        self.ls.relay.add_delay(delay - self.ls.relay.delay_now())
+        return self
+
+    def shares(self, c, delay):
+        """(the host's last-in share, stall share) of console c over the 10 s spans held wholly at this delay."""
+        fr = last = st = 0
+        for a, b in zip(self.marks, self.marks[1:]):
+            if b[1] == delay:
+                fr, last, st = fr + b[0] - a[0], last + b[2][c] - a[2][c], st + b[3][c] - a[3][c]
+        return (last / float(fr), st / float(fr)) if fr else None
+
+    def since(self, seconds):
+        """The trace from this many seconds in."""
+        return self.trace[int(seconds * 60):]
+
 
 class LowerRule(AdaptDelay):
     """The lowering never takes the delay under a console's loop ask, and still comes down after a slow spell (#20:
-    a 106 ms line that needs 9 frames was lowered to 7 again and again, and stalled 8 times a second there). A closed
-    loop around the host's own _adapt_delay: each console's loop to the host and back is drawn every run; a run whose
-    loop is past the delay stalls (a wait: its ask is remeasured), its LEAD is the bundles it held at the step, and
-    the host's change is made at once."""
+    a 106 ms line that needs 10 frames was lowered to 7 again and again, and stalled 8 times a second there). A closed
+    loop (LoopSim) calibrated on R11's A/B (Mac Beetle host on a modelled 14400 line + MiSTer): the health rows' last-in
+    share of the Mac is ~0.30 at 7 and at 9 frames, it stalls on ~13% of runs at 7 and none at 9, and asks 10."""
 
     @staticmethod
-    def modem(seed, base=0.095, mean=0.006, cap=0.140, spikes=(15.0, 30.0), spike=0.25, spike_runs=12):
-        """A 14400-modelled line, ~106 ms: exponential jitter on its base, and a short spike every 15-30 s."""
+    def modem(seed, base=0.087, mean=0.008, cap=0.140, spikes=None, spike=0.25, spike_runs=12):
+        """A 14400-modelled line, ~106 ms: exponential jitter on its base, and with spikes a short one every 15-30 s."""
         rnd = random.Random(seed)
         nxt = [int(rnd.uniform(*spikes) * 60) if spikes else 0]
 
@@ -1309,55 +1765,109 @@ class LowerRule(AdaptDelay):
     @staticmethod
     def lan(seed):
         rnd = random.Random(seed)
-        return lambda n: 0.010 + rnd.random() * 0.004
+        return lambda n: 0.009 + rnd.random() * 0.004
 
-    def play(self, ls, clock, loops, seconds, start=0):
-        """Runs `seconds` of play from run `start`; [(run, delay, [loop per console], [stalled per console])]."""
-        r = ls.relay
-        st = getattr(ls, "played", None)                # each console's side, kept from one call to the next
-        if st is None:
-            st = ls.played = dict( stalls=[0] * len(loops), waits=[0] * len(loops),
-                                wait_run=[0] * len(loops), need=[0] * len(loops),
-                                samples=[collections.deque(maxlen=sb.LS_LOOP_RUNS) for _ in loops],
-                                held=[collections.deque() for _ in loops], held_from=[None] * len(loops))
-        out = []
-        for n in range(start, start + int(seconds * 60)):
-            clock.t += 1 / 60.0
-            r.next = r.pnext = n
-            d = r.delay_now()
-            x = [loops[c](n) for c in range(len(loops))]
-            r.last[max(range(len(loops)), key=lambda c: x[c])] += 1    # the host waits on the longest loop's pad
-            stalled = []
-            for c in range(len(loops)):
-                st["samples"][c].append(x[c])
-                h = int(math.floor(d - x[c] * 60))
-                stalled.append(h < 0)
-                if h < 0:
-                    st["stalls"][c] += 1
-                    st["waits"][c] += 1
-                    st["wait_run"][c] = n
-                    q = sorted(st["samples"][c])
-                    st["need"][c] = int(math.ceil(q[min(len(q) - 1, int(sb.LS_LOOP_Q * len(q)))] * 60)) +                         sb.LS_DELAY_MARGIN
-                if st["held_from"][c] is None:
-                    st["held_from"][c] = n
-                hq = st["held"][c]
-                hq.append((n, max(0, min(30, h))))
-                while hq[0][0] < n - sb.LS_LOWER_RUNS:
-                    hq.popleft()
-            ls.stats = {c: {"stalls": st["stalls"][c] & 0xFFFF} for c in range(len(loops))}
-            for c in range(len(loops)):
-                hq, hf = st["held"][c], st["held_from"][c]
-                ok = hq[-1][0] - hf >= sb.LS_LOWER_RUNS
-                ls.links_of[c] = dict(queue=sb.LS_QUEUE2, need=st["need"][c], waits=st["waits"][c] & 0xFF,
-                                      wait_run=st["wait_run"][c], held=min(v for _, v in hq) if ok else None,
-                                      held_from=max(hf, hq[-1][0] - sb.LS_LOWER_RUNS) if ok else 0)
-            ls._adapt_delay()
-            if r.repeat or r.lower:
-                r.shift += r.repeat - r.lower
-                r.repeat = r.lower = 0
-                r.changed = n
-            out.append((n, d, x, stalled))
-        return out
+    def mac(self, seed, **kw):
+        """The host's own console on the modem line: most of the line on the way down, its pads three at a time."""
+        return dict(line=self.modem(seed, **kw), net=0.0, period=1 / 60.0, burst=3, up=0.1)
+
+    def mister(self, seed):
+        return dict(line=self.lan(seed + 50), net=0.0035, period=1 / 60.0)
+
+    LOAD = [(0, 2.0, 8.0, 12.0)]    # the Mac's hook stalls through the game's load: past 2% while LEAD fills (R11's A/B)
+
+    def test_the_closed_loop_counts_last_in_as_the_host_does(self):
+        """R11's A/B health rows (`held`: frames the host waited on the Mac's pad): ~0.30 of frames at 7 and at 9 (it
+        stalled on 13% of runs at 7, none at 9); the MiSTer's 0.02 at 9. Not the longest loop every run (~1.0)."""
+        at = {}
+        for d in (7, 9):
+            sim = LoopSim([self.mac(1), self.mister(1)]).hold(d).go(60)
+            at[d] = sim.shares(0, d), sim.shares(1, d)
+        for d in (7, 9):
+            self.assertTrue(0.2 <= at[d][0][0] <= 0.5, (d, at))
+        self.assertTrue(0.05 <= at[7][0][1] <= 0.25, at)
+        self.assertLessEqual(at[9][0][1], 0.002)
+        self.assertLessEqual(at[9][1][0], 0.05)
+
+    def settles(self, sim, seed):
+        late = sim.since(30)
+        delays = collections.Counter(d for d, _, _ in late)
+        self.assertGreaterEqual(min(delays), 9, (seed, delays))     # never 7 or 8 once it has measured the line
+        self.assertLessEqual(max(delays) - min(delays), 2, (seed, delays))     # a wobble of the ask, no swing
+        self.assertLessEqual(late[-1][2][0] - late[0][2][0], 10, seed)         # (main: ~4000 stalls at 7)
+
+    def test_a_106_ms_line_settles_where_it_does_not_stall_and_never_drops_to_7(self):
+        for seed in (1, 2, 3):
+            sim = LoopSim([self.mac(seed), self.mister(seed)], loads=self.LOAD).go(600)
+            self.settles(sim, seed)
+
+    def test_where_the_host_waits_on_a_console_only_as_it_stalls_it_still_settles(self):
+        """R11's premise for #34 (the host's last-in counts are each console's stalls): the Mac at 7 is last in on
+        as few runs as it stalls on, so a fixed share (5%) between LS_PACE_STALLS and that counts it faster."""
+        for seed in (1, 2, 3):
+            sim = LoopSim([self.mac(seed), self.mister(seed)], last="stalls", loads=self.LOAD).go(600)
+            self.settles(sim, seed)
+
+    def test_a_106_ms_line_with_spikes_settles_at_its_ask(self):
+        """#34 review C: a 250 ms spike every 15-30 s. Its waits took the round trip to the spike, the ask to 16-19,
+        and the floor held that ask for LS_FLOOR_RUNS after each spike."""
+        for seed in (1, 2, 3):
+            sim = LoopSim([self.mac(seed, spikes=(15.0, 30.0)), self.mister(seed)]).go(600)
+            delays = collections.Counter(d for d, _, _ in sim.since(30))
+            self.assertGreaterEqual(min(delays), 9, (seed, delays))
+            self.assertLessEqual(max(delays), 12, (seed, delays))
+
+    def test_a_faster_console_at_its_floor_stays_faster(self):
+        """#34 review B: a console whose clock runs 5% fast, on a ~106 ms line, beside a short-line host. It stalls
+        on most runs; at its floor (its loop, without the margin) its pad is late, and last in, on its loop's tail.
+        It must not flip to setting the pace (+3 frames) and back (LEAD takes them off) as that tail comes and goes."""
+        for seed in (1, 2, 3):
+            fast = dict(line=self.modem(seed), net=0.004, period=(1 / 60.0) * 0.95)
+            sim = LoopSim([dict(self.mister(seed), net=0.0), fast]).go(600)
+            late = sim.since(60)
+            self.assertEqual({p for _, p, _ in late}, {(0,)}, seed)
+            delays = {d for d, _, _ in late}
+            self.assertLessEqual(max(delays) - min(delays), 1, (seed, delays))
+
+    def test_after_a_slow_spell_the_delay_comes_back_down(self):
+        quiet, lan = self.modem(4, base=0.050, mean=0.004, cap=0.080), self.lan(56)
+        spell, spell2 = self.modem(5, base=0.300, mean=0.010, cap=0.360), self.modem(6, base=0.300, mean=0.010, cap=0.360)
+        line = lambda n: spell(n) if 60 * 60 <= n < 80 * 60 else quiet(n)     # noqa: E731
+        line2 = lambda n: spell2(n) if 60 * 60 <= n < 80 * 60 else lan(n)     # noqa: E731
+        # (on both lines, and each console makes up its waits: a spell on one line leaves the consoles a phase apart,
+        # and the other's LEAD then holds the delay)
+        sim = LoopSim([dict(self.mac(4), line=line, catchup=True), dict(self.mister(6), line=line2, catchup=True)]).go(60)
+        before = sim.trace[-1][0]
+        self.assertLessEqual(before, 9)                 # 50-80 ms: 5 frames and the margin
+        sim.go(20)
+        self.assertGreaterEqual(max(d for d, _, _ in sim.trace[60 * 60:]), 20)    # the spell's loop is asked for
+        stalls = sim.stalls[0]
+        sim.go(120)
+        self.assertLessEqual(sim.trace[-1][0], before + 1)  # its ask lapsed (LS_FLOOR_RUNS) and LEAD brought it down
+        self.assertLessEqual(sim.stalls[0] - stalls, 5)
+
+    def test_a_game_with_its_own_delay_holds_it_through_spikes_a_slow_spell_and_a_short_path(self):
+        """#19 with #34: a fixed-delay game (Winter Heat 4P at 10) never takes the spike rule's round trip, the
+        floor, the pace-setter's share or LEAD's lowering: through spikes, a 300 ms spell and a LAN pair it stays at
+        10 from its first frame."""
+        fixed = sb.game_fixed_delay("WINTER HEAT 4P")
+        quiet, lan = self.modem(4, base=0.050, mean=0.004, cap=0.080), self.lan(56)
+        spell, spell2 = self.modem(5, base=0.300, mean=0.010, cap=0.360), self.modem(6, base=0.300, mean=0.010, cap=0.360)
+        line = lambda n: spell(n) if 60 * 60 <= n < 80 * 60 else quiet(n)     # noqa: E731
+        line2 = lambda n: spell2(n) if 60 * 60 <= n < 80 * 60 else lan(n)     # noqa: E731
+        for cons in ([self.mac(1, spikes=(15.0, 30.0)), self.mister(1)],
+                     [dict(self.mac(4), line=line, catchup=True), dict(self.mister(6), line=line2, catchup=True)],
+                     [dict(self.mister(7), net=0.0), self.mister(8)]):
+            sim = LoopSim(cons, delay=fixed, fixed=fixed).go(180)
+            self.assertEqual({d for d, _, _ in sim.trace}, {fixed})
+            self.assertEqual(sim.ls.relay.delay_now(), fixed)
+
+    def test_a_short_path_seat_still_lowers_to_its_minimum(self):
+        sim = LoopSim([dict(self.mister(7), net=0.0), self.mister(8)], delay=12).go(60)
+        # a loop under a frame: the bundle it plays and LS_LOWER_SPARE more held at every step, and no wait (but
+        # bundle 0's own trip at the start)
+        self.assertEqual(sim.trace[-1][0], 3)
+        self.assertEqual(sum(sim.since(1)[-1][2]) - sum(sim.since(1)[0][2]), 0)
 
     def test_a_quiet_window_of_lead_never_lowers_under_a_consoles_ask(self):
         ls, clock = self.ls(12)
@@ -1372,38 +1882,6 @@ class LowerRule(AdaptDelay):
         ls.links_of[0]["held_from"] = ls.links_of[1]["held_from"] = 1800
         ls._adapt_delay()
         self.assertEqual(r.delay_now(), 10 - (9 - 1 - sb.LS_LOWER_SPARE))
-
-    def test_a_106_ms_line_settles_where_it_does_not_stall_and_never_drops_to_7(self):
-        for seed in (1, 2, 3):
-            ls, clock = self.ls(7)
-            ls.srcs = ["MAC", "MISTER"]
-            runs = self.play(ls, clock, [self.modem(seed), self.lan(seed + 50)], 600)
-            late = runs[30 * 60:]
-            delays = collections.Counter(d for _, d, _, _ in late)
-            self.assertGreaterEqual(min(delays), 9, (seed, delays))     # never 7 or 8 once it has measured the line
-            self.assertEqual(sum(s[0] for _, _, x, s in late if x[0] < 0.2), 0, seed)  # no stall but a spike's
-            self.assertLessEqual(max(delays) - min(delays), 2, (seed, delays))     # a wobble of the ask, no swing
-
-    def test_after_a_slow_spell_the_delay_comes_back_down(self):
-        ls, clock = self.ls(7)
-        quiet = self.modem(4, base=0.050, mean=0.004, cap=0.080, spikes=None)
-        spell = self.modem(5, base=0.300, mean=0.010, cap=0.360, spikes=None)
-        lan = self.lan(6)
-        runs = self.play(ls, clock, [quiet, lan], 60)
-        before = runs[-1][1]
-        self.assertLessEqual(before, 9)                 # 50-80 ms: 5 frames and the margin
-        runs = self.play(ls, clock, [spell, lan], 20, start=60 * 60)
-        self.assertGreaterEqual(max(d for _, d, _, _ in runs), 20)     # the spell's loop is asked for
-        runs = self.play(ls, clock, [quiet, lan], 120, start=80 * 60)
-        self.assertLessEqual(runs[-1][1], before + 1)   # its ask lapsed (LS_FLOOR_RUNS) and LEAD brought it down
-        self.assertEqual(sum(s[0] for _, _, _, s in runs), 0)
-
-    def test_a_short_path_seat_still_lowers_to_its_minimum(self):
-        ls, clock = self.ls(12)
-        runs = self.play(ls, clock, [self.lan(7), self.lan(8)], 60)
-        # a loop under a frame: the bundle it plays and LS_LOWER_SPARE more held at every step, and no wait
-        self.assertEqual(runs[-1][1], 3)
-        self.assertEqual(sum(s[0] + s[1] for _, _, _, s in runs), 0)
 
 
 class RelayLead(unittest.TestCase):
@@ -1502,6 +1980,83 @@ class DelayModes(AdaptDelay):
         self.mode(ls, sb.DM_ADAPTIVE)
         ls._adapt_delay()
         self.assertEqual((ls.dmode, ls.relay.breaks), (sb.DM_ADAPTIVE, 0))
+
+    def wait(self, ls, s, need, run):
+        ls.links_of[s].update(waits=ls.links_of[s]["waits"] + 1, wait_run=run, need=need)
+
+    def test_a_game_with_its_own_delay_plays_at_it_from_frame_0_and_nothing_moves_it(self):
+        for m in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):
+            ls, clock = self.ls(sb.game_seats("WINTER HEAT 4P")[3])
+            ls.game_fixed = sb.game_fixed_delay("WINTER HEAT 4P")
+            self.mode(ls, m)
+            r = ls.relay
+            self.assertEqual(r.delay_now(), 10, m)          # the start's delay is the game's
+            ls._adapt_delay()                               # no console has reported: nothing to do
+            ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
+            seen = set()
+            for step in range(40):
+                clock.t += 5
+                if step % 3 == 0:
+                    self.wait(ls, step % 2, 20 + step, 100 * step)  # waits asking far past it
+                if step % 3 == 1:
+                    self.settle(ls, held_from=100 * step + 1000, held=25)   # LEAD: bundles to spare
+                if step % 3 == 2:
+                    self.settle(ls, held_from=100 * step + 1000, held=0)
+                ls._adapt_delay()
+                r.changed = r.next = 100 * step
+                seen.add(r.delay_now())
+            self.assertEqual(seen, {10}, m)
+            self.assertEqual((r.repeat, r.lower, r.breaks, ls.fixed), (0, 0, 0, None), m)
+            for m2 in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):     # the host changes the mode mid-game
+                self.mode(ls, m2)
+                self.wait(ls, 0, 25, 9000)
+                ls._adapt_delay()
+                self.assertEqual((r.delay_now(), r.breaks), (10, 0), (m, m2))
+
+    def test_a_game_delay_a_start_disagrees_with_is_made_the_games_at_once(self):
+        ls, clock = self.ls(6)                          # an older room host's start
+        ls.game_fixed = 10
+        ls._adapt_delay()
+        self.assertEqual((ls.relay.delay_now(), ls.relay.repeat), (10, 4))
+
+    def test_a_game_delay_past_a_hook_queue_is_clamped_once(self):
+        ls, clock = self.ls(10)
+        ls.game_fixed = 10
+        r = ls.relay
+        a5 = lambda: dict(self.link(9, 1), queue=sb.LS_QUEUE)
+        ls.links_of = {0: self.link(9, 1), 1: a5()}
+        ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.game_capped), (10, False))    # B may yet say A6: not judged
+        clock.t += sb.LS_FIX_MIN_S
+        with self.assertLogs(sb.log, "WARNING"):
+            ls._adapt_delay()
+        self.assertEqual((r.delay_now(), ls.game_fixed), (sb.LS_QUEUE - 2, sb.LS_QUEUE - 2))
+        ls.links_of[1] = self.link(9, 1)                # it says A6 later: the clamp stands
+        ls._adapt_delay()
+        self.assertEqual(r.delay_now(), sb.LS_QUEUE - 2)
+        ls, clock = self.ls(10)
+        ls.game_fixed = 10
+        ls.links_of = {0: self.link(9, 1), 1: self.link(9, 1)}
+        ls._adapt_delay()                               # every queue known and big enough: judged, kept
+        self.assertEqual((ls.relay.delay_now(), ls.game_capped), (10, True))
+
+    def test_a_game_without_its_own_delay_still_follows_the_rooms_mode(self):
+        self.assertIsNone(sb.game_fixed_delay("FIGHTERS MEGAMIX"))
+        for m, want in ((sb.DM_ADAPTIVE, 14), (sb.DM_FIXED, 14), (sb.DM_BREAKS, 14)):
+            ls, clock = self.ls(sb.game_seats("FIGHTERS MEGAMIX")[3])
+            self.mode(ls, m)
+            r = ls.relay
+            ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
+            ls._adapt_delay()
+            self.assertEqual((r.delay_now(), r.breaks), (want, sb.LS_BREAK_RUNS if m == sb.DM_BREAKS else 0), m)
+            r.repeat, r.shift, r.changed = 0, 8, 100
+            clock.t += sb.LS_FIX_MIN_S
+            self.settle(ls)
+            ls._adapt_delay()
+            self.assertEqual(ls.fixed, 14 if m == sb.DM_FIXED else None, m)
+            self.wait(ls, 1, 20, 2000)
+            ls._adapt_delay()
+            self.assertEqual(r.delay_now(), 14 if m == sb.DM_FIXED else 20, m)   # fixed froze; the others raise
 
     def test_the_health_report_says_the_delay_in_play_not_one_waiting_for_a_break(self):
         ls, clock = self.ls(6)

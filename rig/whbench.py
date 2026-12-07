@@ -4,7 +4,10 @@ room created on SAT1's companion page, joined by the rest, WINTER HEAT 4P starte
 after --secs the lines change to --line2 for --secs2.
 
   /usr/bin/python3 rig/whbench.py run OUT --players 4 --line 14400,15 [--line2 14400,60] [--secs 600] [--secs2 480]
-                                  [--menu CUE] [--media DIR]
+                                  [--menu CUE] [--media DIR] [--spike LINE/EVERY/FOR]
+
+--spike: in the first phase the last player's line is LINE for FOR seconds every EVERY seconds (the host's delay jumps
+up as its round trip does, then comes down again).
   /usr/bin/python3 rig/whbench.py report OUT
 
 report: each helper's desyncs, digests and delays (its own log), and each console's hook counters, from the host's 10 s
@@ -83,7 +86,18 @@ def room_up(out, players):
     until(lambda: all("our Saturn said GO" in hlog(out, n) for n in range(1, players + 1)), 300, "every console in")
 
 
-def run(out, players, line, line2, secs, secs2, menu, media):
+def spikes(out, players, line, spike, stop):
+    ln, every, dur = spike.split("/")
+    while not stop.wait(float(every)):
+        rs.ctl(players, dict(line=ln))
+        say(out, "SAT%d line %s" % (players, ln))
+        if stop.wait(float(dur)):
+            break
+        rs.ctl(players, dict(line=line))
+        say(out, "SAT%d line %s" % (players, line))
+
+
+def run(out, players, line, line2, secs, secs2, menu, media, spike=None):
     rs.start(out, menu, media, 22, None, "SBWH4", dict((n, line) for n in range(1, players + 1)), None, players)
     try:
         say(out, "started", players, "players", line)
@@ -96,12 +110,16 @@ def run(out, players, line, line2, secs, secs2, menu, media):
             join = 40.0
         ts = [threading.Thread(target=whplay.play, args=(c, None, A, i, stop), daemon=True) for i, c in enumerate(ctls)]
         [t.start() for t in ts]
+        spiked = threading.Event()
+        if spike:
+            threading.Thread(target=spikes, args=(out, players, line, spike, spiked), daemon=True).start()
         t0 = time.time()
         k = 0
         for phase, (ln, dur) in enumerate(((line, secs), (line2, secs2))):
             if not ln or not dur:
                 continue
             if phase:
+                spiked.set()
                 for n in range(1, players + 1):
                     rs.ctl(n, dict(line=ln))
                 say(out, "lines now", ln)
@@ -116,6 +134,7 @@ def run(out, players, line, line2, secs, secs2, menu, media):
                     row.append("SAT%d run %d %s" % (i + 1, run_, os.path.basename(shot or "")))
                 say(out, "%.0f s" % (time.time() - t0), " ".join(row))
         stop.set()
+        spiked.set()
         [t.join(10) for t in ts]
     finally:
         rs.stop(out)
@@ -151,9 +170,10 @@ def main():
     ap.add_argument("--secs2", type=float, default=480)
     ap.add_argument("--menu", default=MENU)
     ap.add_argument("--media", default="/tmp/wh4/on/online")
+    ap.add_argument("--spike")
     a = ap.parse_args()
     if a.cmd == "run":
-        run(a.out, a.players, a.line, a.line2, a.secs, a.secs2, a.menu, a.media)
+        run(a.out, a.players, a.line, a.line2, a.secs, a.secs2, a.menu, a.media, a.spike)
     else:
         report(a.out)
 

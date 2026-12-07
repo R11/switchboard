@@ -6,6 +6,10 @@
 #define PAD_HIST   ((void (*)(void))0x0604C774)     /* per-field 3-deep pad history 0x0606D4B4 (the events' input) */
 #define SOUND      ((void (*)(void))0x0603D6A6)     /* per-field voice and effect sequencing (timers 0x06062C88-) */
 #define PALETTE    ((void (*)(void))0x06031F74)     /* per-field palette requests (flags 0x06062B4B-) */
+#define FW_FADE    ((void (*)(void))0x06027948)     /* the callback's frame work: colour offsets, */
+#define FW_WIPE    ((void (*)(void))0x06026AA4)     /* the line window wipe, */
+#define FW_TABLE   ((void (*)(void))0x0602DB24)     /* a flagged table fill, */
+#define FW_PADS    ((void (*)(void))0x06042C42)     /* and the pad tables 0x06062D5C- */
 #define BIOS_BUP_INIT (*(void (**)(long, long, long))0x06000358)
 #define BIOS_BUP_TBL  (*(unsigned long *)0x06000354)
 
@@ -19,6 +23,8 @@
 #define FIELDS     0x06061DC4                       /* +1 a field (the callback): the events' clock */
 #define FIELDS109  0x06061DD0                       /* +109 a field */
 #define MAILBOX    ((volatile unsigned long *)0x06003FF8)      /* [0] session seed, [1] START seed 4C53 <seats> 02 */
+#define CD_HIRQ    0x25890008
+#define CD_CR1     0x25890018
 
 #define PLAYERS 4
 #define PER_N   30
@@ -30,6 +36,8 @@
 #define LS_SEATS   PLAYERS
 #define LS_PADW    2
 #define LS_RX_ATTR T2 __attribute__((noinline))
+#define LS_PARTS
+#define LS_FREEZE
 #ifdef HARNESS
 #define LS_MB      0x26003E00       /* rig/lsharness.py's mailbox, past the hook in the IP tail */
 #define LS_PADLOG
@@ -44,7 +52,7 @@ struct per {                        /* SGL PerDigital */
 
 /* bss in the IP's security code and AIP (hook.ld), zeroed by hook_boot. */
 static struct {
-    unsigned char go, ready;
+    unsigned char off, ready;                          /* off: always 0, the callback's frame flag in a session */
     unsigned short f_any, f_last, f_prev;              /* this console's port 1 since the last step, per field */
     unsigned long seed, fc, f109;
     unsigned short held[PLAYERS];
@@ -58,6 +66,7 @@ static struct {
 
 #ifdef HARNESS
 const unsigned long MB_HARNESS = 0x06003E00;         /* hook.ld: the hook must end below it */
+unsigned long phase_ring[64];                        /* rig/whphase.py: the frame work's state at each step's entry */
 #define PRLOG(pr) do { ((volatile unsigned long *)(LS_MBP + 0x160))[G.calls & 31] = (pr); \
         *(volatile unsigned long *)(LS_MBP + 0x1E4) = G.calls + 1; } while (0)
 #else
@@ -66,11 +75,13 @@ const unsigned long MB_HARNESS = 0x06003E00;         /* hook.ld: the hook must e
 
 static unsigned long ls_hash(void)
 {
-    unsigned long v = L(0x060FFF3C) ^ L(0x06061DC8);   /* slRandom's state and the main loop's frame clock */
+    return ls_fold(L(0x060FFF3C) ^ L(0x06061DC8));     /* slRandom's state and the main loop's frame clock */
+}
 
-    v ^= v >> 16;
-    v ^= v >> 8;
-    return v ^ v >> 6;
+/* The drive's status code, and HIRQ's PEND (a CD-DA play ended): read in main-loop context, as the game's CDC calls. */
+static unsigned long ls_part(int p)
+{
+    return p == 1 ? B(FPF) : p == 2 ? L(FIELDS) : (W(CD_CR1) >> 8 & 0x0F) | (W(CD_HIRQ) & 0x10);
 }
 
 /* SGL's idle callback (gbr+972, called in slSynch's wait for the vblank): the 16-byte FIFO is read through the frame,
@@ -119,9 +130,9 @@ T2 static void fill(int first_field)
     }
 }
 
-/* Literals a session points elsewhere: the callback's frame flag and field counts, the per-field work a session runs
-   at a step instead (pad history, sound, palette requests), the title's countdown to the attract demo, and the
-   A+B+C+Start exit's mask (0x0700 -> U+D: a press no pad makes). */
+/* Literals a session points elsewhere: the callback's frame flag and field counts, the per-field and frame work a
+   session runs at a step instead (pad history, sound, palette requests), the title's countdown to the attract demo, and
+   the A+B+C+Start exit's mask (0x0700 -> U+D: a press no pad makes). */
 #define NLIT 8
 static const unsigned long lits[NLIT] T2R = { 0x06027884, 0x060278A0, 0x060278A4, 0x06027894, 0x0602789C,
                                                0x06027898, 0x06028BEC, 0x06025340 };
@@ -140,7 +151,7 @@ T2 static void patch(int on)
     unsigned int i;
 
     for (i = 0; i < NLIT; i++)
-        L(lits[i]) = !on ? stock[i] : i == 0 ? (unsigned long)&G.go : i == 1 ? (unsigned long)&G.fc :
+        L(lits[i]) = !on ? stock[i] : i == 0 ? (unsigned long)&G.off : i == 1 ? (unsigned long)&G.fc :
                      i == 2 ? (unsigned long)&G.f109 : i == 6 ? 0x7FFFFFFF : i == 7 ? 0x00093000 : (unsigned long)nop;
 }
 
@@ -157,7 +168,7 @@ static void arm(void);
 void hook_idle(void);
 
 /* A session's input step, at every slSynch: the run's bundle becomes SGL's records, the per-field pad history and
-   the field counts advance by the frame's fields, and the frame flag passes to the callback. */
+   the field counts advance by the frame's fields, and the frame's work runs if the main loop flagged it. */
 void synch_step(unsigned long caller, unsigned long sp)
 {
     int n, k;
@@ -175,6 +186,19 @@ void synch_step(unsigned long caller, unsigned long sp)
         arm();
     if (!S.armed)
         return;
+#ifdef HARNESS
+    for (n = *(volatile long *)(LS_MBP + 0x1F0); n > 0; n--)    /* rig/whphase.py: a late step */
+        __asm__ volatile("");
+    {
+        unsigned long h = 0, a;
+
+        for (a = 0x06062D58; a < 0x06062D98; a += 4)
+            h = (h << 5 | h >> 27) ^ L(a);
+        for (a = 0x06061DE0; a < 0x06061E00; a += 4)
+            h = (h << 5 | h >> 27) ^ L(a);
+        phase_ring[S.run & 63] = h;
+    }
+#endif
     S.local = G.f_last | ((G.f_any & ~G.f_last & ~S.up_pad) & 0x0700);
     if (B(FPF) > 1)
         S.local |= (((unsigned int)G.f_prev ^ G.f_last) >> 8) & F1;
@@ -195,9 +219,14 @@ void synch_step(unsigned long caller, unsigned long sp)
         fill(0);
     L(FIELDS) += n;
     L(FIELDS109) += 109 * n;
-    LS_SNAP();
-    G.go = B(FRAME_FLAG);
+    if (B(FRAME_FLAG)) {
+        FW_FADE();
+        FW_WIPE();
+        FW_TABLE();
+        FW_PADS();
+    }
     B(FRAME_FLAG) = 0;
+    LS_SNAP();
     S.run++;
 }
 
@@ -237,7 +266,8 @@ void hook_vbl(void)
         G.f_last = digital(p);
         G.f_any |= G.f_last;
     }
-    VBL_CB();
+    if (!ls_waiting())
+        VBL_CB();
 }
 
 /* The shared save (a lockstep session): the switchboard leaves the host's WINTER_HEAT at SAVE_STAGE, hook_boot moves
@@ -411,17 +441,22 @@ T2 void hook_boot(void)
 
 const unsigned long hook_boot_ptr = (unsigned long)hook_boot;
 
-/* In place of slSynch's first 10 bytes (mkwh.py): a session's step, then slSynch's own first instructions. */
-/* 0x060107A0: slSynch past the 10 bytes mkwh.py replaces. */
+/* In place of slSynch's first 10 bytes (mkwh.py): a session's step, then slSynch's own first instructions. The step
+   keeps MACH/MACL: slMulFX clobbers them and the game keeps MACL across calls. 0x060107A0: slSynch past the 10 bytes. */
 __asm__(
     ".section .text.hook_synch,\"ax\"\n"
     ".global _hook_synch\n"
     "_hook_synch:\n"
     "    sts.l   pr,@-r15\n"
+    "    sts.l   mach,@-r15\n"
+    "    sts.l   macl,@-r15\n"
     "    mov.l   2f,r1\n"
-    "    mov.l   @r15,r4\n"
-    "    jsr     @r1\n"
+    "    mov.l   @(8,r15),r4\n"
     "    mov     r15,r5\n"
+    "    jsr     @r1\n"
+    "    add     #8,r5\n"
+    "    lds.l   @r15+,macl\n"
+    "    lds.l   @r15+,mach\n"
     "    mov     #0,r0\n"
     "    mov.b   r0,@(168,gbr)\n"
     "    mov.b   r0,@(166,gbr)\n"
