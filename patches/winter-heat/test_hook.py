@@ -51,9 +51,11 @@ class Hook(unittest.TestCase):
         self.assertLessEqual(st["packets"], st["changed"] + unchanged // lsharness.sb.LS_UPK + 16)    # #38, as in #39
 
     def test_the_title_waits_for_start(self):
-        """No START for 3000 runs (stock: the attract demo after 960 frames): the title's countdown stays put."""
-        st = lsharness.run("wh", self.cue, "--seats", 2, "--runs", 3000, "--peek", "06061DC8:4", "--peek", "060601B6:2")
-        self.assertGreaterEqual(int(st["peek_06061dc8"], 16), 3000 * 0x444)
+        """No pad pressed for 3000 runs (stock: the attract demo when the countdown reaches 0x100000, which restarts
+        it): the countdown runs past it and the title is still up."""
+        st = lsharness.run("wh", self.cue, "--seats", 2, "--runs", 3000, "--idle", "--peek", "06061DC8:4",
+                           "--peek", "060601B6:2")
+        self.assertGreater(int(st["peek_06061dc8"], 16), 0x100000)
         self.assertEqual(st["peek_060601b6"], "0001")
 
     def test_two_consoles_play_alike_whatever_their_timing(self):

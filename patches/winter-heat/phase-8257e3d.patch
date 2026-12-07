@@ -1,0 +1,30 @@
+--- a/patches/winter-heat/hook.c
++++ b/patches/winter-heat/hook.c
+@@ -62,6 +62,7 @@
+ 
+ #ifdef HARNESS
+ const unsigned long MB_HARNESS = 0x06003E00;         /* hook.ld: the hook must end below it */
++unsigned long phase_ring[64];                        /* rig/whphase.py: the frame work's state at each step's entry */
+ #define PRLOG(pr) do { ((volatile unsigned long *)(LS_MBP + 0x160))[G.calls & 31] = (pr); \
+         *(volatile unsigned long *)(LS_MBP + 0x1E4) = G.calls + 1; } while (0)
+ #else
+@@ -181,6 +182,19 @@
+         arm();
+     if (!S.armed)
+         return;
++#ifdef HARNESS
++    for (n = *(volatile long *)(LS_MBP + 0x1F0); n > 0; n--)    /* rig/whphase.py: a late step */
++        __asm__ volatile("");
++    {
++        unsigned long h = 0, a;
++
++        for (a = 0x06062D58; a < 0x06062D98; a += 4)
++            h = (h << 5 | h >> 27) ^ L(a);
++        for (a = 0x06061DE0; a < 0x06061E00; a += 4)
++            h = (h << 5 | h >> 27) ^ L(a);
++        phase_ring[S.run & 63] = h;
++    }
++#endif
+     S.local = G.f_last | ((G.f_any & ~G.f_last & ~S.up_pad) & 0x0700);
+     if (B(FPF) > 1)
+         S.local |= (((unsigned int)G.f_prev ^ G.f_last) >> 8) & F1;

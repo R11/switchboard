@@ -166,7 +166,8 @@ DIRS = ("right", "right", None, "left", "down", None, None, "up")
 
 
 class Harness:
-    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2):
+    def __init__(self, game, cue, out, delay, jitter=0.0, window=None, rare=False, seed=1, cache="full", seats=2,
+                 bdir=None):
         from beetle import Saturn       # the kit's venv (PIL); the tests only call run()
         global MB, SAVE_ADDR
         self.g = GAMES[game]
@@ -174,7 +175,7 @@ class Harness:
         MB, SAVE_ADDR = self.g.get("mb", 0x06002800), self.g.get("save", 0x06003A58)
         self.seats = seats
         self.s = Saturn(cue, out, pads=1, cache=cache)
-        bdir = SWB / "patches" / self.g["dir"] / "build-harness"
+        bdir = Path(bdir) if bdir else SWB / "patches" / self.g["dir"] / "build-harness"
         sym = dict((l.split()[2], int(l.split()[0], 16)) for l in (bdir / "hook.sym").read_text().splitlines()
                    if len(l.split()) == 3)
         self.hook = (bdir / "hook.bin").read_bytes()
@@ -372,6 +373,7 @@ def main():
     ap.add_argument("--logic", action="store_true", help="each held step's DH_LOGIC hash, in the summary")
     ap.add_argument("--dump-at", type=int, action="append", default=[], help="with --snap or --logic: work RAM at this run")
     ap.add_argument("--scripted", action="store_true", help="seat 1 plays the script by run, not the console's pad")
+    ap.add_argument("--idle", action="store_true", help="no seat presses anything (not even a game's script)")
     ap.add_argument("--boot-every", type=int, default=120, help="fields between boot presses (each console's own boot)")
     ap.add_argument("--seed", type=int, default=1, help="the jitter's random seed")
     ap.add_argument("--cache", default="full", help="Beetle's CPU cache emulation (full, data_only, fast): CPU timing")
@@ -391,6 +393,8 @@ def main():
         h.bot = lambda f, seat=1: a.abcs_pad if seat == 1 and a.abcs_at <= f < a.abcs_at + 240 else bot(f, seat)
     if a.scripted:
         h.local = lambda r: dh_pad(SCRIPTS[a.game][0](r))
+    if a.idle:
+        h.bot = lambda f, seat=1: 0
     h.dump_at = set(a.dump_at)
     if a.snap:
         h.snap = open(a.snap, "wb")
@@ -421,7 +425,9 @@ def main():
             print("the run went from %d to %d: the console restarted" % (h.last_run, st["run"]), flush=True)
             h.s.shot("restarted.png")
             break
-        if a.game in SCRIPTS:
+        if a.idle:
+            h.field(None)
+        elif a.game in SCRIPTS:
             btn = SCRIPTS[a.game][0](st["run"])
             h.field({0: btn} if btn else None)
         elif a.local_abcs_at is not None and a.local_abcs_at <= st["run"] < a.local_abcs_at + 30:
