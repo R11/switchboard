@@ -38,11 +38,14 @@ class Clock:
 
 class Net:
     """Full-cone NATs that keep the port: outside a household a node is (public ip, its port); inside, its LAN
-    address. A broadcast reaches the sender's household on that port."""
+    address. A broadcast reaches the sender's household on that port. home=True is a home router instead: a second
+    node on one port gets another public port, a packet from outside passes only once the node has sent to that
+    address (port-restricted), and nothing hairpins."""
 
-    def __init__(self):
+    def __init__(self, home=False):
         self.nodes = []
         self.down = set()
+        self.home = home
 
     def deliver(self, src, data, dst):
         if src in self.down:
@@ -52,11 +55,15 @@ class Net:
                 if n is not src and n.pub == src.pub and n.port == dst[1] and n not in self.down:
                     n.inbox.append((data, src.lan))
             return
+        if self.home and dst[0] != src.pub:
+            src.opened.add(dst)
         for n in self.nodes:
             if n in self.down or n is src:
                 continue
-            if n.pub == dst[0] and n.port == dst[1]:
-                n.inbox.append((data, src.lan if n.pub == src.pub else (src.pub, src.port)))
+            if n.pub == dst[0] and n.ext == dst[1]:
+                if self.home and (n.pub == src.pub or (src.pub, src.ext) not in n.opened):
+                    return
+                n.inbox.append((data, src.lan if n.pub == src.pub else (src.pub, src.ext)))
                 return
             if n.lan == dst and n.pub == src.pub:
                 n.inbox.append((data, src.lan))
@@ -66,6 +73,9 @@ class Net:
 class Sock:
     def __init__(self, net, pub, lan_ip, port):
         self.net, self.pub, self.port, self.lan = net, pub, port, (lan_ip, port)
+        taken = {n.ext for n in net.nodes if n.pub == pub}
+        self.ext = port if port not in taken or not net.home else 49546 + len(taken)
+        self.opened = set()
         self.inbox = collections.deque()
         net.nodes.append(self)
 
@@ -145,7 +155,7 @@ class Lobby(unittest.TestCase):
         l = sb.Links(port=port, clock=self.clock, wall=self.wall, broadcast_ports=(20011, 20012, 20013), lobby=True,
                      udp=sock, mm_sync=True, matchmaker=self.mm, stun=None)
         l.stun_host = None
-        l.ext = (pub, port)
+        l.ext = (pub, sock.ext)
         l.sock, l.name = sock, name
         l.set_local(name=name, game=game, title="T " + name, where=sb.W_SWITCHBOARD)
         if online:
@@ -350,6 +360,123 @@ class Household(Lobby):
                              + 10 and q["client_ip"] == sb.ip12("203.0.113.5")))
         other.set_present(True)
         self.until(lambda: "203.0.113.5" in self.mm.waiting(), 10, "the household waits again")
+
+
+class OneNat(Lobby):
+    """Helpers at home behind one router (Net(home=True)), all on port 20011, whose STUN answers after the LAN
+    handshake. Public addresses are real-looking: Python counts TEST-NET ones as private."""
+
+    HOME = "11.22.33.44"
+
+    def setUp(self):
+        super().setUp()
+        self.net.home = True
+        self.later = []
+
+    def make(self, name, hid=None, stun_delay=0.3, stagger=1.0, **kw):
+        l = super().make(name, stagger=0, **kw)
+        if hid is not None:
+            l.hid = bytes([hid]) * 8            # pins which helper introduces which (the lowest id shared)
+        ext, l.ext, l.stun_host = l.ext, None, ("stun", 1)
+
+        def run(op, args, l=l, ext=ext):
+            if op == "stun":
+                self.later.append((self.clock.t + stun_delay, l, ext))
+            else:
+                sb.Links._mm_run(l, op, args)
+        l._mm_run = run
+        if stagger:
+            self.advance(stagger)
+        return l
+
+    def step(self, dt=0.25, skip=()):
+        for x in [x for x in self.later if x[0] <= self.clock.t + dt]:
+            self.later.remove(x)
+            x[1]._post("mm", "stun", (), True, x[2])
+        super().step(dt, skip)
+
+    def meshed(self, group):
+        """Every one linked to every other (by helper id: names may repeat; household links outlive a leaver)."""
+        return all({o.hid for o in group if o is not l} <= {p.hid for p in l.peers.values() if p.state == "linked"}
+                   for l in group)
+
+    def home(self, name="DREAMPI"):
+        m = self.make("MISTER", hid=1, pub=self.HOME, lan="10.0.0.60")
+        e = self.make("EMU", hid=2, pub=self.HOME, lan="10.0.0.22")
+        f = self.make("FARKUS", hid=0x40, pub="73.12.4.9", lan="192.168.1.5")
+        self.until(lambda: self.meshed([m, e, f]), 40, "MISTER, EMU and FARKUS linked")
+        self.advance(10)
+        d = self.make(name, hid=0x20, pub=self.HOME, lan="10.0.0.70")
+        return m, e, f, d
+
+    def test_a_late_household_member_meets_the_outsider(self):
+        with self.assertLogs("sbhelper", "INFO") as got:
+            m, e, f, d = self.home()
+            self.until(lambda: self.meshed([m, e, f, d]), 60, "the DreamPi and FARKUS linked")
+        self.assertEqual(f.peers[d.hid].addr, (self.HOME, d.ext[1]))        # at its own public port, not MISTER's
+        self.assertNotEqual(d.ext[1], m.ext[1])
+        self.assertFalse([x for x in got.output if "no link in" in x], "an introduction only one side was told of")
+        self.until(lambda: self.HOME in self.mm.waiting(), 10, "the household waits")    # the DreamPi's look popped it
+        self.assertEqual(self.mm.rows[sb.ip12(self.HOME)][1], m.ext[1])
+
+    def test_no_half_introduction_while_a_public_port_is_unknown(self):
+        m = self.make("MISTER", hid=1, pub=self.HOME, lan="10.0.0.60")
+        f = self.make("FARKUS", hid=0x40, pub="73.12.4.9", lan="192.168.1.5")
+        self.until(lambda: self.meshed([m, f]), 40, "MISTER and FARKUS linked")
+        self.advance(10)
+        d = self.make("DREAMPI", hid=0x20, pub=self.HOME, lan="10.0.0.70", stagger=0)
+        d._send = (lambda send: lambda t, body, q: send(t, body[:-2] if t == sb.D_INFO else body, q))(d._send)
+        with self.assertLogs("sbhelper", "INFO") as got:
+            self.advance(sb.VOUCH_S + sb.MESH_RETRY_S + 10)     # an older DreamPi helper: its port never comes
+        self.assertEqual(m.peers[d.hid].ext_port, 0)
+        self.assertFalse([x for x in got.output if "no link in" in x], "an introduction only one side was told of")
+
+    def test_the_household_entry_moves_with_the_holder(self):
+        m, e, f, d = self.home()
+        self.until(lambda: self.meshed([m, e, f, d]), 60, "all linked")
+        self.advance(5)
+        self.assertEqual(self.mm.rows[sb.ip12(self.HOME)][1], m.ext[1])     # the lowest id holds it
+        m.set_online(False)
+        self.until(lambda: self.mm.rows.get(sb.ip12(self.HOME), [0, 0])[1] == e.ext[1], 20, "EMU waits instead")
+        late = self.make("LATE", hid=0x50, pub="24.8.1.3", lan="192.168.7.7")
+        self.until(lambda: self.meshed([e, f, d, late]), 60, "a newcomer meets the household")
+
+    def test_household_members_an_outsider_introduces_link_on_the_lan(self):
+        quiet = lambda now: None                    # their LAN announces never meet (other port ranges, say)
+        a = self.make("A", hid=0x30, pub=self.HOME, lan="10.0.0.60", stagger=0)
+        a._lan_announce = quiet
+        self.advance(1)
+        x = self.make("X", hid=1, pub="73.12.4.9", lan="192.168.1.5")
+        self.until(lambda: self.meshed([a, x]) and sorted(self.mm.waiting()) == [self.HOME, "73.12.4.9"], 40, "A and X wait")
+        self.mm.timeout("-1", self.HOME)            # B's look reaches X, not A
+        b = self.make("B", hid=0x31, pub=self.HOME, lan="10.0.0.70", stagger=0)
+        b._lan_announce = quiet
+        self.until(lambda: self.meshed([a, b, x]), 30, "X introduced A and B")
+        self.assertEqual(a.peers[b.hid].addr, b.sock.lan)
+        self.assertEqual((a.peers[b.hid].vouched_by, b.peers[a.hid].vouched_by), (x.hid, x.hid))
+
+    def test_two_consoles_with_one_name_are_told_apart(self):
+        m, e, f, d = self.home(name="MISTER")
+        self.until(lambda: self.meshed([m, e, f, d]), 60, "all linked")
+        self.advance(2)
+        names = set(self.rows_of(f))
+        self.assertEqual(len([n for n in names if n.startswith("MISTER")]), 2, names)
+        self.assertIn("MISTER-01", names)
+        self.assertIn("MISTER-20", names)
+        self.assertIn("MISTER-01", self.rows_of(d))             # beside our own name, the other is marked
+        self.assertEqual(d.rooms.name_of(m.hid), "MISTER-01")
+        self.assertEqual(d.rooms.name_of(d.hid), "MISTER")
+        self.assertIn("EMU", self.rows_of(d))                    # a name nobody else has stays as it is
+
+    def rows_of(self, l):
+        out, start, total = [], 0, 1
+        while start < total:
+            body = l.state_body(True, 0, sb.LOBBY_SATURN_VERSION, start)
+            n = body[1]
+            out += [body[2 + 20 * i + 8:22 + 20 * i].rstrip(b"\0").decode() for i in range(n)]
+            total = body[2 + 20 * n]
+            start += max(n, 1)
+        return out
 
 
 class StockGuard(Lobby):

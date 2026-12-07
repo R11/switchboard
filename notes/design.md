@@ -141,14 +141,17 @@ so it never collides with upstream's 20001/20002 or TCP 65432.
   relayed game. A stock session needs the Saturn off the switchboard first, so absence sends
   `timeout` at once and nothing waits until the switchboard is back. Renewals are rare, as above.
 - **Households.** Helpers behind one public address (a MiSTer and a DreamPi at home) cannot both be in
-  the queue. INFO carries each helper's STUN address, whether its Saturn is present, and how long it
+  the queue. INFO carries each helper's STUN address and port, whether its Saturn is present, and how long it
   has been away. Among the members with our address, only the lowest present helper id holds the
   entry, and none does while any member's Saturn left in the last 150 s (a stock wait lasts 120 s).
   Household members find each other with a LAN announce: a lobby member broadcasts a first-contact
   HELLO (flag LAN) to UDP 20011-20019 every 5 s for its first minute, then every minute, and a lobby
   member accepts first contact from a private address. A helper on the LAN is introduced to the
-  outside at our public address and its own external port. Residual risk: a device on our address
-  that runs no helper (a stock DreamPi) cannot be seen; rare renewals bound it.
+  outside at our public address and its own external port, as its INFO gives it (its first HELLO may
+  precede its STUN answer); a pair is introduced only when both halves can be addressed. A helper
+  introduced to one at our own public address also says HELLO on the LAN (routers seldom hairpin).
+  Two players with one name are shown with their helper id's first byte (`R11-5C`). Residual risk: a
+  device on our address that runs no helper (a stock DreamPi) cannot be seen; rare renewals bound it.
 - **Introductions: a mesh.** INFO lists the helper ids each peer is linked to (plus any it hung up on
   in the last hour). For any two of our peers that are not linked, the lowest helper id linked to
   both introduces them, once the lists have been stable for 2 s, at most every 30 s per pair. The
