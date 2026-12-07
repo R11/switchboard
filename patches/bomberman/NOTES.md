@@ -203,7 +203,9 @@ fix, 0 of 17 and 0 of 819. F2DCFC84 also logged one desync (frame 18,980, the ti
 that never repeated in 34,000 frames: the stall packet's hash.
 
 Referents: ticks are the game's own vblank-out count (0x26006038), input steps the hook's run count, 0x06006144 the
-game's own per-step counter; desyncs compare a 6-bit sum of the RNG state computed on each console; digests are
+game's own per-step counter; desyncs compare a 6-bit check computed on each console, in parts by run (lsnet LS_PARTS): the RNG state, the
+battle clock 0x060C1002, the battle step count 0x060C0630, and the stream task's state 0x060B2E84 (a hint, since a drive
+may differ); the clocks are there because a battle with no COMs never draws the RNG; digests are
 SHA-1 over the bundles, computed independently by each helper; the pixel diff is of MiSTer Main's and Beetle's own
 screenshots. Stalls, drops and rx errors are the hook's counts (drops: runs that began 2-8 fields after the last
 one ended; loads are longer and not counted).
@@ -258,8 +260,6 @@ with a frame longer than a field, overlapping; the rest are the next frame's sha
 
 ## Open
 
-- The state check is the RNG alone, which a battle with no COMs never draws: a watcher released 39 steps early (the old
-  hook, harness.py `--replay`) ran 39 steps behind on the battle clock with every check equal. LS_PARTS would add a clock.
 - The repeat interval while waiting (0x2000 UART polls, about 30 ms by estimate; 16 of them in v2) is uncalibrated on
   hardware.
 - A packet every run (v3, a short round trip) on a real 14400 line: the rig's line model only.

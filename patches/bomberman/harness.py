@@ -6,7 +6,7 @@ place of the UART. Seat 1 is this console (Beetle pad 1, scripted); the other se
   RIG=<kit> $RIG/.venv/bin/python harness.py STOCK.cue OUT [--seats 10] [--delay 4] [--prog "..."] [--absent 3,4]
 
 --prog: words run in order: p:BTN (seat 1 presses, + for chords), w:N (fields), s:NAME (screenshot), m:MODE (every bot:
-idle, select, play, abcs: holds A+B+C+START), m:MODE@SEAT, run:N (fields until the hook's run reaches N), peek:ADDR:N. The default program
+idle, select, play, abcs: holds A+B+C+START), m:MODE@SEAT, run:N (fields until the hook's run reaches N), peek:ADDR:N, add:ADDR:N (to a 16-bit word). The default program
 plays from the title to a Wide-stage battle and prints a JSON summary line last. --record/--replay: write the bundles
 sent, or play recorded ones as a watcher; --stall-wait/--stall-every: freeze the console in the round's stream wait
 while its drive reads on (a faster drive); --snap: dump work RAM high while waiting for those runs' bundles.
@@ -270,6 +270,10 @@ def main():
             n = next((k for k in range(3000) if h.s.run(1) or h.u32(GETPER_LIT) == GETPER), None)
             h.s.run(240)
             print("reset", json.dumps(dict(fields=n, run=h.state()["run"])), h.s.shot("after_reset.png"), flush=True)
+        elif k == "add":                # add:ADDR:N, to a 16-bit word: knocks a console out of step
+            ad, n = v.split(":")
+            w = int.from_bytes(h.s.peek(int(ad, 16), 2), "big") + int(n)
+            h.s.poke(int(ad, 16), (w & 0xFFFF).to_bytes(2, "big"))
         elif k == "peek":
             ad, n = v.split(":")
             print(ad, h.s.peek(int(ad, 16), int(n)).hex(), flush=True)

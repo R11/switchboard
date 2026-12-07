@@ -19,6 +19,9 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 #define INPUT_SP   0x060BD064       /* the input task's stack: finds its slot */
 
 #define RNG        ((const unsigned long *)0x060BF4F4)       /* index, then 55 words */
+#define BATTLE_STEP (*(volatile unsigned short *)0x060C0630) /* counts the battle's steps */
+#define BATTLE_CLK  (*(volatile unsigned short *)0x060C1002)
+#define STM_STATE   (*(volatile unsigned char *)0x060B2E84)   /* the stream task's state: differs by drive, a hint */
 /* Code a session changes (row 0) and restores (row 1): waits on the clock or the CD drive would split the consoles. */
 #define NPATCH     15
 static const unsigned short *const patch_at[NPATCH] = {
@@ -67,6 +70,7 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LS_SENDS_SYNC
 #define LS_DROP_RESETS              /* the call lost in a wait: SMPC SYSRES, not a game nobody else plays */
 #define LS_FREEZE                   /* hook_getper counts no tick while hook_step holds (ls_hold) */
+#define LS_PARTS                    /* the RNG alone cannot see a console out of step: the clocks are parts 1-2 */
 #ifdef HARNESS
 volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
@@ -96,6 +100,11 @@ static unsigned long ls_hash(void)
         v += RNG[i];
     v ^= v >> 16;
     return v ^ v >> 8;
+}
+
+static unsigned long ls_part(int p)
+{
+    return p == 1 ? BATTLE_CLK : p == 2 ? BATTLE_STEP : STM_STATE;
 }
 
 /* SBL's own records for two six-player taps: a pad, or an empty connector (as SBL reads one). */
