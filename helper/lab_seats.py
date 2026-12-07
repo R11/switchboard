@@ -9,13 +9,27 @@ apply_run), so a 4-seat window's seats 4-9 are 0 in the helper's hash too.
 Each config runs with the input delay three ways on the same lines (#20, 22:58Z; R11's 21:59Z on #28: the room's
 RO_DELAY modes, no new setting): "adaptive", then "fixed" at 12, then "fixed" at 15. Fixed N here is the delay held at N
 for the whole window (the room's DM_FIXED instead freezes a measured delay; the lab compares against a set N, as
-agreed). Adaptive is a model of #28's ask on the lab's own timeline (it is not sbhelper's Lockstep code, which this
-release logic is not): every released run r gives a loop sample, the delay that would have brought r to the console in
-time (its release less its sample's time on the console's timeline, plus the modem round trip, in fields); the ask is
-the 95th percentile of the last 600 samples plus LS_DELAY_MARGIN (#28). A run released late with the ask above the
-delay raises it to the ask (at most DELAY_CAP); a whole LS_LOWER_RUNS of runs that all had LS_LOWER_SPARE + 1 fields
-spare or more lowers it by the spare past LS_LOWER_SPARE (never under LS_DELAY_MIN); a late run within LS_LOWER_RUNS of
-a lowering puts it back and backs lowering off (LS_LOWER_BACKOFF_S), as the room's host does. It starts at LS_DELAY.
+agreed). Adaptive is a model of the room host's rules (sbhelper's Lockstep._adapt_delay: #28's ask and #34's rules)
+on the lab's own timeline (it is not that code, which this release logic is not), for two consoles, A and B (the
+virtual seats ask for nothing):
+  - the loop ask (#28): every released run r gives a loop sample, the delay that would have brought r to the console
+    in time (its release less its sample's time on the console's timeline, plus the modem round trip, in fields); a
+    run released late is a wait, and only a wait remeasures the console's ask: the 95th percentile of the last 600
+    samples plus LS_DELAY_MARGIN (none before its first wait);
+  - a fresh ask (a console's wait, ours or B's) above the delay raises it to the ask (at most DELAY_CAP);
+  - the pace (#34): a console late on more than LS_PACE_STALLS of the last LS_LOWER_RUNS runs beside one late on no
+    more is faster than the session, unless its own seat's value completed the row while the helper waited on it
+    (last in) on LS_PACE_LAST of its late runs or more (LS_PACE_LAST_KEEP if it was counted faster at the last look:
+    the hysteresis). A faster console's ask counts less the margin, its floor too, and its spare does not lower;
+  - the floor (#34): each console's highest ask over the last LS_LOWER_RUNS runs, from a wait within LS_FLOOR_RUNS;
+  - a whole LS_LOWER_RUNS of runs on which every console the pace counts had LS_LOWER_SPARE + 1 fields spare or more
+    lowers the delay by the fewest spare past LS_LOWER_SPARE, never under the floor or LS_DELAY_MIN; a wait from a
+    lowering on (either console's) puts it back and backs lowering off (LS_LOWER_BACKOFF_S), as the room's host does;
+  - the spike rule (#34) keeps a spike's waits out of the host's measured modem round trip; the lab's round trip is the
+    LINE step's median and no wait moves it, so it holds here by construction (the loop samples are not filtered, as
+    the host's are not).
+B's LAB_SEAT datagrams carry what A cannot see (B's report): its waits, its late runs over its last LS_LOWER_RUNS and
+its fewest spare. It starts at LS_DELAY.
 A change takes effect DELAY_AHEAD runs past our console's run, so both consoles change at the same run: lab console A
 (the lab host) decides, from its own asks and B's, and the schedule rides in every LAB_SEAT datagram to B with A's
 pads; B sends its ask back in its own. Each of A's datagrams also says how far its schedule is fixed (the horizon: A's
@@ -502,14 +516,18 @@ class SeatRunner:
                        released_at={}, sent_seat=0, has_peer=has_peer, delay=d0, delay0=d0, mode=mode,
                        nseats=nseats, sched=[(0, d0, 0)], step=run.step.name,
                        decider=self.lab.label == "A" or not has_peer, loops=collections.deque(maxlen=LOOP_SAMPLES),
-                       slack=collections.deque(), lowered=None, lower_after=now, backoff=None, peer_ask=None,
-                       ask=None, changes=[], delay_runs=collections.Counter(),
+                       slack=collections.deque(), lowered=None, lower_after=now,
+                       backoff=self.lab.sb.LS_LOWER_BACKOFF_S[0], peer_ask=None, ask=None, changes=[],
+                       delay_runs=collections.Counter(),
                        rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
                        q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid,
                        paired=has_peer, peer_horizon=d0, horizon_held=0, delay_late=[], crc_at=[],
-                       sched_lost=None, peer_wait=None)
+                       sched_lost=None, peer_wait=None, waits=0, wait_run=None, late_win=collections.deque(),
+                       late_n=0, last_win=collections.deque(), last_n=collections.Counter(), paced=None,
+                       need_hist=dict(own=collections.deque(), peer=collections.deque()), asked={}, peer_rep=None,
+                       peer_wait_run=None)
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -748,7 +766,11 @@ class SeatRunner:
             st["released_at"][r] = now
             st["delay_runs"][self.delay_of_run(r)] += 1
             if r >= st["delay0"] and "anchor" in st:
-                self._loop_sample(st, r, ready, now, late > 0)
+                # last in (#34): the console whose value completed the row while we waited at this run (it came after
+                # the run before went), as the host counts a pad that completes the frame it waits at (LsRelay.put)
+                kind = st["seats"][last_seat]["kind"] if last_seat is not None else None
+                waited = kind in ("own", "peer") and last_t > st["released_at"].get(r - 1, st["t0"])
+                self._loop_sample(st, r, ready, now, late > 0, kind if waited else None)
             st["next_run"] += 1
         # write what the FIFO takes this field
         room = FIFO_READ - st["fifo_used"]
@@ -875,7 +897,17 @@ class SeatRunner:
             self.lab.peer_send_raw(0x14, (self.tag or bytes(2)) + struct.pack(">IB", lo, len(pads)) +
                                    b"".join(struct.pack(">H", v) for v in pads) +
                                    struct.pack(">BB", min(ask, 0xFF), len(sched)) +
-                                   b"".join(struct.pack(">IBB", n, d, k) for n, d, k in sched) + horizon)
+                                   b"".join(struct.pack(">IBB", n, d, k) for n, d, k in sched) + horizon +
+                                   self._report(st))
+
+    def _report(self, st):
+        """Our report (4 bytes, last in every LAB_SEAT): our waits (u8), our late runs over the last LS_LOWER_RUNS
+        (u16; FFFF: not a window yet), and our fewest spare fields since the last change (i8; -128: not a window yet).
+        The lab host's pace, floor, put-back and lowering take B's from it."""
+        share = self._late_share(st)
+        spare = self._spare(st)
+        return struct.pack(">BHb", st.get("waits", 0) & 0xFF, 0xFFFF if share is None else st["late_n"],
+                           -128 if spare is None else max(-127, min(127, spare)))
 
     @staticmethod
     def horizon(st):
@@ -914,6 +946,13 @@ class SeatRunner:
         ask, k = b[at], b[at + 1]
         if ask != 0xFF:
             st["peer_ask"] = ask
+        if len(b) - (at + 2 + 6 * k) in (4, 10):    # the report, after the lab host's horizon (6) or B's entries
+            waits, late_n, spare = struct.unpack(">BHb", b[-4:])
+            rep = st.get("peer_rep")
+            if rep is None or rep["waits"] != waits:
+                st["peer_wait_run"] = st["next_run"]    # its wait, as of our release (B's runs are not ours)
+            st["peer_rep"] = dict(waits=waits, late=None if late_n == 0xFFFF else late_n,
+                                  spare=None if spare == -128 else spare)
         if st["decider"]:
             return
         if len(b) < at + 2 + 6 * k + 6:
@@ -986,9 +1025,11 @@ class SeatRunner:
         n = self.sample_of(r)
         return self.delay_at(n) if n >= 0 else self.st["delay0"]
 
-    def _loop_sample(self, st, r, ready, now, late):
+    def _loop_sample(self, st, r, ready, now, late, last=None):
         """Released run r: the delay that would have brought it in time, the ask's input (#28). ready: when its last
-        player's value was in (a release held for the console's queue is not the loop's)."""
+        player's value was in (a release held for the console's queue is not the loop's). late: a wait, which alone
+        remeasures our ask; last: "own" or "peer", the console whose value we waited on (last in), else None."""
+        sb = self.lab.sb
         n = self.sample_of(r)
         need = (ready - (st["anchor"] + n * FIELD_S) + st["rtt"]) / FIELD_S
         q, loops = st["loops_sorted"], st["loops"]      # q: loops in order, kept as they come (not sorted a run)
@@ -1001,41 +1042,123 @@ class SeatRunner:
         while smin and smin[-1][1] >= spare:
             smin.pop()
         smin.append((r, spare))
-        while st["slack"] and st["slack"][0][0] <= r - self.lab.sb.LS_LOWER_RUNS:
+        while st["slack"] and st["slack"][0][0] <= r - sb.LS_LOWER_RUNS:
             if smin[0][0] == st["slack"].popleft()[0]:
                 smin.popleft()
-        st["ask"] = min(DELAY_CAP, int(math.ceil(q[min(len(q) - 1, int(LOOP_SHARE * len(q)))])) +
-                        self.lab.sb.LS_DELAY_MARGIN)
+        st["late_win"].append((r, late))                # the last LS_LOWER_RUNS runs: late, and whose value was last
+        st["late_n"] += bool(late)
+        while st["late_win"][0][0] <= r - sb.LS_LOWER_RUNS:
+            st["late_n"] -= bool(st["late_win"].popleft()[1])
+        st["last_win"].append((r, last))
+        if last:
+            st["last_n"][last] += 1
+        while st["last_win"][0][0] <= r - sb.LS_LOWER_RUNS:
+            y = st["last_win"].popleft()[1]
+            if y:
+                st["last_n"][y] -= 1
+        if late:
+            st["waits"] += 1
+            st["wait_run"] = r
+            st["ask"] = min(DELAY_CAP, int(math.ceil(q[min(len(q) - 1, int(LOOP_SHARE * len(q)))])) +
+                            sb.LS_DELAY_MARGIN)
         if st["mode"] == "adaptive" and st["decider"]:
-            self._adapt(st, r, now, late)
+            self._adapt(st, r, now)
 
-    def _adapt(self, st, r, now, late):
+    def _window_full(self, win):
+        return bool(win) and len(win) >= self.lab.sb.LS_LOWER_RUNS * 0.9
+
+    def _late_share(self, st):
+        """Our share of the last LS_LOWER_RUNS runs released late (the host's stall share), or None (no window yet)."""
+        return st["late_n"] / float(len(st["late_win"])) if self._window_full(st.get("late_win", ())) else None
+
+    def _spare(self, st):
+        """Our fewest spare fields over the runs since the last change (the host's LEAD), or None (no window yet)."""
+        return int(math.floor(st["slack_min"][0][1])) if self._window_full(st.get("slack", ())) else None
+
+    def _consoles(self, st):
+        """{"own" / "peer": (ask, waits, wait run, late share, last-in share, spare)}: the peer while it is in the
+        window (its seat not virtual), from its report."""
+        n = float(len(st["last_win"]))
+        last = lambda c: st["last_n"][c] / n if self._window_full(st["last_win"]) else None    # noqa: E731
+        out = dict(own=(st["ask"], st["waits"], st["wait_run"], self._late_share(st), last("own"), self._spare(st)))
+        if st["has_peer"]:
+            rep = st["peer_rep"] or {}
+            late = rep.get("late")
+            out["peer"] = (st["peer_ask"], rep.get("waits"), st["peer_wait_run"],
+                           None if late is None else late / float(self.lab.sb.LS_LOWER_RUNS), last("peer"),
+                           rep.get("spare"))
+        return out
+
+    def _adapt(self, st, r, now):
+        """The room host's _adapt_delay on the lab's two consoles (the module's docstring)."""
         sb = self.lab.sb
         have = st["sched"][-1][1]
         if st["sched"][-1][0] > max(0, st["sat_run_full"]):
             return                          # one change at a time: the last one has not taken effect yet
-        asks = [a for a in (st["ask"], st["peer_ask"]) if a is not None]
-        want = min(max(asks), DELAY_CAP) if asks else have
-        if late and st["lowered"] and r - st["lowered"][0] < sb.LS_LOWER_RUNS:
-            back = min(DELAY_CAP, have + st["lowered"][1])      # a run came late after a lowering: put it back
-            st["backoff"] = min(st["backoff"] * 2, sb.LS_LOWER_BACKOFF_S[1]) if st["backoff"] else \
-                sb.LS_LOWER_BACKOFF_S[0]
+        cons = self._consoles(st)
+        ask = dict((c, v[0]) for c, v in cons.items())
+        wait_run = dict((c, v[2]) for c, v in cons.items())
+        fresh = [c for c, v in cons.items() if v[1] is not None and v[1] != st["asked"].get(c)]
+        for c in fresh:
+            st["asked"][c] = cons[c][1]
+        fresh = [c for c in fresh if ask[c] is not None and wait_run[c] is not None]
+        share = dict((c, v[3]) for c, v in cons.items())
+        last = dict((c, v[4]) for c, v in cons.items())
+        pace = [c for c in cons if share[c] is not None and share[c] <= sb.LS_PACE_STALLS]
+        was = [c for c in cons if st["paced"] is not None and c not in st["paced"]]
+        fast = [c for c in cons if pace and share[c] is not None and share[c] > sb.LS_PACE_STALLS and
+                (last[c] is None or last[c] < (sb.LS_PACE_LAST_KEEP if c in was else sb.LS_PACE_LAST) * share[c])]
+        judged = [c for c in cons if c not in fast]
+        if judged != st["paced"]:
+            st["paced"] = judged
+            if fast:
+                self._w("pace", paced=judged, faster=fast, late_share=share, last_share=last,
+                        why="%s late on %s of the last %d runs beside %s: faster than the session, its waits and "
+                            "spare do not move the delay" % (", ".join(fast), ", ".join(
+                                "%.0f%%" % (100 * share[c]) for c in fast), sb.LS_LOWER_RUNS, ", ".join(pace)))
+        quick = [c for c in fresh if c not in judged]
+        fresh = [c for c in fresh if c in judged]
+        for c in cons:                      # each console's highest ask over the last window, from a recent wait
+            h = st["need_hist"][c]
+            if ask[c] and wait_run[c] is not None and r - wait_run[c] < sb.LS_FLOOR_RUNS:
+                while h and h[-1][1] <= ask[c]:
+                    h.pop()
+                h.append((r, ask[c]))
+            while h and h[0][0] < r - sb.LS_LOWER_RUNS:
+                h.popleft()
+        floor = max([sb.LS_DELAY_MIN] + [st["need_hist"][c][0][1] - sb.LS_DELAY_MARGIN * (c not in judged)
+                                         for c in cons if st["need_hist"][c]])
+        want = min(max([ask[c] for c in fresh] + [ask[c] - sb.LS_DELAY_MARGIN for c in quick] or [0]), DELAY_CAP)
+        asks = dict((c, ask[c]) for c in cons)
+        waited = fresh + quick
+        if st["lowered"] and r - st["lowered"][0] >= sb.LS_LOWER_RUNS and not any(
+                wait_run[c] >= st["lowered"][0] for c in waited):
+            st["lowered"], st["backoff"] = None, sb.LS_LOWER_BACKOFF_S[0]   # it held a whole window
+        if st["lowered"] and any(wait_run[c] >= st["lowered"][0] for c in waited):
+            want = max(want, min(have + st["lowered"][1], DELAY_CAP))     # a wait after a lowering: put it back
             st["lower_after"] = now + st["backoff"]
+            st["backoff"] = min(st["backoff"] * 2, sb.LS_LOWER_BACKOFF_S[1])
             st["lowered"] = None
-            self._change(st, max(back, want), "put back: run %d came late after a lowering" % r)
+            if want > have:
+                self._change(st, want, "put back: a wait at run %d came after a lowering; the asks %s" % (
+                    max(wait_run[c] for c in waited), asks))
             return
-        if late and want > have:
-            self._change(st, want, "run %d came late; the asks %s" % (r, asks))
+        if want > have:
+            self._change(st, want, "run %d: a wait asks %d; the asks %s" % (r, want, asks))
             return
-        if st["lowered"] and r - st["lowered"][0] >= sb.LS_LOWER_RUNS:
-            st["lowered"], st["backoff"] = None, None       # it held a whole window
-        if now < st["lower_after"] or len(st["slack"]) < sb.LS_LOWER_RUNS * 0.9:
+        if now < st["lower_after"]:
             return
-        spare = int(math.floor(st["slack_min"][0][1]))
-        k = min(spare - sb.LS_LOWER_SPARE, have - sb.LS_DELAY_MIN)
+        spares = [cons[c][5] for c in judged]
+        if not spares or any(x is None for x in spares):
+            return
+        spare = min(spares)
+        k = min(spare - sb.LS_LOWER_SPARE, have - floor)
         if k > 0:
+            if st["lowered"]:               # the last lowering was never put back
+                st["backoff"] = sb.LS_LOWER_BACKOFF_S[0]
             st["lowered"] = (r, k)
-            self._change(st, have - k, "every run of the last %d had %d or more spare" % (sb.LS_LOWER_RUNS, spare))
+            self._change(st, have - k, "every run of the last %d had %d or more spare (floor %d)" % (
+                sb.LS_LOWER_RUNS, spare, floor))
 
     def _change(self, st, to, why):
         have = st["sched"][-1][1]
@@ -1044,11 +1167,12 @@ class SeatRunner:
         n = max(self.horizon(st), st["sched"][-1][0] + st["sched"][-1][2] + 1)     # never under a horizon B has
         e = (n, to, max(0, have - to))
         st["sched"].append(e)
-        st["slack"].clear()
-        st["slack_min"].clear()
         self._set_delay(st, e, why)
 
     def _set_delay(self, st, e, why):
+        if "slack" in st:                   # the spare counts from a change on, B's report's too (the host's
+            st["slack"].clear()             # held_from)
+            st["slack_min"].clear()
         old = st["delay"]
         st["delay"] = e[1]
         st["changes"].append(dict(sample=e[0], delay=e[1], skip=e[2], was=old))
@@ -1079,7 +1203,7 @@ class SeatRunner:
             held=len(st["held"]), held_runs=[h[0] for h in st["held"]][:64], slips=st["slips"][:64],
             delay=st["delay"], delay_mode=st["mode"], seats=st["nseats"], delay_start=st["delay0"],
             delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
-            ask=st["ask"], rtt_ms=round(st["rtt"] * 1000, 1),
+            ask=st["ask"], waits=st["waits"], paced=st["paced"], rtt_ms=round(st["rtt"] * 1000, 1),
             peer_virtual=st["peer_virtual"], horizon_held=st["horizon_held"], sched_lost=st["sched_lost"],
             delay_late=len(st["delay_late"]), delay_late_first=st["delay_late"][:8],
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
