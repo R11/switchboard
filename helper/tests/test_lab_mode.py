@@ -1934,6 +1934,25 @@ class Pieces(unittest.TestCase):
                                                                                          202])
         self.assertEqual([r.delay_at(n) for n in (5, 150, 300)], [4, 7, 5])
 
+    def test_a_virtual_seats_pad_does_not_depend_on_the_helpers_clock(self):
+        """R11's pair (#20, 12-06 02:20Z): every S5 try's rows differed from the lab peer's at the same runs whatever
+        the delay (565-677 with 10 seats, 8701-8813 with 4), with identical traces on both. Seat 5's sample 646 and
+        seat 3's 8761 reach their owner exactly at the deadline (modem 30.0 over a 5.0 floor: 25.0 ms = JITTER fields),
+        and the float compare of anchor + ... on each helper's own clock broke that tie by its magnitude: the MiSTer's
+        (~7.7e5 s) read it late, the Mac's (~7.0e6 s) in time. A virtual seat's pad is the same on every helper."""
+        n, d = 646, 12
+        rows = [(30.0, 20.0, "-")] * 1000
+        rows[0] = (5.0, 20.0, "-")                      # the floor
+        script = [(0, lab_seats.IDLE), (n, 0x0100)]     # the pad changes at sample n: a tie decides it
+        pads = set()
+        for anchor in (769186.3, 769186.7, 7019355.1, 7019355.6, 12345.5, 0.0):
+            r = lab_seats.SeatRunner(None)
+            r.st = dict(sched=[(0, d, 0)], delay0=d, anchor=anchor, t0=anchor)
+            seat = dict(kind="virtual", rows=rows, floor=5.0, script=script, runs=[x[0] for x in script],
+                        moved1=0, moved_more=0)
+            pads.add((anchor, r._virtual(seat, 5, n + d, anchor)[0]))
+        self.assertEqual({p for _, p in pads}, {0x0100}, sorted(pads))  # at the deadline is in time, on every clock
+
     def test_aa_compare(self):
         def line(med, lost=0):
             return dict(rtt256=dict(median=med), lost=lost, up_packets=1000)

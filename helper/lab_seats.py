@@ -618,18 +618,21 @@ class SeatRunner:
         if n < 0:
             return (IDLE, st["t0"])
         dl = self._deadline(st, r)
-        anchor = st.get("anchor", st["t0"])
-
         floor = seat["floor"]
 
-        def reached(m):                 # the trace's up-leg variation over its floor, on our console's timeline
+        def late(m):
+            """Sample m reached its owner after run r's deadline (its sample n's, plus JITTER fields): the trace's up
+            leg over its floor, k fields on. Both are on the same timeline, so the anchor drops out, and the compare is
+            exact, in thirds of a tenth of a ms (a field is 500/3 tenths): R11's pair (#20, 12-06 02:20Z) broke a tie
+            (25.0 ms, JITTER fields to the tenth) by each helper's own clock in float, and their rows differed."""
             k = m
             while rows[k % len(rows)][2] == "M" and k < m + 64:
                 k += 1
-            return anchor + k * FIELD_S + (rows[k % len(rows)][0] - floor) / 1000.0
+            up = int(round((rows[k % len(rows)][0] - floor) * 10))
+            return (k - n) * 500 + 3 * up > int(round(JITTER * 500))
         script = seat["script"]
         got = n
-        while got > 0 and reached(got) > dl:
+        while got > 0 and late(got):
             got -= 1
         if seat["kind"] != "watcher":
             pad, c = _change_at(script, seat["runs"], got)      # c: the change this pad came with, when sampled
