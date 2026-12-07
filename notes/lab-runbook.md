@@ -71,7 +71,10 @@ the six S5 steps, and after S8 the classic XBAND 1-on-1 baseline (unscripted).
 
 **The discs:** the ones pinned in the branch's `games.json` (its `switchboard` version and commit): main 2212266's game
 discs as they are (SBWH4 `32EDF8AD`, SBBOMB `20EB4DDD`, every other disc main's own), and SBLINK rebuilt with lab mode
-at the pinned commit (version `261204`; the same bytes on both fronts). We post the pin and the card files on #20. The S0 gate checks the discs the plan uses (SBLINK, SBWH4, SBBOMB) and stops on any other
+at the pinned commit (version `261204`; the same bytes on both fronts). The game discs are main's build, not this
+branch's: lab mode's `nlc.c` and `satcmd.c` changes make this branch's `build/switchboard.bin` differ from main's
+(`c007e779` against `0899ab95`), so game discs rebuilt from the pin's commit do not give the pin's md5s; take them
+from main 2212266's build (Aether's sbdiscs tooling reproduces it). We post the pin and the card files on #20. The S0 gate checks the discs the plan uses (SBLINK, SBWH4, SBBOMB) and stops on any other
 build of those; any other disc in the card's manifest or B's online folders that differs from the pin is only noted
 in `gate.json`.
 - **A (Aether card, `$SD`):** `/aether/ONLINE.MAN` and `/AetherOnlineGames/SBLINK`, `SBWH4`, `SBBOMB` as posted.
