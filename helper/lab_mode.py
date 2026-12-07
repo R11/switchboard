@@ -7,6 +7,7 @@ files is imported. The pieces:
   lab_seats    S5's virtual seats and FIFO stream  lab_stamps   per-hop H-stamps, H1 probes, NTP, CPU
   lab_check    the per-step completeness check     lab_bundle   one archive per DreamPi
   lab_game     S6/S7: a game from recorded inputs between two link tests (the EXIT steps with a game)
+  lab_summary  the measurements: summary.json's "measure", the lab peer's compact copy, END's screen lines
 The wire is helper/labwire.py (R11's, with the disc-side builders the fake disc uses). Everything lands in
 --lab-dir/S<session>/ as JSON lines (events, results, stamps, probes, check, recovery, ntp, cpu, seats), gate.json and
 summary.json. Python 3.7+ (a DreamPi's python3). sbhelper hands itself in (attach), and labwire.sb is set to it, so a
@@ -29,6 +30,7 @@ import lab_matrix
 import lab_seats
 import lab_session
 import lab_stamps
+import lab_summary
 import labwire as lw
 
 LTD_LAB_SYNC = 0x10         # D_LT kinds between lab helpers (an older helper ignores them)
@@ -36,6 +38,8 @@ LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT = 0x11, 0x12, 0x1
 PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
 PEER_RESEND_S = 1.0         # hello, gate and "at" go again this often until the other side has answered (UDP)
 PEER_JOIN_S = 600.0         # IDENT waits this long for the lab peer's helper (labrun2: the first console waits)
+PEER_MINE_S = 15.0          # our measurements' compact copy goes to the lab peer this often (outside raw windows) and
+                            # at every step's end, so each END screen has both consoles' numbers (#20 step 2)
 LOG_FLUSH_S = 10.0          # the lab log is written this often outside raw windows, and at every step's end
 LOG_FLUSH_BYTES = 4 << 20   # ... or once this much waits (rehearsal 3: a line-buffered write per record, on a
                             # sync-mounted SD card, stalled B's helper)
@@ -305,6 +309,8 @@ class Lab:
                                                     lw.P_EXIT: self.games},
                                            checker=self.checker.check)
         self.session.on_done = self._step_done
+        self.session.on_rtt = self.stamps.on_pong
+        self.session.end_lines = lambda: lab_summary.screen(self)
         self.session.away_judge = self.games.judge
         self.session.away_failed = self.games.away_failed
         self.session.ready = lambda: self.gate.passed
@@ -438,6 +444,9 @@ class Lab:
         self.seats.tick()
         self.games.tick()
         self._peer_resend()
+        raw = self.session is not None and self.session.in_raw()
+        if not raw and self.session is not None and self.clock() - getattr(self, "mine_t", -1e9) >= PEER_MINE_S:
+            self._send_mine()
         if self.log.due(self.clock()) and not (self.session is not None and self.session.in_raw()):
             self.log.flush()        # outside raw windows only: a step's end flushes anyway
 
@@ -538,6 +547,8 @@ class Lab:
             self.peer_state.setdefault("game_ok", {})[m.get("step")] = m.get("n")
         elif op in ("seat_rows", "seat_verdict"):
             self.seats.on_peer(m)
+        elif op == "mine" and isinstance(m.get("mine"), dict):
+            self.peer_state["mine"] = m["mine"]
         elif op == "stop":
             self._stop("the other console's helper stopped: %s" % m.get("why"), tell=False)
 
@@ -659,11 +670,23 @@ class Lab:
         return dict(op="hello", role=self.label, session=None if self.sid is None else "%07X" % self.sid,
                     md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER)
 
+    def _send_mine(self):
+        """Our measurements' compact copy to the lab peer (for its END screen); never fatal."""
+        self.mine_t = self.clock()
+        if self.peer() is None:
+            return
+        try:
+            self._peer_send(dict(op="mine", mine=lab_summary.mine(self)))
+        except Exception as e:          # noqa: BLE001
+            self.log.write("events", ev="mine_not_sent", error=repr(e))
+
     def _step_done(self, run):
         try:
             self._step_done_logged(run)
         finally:
             self.log.flush()        # a step's records are on disk when it ends
+            if run.step.probe != lw.P_END:
+                self._send_mine()
 
     def _step_done_logged(self, run):
         self.checker.unchecked(run)
@@ -705,10 +728,14 @@ class Lab:
             h1 = self.stamps.h1_summary()       # R2: the Pis' drift over the run; flagged, still bundled
             self.log.write("events", ev="h1", **h1)
             flags = [] if h1.get("valid") is not False else [h1["why"]]
+            try:
+                measure = lab_summary.measure(self)
+            except Exception as e:      # noqa: BLE001 - the summary's numbers never stop the session's end
+                measure = dict(error=repr(e))
             self.log.put_json("summary.json", dict(session="%07X" % self.sid, console=self.label,
                                                    steps=self.session.summary(), stopped=self.stopped,
                                                    counts=self.log.counts, h1=h1, valid=not flags, flags=flags,
-                                                   before_end=self._before_end()))
+                                                   before_end=self._before_end(), measure=measure))
         if self.opts.keep and self.log.dir and \
                 os.path.abspath(os.path.dirname(self.log.dir)) != os.path.abspath(self.opts.keep):
             self.log.write("events", ev="kept", to=os.path.join(self.opts.keep, os.path.basename(self.log.dir)))

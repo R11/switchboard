@@ -806,6 +806,8 @@ bool lab_input(uint16_t in)
     return true;
 }
 
+int lab_final(void) { return R.ended && T.probe == LAB_P_END; }
+
 int lab_draw(int r)
 {
     char b[41];
@@ -838,6 +840,15 @@ int lab_draw(int r)
         if (n >= 4) {
             lt_fmt(b, sizeof(b), "HELPER CHECK: %u of %u attempts passed", lw_get16(p), lw_get16(p + 2));
             scr_row(r++, 0, lw_get16(p) == lw_get16(p + 2) ? C_GREEN : C_RED, b);
+        }
+        /* the helper's measurements (#20 step 2): n u8, then n lines of len u8 + ASCII, after its counts */
+        for (int i = 0, o = 5, k = n >= 5 ? p[4] : 0; i < k && o < n && r < 28; i++) {
+            int len = p[o] < 38 ? p[o] : 38;
+            if (o + 1 + len > n) break;
+            memcpy(b, p + o + 1, (size_t)len);
+            b[len] = 0;
+            scr_row(r++, 0, C_WHITE, b);
+            o += 1 + p[o];
         }
     } else {
         scr_row(r++, 0, C_DIM, "B aborts a running step");

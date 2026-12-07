@@ -29,6 +29,7 @@ import labwire as lw
 STEP_RESEND_S = 1.0
 PING_IDLE_S = 1.0
 PONG_WAIT_S = 3.0
+PONG_FIELD_NS, PONG_TICK_NS = 1e9 * 1001 / 60000, 1e9 * 128 / 28636360     # the disc's S-stamps (NTSC, nominal)
 PONG_MISSES = 3
 RAW_GRACE_S = 5.0
 SD_GRACE_S = 2.0
@@ -53,7 +54,7 @@ def encode_params(probe, p):
         return lw.dial_params(p["setup"], p["ec"], p["comp"], p["mod"], p["rep"], [tuple(c) for c in p["cmds"]])
     if probe == lw.P_FIFO:
         return lw.fifo_params(p["reads"], p["second_at"], p["most"], p["start_bps"], p["step_bps"], p["steps"],
-                              p["fields_per_step"], p.get("irq", 1))
+                              p["fields_per_step"], p.get("irq", 1), p.get("pause_at", 0), p.get("pause", 0))
     if probe == lw.P_DECODE:
         return lw.decode_params(p["seats"], p["blob"], p["crc"], p["repeats"], p.get("wire", lw.WIRE),
                                 p.get("padw", 2), p.get("irq", 1))
@@ -61,11 +62,11 @@ def encode_params(probe, p):
         return lw.xor_params(p["k"], p["bytes_per_frame"], p["groups"], p.get("irq", 1))
     if probe == lw.P_SEAT:
         return lw.seat_params(p["seat"], p["fields"], p["blob"], p["crc"], p["seats"], p["reads"], p["second_at"],
-                              p["silence"], p["period"], p.get("wire", lw.WIRE), p.get("padw", 2))
+                              p["silence"], p["period"], p.get("wire", lw.WIRE), p.get("padw", 2), p.get("stress"))
     if probe == lw.P_EXIT:
         return bytes([p.get("why", 0)])
     if probe == lw.P_END and p:
-        return struct.pack(">HH", min(p["done"], 0xFFFF), min(p["steps"], 0xFFFF))
+        return lw.end_params(p["done"], p["steps"], p.get("lines") or ())
     return b""
 
 
@@ -142,6 +143,8 @@ class Session:
         self.stop_told = False      # the console was told the session stopped (ABORT FFFF, reason ABORT_STOPPED)
         self.ended = False
         self.on_done = None         # callable(run)
+        self.on_rtt = None          # callable(ns): a PONG's round trip, the disc's hold taken out
+        self.end_lines = None       # callable() -> [str]: END's summary screen (lab_summary)
         self.next_ok = None         # callable(step, attempt) -> bool: may it start now (a peer barrier)
         self.ready = None           # callable() -> bool: may a step other than IDENT run (the S0 gate passed)
         self.sd_log = []            # every SDDONE: the SD-window record
@@ -234,9 +237,16 @@ class Session:
             return
         t = m["type"]
         if t == lw.T_PONG:
+            rtt = None
             if self.ping_out and m["n"] == self.ping_out[0]:
+                # the modem leg's round trip (#20 step 2): PING sent to PONG in, less the disc's hold between them
+                hold = (m["sent"][0] - m["got"][0]) * PONG_FIELD_NS + (m["sent"][1] - m["got"][1]) * PONG_TICK_NS
+                rtt = int((self.port.now() - self.ping_out[1]) * 1e9 - hold)
                 self.misses, self.ping_out = 0, None
-            self._log("pong", n=m["n"], got=m["got"], sent=m["sent"], state=m["state"], cur=m["seq"])
+                if self.on_rtt is not None and rtt > 0:
+                    self.on_rtt(rtt)
+            self._log("pong", n=m["n"], got=m["got"], sent=m["sent"], state=m["state"], cur=m["seq"],
+                      rtt_ms=None if rtt is None else round(rtt / 1e6, 3))
             return
         self.misses, self.ping_out = 0, None
         if t == lw.T_ACK:
@@ -419,6 +429,11 @@ class Session:
         r = Run(step, self.seq, attempt, self.port.now())
         if step.probe == lw.P_END:              # the summary screen shows the checker's count (rehearsal 1, N12)
             r.params = dict(done=sum(1 for x in self.history if x.outcome == DONE), steps=len(self.history))
+            if self.end_lines is not None:      # #20 step 2: the measurements, on the TV and in the SD record
+                try:
+                    r.params["lines"] = list(self.end_lines())
+                except Exception as e:          # noqa: BLE001 - a summary that cannot be made never stops END
+                    self._log("end_lines", error=repr(e))
         if step.lead is not None:
             last = self.history[-1] if self.history else None
             bad = None

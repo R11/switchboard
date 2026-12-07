@@ -372,8 +372,10 @@ class FakeDisc:
             silence = (p.get("silence") or 180) * FIELD_S if probe == lw.P_SEAT else 3.0
             # seat_fps: a SEAT window ends on the console's own field count (labseat.c), a slower console's later
             per = self.fs() if probe == lw.P_SEAT and self.cfg.get("seat_fps") else FIELD_S
+            if probe == lw.P_FIFO and p.get("pause"):
+                silence = 1e9               # the pause and the drain are silent by design (labprobe.c)
             self.raw = dict(seq=seq, probe=probe, p=p, until=now + total * per, last=now, per_field={},
-                            silence=silence)
+                            silence=silence, field0=self.field())
             if probe == lw.P_SEAT:
                 self._seat_start(p)
         elif probe == lw.P_EXIT:
@@ -438,8 +440,10 @@ class FakeDisc:
                 cfg["connect"].decode(), cfg["dial_atd"], 1 if cfg["dial_fallback"] else 0, cfg["dial_missed"])
         if probe == lw.P_FIFO:
             per = st.get("per_step") or [0] * p["steps"]
+            holds = st.get("holds") or [None] * p["steps"]
             return lw.fifo_result([dict(taken=n, lost=0, overruns=0, overrun_fields=0, most=16,
-                                        hist=[0] * 16 + [max(1, n // 16)] + [0] * 32) for n in per])
+                                        hist=[0] * 16 + [max(1, n // 16)] + [0] * 32, **(
+                                            dict(hold=h) if h is not None else {})) for n, h in zip(per, holds)])
         if probe == lw.P_DECODE:
             rows = self.sb.LsDownParser(p["seats"], p["padw"]).feed(bytes(self.blobs.get(p["blob"], b"")))
             crc = 0
@@ -458,7 +462,7 @@ class FakeDisc:
                                   stall_list=s["stalls"], longest=max([x[2] for x in s["stalls"]] or [0]),
                                   runs=s["run"], last_run=s["run"] - 1 if s["run"] else None, presses=s["presses"],
                                   sent_presses=s["sent_presses"], hashes=s["hashes"], gap=40,
-                                  ended=1 if s.get("by_silence") else 0)
+                                  ended=1 if s.get("by_silence") else 0, stress=self._stress_body())
         if probe == lw.P_END:
             # as end_body: the attempts before END and their status 0, the bytes buffered now (END's own STEP
             # record among them), then the END record itself, which END's window writes with them (O3)
@@ -469,6 +473,14 @@ class FakeDisc:
             st["end_window"] = True
             return body
         return b""
+
+    def _stress_body(self):
+        x = (self.seat or {}).get("stress")
+        if not x:
+            return None
+        return dict(sent_crc=x["sent_crc"], sent_n=x["sent_n"],
+                    seats=[dict(seat=y["seat"], crc=y["crc"], applied=y["applied"], bad=y["bad"], log=y["log"])
+                           for y in x["seats"]])
 
     # ---- SD windows ----
 
@@ -598,10 +610,12 @@ class FakeDisc:
             if w["probe"] == self.lw.P_FIFO:
                 p = w["p"]
                 per = [0] * p["steps"]
-                fields = sorted(w["per_field"])
-                for f in fields:
-                    per[min(p["steps"] - 1, (f - fields[0]) // max(1, p["fields_per_step"]))] += w["per_field"][f]
+                f0 = w["field0"]
+                for f in sorted(w["per_field"]):
+                    per[min(p["steps"] - 1, max(0, f - f0) // max(1, p["fields_per_step"]))] += w["per_field"][f]
                 st["per_step"] = per
+                if p.get("pause"):
+                    st["holds"] = self._holds(w)
             else:
                 s = self.seat
                 s["by_silence"] = s["by_silence"] or silent
@@ -614,6 +628,24 @@ class FakeDisc:
             self.parser = self.lw.parser()
             self._complete(w["seq"])
 
+    def _holds(self, w):
+        """A path that holds every byte (a real NetLink's, R11's S43C0ED3): what came in a step's pause is read
+        after it, intact, in reads of the most a read takes; the helper is silent after the pause."""
+        p, f0, out = w["p"], w["field0"], []
+        most, per, reads = p["most"], p["fields_per_step"], p["reads"]
+        for k in range(p["steps"]):
+            before = after = 0
+            for f, n in w["per_field"].items():
+                at = f - f0 - k * per
+                if 0 <= at < per:
+                    if at < p["pause_at"]:
+                        before += n
+                    else:
+                        after += n
+            out.append(dict(before=before, after=after, intact=after, first=min(most, after),
+                            drain=-(-after // (most * reads)) if after else 0))
+        return out
+
     # ---- SEAT: lsnet at 10 (or 4) seats x 2 bytes, one run a field ----
 
     def _seat_start(self, p):
@@ -624,8 +656,46 @@ class FakeDisc:
                          changes=changes, crc=0, hashes=[], stall_fields=0, stalls=[], in_stall=None,
                          presses=[0] * p["seats"], prev=[0] * p["seats"], sent_presses=0, local_prev=0,
                          per_field={}, by_silence=False, fifo=bytearray(), overrun=False, overruns=0, lost=set(),
-                         last_row=bytes(2 * p["seats"]), stall_next=None, up_pad=0)
+                         last_row=bytes(2 * p["seats"]), stall_next=None, up_pad=0, readf={})
+        st = p.get("stress")
+        if st:                              # labseat.c's stress matcher: ours, then the peer seat's script
+            pb = bytes(self.blobs.get(st["blob"], b""))
+            peer = [struct.unpack_from(">IH", pb, i) for i in range(0, len(pb) - len(pb) % 6, 6)]
+            self.seat["stress"] = dict(sent_crc=0, sent_n=0, seats=[
+                self._stress_seat(p["seat"], changes), self._stress_seat(st["peer"], peer)])
         del lw
+
+    @staticmethod
+    def _stress_seat(seat, entries):
+        ch, prev = [], 0
+        for r, v in entries:
+            if v != prev:
+                ch.append((r, v))
+                prev = v
+        return dict(seat=seat, ch=ch, at=0, prev=0, crc=0, applied=0, bad=0,
+                    log=[(0xFE, 0xFE)] * min(len(ch), 768))
+
+    def _stress_apply(self, x, v, row):
+        """labseat.c's stress_apply: a seat's applied value against its script's next change (STRESS_LOOK on)."""
+        s = self.seat
+        if v == x["prev"]:
+            return
+        x["prev"] = v
+        x["crc"] = zlib.crc32(struct.pack(">H", v), x["crc"]) & 0xFFFFFFFF
+        x["applied"] += 1
+        for c in range(x["at"], min(len(x["ch"]), x["at"] + 9)):
+            r, want = x["ch"][c]
+            if r > row:
+                break
+            if want == v:
+                for k in range(x["at"], min(c, 768)):
+                    x["log"][k] = (0xFF, 0xFF)
+                runs, f = row - r, self.field() - s["readf"].get(r, self.field())
+                if c < 768:
+                    x["log"][c] = (0xFD if runs >= 64 else min(0xFD, f), min(0xFD, runs))
+                x["at"] = c + 1
+                return
+        x["bad"] += 1
 
     def _seat_up(self, info):
         """lsnet.h's ls_send_up on a v1 hook (lab mode sends no span or rate): sync A5, the run, the pad of the run's
@@ -660,6 +730,11 @@ class FakeDisc:
             data, s["fifo"] = bytes(s["fifo"]), bytearray()
             self._seat_feed(data)
         pad = self.lw.pad_at(s["changes"], s["run"])
+        s["readf"][s["run"]] = self.field()
+        s["readf"].pop(s["run"] - 64, None)
+        if s.get("stress") and pad != s["local_prev"]:
+            s["stress"]["sent_crc"] = zlib.crc32(struct.pack(">H", pad), s["stress"]["sent_crc"]) & 0xFFFFFFFF
+            s["stress"]["sent_n"] += 1
         s["sent_presses"] += bin(pad & ~s["local_prev"] & 0xFFFF).count("1")
         s["local_prev"] = s["up_pad"] = pad
         k = s["run"] & 3                    # ls_send_up(0): the hash at run & 3 == 0, else S.aux (stalls, -, rx_bad)
@@ -686,6 +761,8 @@ class FakeDisc:
             pad = row[2 * i] << 8 | row[2 * i + 1]
             s["presses"][i] += bin(pad & ~s["prev"][i] & 0xFFFF).count("1")
             s["prev"][i] = pad
+        for x in (s.get("stress") or {}).get("seats", []):
+            self._stress_apply(x, row[2 * x["seat"]] << 8 | row[2 * x["seat"] + 1], s["run"])
         row = bytes(row) + bytes(2 * (10 - s["p"]["seats"]))       # labseat.c hashes all LS_SEATS (10) pads
         s["crc"] = zlib.crc32(row[::-1] if self.cfg["seat_hash_bad"] else row, s["crc"]) & 0xFFFFFFFF
         s["run"] += 1

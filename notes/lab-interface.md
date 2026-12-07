@@ -218,7 +218,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 
 **Write points:** after each step's RESULT is granted, before EXIT, at END, and after every 5-minute S5 profile.
 
-**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 255 KB (§7). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
+**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 248 KB (§7; 255 KB until #20 step 2). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
 
 ## 6. The S0 gate: IDENT's result
 
@@ -249,7 +249,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 **The lab adds at most:**
 - 24 KB of code (lsnet.h at 10 seats, the probes, the Satiator file calls);
 - 8 KB of state;
-- the 255 KB record buffer;
+- the 248 KB record buffer (255 KB until #20 step 2);
 - 32 KB of blobs (LAB_LOAD).
 
 That ends below 0x06070000, leaving over 500 KB under the stack.
@@ -309,6 +309,9 @@ Where sections 1-7 left a choice open, the disc does the following. Each is a re
 | R15 | DIAL's 02 commands | run after the old call's hang-up, before ATZ and the dial; 01 and 00 run after ATZ, in list order |
 | R16 | S4's interrupt cost "with it on and off" (R11) | FIFO, DECODE and XOR take one more params byte, **irq** u8: 1 (or absent) the VBlank-IN interrupt counts fields as usual; 0 the step runs on the polled count only (the polled field edge counts lab mode's field and latches the FRT in the interrupt's place), and the interrupt is back on at the step's end. Ticks per field is 0 for a step run wholly with it off |
 | R17 | Commands that change a modem for good | DIAL refuses (status 5) any command with `&W`, `&Y`, `&Z`, `**` or a `%!` write (`%!aammvv`), in any case and anywhere in the line, spaces and tabs dropped first (a modem ignores them, V.250: `AT& W` is `AT&W`); only the `%!aa` peek (exactly two hex digits) is allowed. As the lab answer wrapper's `refused()` (helper/dreampi_lab.py) and `labwire.dial_refused` |
+| R18 | The long pause (#20 step 2: how much the path holds) | FIFO takes two more params bytes after irq, **pause_at u16, pause u16** (absent: today's FIFO, the same body). In each rate step the disc reads for pause_at fields, reads nothing for pause fields, then reads to the step's end; the helper sends only until the pause ends, so what the disc reads after it is the path's backlog. Silence ends the window only before a step's pause (its sender is silent after it). The result adds a hold block per step after the steps (below) |
+| R19 | The input stress (#20 step 2) | SEAT takes seven more params bytes after period: **stress u8 (1), peer seat u8, peer blob u8, peer crc32 u32**: the other real seat and its script (a change list as the up pads). Each distinct value a real seat's row applies is matched to that seat's script's next change (up to 8 further on: those between were skipped); the result adds a stress tail (below). The helper's stress step runs it in a 2-seat window, both real consoles, lockstep at a fixed delay |
+| R20 | The measurements on the TV (#20 step 2) | END's params after done and steps: **n u8, then n lines of len u8 + ASCII** (38 at most each). The disc draws them on its summary screen, which then takes the whole screen; the STEP record keeps them on the card |
 
 **LT_GO v2 tail:** lab ver u8 (1), lab caps u32 (0x7FF: every cap), lsnet wire u8 (1), build id len u8 + bytes.
 
@@ -319,10 +322,10 @@ Where sections 1-7 left a choice open, the disc does the following. Each is a re
 | IDENT | version len+bytes, commit len+bytes, LT_GO ver u8 (2), lab ver u8, lab caps u32, wire u8, Satiator u8 (1 present, 2 none, 0 unknown), firmware len+bytes, `/aether` u8, manifest status u8, length u16, CRC32 u32, bytes. RESULT status: 0, 11 no Satiator, 12 no manifest, 10 read error, 3 budget |
 | LINE | up bytes, down bytes, up packets, down packets, lost, resent, not sent, CTS-low fields (FFFFFFFF: CTS never seen high), all u32; round trip n u16 (samples seen, saturating), min, median, p90, p99, max u16 in 1/256 field. Stamped: from B5's tx stamp to its B6's rx stamp; unstamped: whole fields × 256 |
 | DIAL | setup u8, n u8; per command in list order: flags u8, result u8 (0 none, 1 OK, 2 ERROR, 3 CONNECT, 4 NO CARRIER), response len u8 + every line the modem sent, each ending `\n` (at most 200); CONNECT line len+bytes; fields ATD → CONNECT u16 (the interrupt's count; FFFF: not measured); fallback u8; fields the dial's blocking modem I/O kept from the polled count i16 (the checker exempts exactly these from "fields missed"). Status 8 when no helper answered |
-| FIFO | steps done u8; per step: bytes taken u32, pattern bytes lost u32 (counted mod 64 per gap), overruns u16, fields with an overrun u16, most in one read u8, histogram of bytes per read 0-48 (49 × u16) |
+| FIFO | steps done u8; per step: bytes taken u32, pattern bytes lost u32 (counted mod 64 per gap), overruns u16, fields with an overrun u16, most in one read u8, histogram of bytes per read 0-48 (49 × u16). With a pause (R18), then per step: read before the pause u32, read after it u32, of those intact u32 (up to the first read that saw a gap or an overrun), the first read after it u8, fields from the pause's end to the first read that found nothing u16 (FFFF: never drained) |
 | DECODE | frames u16; min, median, max u16 (φ/8 per run; the runs of one span share its packet's time); total ticks u32; empty-loop ticks u16 (fewest of 8); CRC32 u32 of the first repeat's decoded pads (`seats` × 2 bytes per run) |
 | XOR | min, median, max u16 (φ/8 per repair); empty-loop ticks u16 (fewest); repaired correctly u16; groups u16 |
-| SEAT | bytes per field histogram 0-63 (64 × u16), mean ×100 u16, p99 u16, max u16; overruns u16, fields with an overrun u16, RX_BAD u16; stall fields u32, stalls u16, longest u16, listed u8 + listed × {run u32, field u32, fields u16}; runs applied u32, last run u32, seats u8 + presses per seat (u32 each), presses sent up u32; hashes u16, last n u8 + n × u32; longest gap between reads u16 (φ/128); drawing ticks u32 (0: nothing is drawn in a window); RESETs seen u8; ended u8 (0 by count, 1 by silence) |
+| SEAT | bytes per field histogram 0-63 (64 × u16), mean ×100 u16, p99 u16, max u16; overruns u16, fields with an overrun u16, RX_BAD u16; stall fields u32, stalls u16, longest u16, listed u8 + listed × {run u32, field u32, fields u16}; runs applied u32, last run u32, seats u8 + presses per seat (u32 each), presses sent up u32; hashes u16, last n u8 + n × u32; longest gap between reads u16 (φ/128); drawing ticks u32 (0: nothing is drawn in a window); RESETs seen u8; ended u8 (0 by count, 1 by silence). With stress (R19), then: 1 u8, CRC32 of our own sent values u32 (each distinct value in order, 2 bytes big-endian, as `labwire.change_crc`), values sent u16, seats u8 (2: ours, then the peer's), per seat: seat u8, CRC32 of its applied values u32, values applied u16, applied values matching no change u16, logged n u16 (its script's changes, 768 at most), then n × {fields u8 from this console's pad read at the change's run to the field it was applied (FD: over 252, or 64 runs or more), runs u8 between them}; FF FF a change skipped (merged or dropped), FE FE one never applied |
 | END | steps u16, ok u16, results unacked u16, SD bytes written u32, windows u16, SD errors u16, bytes still waiting u32 (what was buffered when END's body was made: the last window's SDW record, END's own STEP record, and any RESULT never granted a window, such as an aborted step's stale one. END's own window writes it with the END record and END's RESULT, so its SDDONE bytes are exactly waiting + 25 + END's RESULT records; the helper's checker holds END to that. Rehearsal 2, O3: A 212 + 25 + 68 = 305 B, B 68 + 25 + 68 = 161 B, as the windows said) |
 | EXIT | no RESULT: ACK with flag 02, the SD window, then BYE and the front |
 
@@ -337,7 +340,10 @@ field low 16, up packet's field low 16, frt} (FFFF FFFF: no up packet that run);
 u16, then CRC32 u32 each. SDW: LAB_SDDONE's body after the session. NOTE: what u8 (1 call lost, 2 redial, 3 helper
 silent, 4 B abort, 5 result unacked, 6 BULK dropped, 7 RESET seen in S5, 8 EXIT), arg u32, S-stamp. END: END's body.
 
-**Memory (release build):** image 73,105 B at 0x06010000 (73,221 B since rehearsal 2), RAM ends at 0x0606FE70: the 255 KB record buffer, 32 KB of
+**#20 step 2 (R18-R20):** the stress log (2 × 768 × 2 B) and the code for R18-R20 took 7 KB: the record buffer went
+from 255 KB to 248 KB, and RAM ends at 0x0606F87C (1,924 B left).
+
+**Memory (release build, before #20 step 2):** image 73,105 B at 0x06010000 (73,221 B since rehearsal 2), RAM ends at 0x0606FE70: the 255 KB record buffer, 32 KB of
 blobs, and the lab's state fit under 0x06070000 (the Makefile refuses a build that does not). R16 and R17 fit by
 keeping 640 timing samples (1,280 B, was 768) and logging S5's runs in BULKs of 120 (was 150); the polled field wait
 (irq 0) took 32 B more, leaving 8 B. The rehearsal 1 fixes (N1-N3, N6, N7, N11, N12) took 508 B more; the record

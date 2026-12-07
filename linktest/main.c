@@ -954,6 +954,10 @@ static void draw(void)
     uint16_t t0 = frt();
     const char* st = s_state == ST_TEST ? "ONLINE" : s_state == ST_DIALING ? "DIALLING" : s_state == ST_CONTROL ?
                      "ON CALL" : "OFFLINE";
+    if (lab_on && lab_final()) {        /* END: the measurements, the whole screen, readable off a TV */
+        for (int r = lab_draw(0); r < SCR_ROWS; r++) row(r, C_DIM, "");
+        goto drawn;
+    }
     fmt(b, sizeof(b), "LINK TEST v" LOBBY_VERSION "  %-8s %s", st, s_name);
     row(0, C_CYAN, b);
     fmt(b, sizeof(b), "%s", s_connect[0] ? s_connect : "CONNECT: not dialled");
@@ -1022,6 +1026,7 @@ peers:
                                                  "..", SW.players_at[0] ? SW.players_at : "..");
     else fmt(b, sizeof(b), "Up/Down move  Left/Right change  A pick");
     row(27, SW.size_at[0] ? C_CYAN : C_DIM, b);
+drawn:;
     uint16_t dt = (uint16_t)(frt() - t0);
     s_draw_ticks += dt;
     s_draw_all += dt;

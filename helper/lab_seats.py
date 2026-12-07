@@ -25,9 +25,12 @@ virtual seats ask for nothing):
   - a whole LS_LOWER_RUNS of runs on which every console the pace counts had LS_LOWER_SPARE + 1 fields spare or more
     lowers the delay by the fewest spare past LS_LOWER_SPARE, never under the floor or LS_DELAY_MIN; a wait from a
     lowering on (either console's) puts it back and backs lowering off (LS_LOWER_BACKOFF_S), as the room's host does;
-  - the spike rule (#34) keeps a spike's waits out of the host's measured modem round trip; the lab's round trip is the
-    LINE step's median and no wait moves it, so it holds here by construction (the loop samples are not filtered, as
-    the host's are not).
+  - the modem round trip (R11, #20 22:01Z): a window starts from the modem leg's round trip as measured all session
+    (lab_stamps: the median of its PONGs and LINE echoes over the last RTT_RECENT_S; else the last LINE step's
+    median; else RTT_S), and every wait of the console moves it as the host's _waited does: the wait's time from our
+    send of its bundle to the console's next run in, smoothed 0.8/0.2, the lower of the two after LS_RTT_STALE_S;
+    the spike rule (#34) keeps a wait over LS_SPIKE_X round trips out of it until such waits have gone on
+    LS_SPIKE_S (a slow line, then). The loop samples are not filtered, as the host's are not.
 B's LAB_SEAT datagrams carry what A cannot see (B's report): its waits, its late runs over its last LS_LOWER_RUNS and
 its fewest spare. It starts at LS_DELAY.
 A change takes effect DELAY_AHEAD runs past our console's run, so both consoles change at the same run: lab console A
@@ -95,14 +98,16 @@ DELAY_CAP = 30              # LS_QN 32 on the disc, less 2: the most an adaptive
 DELAY_AHEAD = 60            # runs past our console's run a delay change takes effect (1 s: the other helper hears)
 WATCHER = 9
 IDLE = 0                   # no button: a pad's set bits are presses (labseat.c counts pad & ~prev)
-BLOB_SEAT, BLOB_DECODE = 1, 2
+BLOB_SEAT, BLOB_DECODE, BLOB_PEER = 1, 2, 3
 FIELD_S = 1 / 60.0
 HASH_PERIOD = 600
 PACE_EVERY_S = 1.0
 PACE_AHEAD = 4              # runs our Saturn holds past the slowest console before we hold one
 JITTER = 1.5                # fields an up leg may vary past its floor before its pad moves to a later run
 ANCHOR_S = 2.0              # the console's timeline is the lower envelope of its last ANCHOR_S of runs
-RTT_S = 0.09                # the modem leg's round trip when no LINE step has measured it
+RTT_S = 0.09                # the modem leg's round trip when nothing has measured it
+RTT_RECENT_S = 120.0        # S5 starts from the median of the modem leg's round trips this recent ...
+RTT_RECENT_MIN = 5          # ... when there are at least this many
 QUEUE = 7                   # bundles sent ahead of the Saturn's run (LS_QUEUE - 1)
 REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
 PEER_MOST = 200             # runs in one LAB_SEAT datagram at most (its count is a byte)
@@ -253,6 +258,151 @@ def pad_script(seed, seat, runs):
     return out
 
 
+# The input stress step (#20 step 2, R11's 17:39Z): both real consoles in a 2-seat SEAT window on lsnet.h, each
+# playing a scripted pad of rising change rates. Each level is 5 s of five patterns, a second each (single taps,
+# rapid alternation, every button in turn, simultaneous presses, a hold with taps), then an idle gap; a change is any
+# new pad value, so a level's rate is distinct input changes a second. The disc times each change of both real seats
+# (labseat.c) and the helper reads which levels came through whole, in order and on time.
+STRESS_LEVELS = (2, 4, 6, 10, 15, 20, 30, 60)   # distinct input changes a second
+STRESS_LEVEL_RUNS = 300                         # 5 s a level: the five patterns, 60 runs each
+STRESS_GAP_RUNS = 60                            # idle between levels
+STRESS_START = 120                              # the first change (the delay's idle runs, and a margin, before it)
+STRESS_DELAY = 8                                # the step's fixed delay (a plan file can set another)
+STRESS_FIELDS = 4200                            # 70 s: the script's 48 s, the delay and room for stalls
+STRESS_LOG = 768                                # the disc logs this many changes a seat (labseat.c)
+STRESS_PATTERNS = ("tap", "alternate", "every", "together", "hold_tap")
+
+
+def _stress_values(pattern, k, seat):
+    """The pattern's k-th value (0 never follows 0); seat rotates the buttons so the two seats' streams differ."""
+    b = [1 << ((i + 3 * seat) % 12) for i in range(12)]
+    if pattern == "tap":
+        return b[(k // 2) % 12] if k % 2 == 0 else IDLE
+    if pattern == "alternate":
+        return b[0] if k % 2 == 0 else b[1]
+    if pattern == "every":
+        return b[k % 12]
+    if pattern == "together":
+        combos = (b[0] | b[1] | b[2], b[3] | b[4], b[5] | b[6] | b[7] | b[8], sum(b))
+        return combos[(k // 2) % 4] if k % 2 == 0 else IDLE
+    hold = b[11]                                  # hold_tap: one button held, another tapped under it
+    return hold if k % 2 == 0 else hold | b[(k // 2) % 11]
+
+
+def stress_script(seed, seat):
+    """A real seat's stress input: ([(run, pad)] with (0, IDLE) first, as pad_changes takes it, [level of each change
+    after that first entry]). Every entry is a new value."""
+    del seed                                    # the same patterns every session (the seat rotates the buttons)
+    out, levels, r, prev = [(0, IDLE)], [], STRESS_START, IDLE
+    for li, rate in enumerate(STRESS_LEVELS):
+        per = STRESS_LEVEL_RUNS // len(STRESS_PATTERNS)
+        for pattern in STRESS_PATTERNS:
+            n = min(per, rate * per // 60)
+            k = 0
+            for i in range(n):
+                v = _stress_values(pattern, k, seat)
+                k += 1
+                if v == prev:
+                    v = _stress_values(pattern, k, seat)
+                    k += 1
+                out.append((r + i * per // n, v))
+                levels.append(li)
+                prev = v
+            r += per
+        if prev != IDLE:
+            out.append((r, IDLE))
+            levels.append(li)
+            prev = IDLE
+        r += STRESS_GAP_RUNS
+    return out, levels
+
+
+def stress_step(lab, session, fields=STRESS_FIELDS, delay=STRESS_DELAY, name="S5 input stress"):
+    """The input stress step: a 2-seat SEAT window (both real consoles, no virtual seat) at a fixed delay, with both
+    seats' scripts on the disc (ours to send, the peer's to time its changes against). Its rows go out as the room's
+    lockstep makes them today (sbhelper's LsRelay: a frame's bundle once every console's pad for it is in): each
+    real seat's pad is taken when it comes, never decided at a deadline or moved (lockstep: S5's edge-decided model
+    is the design under test, not what games run), so a late pad is a stall on the disc, in its fields."""
+    label = lab.label if lab is not None else "A"
+    my = 0 if label == "A" else 1
+    mine = lw.pad_changes(stress_script(session, my)[0])
+    theirs = lw.pad_changes(stress_script(session, 1 - my)[0])
+    p = dict(wire=1, seats=2, seat=my, padw=PADW, reads=1, second_at=0, fields=fields, silence=180, blob=BLOB_SEAT,
+             crc=lw.crc32(mine), period=HASH_PERIOD, stress=dict(peer=1 - my, blob=BLOB_PEER, crc=lw.crc32(theirs)))
+    return ls.Step(name, 5, lw.P_SEAT, p, budget=int(fields / 60.0) + 30, raw_s=fields / 60.0,
+                   blobs={BLOB_SEAT: mine, BLOB_PEER: theirs},
+                   meta=dict(sync=True, profile="good", my_seat=my, seats=2, mode="fixed", delay=int(delay),
+                             stress=True, lockstep=True))
+
+
+def stress_report(result, session, delay):
+    """The input stress result of one console (labseat.c's tail) against both seats' scripts: per seat, each
+    change's delay in fields (own: our pad read to applied here; peer: this console's field at the change's run to
+    applied here, run-indexed, not a cross-console clock) and in runs, which changes were skipped (merged or dropped),
+    never applied or late (applied more runs or more fields than the fixed delay after its read: moved, or a stall
+    before it); per level, whether it came through whole, in order and on time; and the CRC32 checks (sent, and each
+    seat's applied stream, against the scripts)."""
+    st = (result or {}).get("stress")
+    if not st:
+        return None
+    out = dict(seats=[], levels=list(STRESS_LEVELS), delay=delay)
+    clean = [True] * len(STRESS_LEVELS)
+    intact = True
+    for s in st["seats"]:
+        script, levels = stress_script(session, s["seat"])
+        values = [v for _, v in script[1:]]
+        want = lw.change_crc(values)
+        per = [dict(n=0, applied=0, skipped=0, never=0, late=0) for _ in STRESS_LEVELS]
+        fields, runs = [], []
+        for i, (f, r) in enumerate(s["log"]):
+            lv = per[levels[i]] if i < len(levels) else None
+            if lv is None:
+                continue
+            lv["n"] += 1
+            if f == lw.STRESS_SKIPPED:
+                lv["skipped"] += 1
+            elif f == lw.STRESS_NONE:
+                lv["never"] += 1
+            else:
+                lv["applied"] += 1
+                runs.append(r)
+                if f < 0xFD:
+                    fields.append(f)
+                if r > delay or delay < f < 0xFD:
+                    lv["late"] += 1
+        for k, lv in enumerate(per):
+            if lv["n"] == 0 or lv["applied"] != lv["n"] or lv["late"]:
+                clean[k] = False
+        ok = s["crc"] == want and s["applied"] == len(values) and not s["bad"]
+        intact = intact and ok
+        out["seats"].append(dict(seat=s["seat"], own=False,
+                                 crc=s["crc"], want_crc=want, applied=s["applied"], changes=len(values), bad=s["bad"],
+                                 intact=ok, delay_fields=_pcts(fields), delay_runs=_pcts(runs), levels=per))
+    own = stress_script(session, st["seats"][0]["seat"])[0] if st["seats"] else [(0, IDLE)]
+    sent_want = lw.change_crc([v for _, v in own[1:]])
+    out["sent"] = dict(crc=st["sent_crc"], n=st["sent_n"], want_crc=sent_want, ok=st["sent_crc"] == sent_want)
+    out["seats"][0]["own"] = True
+    for x in out["seats"][1:]:
+        x["own"] = False
+    out["intact"] = bool(intact and out["sent"]["ok"])
+    out["clean_levels"] = clean
+    top = 0
+    for k, ok in enumerate(clean):
+        if not ok:
+            break
+        top = STRESS_LEVELS[k]
+    out["max_changes_per_s"] = top
+    return out
+
+
+def _pcts(v):
+    """min, median, p95, max (None when empty)."""
+    if not v:
+        return None
+    v = sorted(v)
+    return dict(n=len(v), min=v[0], median=v[len(v) // 2], p95=v[min(len(v) - 1, int(0.95 * len(v)))], max=v[-1])
+
+
 def pad_at(script, run):
     pad = IDLE
     for r, v in script:
@@ -260,6 +410,11 @@ def pad_at(script, run):
             break
         pad = v
     return pad
+
+
+def seat_script(seed, seat, runs, stress=False):
+    """A seat's [(run, pad)]: the stress script for the stress step, else pad_script."""
+    return stress_script(seed, seat)[0] if stress else pad_script(seed, seat, runs)
 
 
 def _change_at(script, runs, run):
@@ -342,8 +497,15 @@ def decode_step(session):
                    meta=dict(expect_crc=crc & 0xFFFFFFFF))
 
 
+SLOW_S = 0.05               # a FIFO send that took this long blocked: the path slowed the sender (#20 step 2)
+OWED_FIELDS = 4             # bytes owed past this many fields' worth after a stall are shed, not sent in a burst
+
+
 class FifoRunner:
-    """C1's stream: the pattern 30-6F counting, at start + k * step B/s for each step of fields_per_step fields."""
+    """C1's stream: the pattern 30-6F counting, at start + k * step B/s for each step of fields_per_step fields.
+    With a pause (the hold test) each step sends only until its pause ends; per step the helper logs what it sent
+    before and in the pause, and the sender's slowing: its slowest send, the first one over SLOW_S (field of the
+    step), and the bytes it shed when a stall left more owed than OWED_FIELDS fields' worth."""
 
     def __init__(self, lab):
         self.lab = lab
@@ -351,8 +513,12 @@ class FifoRunner:
 
     def raw_start(self, run, session, now):
         p = run.params
-        self.w = dict(t0=now, sent=0, per=[0] * p["steps"], k=0, p=p, ctr=0, owed=0.0, last=now)
+        n = p["steps"]
+        self.w = dict(t0=now, sent=0, per=[0] * n, k=0, p=p, ctr=0, owed=0.0, last=now)
         run.helper["fifo_sent"] = self.w["per"]
+        if p.get("pause"):
+            self.w["hold"] = run.helper["fifo_hold"] = dict(
+                sent_before=[0] * n, sent_pause=[0] * n, slow_ms=[0.0] * n, slowed_at=[None] * n, shed=[0] * n)
 
     def raw_due(self, run, session, now):
         return now + FIELD_S / 2 if self.w else None
@@ -362,20 +528,42 @@ class FifoRunner:
         if not w:
             return
         p = w["p"]
-        k = int((now - w["t0"]) / (p["fields_per_step"] * FIELD_S))
+        step_s = p["fields_per_step"] * FIELD_S
+        k = int((now - w["t0"]) / step_s)
         if k >= p["steps"]:
             return
         rate = p["start_bps"] + k * p["step_bps"]
+        hold = w.get("hold")
+        at = (now - w["t0"] - k * step_s) / FIELD_S     # fields into this step
+        if hold is not None:
+            if k != w["k"]:
+                w["k"], w["owed"], w["last"] = k, 0.0, now
+            if at >= p["pause_at"] + p["pause"]:
+                w["owed"], w["last"] = 0.0, now     # the pause is over: the path's backlog is what the disc reads
+                return
         w["owed"] += rate * (now - w["last"])
         w["last"] = now
+        cap = rate * FIELD_S * OWED_FIELDS
+        if hold is not None and w["owed"] > cap:
+            hold["shed"][k] += int(w["owed"] - cap)
+            w["owed"] = cap
         n = int(w["owed"])
         if n <= 0:
             return
         w["owed"] -= n
         data = bytes(0x30 + ((w["ctr"] + i) % 0x40) for i in range(n))
         w["ctr"] = (w["ctr"] + n) % 0x40
-        if self.lab.port.raw(data):
+        t0 = self.lab.clock()
+        ok = self.lab.port.raw(data)
+        took = self.lab.clock() - t0
+        if hold is not None:
+            hold["slow_ms"][k] = max(hold["slow_ms"][k], round(took * 1000, 1))
+            if took >= SLOW_S and hold["slowed_at"][k] is None:
+                hold["slowed_at"][k] = round(at, 1)
+        if ok:
             w["per"][k] += n
+            if hold is not None:
+                hold["sent_before" if at < p["pause_at"] else "sent_pause"][k] += n
 
     def raw_in(self, run, session, data):
         pass
@@ -413,7 +601,7 @@ class SeatRunner:
                 continue
             tp = "watcher_slow" if s == WATCHER and nseats == SEATS else meta.get("profile", "good")
             traces.append((folder, tp, s, fields + 64, sid))
-        scripts = [(sid, s, fields + DELAY_CAP + 64) for s in range(nseats)]
+        scripts = [(sid, s, fields + DELAY_CAP + 64, bool(meta.get("stress"))) for s in range(nseats)]
         return traces, scripts
 
     def warm(self, step, sid, budget=WARM_SLICE_S):
@@ -423,7 +611,7 @@ class SeatRunner:
         t0 = time.perf_counter()            # the CPU time this pass spends, whatever clock the lab runs on
         for key in scripts:
             if key not in self.scripts:
-                self.scripts[key] = pad_script(*key)
+                self.scripts[key] = seat_script(*key)
                 if time.perf_counter() - t0 >= budget:
                     self.job = self.job or ("scripts", None, None)
                     return False
@@ -455,10 +643,10 @@ class SeatRunner:
             self.loaded[key] = dict(rows=rows, path=path, sha256=_sha256(path), floor=min(rows)[0])
         return self.loaded[key]
 
-    def _script(self, seed, seat, runs):
-        key = (seed, seat, runs)
+    def _script(self, seed, seat, runs, stress=False):
+        key = (seed, seat, runs, bool(stress))
         if key not in self.scripts:
-            self.scripts[key] = pad_script(*key)
+            self.scripts[key] = seat_script(*key)
         return self.scripts[key]
 
     # -- DECODE: nothing to stream; the expected CRC is in the step's meta --
@@ -507,9 +695,9 @@ class SeatRunner:
                 traces[s] = dict(profile=tp, path=t["path"], packets=len(rows), sha256=t["sha256"])
             else:
                 rows, t = None, None
-            seats.append(dict(kind=kind, rows=rows, floor=t["floor"] if t else 0.0,
-                              script=self._script(sid, s, fields + DELAY_CAP + 64),
-                              runs=[x[0] for x in self._script(sid, s, fields + DELAY_CAP + 64)],
+            script = self._script(sid, s, fields + DELAY_CAP + 64, meta.get("stress"))
+            seats.append(dict(kind=kind, rows=rows, floor=t["floor"] if t else 0.0, script=script,
+                              runs=[x[0] for x in script],
                               decided={}, arrive={}, last_pad=IDLE, moved1=0, moved_more=0, presses=0,
                               pending=None))
         self.st = dict(t0=now, p=p, my=my, seats=seats, next_run=0, released=[], prev=bytes(nseats * PADW),
@@ -522,7 +710,7 @@ class SeatRunner:
                        slack=collections.deque(), lowered=None, lower_after=now,
                        backoff=self.lab.sb.LS_LOWER_BACKOFF_S[0], peer_ask=None, ask=None, changes=[],
                        delay_runs=collections.Counter(),
-                       rtt=getattr(self.lab, "line_rtt_s", None) or RTT_S, est_win=collections.deque(), slips=[],
+                       rtt=self.start_rtt()[0], est_win=collections.deque(), slips=[],
                        watcher_waits=0, peer_max=max(self.peer_runs) if self.peer_runs else -1,
                        loops_sorted=[], slack_min=collections.deque(), rows={}, marks=collections.deque(),
                        q_in=0, q_out=0, sent_at={}, gobacks=[], peer_t=now, peer_virtual=None, sid=sid,
@@ -530,7 +718,8 @@ class SeatRunner:
                        sched_lost=None, peer_wait=None, waits=0, wait_run=None, late_win=collections.deque(),
                        late_n=0, last_win=collections.deque(), last_n=collections.Counter(), paced=None,
                        need_hist=dict(own=collections.deque(), peer=collections.deque()), asked={}, peer_rep=None,
-                       peer_wait_run=None)
+                       peer_wait_run=None, lockstep=bool(meta.get("lockstep")), rtt_src=self.start_rtt()[1],
+                       rtt_t=now, spike=None, spikes=0, rtt_n=0, waiting=None)
         # the console-rate window starts once this setup is done (rehearsal 3: B's 37-40 fps was 185 fields over a
         # window that counted B's 4.6 s trace load; its console ran at 59.5-59.8 in every longer window)
         self.st["rate_t0"] = self.lab.clock()
@@ -538,7 +727,7 @@ class SeatRunner:
                                    mode=mode, delay=d0)
         rtt = self.st["rtt"]
         self._w("start", traces=traces, has_peer=has_peer, my_seat=my, profile=prof, rtt_ms=round(rtt * 1000, 1),
-                queue_short=rtt > QUEUE * FIELD_S)
+                rtt_src=self.st["rtt_src"], queue_short=rtt > QUEUE * FIELD_S)
 
     def raw_due(self, run, session, now):
         return now + FIELD_S / 4 if self.st else None
@@ -556,6 +745,10 @@ class SeatRunner:
             st["sat_lead"] = lead
             if info & self.lab.sb.LS_STALL:
                 self._stalled(st, full, now)
+                if st["waiting"] is None:
+                    st["waiting"] = full
+            elif st["waiting"] is not None and full > st["waiting"]:
+                self._rtt_waited(st, now)           # the console played the run it waited for
             # the console's timeline: the lower envelope of (arrival - run x T) over the last ANCHOR_S, so it
             # follows a console that stalled (each slip of a field or more is logged: W5's input)
             est = now - full * FIELD_S
@@ -575,6 +768,9 @@ class SeatRunner:
             st["anchor"] = anchor
             # our own seat: the pad sampled at run `full`, to play at the run the delay schedule gives it (none: a
             # lowering took that sample out), reached its owner (us) now
+            if st["lockstep"] and full == st.get("own_seen"):
+                continue                    # lockstep takes a run's first packet only (lsnet.h: a wait's resends)
+            st["own_seen"] = full
             r = self.play_of(full)
             if r is not None:
                 self._arrive(st["seats"][st["my"]], r, pad, now, own=True)
@@ -592,8 +788,8 @@ class SeatRunner:
         """A seat's pad for run r reached its owner at t: decide it (edge-decided), counting moved presses."""
         st = self.st
         dec = seat["decided"]
-        if r not in dec and t <= self._deadline(st, r):
-            dec[r] = (pad, t)
+        if r not in dec and (st.get("lockstep") or t <= self._deadline(st, r)):
+            dec[r] = (pad, t)               # lockstep (the stress step): taken when it comes, never moved
             return
         # late (its run was already decided, as the pad before): the pad lands on the first open run whose deadline
         # it makes; a change that lands there is a moved press (W3)
@@ -617,7 +813,7 @@ class SeatRunner:
         dec = seat["decided"]
         r = st.setdefault("own_next", st["delay0"])
         start = r
-        while r in dec or now >= self._deadline(st, r):
+        while r in dec or (not st.get("lockstep") and now >= self._deadline(st, r)):
             if r not in dec:
                 dec[r] = (dec.get(r - 1, (IDLE, 0))[0], self._deadline(st, r))
             r += 1
@@ -839,6 +1035,42 @@ class SeatRunner:
         st["queue"] += pkt
         st["q_in"] += len(pkt)
         st["marks"].append((r, st["q_in"]))
+
+    def start_rtt(self):
+        """(the modem round trip an S5 window starts from in s, its source): the measured leg's recent median, else the
+        last LINE step's median, else RTT_S."""
+        stamps = getattr(self.lab, "stamps", None)
+        got = stamps.modem_recent(RTT_RECENT_S, RTT_RECENT_MIN) if stamps is not None else None
+        if got is not None:
+            return got, "measured"
+        line = getattr(self.lab, "line_rtt_s", None)
+        return (line, "line") if line else (RTT_S, "default")
+
+    def _rtt_waited(self, st, now):
+        """A wait of the console ended (its next run came in): the modem round trip from our send of the bundle it
+        waited for, by the host's rule (sbhelper's Lockstep._waited, #34's spike rule)."""
+        sb = self.lab.sb
+        w, st["waiting"] = st["waiting"], None
+        sent = st["sent_at"].get(w)
+        if sent is None:
+            return
+        x = now - sent
+        spike = False
+        if x > sb.LS_SPIKE_X * st["rtt"]:
+            first = now if st["spike"] is None or now - st["spike"][1] > sb.LS_SPIKE_S else st["spike"][0]
+            st["spike"], spike = (first, now), now - first < sb.LS_SPIKE_S
+        else:
+            st["spike"] = None
+        if spike:
+            st["spikes"] += 1
+        else:
+            if now - st["rtt_t"] >= sb.LS_RTT_STALE_S:
+                st["rtt"] = 0.8 * min(st["rtt"], x) + 0.2 * x
+            else:
+                st["rtt"] = 0.8 * st["rtt"] + 0.2 * x
+            st["rtt_n"] += 1
+        st["rtt_t"] = now
+        self._w("rtt", run=w, wait_ms=round(x * 1000, 1), spike=spike, rtt_ms=round(st["rtt"] * 1000, 1))
 
     def _stalled(self, st, r, now):
         """An LS_STALL up packet: the console waits for run r. Sent LS_NAK_S (or LS_NAK_RTTS round trips) ago and still
@@ -1211,6 +1443,7 @@ class SeatRunner:
             delay=st["delay"], delay_mode=st["mode"], seats=st["nseats"], delay_start=st["delay0"],
             delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
             ask=st["ask"], waits=st["waits"], paced=st["paced"], rtt_ms=round(st["rtt"] * 1000, 1),
+            rtt_src=st["rtt_src"], rtt_updates=st["rtt_n"], rtt_spikes=st["spikes"],
             peer_virtual=st["peer_virtual"], horizon_held=st["horizon_held"], sched_lost=st["sched_lost"],
             delay_late=len(st["delay_late"]), delay_late_first=st["delay_late"][:8],
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
@@ -1369,6 +1602,9 @@ class SeatRunner:
         for s in r.get("stall_list", []):
             legs["internet" if s["run"] in late else "modem"] += 1
         h["stall_legs"] = dict(legs)
+        if run.step.meta.get("stress"):         # #20 step 2: the input stress, against both seats' scripts
+            h["stress"] = stress_report(r, session.session, int(run.step.meta.get("delay") or STRESS_DELAY))
+            self.lab.log.write("seats", ev="stress", step=run.step.name, report=h["stress"])
         self.lab.log.write("seats", ev="stalls_by_leg", step=run.step.name, legs=dict(legs),
                            disc_stalls=r.get("stalls"), disc_stall_fields=r.get("stall_fields"), seats=h.get("seats"),
                            delay_mode=h.get("delay_mode"), delay=h.get("delay"))

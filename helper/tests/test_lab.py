@@ -373,6 +373,97 @@ class Steps(unittest.TestCase):
         self.assertGreater(r["overruns"], 0)
         self.assertGreater(r["lost"], 0)
 
+    def test_fifo_hold_reads_nothing_in_the_pause_then_counts_what_the_path_held(self):
+        """#20 step 2, the long pause: each rate step reads for pause_at fields, reads nothing for pause fields (3 s
+        and more: no silence end), then drains. What it reads after the pause is what the path held; bytes past the
+        UART's 16 with nothing to hold them are an overrun, and the intact count stops there."""
+        pat = bytes(0x30 + (i & 0x3F) for i in range(400))
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_FIFO, lw.fifo_params(1, 0, 48, 1200, 0, 2, 240, pause_at=20, pause=200)))
+        d.do("line 12", "sendat 2 " + pat[:60].hex(), "sendat 40 " + pat[60:72].hex(),
+             "sendat 245 " + pat[72:132].hex(), "sendat 300 " + pat[132:172].hex(), "poll 1")
+        d.run()
+        r = [w for w in d.results() if w["probe"] == lw.P_FIFO][0]["result"]["steps"]
+        self.assertEqual(len(r), 2)                             # 200 silent fields in a pause end nothing
+        self.assertEqual(r[0]["hold"], dict(before=60, after=12, intact=12, first=12, drain=1))
+        self.assertEqual((r[0]["overruns"], r[0]["lost"], r[0]["taken"]), (0, 0, 72))
+        h = r[1]["hold"]
+        self.assertEqual((h["before"], h["after"], h["first"], h["intact"]), (60, 16, 16, 0))
+        self.assertGreater(r[1]["overruns"], 0)
+        d = Disc(self.card)                                     # no pause: today's body, no hold
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_FIFO, lw.fifo_params(1, 0, 48, 1200, 0, 1, 30)))
+        d.do("line 12", "sendat 2 " + pat[:100].hex(), "poll 1")
+        d.run()
+        r = [w for w in d.results() if w["probe"] == lw.P_FIFO][0]
+        self.assertNotIn("hold", r["result"]["steps"][0])
+        self.assertEqual(len(r["body"]), 1 + 111)
+
+    def test_seat_stress_times_each_change_of_both_real_seats_and_checks_the_streams(self):
+        """#20 step 2, input stress: a 2-seat SEAT window with both real seats' scripts. Each expected change gets
+        the fields from its pad read (this console's field at the change's run) to the field it was applied and the
+        runs between; a change the stream skipped is FF, one never applied FE; the CRC32 of each seat's distinct
+        values applied, and of our own sent, are the stream checks."""
+        D = 3
+        own = [(0, 0), (5, 1), (7, 0), (9, 2), (15, 0)]
+        peer = [(0, 0), (4, 0x100), (6, 0), (8, 0x200), (11, 0)]
+        rows = []
+        for R in range(30):
+            a = lw.pad_at(own, R - D) if R >= D else 0
+            if R in (12, 13):
+                a = 0                                           # own run 9's change came 2 runs late
+            b = lw.pad_at(peer, R - D) if R >= D else 0
+            if R in (9, 10):
+                b = 0x100                                       # peer run 6's release merged away
+            rows.append(struct.pack(">HH", a, b))
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        ob, pb = lw.pad_changes(own), lw.pad_changes(peer)
+        for blob, data in ((5, ob), (6, pb)):
+            for p in lw.load(SES, blob, data):
+                d.ctrl(p)
+        params = lw.seat_params(0, 30, 5, lw.crc32(ob), seats=2, period=8, silence=20,
+                                stress=dict(peer=1, blob=6, crc=lw.crc32(pb)))
+        d.ctrl(step(2, lw.P_SEAT, params))
+        d.do("line 14")
+        prev = bytes(4)
+        for f, row in enumerate(rows):
+            d.do("sendat %d %s" % (f + 1, sb.ls_pad_reset(sb.ls_down(f, prev, row, 2)).hex()))
+            prev = row
+        d.do("poll 1")
+        d.run()
+        res = [w for w in d.results() if w["probe"] == lw.P_SEAT][0]
+        self.assertEqual(res["status"], 0)
+        st = res["result"]["stress"]
+        self.assertEqual((st["sent_crc"], st["sent_n"]), (lw.change_crc([1, 0, 2, 0]), 4))
+        mine, theirs = st["seats"]
+        self.assertEqual((mine["seat"], theirs["seat"]), (0, 1))
+        self.assertEqual(mine["log"], [(3, 3), (3, 3), (5, 5), (3, 3)])
+        self.assertEqual((mine["crc"], mine["applied"], mine["bad"]), (lw.change_crc([1, 0, 2, 0]), 4, 0))
+        self.assertEqual(theirs["log"], [(3, 3), (lw.STRESS_SKIPPED,) * 2, (3, 3), (3, 3)])
+        self.assertEqual((theirs["crc"], theirs["applied"], theirs["bad"]), (lw.change_crc([0x100, 0x200, 0]), 3, 0))
+        d = Disc(self.card)                                     # the window ends first: FE for what never came
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        for blob, data in ((5, ob), (6, pb)):
+            for p in lw.load(SES, blob, data):
+                d.ctrl(p)
+        d.ctrl(step(2, lw.P_SEAT, lw.seat_params(0, 12, 5, lw.crc32(ob), seats=2, period=8, silence=20,
+                                                 stress=dict(peer=1, blob=6, crc=lw.crc32(pb)))))
+        d.do("line 14")
+        prev = bytes(4)
+        for f, row in enumerate(rows[:12]):
+            d.do("sendat %d %s" % (f + 1, sb.ls_pad_reset(sb.ls_down(f, prev, row, 2)).hex()))
+            prev = row
+        d.do("poll 1")
+        d.run()
+        st = [w for w in d.results() if w["probe"] == lw.P_SEAT][0]["result"]["stress"]
+        self.assertEqual(st["seats"][0]["log"], [(3, 3), (3, 3), (lw.STRESS_NONE,) * 2, (lw.STRESS_NONE,) * 2])
+
     def seat(self, rows, late=(), seats=10, fields=None, changes=(), period=8):
         """A SEAT window fed the helper's bundles, each sent a field before its run (late: those runs' bundles go five
         fields late; the line is one byte stream, so the bundles behind one wait for it, then come at once)."""
@@ -700,6 +791,26 @@ class Steps(unittest.TestCase):
             self.assertIn("1 DISC: ran 2, status ok 2, unacked 0", rows)
             self.assertIn("%d HELPER CHECK: %d of %d attempts passed" % (colour, done, steps), rows)
             self.assertTrue(all(len(r.split(" ", 1)[1]) <= 40 for r in rows), rows)
+
+    def test_the_summary_screen_shows_the_helpers_measurements(self):
+        """#20 step 2: END's params carry the helper's summary lines after its counts; the disc draws them under its
+        own lines, readable off a TV, and the STEP record keeps them on the card."""
+        lines = ["RTT ms modem A med 95 p95 120", "HOLDS UP TO 10800 B", "INPUT 30 changes/s intact YES"]
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(4, lw.P_END, lw.end_params(1, 1, lines)))
+        d.do("poll 2", "draw")
+        d.ctrl(lw.grant(SES, 4, 3000))
+        d.do("poll 2")
+        d.run()
+        rows = [r.split(" ", 1)[1] for r in (v for k, v in d.lines if k == "ROW")]
+        for l in lines:
+            self.assertIn("0 " + l, rows)
+        self.assertIn("4 HELPER CHECK: 1 of 1 attempts passed", rows)
+        self.assertTrue(all(len(r.split(" ", 1)[1]) <= 40 for r in rows), rows)
+        rec = [p for t, p in lw.records(self.record())[0] if t == lw.R_STEP]
+        self.assertTrue(any(lines[1].encode() in p for p in rec))
 
     def test_fields_missed_is_signed(self):
         """R13: the interrupt's count less the polled count, an i16: negative when the polled count is ahead."""

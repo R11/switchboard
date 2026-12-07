@@ -52,6 +52,9 @@ DIAL_BUDGET = 90
 AA_FIELDS, MATRIX_FIELDS = 180 * 60, 60 * 60
 SEAT_FIELDS = 300 * 60
 FIFO = dict(start_bps=480, step_bps=120, steps=8, fields_per_step=120, most=48)
+# the long pause (#20 step 2): 16 to 60 B a field offered in six steps; each reads 1 s, stops reading for 3 s, then
+# drains 8 s with the helper silent, so what it reads after the pause is what the path held
+HOLD = dict(start_bps=960, step_bps=528, steps=6, fields_per_step=720, most=48, pause_at=60, pause=180)
 # S6/S7 (lab_game.py, agreed on #20 at 19:03Z): the disc, its recording (<id>.lsrec in --lab-recordings) and the frame
 # every console stops at (None: the recording's end). S6 stops 1800 frames (30 s) past 7DCCCA07's split at 4160. The
 # budget covers the front's return, two disc loads, the game and linktest's return.
@@ -122,6 +125,13 @@ def plan(lab, which, session):
         total = p["steps"] * p["fields_per_step"]
         steps.append(ls.Step("S4 FIFO x%d" % reads, 4, lw.P_FIFO, p, budget=int(total / 60.0) + 20,
                              raw_s=total / 60.0))
+    for reads in (1, 2) if not short else (1,):
+        p = dict(HOLD, reads=reads, second_at=1864 if reads == 2 else 0)
+        if short:
+            p.update(steps=2, fields_per_step=240, pause_at=30, pause=60)
+        total = p["steps"] * p["fields_per_step"]
+        steps.append(ls.Step("S4 HOLD x%d" % reads, 4, lw.P_FIFO, p, budget=int(total / 60.0) + 20,
+                             raw_s=total / 60.0, meta=dict(hold=True)))
     steps.append(lab_seats.decode_step(session))
     steps.append(ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=1000), budget=60))
     # the same three with the VBlank-IN interrupt off for the step (R16): C4 with it on and off
@@ -134,6 +144,9 @@ def plan(lab, which, session):
     for seats, mode, delay in (S5_RUNS if not short else S5_RUNS[:1]):
         steps.append(lab_seats.seat_step(lab, session, S5_PROFILE, f(SEAT_FIELDS), seats=seats, mode=mode,
                                          delay=delay or lab_seats.DELAY, name=lab_seats.seat_name(seats, mode, delay)))
+    # the input stress (#20 step 2): both real consoles, a 2-seat window at a fixed delay; never scaled (its script
+    # is 49 s), and short: its first levels only
+    steps.append(lab_seats.stress_step(lab, session, lab_seats.STRESS_FIELDS if not short else 900))
     # S6, S7: real games (EXIT; the game; the disc again, then IDENT)
     if not short:
         for sstep in (6, 7):
@@ -180,10 +193,14 @@ def load_plan(lab, path, full, session, fields):
                                                            delay=lab_seats.DELAY, profile=S5_PROFILE)
         base.update(cfg)
         mode = base.get("mode", "fixed")
-        step = lab_seats.seat_step(lab, session, base.get("profile") or S5_PROFILE,
-                                   old.params["fields"] if old is not None else fields,
-                                   seats=int(base.get("seats") or lab_seats.SEATS), mode=mode,
-                                   delay=int(base.get("delay") or lab_seats.DELAY), name=name)
+        if old is not None and old.meta.get("stress"):     # the input stress: only its fixed delay is settable
+            step = lab_seats.stress_step(lab, session, old.params["fields"],
+                                         delay=int(base.get("delay") or lab_seats.STRESS_DELAY), name=name)
+        else:
+            step = lab_seats.seat_step(lab, session, base.get("profile") or S5_PROFILE,
+                                       old.params["fields"] if old is not None else fields,
+                                       seats=int(base.get("seats") or lab_seats.SEATS), mode=mode,
+                                       delay=int(base.get("delay") or lab_seats.DELAY), name=name)
         if old is not None:
             keep.add(name)
             over[name] = step

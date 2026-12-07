@@ -80,6 +80,14 @@ def record(path, event, now):
         f.write(u"%s\n" % json.dumps(event, sort_keys=True))
 
 
+def _note(path, event, now):
+    """record, never fatal: the answer goes on whatever the log does."""
+    try:
+        record(path, event, now)
+    except Exception:
+        log.exception("lab: could not log %s", event.get("ev"))
+
+
 def send_alone(ser, cmd, clock, sleep, limit=3.0):
     """One command, its reply lines until OK or ERROR (or limit s): ("OK" | "ERROR" | "TIMEOUT", lines)."""
     ser.write(cmd.encode("ascii") + b"\r\n")
@@ -140,7 +148,12 @@ def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep
                            clock())
             except Exception:
                 log.exception("lab: sending the setup %s failed; answering anyway", c["setup"])
-        return orig_answer(self)
+        if c is None:
+            return orig_answer(self)
+        _note(out_path, dict(ev="answer", setup=c["setup"]), clock())       # #20 step 2: ATA to CONNECT, timed
+        ok = orig_answer(self)
+        _note(out_path, dict(ev="answered", setup=c["setup"], connect=bool(ok)), clock())
+        return ok
 
     cls.modem_answer = modem_answer
 

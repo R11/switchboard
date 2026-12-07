@@ -35,7 +35,9 @@ $SBEMU --help >/dev/null && echo "sbemu ok"
 Post the `aether-lab-mode` commit with the results. Both helpers must run this same `sbhelper.py` (the S0 gate compares
 their md5s).
 
-The plan file: the full S0-S8. S5 is 10 seats, then 4, each with the delay adaptive, fixed 12 and fixed 15.
+The plan file: the full S0-S8. S4 has the long pause (S4 HOLD x1 and x2: 16 to 60 B a field, 3 s with nothing read,
+then 8 s draining). S5 is 10 seats, then 4, each with the delay adaptive, fixed 12 and fixed 15, then the input stress
+(both consoles, 2 seats, lockstep at fixed delay 8, 70 s). The END screen shows the measurements on both TVs.
 
 ```sh
 cat > "$LAB/plan.json" <<'EOF'
@@ -49,13 +51,14 @@ cat > "$LAB/plan.json" <<'EOF'
  "S2 dial v32b #1", "S2 line v32b #1", "S2 dial v32b #2", "S2 line v32b #2",
  "S2 dial default_raw #1", "S2 line default_raw #1",
  "S3 dial default", "S3 A/A line",
- "S4 FIFO x1", "S4 FIFO x2", "S4 DECODE", "S4 XOR", "S4 FIFO x1 irq off", "S4 DECODE irq off", "S4 XOR irq off",
+ "S4 FIFO x1", "S4 FIFO x2", "S4 HOLD x1", "S4 HOLD x2", "S4 DECODE", "S4 XOR",
+ "S4 FIFO x1 irq off", "S4 DECODE irq off", "S4 XOR irq off",
  "S5 10 seats adaptive", "S5 10 seats fixed 12", "S5 10 seats fixed 15",
- "S5 4 seats adaptive", "S5 4 seats fixed 12", "S5 4 seats fixed 15",
+ "S5 4 seats adaptive", "S5 4 seats fixed 12", "S5 4 seats fixed 15", "S5 input stress",
  "S6 EXIT to SBWH4", "S7 EXIT to SBBOMB",
  "S8 dial default", "S8 A/A line", "S8 END"]
 EOF
-python3 -c "import json; print(len(json.load(open('$LAB/plan.json'))), 'steps')"     # 50 steps
+python3 -c "import json; print(len(json.load(open('$LAB/plan.json'))), 'steps')"     # 53 steps
 ```
 
 The steps run in the plan's own order whatever the file's (S2's setups shuffled by the session). S6 and S7 run only
@@ -152,7 +155,7 @@ MiSTer's SD card). If B reaches S0 first, its IDENT waits for that, then goes on
    `online/SBLINK/SBLINK.cue`.
 
 A waits for B before S0 (its events say `waiting_for_peer`). Each screen then shows `LAB session …` and the step
-running. Leave both alone until the summary screen (S8 END): about 70 minutes, plus retries at the end. Button B on
+running. Leave both alone until the summary screen (S8 END): about 75 minutes, plus retries at the end. Button B on
 either pad aborts the running step; nothing else on the pads is needed.
 
 Progress (Mac; the lab log is written at each step's end, so a running step shows when it is over):

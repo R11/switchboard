@@ -25,6 +25,8 @@ void lab_echo_fields(int rtt);
 void lab_poll(void);
 /* Rows for the screen in lab mode (r: first row; returns rows used). */
 int  lab_draw(int r);
+/* END ran: the summary takes the whole screen (lab_draw from row 0). */
+int  lab_final(void);
 /* Pad presses in lab mode: B aborts the step; true when taken (nothing else acts on them). */
 bool lab_input(uint16_t in);
 /* The call ended (DCD low) or a new call reached the stream. */

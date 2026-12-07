@@ -32,6 +32,10 @@ CPU_EVERY_S = 10.0
 LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP = 0x11, 0x12, 0x13
 DRIFT_MAX_PPM = 50.0        # R2: the Pis' clocks may drift apart this fast over the run, else it is flagged
 H1_WINDOWS = 20             # the run's H1 probes in this many windows; the drift is fitted to each window's minima
+OVER_TIME_S = 60.0          # the round trip's distribution over time: one row a minute (#20 step 2)
+FIELD_NS = 1e9 * 1001 / 60000       # a Saturn field (NTSC), nominal: S-stamps in ns for the modem leg's split; the
+TICK_NS = 1e9 * 128 / 28636360      # console's own rate against the helper's clock is the fit's drift (C5)
+TX_KEEP = 4096              # B5 tx stamps kept for the echo that comes back in a later B5
 
 
 class Stamps:
@@ -47,6 +51,12 @@ class Stamps:
         self.line = None            # the running LINE step's numbers
         self.cpu_prev = None
         self.h1 = array.array("q")  # every echo: our H at the send, theirs at the receive and the echo, ours back
+        # the modem leg, all session (#20 step 2): every round trip (H at its end, ns; source 0 PONG, 1 LINE's B5/B6),
+        # and LINE's (S tx, H in, H echo, S rx) for its per-direction variation, as H1's
+        self.modem = array.array("q")
+        self.modem_dir = array.array("q")
+        self.tx = {}                # B5 seq -> (its tx field unwrapped, frt, H when it came)
+        self.field_ref = None
 
     # ---- the LINE step ----
 
@@ -82,6 +92,7 @@ class Stamps:
                     ln["rx_peer"] += 1
         lab.log.write("stamps", ev="up", seq=v["seq"], tx=list(v["tx"]), size=total,
                       rx=[v["src"], v["rx_seq"], v["rx"][0], v["rx"][1]], h2=h2, w2=w2)
+        self._modem_line(v, h2)
         s = lab.session
         if s is not None and not s.holding():
             echo = lw.b6(v["seq"])          # 5 bytes, as labdrive: B5 + B6 + B7 at a field each fit 1440 B/s
@@ -95,6 +106,62 @@ class Stamps:
                 lab.log.write("stamps", ev="fwd", seq=v["seq"], h3=lab.mono_ns(), w3=w3)
                 if ln is not None:
                     ln["fwd"] += 1
+
+    # ---- the modem leg (#20 step 2): its round trip all session, and LINE's per-direction variation ----
+
+    def _unwrap(self, low):
+        self.field_ref = lw.unwrap16(low, self.field_ref if self.field_ref is not None else low)
+        return self.field_ref
+
+    def _modem_line(self, v, h2):
+        """A B5: keep its tx stamp; its rx (src 0) says when our B6 echo of an earlier one was read, so that one's
+        round trip is the Saturn's own span, and its four stamps go to the per-direction fit."""
+        f = self._unwrap(v["tx"][0])
+        self.tx[v["seq"]] = (f, v["tx"][1], h2)
+        if len(self.tx) > TX_KEEP:
+            for k in list(self.tx)[:len(self.tx) - TX_KEEP]:
+                del self.tx[k]
+        if v["src"] != 0:
+            return
+        sent = self.tx.pop(v["rx_seq"], None)
+        if sent is None:
+            return
+        rf = lw.unwrap16(v["rx"][0], f)
+        s_tx = int(sent[0] * FIELD_NS + sent[1] * TICK_NS)
+        s_rx = int(rf * FIELD_NS + v["rx"][1] * TICK_NS)
+        if s_rx <= s_tx:
+            return
+        self.modem.extend((h2, s_rx - s_tx, 1))
+        self.modem_dir.extend((s_tx, sent[2], sent[2], s_rx))
+
+    def on_pong(self, rtt_ns):
+        """lab_session: a PONG's round trip (the disc's hold taken out), between steps all session."""
+        if rtt_ns > 0:
+            self.modem.extend((self.lab.mono_ns(), int(rtt_ns), 0))
+
+    def modem_recent(self, window_s, least):
+        """The median of the modem leg's round trips (s) over the last window_s, or None with fewer than least."""
+        a, since = self.modem, self.lab.mono_ns() - int(window_s * 1e9)
+        v = sorted(a[i + 1] for i in range(0, len(a), 3) if a[i] >= since)
+        return v[len(v) // 2] / 1e9 if len(v) >= least else None
+
+    def modem_summary(self):
+        """The modem leg (this console and its helper): the round trip's stats, jitter and its distribution over
+        time from every sample (PONG and LINE), each source's count, and LINE's per-direction variation
+        (h1_analysis on the Saturn's and the helper's stamps: the drift is the console's field clock against the
+        helper's, C5; no absolute one-way delay)."""
+        a = self.modem
+        t, v = list(a[0::3]), list(a[1::3])
+        out = leg_stats(t, v)
+        out["sources"] = dict(pong=sum(1 for x in a[2::3] if x == 0), line=sum(1 for x in a[2::3] if x == 1))
+        d = self.modem_dir
+        if len(d) >= 4:
+            sp = h1_analysis((d[i], d[i + 1], d[i + 2], d[i + 3]) for i in range(0, len(d), 4))
+            sp.pop("valid", None)
+            sp.pop("why", None)
+            sp.pop("drift_max_ppm", None)
+            out["line_split"] = sp
+        return out
 
     # ---- the peer ----
 
@@ -233,7 +300,35 @@ def _pct(v, q):
 def _ms_stats(v):
     v = sorted(v)
     return dict(min=round(v[0] / 1e6, 3), p50=round(_pct(v, 0.5) / 1e6, 3), p90=round(_pct(v, 0.9) / 1e6, 3),
-                p99=round(_pct(v, 0.99) / 1e6, 3), max=round(v[-1] / 1e6, 3))
+                p95=round(_pct(v, 0.95) / 1e6, 3), p99=round(_pct(v, 0.99) / 1e6, 3), max=round(v[-1] / 1e6, 3))
+
+
+def jitter_ms(v):
+    """The mean change between consecutive round trips (ns in, ms out): RFC 3550's D, unsmoothed."""
+    if len(v) < 2:
+        return None
+    return round(sum(abs(v[i] - v[i - 1]) for i in range(1, len(v))) / (len(v) - 1) / 1e6, 3)
+
+
+def over_time(t, v, every_s=OVER_TIME_S):
+    """The round trip's distribution over time: [s from the first sample, n, min, median, p95, max ms] a window."""
+    if not t:
+        return []
+    t0, rows, cur = t[0], [], {}
+    for x, y in zip(t, v):
+        cur.setdefault(int((x - t0) / 1e9 // every_s), []).append(y)
+    for k in sorted(cur):
+        w = sorted(cur[k])
+        rows.append([int(k * every_s), len(w), round(w[0] / 1e6, 2), round(_pct(w, 0.5) / 1e6, 2),
+                     round(_pct(w, 0.95) / 1e6, 2), round(w[-1] / 1e6, 2)])
+    return rows
+
+
+def leg_stats(t, v):
+    """A leg's round trips (t: H ns at each, v: ns, in time order): stats, jitter, the distribution over time."""
+    if not v:
+        return dict(samples=0)
+    return dict(samples=len(v), rtt_ms=_ms_stats(v), jitter_ms=jitter_ms(v), over_time=over_time(t, v))
 
 
 def _slope(pts):
@@ -251,6 +346,7 @@ def h1_analysis(samples, windows=H1_WINDOWS, drift_max_ppm=DRIFT_MAX_PPM):
     clocks, fitted to each window's minimum one-way times, is under drift_max_ppm. The far clock's offset cancels in
     every number, so none of them depends on it, and no absolute one-way delay is given."""
     t, up, down, rtt = [], [], [], []
+    samples = sorted(samples)
     for h1, h2, h3, h4 in samples:
         t.append(h1)
         up.append(h2 - h1)              # one way plus the offset
@@ -275,7 +371,8 @@ def h1_analysis(samples, windows=H1_WINDOWS, drift_max_ppm=DRIFT_MAX_PPM):
     mu, md = min(du), min(dd)
     ppm = r * 1e6
     valid = abs(ppm) < drift_max_ppm
-    return dict(samples=n, seconds=round(span / 1e9, 1), rtt_ms=_ms_stats(rtt),
+    return dict(samples=n, seconds=round(span / 1e9, 1), rtt_ms=_ms_stats(rtt), jitter_ms=jitter_ms(rtt),
+                over_time=over_time(t, rtt),
                 up_var_ms=_ms_stats([x - mu for x in du]), down_var_ms=_ms_stats([x - md for x in dd]),
                 drift_ppm=round(ppm, 3), drift_max_ppm=drift_max_ppm, valid=valid,
                 why="" if valid else "the clocks drift %.1f ppm apart (over %.0f): the per-direction variation is "

@@ -12,13 +12,14 @@ What each probe must give (the disc's result, section 9's layouts as labwire dec
   LINE        packets both ways; round trips (n > 0, min <= median <= p90 <= p99 <= max); stamped: B5s came, and
               each was echoed (and forwarded, with a lab peer)
   DIAL        a CONNECT line, the ATD -> CONNECT time, one answer per command; the call back (L8) timed
-  FIFO        every step's numbers, and bytes taken at the first step
+  FIFO        every step's numbers, and bytes taken at the first step; with a pause (S4 HOLD) each step's hold counts
   DECODE      frames, and the disc's CRC32 the helper's
   XOR         every group repaired correctly
   SEAT        runs applied and close to the fields asked; hashes every period, the last ones the helper's; the
               helper's release log; the stalls joined by leg (W7); W4 exactly 0; with a lab peer, the rows the
               same as its helper's on the runs both released (at least XCHECK_SHARE of the fields), its seat never
-              virtual, and no delay change after its first row went out
+              virtual, and no delay change after its first row went out; the input stress: the disc's counts for
+              both real seats, and the helper's report on them
   END         the totals
 """
 
@@ -145,6 +146,8 @@ class Checker:
                 p.append("the first FIFO step took nothing")
             if not any(run.helper.get("fifo_sent") or [0]):
                 p.append("the helper sent no pattern")
+            if run.params.get("pause") and any("hold" not in s for s in steps):
+                p.append("a pause in the params, but no hold counts from the disc")
         elif probe == lw.P_DECODE:
             if not r.get("frames"):
                 p.append("DECODE decoded no frames")
@@ -196,6 +199,12 @@ class Checker:
                 p.append("%s: this console's rows from run %d are not the lab host's" % (x["why"], x["run"]))
             if "stall_legs" not in h:
                 p.append("stalls not joined by leg (W7)")
+            if run.params.get("stress"):            # the input stress: the disc's tail, both real seats timed
+                st = r.get("stress") or {}
+                if len(st.get("seats") or []) != 2:
+                    p.append("an input stress window without the disc's stress counts")
+                elif not h.get("stress"):
+                    p.append("no input stress report")
         elif probe == lw.P_END:
             if not r:
                 p.append("END carried no totals")

@@ -73,12 +73,24 @@ const uint8_t* lab_blob(uint8_t id, uint32_t crc, int* len, uint16_t* missing)
 
 #define FIFO_HIST 49
 #define FIFO_STEP (4 + 4 + 2 + 2 + 1 + 2 * FIFO_HIST)
+#define HOLD_STEP 15                 /* a pause's tail per step: before, after, intact u32, first u8, drain u16 */
+#define HOLD_MAX  16
+
+/* The long pause (#20 step 2): pause_at u16 and pause u16 after irq. Each rate step reads for pause_at fields, reads
+ * nothing for pause fields, then drains to the step's end; the helper sends only until the pause ends. */
+static uint16_t s_pause_at, s_pause;
+static struct { uint32_t before, after, intact; uint16_t drain; uint8_t first, lossy, resumed; } s_hold[HOLD_MAX];
 
 int lab_fifo_check(const uint8_t* p, int n, uint8_t* flags)
 {
     if (n < 11) return LAB_BAD_PARAMS;
     if ((p[0] != 1 && p[0] != 2) || !p[3] || p[3] > 48 || !p[8] || !lw_get16(p + 9) ||
         1 + p[8] * FIFO_STEP > LAB_BODY_MAX)
+        return LAB_BAD_PARAMS;
+    s_pause_at = n >= 16 ? lw_get16(p + 12) : 0;
+    s_pause = n >= 16 ? lw_get16(p + 14) : 0;
+    if (s_pause && (p[8] > HOLD_MAX || (uint32_t)s_pause_at + s_pause >= lw_get16(p + 9) ||
+                    1 + p[8] * (FIFO_STEP + HOLD_STEP) > LAB_BODY_MAX))
         return LAB_BAD_PARAMS;
     *flags = LAB_ACK_RAW;
     return LAB_OK;
@@ -104,7 +116,7 @@ static uint8_t s_prev;
 static uint32_t s_last_byte;
 static uint16_t s_read_at;
 
-static void fifo_read(const saturn_uart16550_t* u, fifo_step_t* s, int most)
+static int fifo_read(const saturn_uart16550_t* u, fifo_step_t* s, int most)
 {
     int k = 0;
     uint16_t now = labclk_frt(), gap = (uint16_t)(now - s_read_at);
@@ -123,6 +135,24 @@ static void fifo_read(const saturn_uart16550_t* u, fifo_step_t* s, int most)
     s->taken += (uint32_t)k;
     s->hist[k]++;
     if (k > s->most) s->most = (uint8_t)k;
+    return k;
+}
+
+/* A read at field w of rate step i: none in the pause; after it, what the path held, intact up to the first read
+ * that saw a gap or an overrun, and the fields until the first read that found nothing (the backlog drained). */
+static void fifo_take(const saturn_uart16550_t* u, fifo_step_t* s, int most, int i, uint32_t w)
+{
+    if (!s_pause) { (void)fifo_read(u, s, most); return; }
+    if (w >= s_pause_at && w < (uint32_t)s_pause_at + s_pause) return;
+    uint32_t lost = s->lost, ovr = s->ovr;
+    int k = fifo_read(u, s, most);
+    if (i >= HOLD_MAX) return;
+    if (w < s_pause_at) { s_hold[i].before += (uint32_t)k; return; }
+    if (!s_hold[i].resumed) { s_hold[i].resumed = 1; s_hold[i].first = (uint8_t)k; }
+    s_hold[i].after += (uint32_t)k;
+    if (s->lost != lost || s->ovr != ovr) s_hold[i].lossy = 1;
+    if (!s_hold[i].lossy) s_hold[i].intact += (uint32_t)k;
+    if (!k && s_hold[i].drain == 0xFFFF) s_hold[i].drain = (uint16_t)(w - s_pause_at - s_pause);
 }
 
 int lab_fifo_run(const uint8_t* p, int* len)
@@ -135,29 +165,34 @@ int lab_fifo_run(const uint8_t* p, int* len)
     uint16_t t;
     int status = LAB_OK, o = 1, second = 0, i = 0;
     memset(&s, 0, sizeof(s));
+    memset(s_hold, 0, sizeof(s_hold));
+    for (int h = 0; h < HOLD_MAX; h++) s_hold[h].drain = 0xFFFF;
     s_prev = 0;
     labclk_next_field();
     f0 = cur = lab_fields;
     s_last_byte = f0;
     s_read_at = labclk_frt();
-    fifo_read(u, &s, most);
+    fifo_take(u, &s, most, 0, 0);
     second = reads == 2;
     for (;;) {
         if ((status = lab_raw_service())) break;
         labclk_now(&field, &t);
+        uint32_t w = (field - f0) % per;
         if (field != cur) {
             cur = field;
             if (s.ovr_now) { s.ovr_fields++; s.ovr_now = 0; }
             int k = (int)((field - f0) / per);
+            if (i < k) s_last_byte = field;                 /* a new rate step: its sender starts again */
             for (; i < k && i < steps; i++) { fifo_put(&s, &o); memset(&s, 0, sizeof(s)); }
             if (i >= steps) break;
-            fifo_read(u, &s, most);
+            fifo_take(u, &s, most, i, w);
             second = reads == 2;
         } else if (second && t >= off) {
             second = 0;
-            fifo_read(u, &s, most);
+            fifo_take(u, &s, most, i, w);
         }
-        if (field - s_last_byte >= 3u * g_fps) break;
+        /* silence ends the window only while the helper sends: with a pause, before it */
+        if ((!s_pause || w < s_pause_at) && field - s_last_byte >= 3u * g_fps) break;
     }
     if (i < steps) {
         if (s.ovr_now) s.ovr_fields++;
@@ -165,6 +200,13 @@ int lab_fifo_run(const uint8_t* p, int* len)
         i++;
     }
     lab_body[0] = (uint8_t)i;
+    for (int h = 0; s_pause && h < i; h++) {
+        lw_put32(lab_body, &o, s_hold[h].before);
+        lw_put32(lab_body, &o, s_hold[h].after);
+        lw_put32(lab_body, &o, s_hold[h].intact);
+        lab_body[o++] = s_hold[h].first;
+        lw_put16(lab_body, &o, s_hold[h].drain);
+    }
     *len = o;
     lt_svc_rebase();
     return status;

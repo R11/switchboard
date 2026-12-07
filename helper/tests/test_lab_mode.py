@@ -33,6 +33,7 @@ import lab_mode  # noqa: E402
 import lab_seats  # noqa: E402
 import lab_session as ls  # noqa: E402
 import lab_stamps  # noqa: E402
+import lab_summary  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 with open(os.path.join(REPO, "games.json"), encoding="utf-8") as _f:
@@ -231,7 +232,8 @@ class Retries(LabCase):
                        plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line, ls.Step("S8 END", 8, lw.P_END, retry=False)])
         self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
         end = [st for st in b.disc.steps.values() if st["probe"] == lw.P_END][0]
-        self.assertEqual(end["params"], dict(done=1, steps=2))
+        self.assertEqual((end["params"]["done"], end["params"]["steps"]), (1, 2))
+        self.assertTrue(end["params"]["lines"][0].startswith("MEASURED"))     # and the measurements (#20 step 2)
 
     def test_a_retried_line_dials_its_setup_again_first(self):
         dial, line = self.unit()
@@ -577,7 +579,7 @@ class Faults(LabCase):
         self.assertFalse(checks[1]["checked"])                       # no RESULT: the checker never saw it
         self.assertIn("no RESULT by the budget", checks[1]["problems"][0])
         end = b.lab.session.history[-1]
-        self.assertEqual(end.params, dict(done=1, steps=2))          # the screen's: the check entries before END
+        self.assertEqual((end.params["done"], end.params["steps"]), (1, 2))  # the screen's: the check entries before END
         summ = json.load(open(os.path.join(b.lab.log.dir, "summary.json")))
         t = summ["before_end"]
         self.assertEqual(t["helper"], dict(attempts=2, passed=1))
@@ -718,6 +720,23 @@ class Peers(LabCase):
         self.assertTrue(sa["has_peer"] and sbb["has_peer"])
         self.assertEqual(sa["crcs"], sbb["crcs"])                   # W6: both consoles got the same runs
         self.assertEqual(sa["watcher_waits"], 0)                    # W4
+
+    def test_two_consoles_input_stress_every_change_in_order_and_on_time(self):
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(None, SES, 3100)],
+                         plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(Lab_B, SES, 3100)])
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        for x, me in ((a, 0), (b, 1)):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
+            rep = x.lab.session.history[1].helper["seats"]["stress"]
+            self.assertTrue(rep["intact"], rep)
+            self.assertEqual(rep["max_changes_per_s"], 60, json.dumps(rep)[:3000])
+            self.assertEqual([s["seat"] for s in rep["seats"]], [me, 1 - me])
+            for s in rep["seats"]:
+                self.assertEqual(s["delay_runs"]["median"], lab_seats.STRESS_DELAY)
+                self.assertEqual(s["applied"], s["changes"])
+        self.assertEqual(a.lab.peer_state["mine"]["label"], "B")
+        self.assertTrue(a.lab.peer_state["mine"]["stress"]["intact"])
+        self.assertTrue(any(l.startswith("INPUT B ") for l in lab_summary.screen(a.lab)))
 
     def s5_pair(self, seat, start=None, cfg=None):
         """Both consoles in one S5 window (A the lab host); start: LS_DELAY for an adaptive one's first delay; cfg: both
@@ -1371,7 +1390,7 @@ class Peers(LabCase):
         orig = lab_seats.SeatRunner.raw_start
 
         def slow_line(self_, run, session, now):
-            self_.lab.line_rtt_s = 0.125
+            self_.start_rtt = lambda: (0.125, "line")       # the window starts from a 125 ms modem round trip
             orig(self_, run, session, now)
         lab_seats.SeatRunner.raw_start = slow_line
         try:
@@ -1380,7 +1399,8 @@ class Peers(LabCase):
         finally:
             lab_seats.SeatRunner.raw_start = orig
         ha = a.lab.session.history[1].helper["seats"]
-        self.assertEqual(ha["rtt_ms"], 125.0)
+        start = next(e for e in a.events("seats") if e.get("ev") == "start")
+        self.assertEqual((start["rtt_ms"], start["rtt_src"]), (125.0, "line"))
         self.assertLess(max([12] + [c["delay"] for c in ha["delay_changes"]]), lab_seats.DELAY_CAP, ha["delay_changes"])
         self.assertFalse([e for e in a.events("seats") if e.get("ev") == "delay" and "put back" in e.get("why", "")])
         self.assertLess(ha["late_runs"], 100, ha["late_first"][:5])
@@ -1595,6 +1615,129 @@ class Peers(LabCase):
         self.run_until(lambda: a.lab.stopped and b.lab.stopped, 60)
         self.assertIn("the two consoles differ: sbhelper.py md5", a.lab.stopped)
         self.assertTrue(b.lab.stopped)
+
+
+class Measure(LabCase):
+    """#20 step 2: the long-pause hold, the input stress, the legs apart, connect time and the END screen."""
+
+    def test_the_short_plan_measures_hold_stress_legs_and_connect_and_shows_them_at_end(self):
+        b = self.bench()
+        with open(os.path.join(b.dir, "out.jsonl"), "w") as f:     # the answer wrapper's ATA -> CONNECT for S3's call
+            for ev, t in (("answer", 100.0), ("answered", 114.5)):
+                f.write(json.dumps(dict(ev=ev, setup="S3-default", t=t, connect=True)) + "\n")
+        self.assertTrue(self.run_until(ended(b), 500), b.outcomes())
+        got = {n: o for n, a, o in b.outcomes()}
+        self.assertEqual((got.get("S4 HOLD x1"), got.get("S5 input stress")), ("done", "done"), b.outcomes())
+        m = json.load(open(os.path.join(b.lab.log.dir, "summary.json")))["measure"]
+        # the hold: the fake path holds every byte, so each rate step is HOLD, and what the disc read after the pause
+        # is what the helper sent in it (and the bytes still on the modem leg when it began), the helper silent after
+        h = m["hold"][0]
+        self.assertEqual((h["reads"], h["verdicts"]), (1, ["HOLD"]), h)
+        for k, row in enumerate(h["steps"]):
+            rate = row["offered_per_field"]
+            self.assertGreater(row["sent_before"], 0)
+            # every byte sent is read: before the pause, or after it (the pause's, and those still on the way)
+            self.assertEqual(row["read_before"] + row["held"], row["sent_before"] + row["sent_pause"], row)
+            self.assertTrue(row["sent_pause"] <= row["held"] <= row["sent_pause"] + 8 * rate, row)
+            self.assertEqual(row["intact"], row["held"])
+        self.assertEqual(h["holds_up_to"], max(r["held"] for r in h["steps"]))
+        # the input stress (alone: seat 1 plays its script as a virtual seat): our changes at the fixed delay
+        st = m["stress"]
+        own = next(x for x in st["seats"] if x["own"])
+        self.assertEqual((own["delay_runs"]["median"], st["delay"]), (lab_seats.STRESS_DELAY, lab_seats.STRESS_DELAY))
+        self.assertEqual(own["levels"][0], dict(n=11, applied=11, skipped=0, never=0, late=0))
+        self.assertTrue(st["sent"]["n"] > 0 and sum(lv["never"] for lv in own["levels"]) > 0, st)
+        self.assertFalse(st["intact"])              # 900 fields: the later levels never came
+        # the legs: the modem leg's round trip all session (PONGs and LINE's echoes), and LINE's split by direction
+        leg = m["legs"]["modem"]["A"]
+        self.assertTrue(leg["sources"]["pong"] > 0 and leg["sources"]["line"] > 100, leg["sources"])
+        self.assertTrue(60 <= leg["rtt_ms"]["p50"] <= 110, leg["rtt_ms"])       # the fake's 40 ms each way
+        self.assertTrue(leg["over_time"] and leg["jitter_ms"] is not None)
+        self.assertIn("up_var_ms", leg["line_split"])
+        pongs = [e for e in b.events() if e.get("ev") == "pong" and e.get("rtt_ms") is not None]
+        self.assertTrue(pongs and all(60 <= e["rtt_ms"] <= 110 for e in pongs), pongs[:3])
+        # connect: each DIAL's rate and ATD -> CONNECT
+        self.assertTrue(m["connect"] and all(c["rate"] == 14400 and abs(c["atd_s"] - 1500 * 1001 / 60000.0) < 0.01
+                                             for c in m["connect"]), m["connect"])
+        self.assertEqual([c["answer_s"] for c in m["connect"] if c["answer_s"] is not None], [14.5])
+        # END carried the screen's lines to the disc (and so to its SD record)
+        end = next(x for x in b.disc.steps.values() if x["probe"] == lw.P_END)
+        lines = end["params"]["lines"]
+        self.assertTrue(lines[0].startswith("MEASURED S0123ABC") and len(lines) <= 20, lines)
+        self.assertTrue(any(l.startswith("HOLDS UP TO A x1 ") for l in lines), lines)
+        self.assertTrue(any(l.startswith(" modem A ") for l in lines), lines)
+        self.assertTrue(all(len(l) <= 38 for l in lines))
+        self.assertTrue(any(t == lw.R_STEP and b"HOLDS UP TO" in p for t, p in lw.records(bytes(b.disc.sd))[0]))
+
+    def test_a_dropping_path_is_drop_with_the_intact_bytes_before_the_first_gap(self):
+        res = dict(steps=[dict(taken=900, lost=0, overruns=0, overrun_fields=0, most=17,
+                               hold=dict(before=400, after=500, intact=500, first=48, drain=12)),
+                          dict(taken=700, lost=30, overruns=2, overrun_fields=2, most=48,
+                               hold=dict(before=400, after=300, intact=16, first=16, drain=None))])
+
+        class R:
+            pass
+        r = R()
+        r.step = ls.Step("S4 HOLD x2", 4, lw.P_FIFO, dict(lab_matrix.HOLD, reads=2), meta=dict(hold=True))
+        r.params, r.result, r.outcome = r.step.params, res, "done"
+        r.helper = dict(fifo_hold=dict(sent_before=[400, 400], sent_pause=[500, 900], slow_ms=[0, 80.0],
+                                       slowed_at=[None, 75.0], shed=[0, 0]))
+
+        class L:
+            session = type("S", (), dict(history=[r]))
+        rows = lab_summary.hold_rows(L)
+        self.assertEqual([x["verdict"] for x in rows[0]["steps"]], ["HOLD", "DROP"])
+        self.assertEqual((rows[0]["holds_up_to"], rows[0]["drops_after"], rows[0]["slowed"]), (500, 16, True))
+        self.assertEqual(rows[0]["steps"][1]["offered_per_field"], round((960 + 528) / 60.0, 1))
+
+    def test_the_stress_report_finds_the_first_level_that_merged_dropped_or_came_late(self):
+        mine, lv = lab_seats.stress_script(SES, 0)
+        theirs, lv1 = lab_seats.stress_script(SES, 1)
+        self.assertTrue(len(mine) - 1 <= lab_seats.STRESS_LOG and max(r for r, _ in mine) < lab_seats.STRESS_FIELDS)
+        self.assertEqual(sorted(set(lv)), list(range(len(lab_seats.STRESS_LEVELS))))
+        vals0, vals1 = [v for _, v in mine[1:]], [v for _, v in theirs[1:]]
+        self.assertNotEqual(vals0, vals1)
+        D = 8
+        log0 = [(D, D)] * len(vals0)
+        log1 = [(D, D)] * len(vals1)
+        first4 = lv1.index(4)
+        log1[first4] = (lw.STRESS_SKIPPED,) * 2             # level 4 (15/s): one change merged away
+        log0[lv.index(3) + 2] = (D + 2, D + 2)              # level 3 (10/s): one change two runs late
+        res = dict(stress=dict(sent_crc=lw.change_crc(vals0), sent_n=len(vals0), seats=[
+            dict(seat=0, crc=lw.change_crc(vals0), applied=len(vals0), bad=0, log=log0),
+            dict(seat=1, crc=lw.change_crc(vals1[:first4] + vals1[first4 + 1:]), applied=len(vals1) - 1, bad=0,
+                 log=log1)]))
+        rep = lab_seats.stress_report(res, SES, D)
+        self.assertEqual(rep["max_changes_per_s"], lab_seats.STRESS_LEVELS[2])
+        self.assertEqual(rep["clean_levels"][:5], [True, True, True, False, False])
+        self.assertFalse(rep["intact"])
+        self.assertEqual([x["intact"] for x in rep["seats"]], [True, False])
+        self.assertEqual(rep["seats"][1]["levels"][4]["skipped"], 1)
+        self.assertEqual(rep["seats"][0]["levels"][3]["late"], 1)
+        self.assertTrue(rep["sent"]["ok"])
+        self.assertEqual(rep["seats"][0]["delay_fields"]["median"], D)
+        clean = dict(res, stress=dict(res["stress"], seats=[
+            dict(seat=0, crc=lw.change_crc(vals0), applied=len(vals0), bad=0, log=[(D, D)] * len(vals0)),
+            dict(seat=1, crc=lw.change_crc(vals1), applied=len(vals1), bad=0, log=[(D, D)] * len(vals1))]))
+        rep = lab_seats.stress_report(clean, SES, D)
+        self.assertEqual((rep["max_changes_per_s"], rep["intact"]), (60, True))
+        self.assertEqual(rep["seats"][1]["delay_fields"]["p95"], D)
+        clean["stress"]["seats"][1]["log"][lv1.index(6)] = (D + 3, D)       # a 3-field stall before one: late
+        rep = lab_seats.stress_report(clean, SES, D)
+        self.assertEqual((rep["max_changes_per_s"], rep["intact"]), (lab_seats.STRESS_LEVELS[5], True))
+        self.assertEqual(rep["seats"][1]["levels"][6]["late"], 1)
+
+    def test_h1_and_the_modem_leg_give_p95_jitter_and_the_distribution_over_time(self):
+        t = [i * 50_000_000 for i in range(4000)]               # 200 s at 20 Hz
+        v = [(20 + (i % 7)) * 1_000_000 for i in range(4000)]
+        out = lab_stamps.leg_stats(t, v)
+        self.assertEqual(out["rtt_ms"]["p95"], 26.0)
+        self.assertAlmostEqual(out["jitter_ms"], sum(abs(v[i] - v[i - 1]) for i in range(1, 4000)) / 3999 / 1e6, 3)
+        self.assertEqual([r[0] for r in out["over_time"]], [0, 60, 120, 180])
+        self.assertEqual(out["over_time"][0][1], 1200)
+        h1 = lab_stamps.h1_analysis((x, x + 5_000_000, x + 5_100_000, x + y) for x, y in zip(t, v))
+        self.assertIn("p95", h1["rtt_ms"])
+        self.assertTrue(h1["over_time"] and h1["jitter_ms"] is not None)
 
 
 class _LinksOnly:
@@ -1927,6 +2070,50 @@ class AdaptRules(unittest.TestCase):
         r._adapt(r.st, self.R if at is None else at, 1.0)
         return r.st["sched"][-1][1]
 
+    def test_s5_starts_from_the_measured_modem_leg_and_its_waits_move_it_by_the_hosts_rule(self):
+        """R11, #20 22:01Z: S5's adaptive model takes the modem leg's round trip as measured all session, not the LINE
+        step's one value: a window starts from its recent median (the PONGs and LINE echoes before it), and each wait
+        of the console moves it as the room host's _waited does (sbhelper): 0.8/0.2 smoothing, a wait over
+        LS_SPIKE_X round trips a spike kept out until such waits have gone on LS_SPIKE_S, and after LS_RTT_STALE_S
+        the lower of the two."""
+        r = self.runner()
+        now_ns = [500 * 10 ** 9]
+
+        r.lab.mono_ns = lambda: now_ns[0]
+        r.lab.stamps = lab_stamps.Stamps(r.lab)
+        r.lab.line_rtt_s = 0.2
+        self.assertEqual(r.start_rtt(), (0.2, "line"))                  # nothing measured yet: the LINE step's
+        for i in range(100):                                            # a minute of PONGs at 1 Hz, 90-110 ms
+            r.lab.stamps.modem.extend((now_ns[0] - (100 - i) * 10 ** 9, (90 + i % 21) * 10 ** 6, 0))
+        r.lab.stamps.modem.extend((now_ns[0] - 400 * 10 ** 9, 900 * 10 ** 6, 0))     # long ago: not recent
+        rtt, src = r.start_rtt()
+        self.assertEqual((round(rtt, 3), src), (0.1, "measured"))
+        del r.lab.line_rtt_s
+        r.lab.stamps.modem = lab_stamps.array.array("q")
+        self.assertEqual(r.start_rtt(), (lab_seats.RTT_S, "default"))
+        st = r.st = dict(rtt=0.1, rtt_t=10.0, spike=None, spikes=0, rtt_n=0, sent_at={50: 10.0}, waiting=50,
+                         step="S5 x", nseats=4, mode="adaptive", sched=[(0, 12, 0)], sat_run_full=60)
+        r._rtt_waited(st, 10.12)                                        # an ordinary wait: smoothed in
+        self.assertAlmostEqual(st["rtt"], 0.8 * 0.1 + 0.2 * 0.12)
+        self.assertIsNone(st["waiting"])
+        base = st["rtt"]
+        for t in (11.0, 11.4, 11.8):                                    # spike waits, under LS_SPIKE_S: kept out
+            st["sent_at"][60] = t - 0.3
+            st["waiting"] = 60
+            r._rtt_waited(st, t)
+            self.assertEqual(st["rtt"], base)
+        self.assertEqual(st["spikes"], 3)
+        st["sent_at"][61] = 12.1 - 0.3                                  # still slow past LS_SPIKE_S: the line is slow
+        st["waiting"] = 61
+        r._rtt_waited(st, 12.1)
+        self.assertAlmostEqual(st["rtt"], 0.8 * base + 0.2 * 0.3)
+        slow = st["rtt"]
+        st["sent_at"][70] = 30.0 - 0.09                                 # LS_RTT_STALE_S later: the lower of the two
+        st["waiting"] = 70
+        r._rtt_waited(st, 30.0)
+        self.assertAlmostEqual(st["rtt"], 0.8 * min(slow, 0.09) + 0.2 * 0.09)
+        self.assertEqual(st["rtt_n"], 3)
+
     def test_a_quiet_window_never_lowers_under_a_consoles_ask_until_it_lapses(self):
         r = self.runner()
         self.st(r, have=14, own=dict(ask=10, waits=1, wait_run=self.R - 50, spare=9))
@@ -2043,7 +2230,20 @@ class Pieces(unittest.TestCase):
         order_a = [s.name for s in lab_matrix.plan(None, "full", SES)]
         self.assertEqual(order_a, [s.name for s in steps])          # the same session: the same shuffle
         self.assertNotEqual(order_a, [s.name for s in lab_matrix.plan(None, "full", SES + 1)])
-        # S5 (#20, 19:03Z and 22:58Z): 10 seats then 4, each adaptive, fixed 12, fixed 15, all on the same lines
+        # S5 (#20, 19:03Z and 22:58Z): 10 seats then 4, each adaptive, fixed 12, fixed 15, all on the same lines; then
+        # the input stress (#20 step 2): both real consoles alone in a 2-seat window, lockstep, at a fixed delay
+        stress = by[5].pop()
+        self.assertEqual((stress.name, stress.params["seats"], stress.meta["delay"], stress.meta["lockstep"]),
+                         ("S5 input stress", 2, lab_seats.STRESS_DELAY, True))
+        self.assertEqual(stress.params["stress"]["peer"], 1)
+        self.assertEqual(sorted(stress.blobs), [lab_seats.BLOB_SEAT, lab_seats.BLOB_PEER])
+        # S4's long pause (#20 step 2): x1 and x2, 16 to 60 B a field
+        hold = [s for s in by[4] if s.meta.get("hold")]
+        self.assertEqual([s.name for s in hold], ["S4 HOLD x1", "S4 HOLD x2"])
+        for s in hold:
+            p = s.params
+            self.assertEqual((p["start_bps"] / 60, (p["start_bps"] + (p["steps"] - 1) * p["step_bps"]) / 60), (16, 60))
+            self.assertTrue(p["pause"] >= 180 and p["pause_at"] + p["pause"] < p["fields_per_step"])
         self.assertEqual([s.name for s in by[5]], ["S5 10 seats adaptive", "S5 10 seats fixed 12",
                                                    "S5 10 seats fixed 15", "S5 4 seats adaptive",
                                                    "S5 4 seats fixed 12", "S5 4 seats fixed 15"])

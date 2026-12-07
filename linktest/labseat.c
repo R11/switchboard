@@ -35,6 +35,102 @@ static uint32_t s_log_first, s_hash;
 static int s_log_n;
 static uint16_t s_log_part;
 
+/* Input stress (#20 step 2): both real seats' scripts (ours, the peer's: change lists of {run u32, pad u16}). Each
+ * distinct value a real seat's row applies is matched to its script's next change (a few further on: those between
+ * were skipped, FF); its entry gets the fields from this console's pad read at the change's run to the field it was
+ * applied, and the runs between (FE: never applied). The CRC32 of each seat's applied values, and of ours sent. */
+#define STRESS_LOG  768
+#define STRESS_LOOK 8
+static uint8_t s_stress;
+static uint8_t s_slog[2][STRESS_LOG][2];
+static uint16_t s_readf[64];        /* this console's field (low 16) at each of the last 64 runs' pad read */
+static uint32_t s_sent_crc;
+static uint16_t s_sent_n;
+static struct {
+    const uint8_t* list;
+    int n, at;                      /* entries; the next one whose change is expected */
+    uint32_t crc;
+    uint16_t applied, bad, chg, changes, prev;
+    uint8_t seat;
+} s_st[2];
+
+static uint16_t entry_pad(const uint8_t* l, int k) { return lw_get16(l + 6 * k + 4); }
+static int is_change(const uint8_t* l, int k) { return entry_pad(l, k) != (k ? entry_pad(l, k - 1) : 0); }
+
+static uint32_t crc16be(uint32_t crc, uint16_t v)
+{
+    uint8_t b[2] = { (uint8_t)(v >> 8), (uint8_t)v };
+    return lw_crc32(crc, b, 2);
+}
+
+static void stress_apply(int j, uint16_t v, uint32_t row)
+{
+    __typeof__(s_st[0])* st = &s_st[j];
+    if (v == st->prev) return;
+    st->prev = v;
+    st->crc = crc16be(st->crc, v);
+    st->applied++;
+    for (int e = st->at, c = st->chg, look = 0; e < st->n && look <= STRESS_LOOK; e++) {
+        if (!is_change(st->list, e)) continue;
+        uint32_t r = lw_get32(st->list + 6 * e);
+        if (r > row) break;
+        if (entry_pad(st->list, e) == v) {
+            for (int x = st->chg; x < c && x < STRESS_LOG; x++) s_slog[j][x][0] = s_slog[j][x][1] = 0xFF;
+            uint32_t runs = row - r, f = (uint16_t)((uint16_t)lab_fields - s_readf[r & 63]);
+            if (c < STRESS_LOG) {
+                s_slog[j][c][0] = (uint8_t)(runs >= 64 ? 0xFD : f > 0xFD ? 0xFD : f);
+                s_slog[j][c][1] = (uint8_t)(runs > 0xFD ? 0xFD : runs);
+            }
+            st->at = e + 1;
+            st->chg = (uint16_t)(c + 1);
+            return;
+        }
+        c++;
+        look++;
+    }
+    st->bad++;
+}
+
+static void stress_start(const uint8_t* p, const uint8_t* mine, int mlen)
+{
+    int len;
+    uint16_t miss;
+    s_stress = s_stress && mine;   /* lab_seat_check saw the stress params */
+    s_sent_crc = 0;
+    s_sent_n = 0;
+    if (!s_stress) return;
+    memset(s_st, 0, sizeof(s_st));
+    memset(s_slog, 0xFE, sizeof(s_slog));
+    s_st[0].list = mine;
+    s_st[0].n = mlen / 6;
+    s_st[0].seat = p[2];
+    s_st[1].list = lab_blob(p[22], lw_get32(p + 23), &len, &miss);
+    s_st[1].n = s_st[1].list ? len / 6 : 0;
+    s_st[1].seat = p[21];
+    for (int j = 0; j < 2; j++)
+        for (int e = 0; e < s_st[j].n; e++) s_st[j].changes = (uint16_t)(s_st[j].changes + is_change(s_st[j].list, e));
+}
+
+static int stress_tail(int o)
+{
+    if (!s_stress) return o;
+    lab_body[o++] = 1;
+    lw_put32(lab_body, &o, s_sent_crc);
+    lw_put16(lab_body, &o, s_sent_n);
+    lab_body[o++] = 2;
+    for (int j = 0; j < 2; j++) {
+        uint16_t n = s_st[j].changes < STRESS_LOG ? s_st[j].changes : STRESS_LOG;
+        lab_body[o++] = s_st[j].seat;
+        lw_put32(lab_body, &o, s_st[j].crc);
+        lw_put16(lab_body, &o, s_st[j].applied);
+        lw_put16(lab_body, &o, s_st[j].bad);
+        lw_put16(lab_body, &o, n);
+        memcpy(lab_body + o, s_slog[j], 2u * n);
+        o += 2 * n;
+    }
+    return o;
+}
+
 static void mark_runs(void);
 
 static unsigned char ls_rd(int r)
@@ -166,6 +262,13 @@ int lab_seat_check(const uint8_t* p, int n, uint8_t* flags, uint16_t* arg)
         !lw_get16(p + 18))
         return LAB_BAD_PARAMS;
     if (p[13] && !lab_blob(p[13], lw_get32(p + 14), &len, arg)) return LAB_BLOB;
+    s_stress = n >= 27 && p[20];
+    if (s_stress) {         /* stress: our script and the peer seat's */
+        if (!p[13] || p[21] >= p[1] || p[21] == p[2]) return LAB_BAD_PARAMS;
+        if (!lab_blob(p[22], lw_get32(p + 23), &len, arg)) return LAB_BLOB;
+    } else if (n >= 21 && p[20]) {
+        return LAB_BAD_PARAMS;
+    }
     *flags = LAB_ACK_RAW;
     return LAB_OK;
 }
@@ -213,6 +316,8 @@ static void apply_run(uint16_t period)
         Z.prev[i] = pad;
     }
     s_hash = lw_crc32(s_hash, row, sizeof(row));
+    if (s_stress)
+        for (int j = 0; j < 2; j++) stress_apply(j, ls_pad_of(s_st[j].seat), r);
     if ((r + 1) % period == 0) {
         Z.last8[Z.hashes & 7] = s_hash;
         if (Z.hashes < HASHES) { int o = (int)Z.hashes * 4; lw_put32(s_hash_list, &o, s_hash); }
@@ -308,7 +413,7 @@ static int seat_body(uint8_t seats, uint8_t ended)
     lw_put32(lab_body, &o, 0);
     lab_body[o++] = Z.resets;
     lab_body[o++] = ended;
-    return o;
+    return stress_tail(o);
 }
 
 int lab_seat_run(const uint8_t* p, int* len)
@@ -320,6 +425,7 @@ int lab_seat_run(const uint8_t* p, int* len)
     const uint8_t* pads = p[13] ? lab_blob(p[13], lw_get32(p + 14), &plen, &miss) : 0;
     uint16_t t;
     memset(&Z, 0, sizeof(Z));
+    stress_start(p, pads, plen);
     s_hash = 0;
     s_log_n = 0;
     s_log_part = 0;
@@ -339,6 +445,8 @@ int lab_seat_run(const uint8_t* p, int* len)
             if (f - Z.last_byte >= silence) { ended = 1; break; }
             seat_read();
             S.local = pads ? lw_pad_at(pads, plen, S.run) : 0;
+            s_readf[S.run & 63] = (uint16_t)f;
+            if (s_stress && S.local != Z.local_prev) { s_sent_crc = crc16be(s_sent_crc, S.local); s_sent_n++; }
             Z.sent_presses += (uint32_t)bits((uint16_t)(S.local & ~Z.local_prev));
             Z.local_prev = S.local;
             uint32_t tx = Z.tx, uf;

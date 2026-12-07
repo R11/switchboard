@@ -140,9 +140,13 @@ def dial_params(setup, ec, comp, mod, rep, cmds):
     return out
 
 
-def fifo_params(reads, second_at, most, start_bps, step_bps, steps, fields_per_step, irq=1):
-    """irq (FIFO, DECODE, XOR): 1 the VBlank-IN interrupt counts fields, 0 the polled count only for this step."""
-    return struct.pack(">BHBHHBHB", reads, second_at, most, start_bps, step_bps, steps, fields_per_step, irq)
+def fifo_params(reads, second_at, most, start_bps, step_bps, steps, fields_per_step, irq=1, pause_at=0, pause=0):
+    """irq (FIFO, DECODE, XOR): 1 the VBlank-IN interrupt counts fields, 0 the polled count only for this step.
+    pause (the hold test, #20 step 2): in each rate step the disc reads for pause_at fields, reads nothing for pause
+    fields, then reads to the step's end; the helper sends only until the pause ends, so every byte read after it is
+    one the path held. 0: no pause (today's FIFO, the same bytes)."""
+    out = struct.pack(">BHBHHBHB", reads, second_at, most, start_bps, step_bps, steps, fields_per_step, irq)
+    return out + struct.pack(">HH", pause_at, pause) if pause else out
 
 
 def decode_params(seats, blob, crc, repeats, wire=WIRE, padw=2, irq=1):
@@ -176,8 +180,33 @@ def dial_refused(cmd):
 
 
 def seat_params(seat, fields, blob=0, crc=0, seats=10, reads=1, second_at=0, silence=0, period=600, wire=WIRE,
-                padw=2):
-    return struct.pack(">BBBBBHIHBIH", wire, seats, seat, padw, reads, second_at, fields, silence, blob, crc, period)
+                padw=2, stress=None):
+    """stress (the input stress step, #20 step 2): dict(peer, blob, crc), the other real seat and its script's blob,
+    so the disc matches every change of both real seats it applies against the scripts (its tail in the result)."""
+    out = struct.pack(">BBBBBHIHBIH", wire, seats, seat, padw, reads, second_at, fields, silence, blob, crc, period)
+    if stress:
+        out += struct.pack(">BBBI", 1, stress["peer"], stress["blob"], stress["crc"])
+    return out
+
+
+def change_crc(pads):
+    """The CRC32 of a seat's input stream as the stress step checks it: each distinct value in order, 2 bytes big
+    endian, a value equal to the one before not counted (the disc's sent and applied CRCs; the scripts' here)."""
+    crc, prev = 0, 0
+    for v in pads:
+        if v != prev:
+            crc = zlib.crc32(struct.pack(">H", v), crc)
+            prev = v
+    return crc & 0xFFFFFFFF
+
+
+def end_params(done, steps, lines=()):
+    """END's params: the checker's counts, then the summary screen's lines (ASCII, 38 characters at most each)."""
+    out = struct.pack(">HH", min(done, 0xFFFF), min(steps, 0xFFFF))
+    lines = [l.encode("ascii", "replace")[:38] for l in lines][:20]
+    if lines:
+        out += bytes([len(lines)]) + b"".join(bytes([len(l)]) + l for l in lines)
+    return out
 
 
 def pad_changes(changes):
@@ -336,6 +365,12 @@ def decode_result(probe, b):
             hist = list(struct.unpack_from(">49H", b, o + 13))
             out.append(dict(taken=taken, lost=lost, overruns=ovr, overrun_fields=ovf, most=most, hist=hist))
             o += 13 + 98
+        if len(b) >= o + HOLD_STEP * len(out) > o:    # a pause in the params: each step's hold after the steps
+            for s in out:
+                before, after, intact, first, drain = struct.unpack_from(">IIIBH", b, o)
+                s["hold"] = dict(before=before, after=after, intact=intact, first=first,
+                                 drain=None if drain == NONE16 else drain)
+                o += HOLD_STEP
         return dict(steps=out)
     if probe == P_DECODE:
         frames, mn, med, mx, total, empty, crc = struct.unpack_from(">HHHHIHI", b)
@@ -359,7 +394,8 @@ def decode_result(probe, b):
         hashes = list(struct.unpack_from(">%dI" % last_n, b, o))
         o += 4 * last_n
         gap, draw, resets, ended = struct.unpack_from(">HIBB", b, o)
-        return dict(hist=hist, mean100=mean, p99=p99, max=mx, overruns=ovr, overrun_fields=ovf, rx_bad=rx_bad,
+        stress = _stress_tail(b, o + 8) if len(b) > o + 8 else None
+        return dict(stress=stress, hist=hist, mean100=mean, p99=p99, max=mx, overruns=ovr, overrun_fields=ovf, rx_bad=rx_bad,
                     stall_fields=stall_fields, stalls=stalls, longest=longest,
                     stall_list=[dict(run=r, field=f, fields=n) for r, f, n in st], runs=runs,
                     last_run=None if last == 0xFFFFFFFF else last, presses=presses, sent_presses=sent, hashes=nh,
@@ -369,6 +405,36 @@ def decode_result(probe, b):
         return dict(steps=steps, ok=ok, unacked=unacked, sd_written=written, windows=windows, sd_errors=errors,
                     pending=pending)
     return dict(raw=bytes(b))
+
+
+HOLD_STEP = 15                  # a hold step's tail: before, after, intact u32, first read u8, drain fields u16
+STRESS_NONE, STRESS_SKIPPED = 0xFE, 0xFF    # a stress log entry's fields: never applied (the window ended), skipped
+
+
+def _stress_tail(b, o):
+    """SEAT's stress tail: the disc's own sent stream and, per real seat, its applied stream and each expected
+    change's delay (fields from the pad read at the change's run to the field it was applied, runs between them)."""
+    if b[o] != 1:
+        return None
+    sent_crc, sent_n, n = struct.unpack_from(">IHB", b, o + 1)
+    o += 8
+    seats = []
+    for _ in range(n):
+        seat, crc, applied, bad, k = struct.unpack_from(">BIHHH", b, o)
+        o += 11
+        log = [(b[o + 2 * i], b[o + 2 * i + 1]) for i in range(k)]
+        o += 2 * k
+        seats.append(dict(seat=seat, crc=crc, applied=applied, bad=bad, log=log))
+    return dict(sent_crc=sent_crc, sent_n=sent_n, seats=seats)
+
+
+def stress_tail(sent_crc, sent_n, seats):
+    """seats: [dict(seat, crc, applied, bad, log=[(fields, runs)])], as the disc builds the tail."""
+    out = struct.pack(">BIHB", 1, sent_crc, sent_n, len(seats))
+    for s in seats:
+        out += struct.pack(">BIHHH", s["seat"], s["crc"], s["applied"], s["bad"], len(s["log"]))
+        out += b"".join(bytes(x) for x in s["log"])
+    return out
 
 
 # ---- the SD record ----
@@ -491,6 +557,23 @@ def parse_params(probe, b):
             return dict(setup=setup, ec=ec, comp=comp, mod=mod, rep=rep, cmds=cmds)
         if probe == P_END and not b:
             return {}                       # END without the helper's count (an older helper)
+        if probe == P_END and len(b) > 4:
+            done, steps, n = struct.unpack_from(">HHB", b)
+            o, lines = 5, []
+            for _ in range(n):
+                text, o = _str(b, o)
+                lines.append(text)
+            return dict(done=done, steps=steps, lines=lines)
+        if probe == P_FIFO and len(b) >= 16:
+            d = dict(zip(PARAMS[P_FIFO][1], struct.unpack_from(PARAMS[P_FIFO][0], b)))
+            d["pause_at"], d["pause"] = struct.unpack_from(">HH", b, 12)
+            return d
+        if probe == P_SEAT and len(b) >= 27:
+            d = dict(zip(PARAMS[P_SEAT][1], struct.unpack_from(PARAMS[P_SEAT][0], b)))
+            flag, peer, blob, crc = struct.unpack_from(">BBBI", b, 20)
+            if flag:
+                d["stress"] = dict(peer=peer, blob=blob, crc=crc)
+            return d
         if probe in PARAMS:
             fmt, keys = PARAMS[probe]
             return dict(zip(keys, struct.unpack_from(fmt, b)))
@@ -568,11 +651,17 @@ def dial_result(setup, cmds, connect, atd_fields, fallback=0, dial_missed=0):
 
 
 def fifo_result(steps):
-    """steps: dict(taken, lost, overruns, overrun_fields, most, hist[49])."""
+    """steps: dict(taken, lost, overruns, overrun_fields, most, hist[49]) and, with a pause, hold=dict(before, after,
+    intact, first, drain) each (drain None: never drained)."""
     out = bytes([len(steps)])
     for s in steps:
         out += struct.pack(">IIHHB", s["taken"], s["lost"], s["overruns"], s["overrun_fields"], s["most"]) + \
             struct.pack(">49H", *s["hist"])
+    for s in steps:
+        h = s.get("hold")
+        if h is not None:
+            out += struct.pack(">IIIBH", h["before"], h["after"], h["intact"], h["first"],
+                               NONE16 if h["drain"] is None else min(h["drain"], 0xFFFE))
     return out
 
 
@@ -585,7 +674,8 @@ def xor_result(ticks, empty, correct, groups):
 
 
 def seat_result(hist, overruns=0, overrun_fields=0, rx_bad=0, stall_fields=0, stall_list=(), longest=0, stalls=None,
-                runs=0, last_run=None, presses=(), sent_presses=0, hashes=(), gap=0, draw=0, resets=0, ended=0):
+                runs=0, last_run=None, presses=(), sent_presses=0, hashes=(), gap=0, draw=0, resets=0, ended=0,
+                stress=None):
     mean, p99, mx = hist_stats(hist)
     listed = list(stall_list)[:64]
     out = struct.pack(">64H", *hist) + struct.pack(">6HIHHB", mean, p99, mx, overruns, overrun_fields, rx_bad,
@@ -597,7 +687,8 @@ def seat_result(hist, overruns=0, overrun_fields=0, rx_bad=0, stall_fields=0, st
     last = list(hashes)[-8:]
     out += struct.pack(">IHB", sent_presses, min(0xFFFF, len(hashes)), len(last)) + \
         struct.pack(">%dI" % len(last), *last)
-    return out + struct.pack(">HIBB", gap, draw, resets, ended)
+    out += struct.pack(">HIBB", gap, draw, resets, ended)
+    return out + stress_tail(**stress) if stress else out
 
 
 def end_result(steps, ok, unacked, written, windows, errors=0, pending=0):

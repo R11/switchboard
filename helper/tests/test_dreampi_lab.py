@@ -113,6 +113,26 @@ class Core(unittest.TestCase):
         self.assertEqual([(e["cmd"], e["result"]) for e in ev], [("AT\\N0", "OK"), ("AT%C0", "ERROR")])
         self.assertEqual(ev[0]["setup"], "ec_off")
 
+    def test_the_answer_is_timed_from_ata_to_connect(self):
+        """#20 step 2: the modem's connect time on the DreamPi's side, ATA to CONNECT (its training), beside the
+        disc's ATD to CONNECT; logged for a lab setup's call only."""
+        self.write_ctl()
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        orig = port.write
+
+        def write(b):                           # the answering modem trains 14 s before CONNECT
+            if b.strip() == b"ATA":
+                self.clock.t += 14.0
+            orig(b)
+        port.write = write
+        self.assertTrue(m.Netlink(port, "7926").modem_answer())
+        ev = [e for e in self.events() if e["ev"] in ("answer", "answered")]
+        self.assertEqual([e["ev"] for e in ev], ["answer", "answered"])
+        self.assertEqual((ev[1]["connect"], ev[0]["setup"]), (True, "ec_off"))
+        self.assertGreaterEqual(ev[1]["t"] - ev[0]["t"], 14.0)
+
     def test_no_control_is_the_plain_answer(self):          # the A/A control's wrapper half
         m = upstream()
         self.wrap(m)
