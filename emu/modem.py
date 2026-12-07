@@ -1,5 +1,12 @@
 """The kit's 16550 model (KIT_RIG/modem.py) as a bare wire for dlink.py: every byte the game sends
-goes out, nothing is parsed as AT, no result codes of its own; DCD follows connect/disconnect."""
+goes out, nothing is parsed as AT, no result codes of its own; DCD follows connect/disconnect.
+
+SIM_RX_HOLD=1 (dlink --line-model hold, the default): the Saturn's modem holds what the FIFO has no room for, as a real
+NetLink does (R11's S43C0ED3; emu/modemline.py): each byte lands on the modem's character clock, and while the FIFO
+is full the byte waits and the clock ticks on, so it lands on the first tick after a read makes room. Bytes queued
+behind it keep their order whatever dlink scheduled them for. Unset: the old model, a byte due on a full FIFO is lost
+(an overrun)."""
+import heapq
 import importlib.util
 import os
 import sys
@@ -11,12 +18,20 @@ _spec.loader.exec_module(kit)
 
 
 class Modem(kit.Modem):
+    def __init__(self):
+        super().__init__()
+        self.hold = os.environ.get("SIM_RX_HOLD") == "1"
+        self.held = []                  # hold: [due, byte] in arrival order, each a character after the last
+
     def response(self, s, now):
-        pass
+        if not self.connected:          # the worker's disconnect: what the modem held for the call dies with it
+            self.held = []
 
     def advance(self, now):
         self.clock = now
         cap = int(os.environ.get("SIM_RX_CAPACITY", "16"))
+        if self.hold:
+            self._hold(now, cap)
         while self.pending and self.pending[0][0] <= now:
             _, b = kit.heapq.heappop(self.pending)
             if len(self.rx) >= cap:
@@ -30,6 +45,26 @@ class Modem(kit.Modem):
             if not self.tx:
                 self.thre_irq = True
             self.sent.append([due, b])
+
+    def _hold(self, now, cap):
+        ch = self.char_ticks()
+        while self.pending:
+            due, b = heapq.heappop(self.pending)
+            self.held.append([max(due, self.held[-1][0] + ch) if self.held else due, b])
+        while self.held and self.held[0][0] <= now:
+            if len(self.rx) >= cap:     # full: every tick up to `now` passes; the queue keeps its spacing
+                k = (now - self.held[0][0]) // ch + 1
+                for h in self.held:
+                    h[0] += k * ch
+                break
+            self.rx.append(self.held.pop(0)[1])
+            self.rx_last = now
+
+    def status(self):
+        n = len(self.held) + len(self.pending)
+        r = kit.Modem.status(self)
+        r["held"] = n                   # bytes the modem holds for the FIFO (dlink's ring credit)
+        return r
 
     def mmio(self, a, op, value, ts):
         if op == 5:                     # rig/smpccore.sh's core: an SMPC command (a), for the NetLink's power
