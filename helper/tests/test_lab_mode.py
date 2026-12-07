@@ -344,11 +344,18 @@ class Gate(LabCase):
     def test_a_disc_the_pin_has_no_md5_for_is_noted_not_a_stop(self):
         """The pin (a139556) has no Track 01 md5 for SBDAY and SBDEC (no retail source): a card or a MiSTer folder
         holding one of them was a stop ("not the pinned games.json's None"). Such a disc is noted and not checked;
-        one of the three the session runs must still match."""
-        nomd5 = [d["disc"] for d in GAMES["discs"] if not d.get("track01_md5_aether") and d.get("match_id")]
-        self.assertTrue(nomd5)
+        one of the three the session runs must still match. (The pin since main 2212266 has both md5s for every disc:
+        a pin with neither for SBDAY and SBDEC, as a139556's, is made here.)"""
+        games = json.loads(json.dumps(GAMES))
+        nomd5 = ["SBDAY", "SBDEC"]
+        for d in games["discs"]:
+            if d["disc"] in nomd5:
+                d["track01_md5"] = d["track01_md5_aether"] = None
+        path = os.path.join(self.tmp, "games.json")
+        with open(path, "w") as f:
+            json.dump(games, f)
         extra = {d: (PIN[d]["match_id"], "0" * 32) for d in nomd5}
-        b, why = self.stop_of(disc_cfg(manifest=good_manifest(**extra)))
+        b, why = self.stop_of(disc_cfg(manifest=good_manifest(**extra)), games_json=path)
         self.assertIsNone(why)
         gate = json.load(open(os.path.join(b.lab.log.dir, "gate.json")))
         self.assertTrue([c for c in gate["checks"] if c["check"] == "disc %s md5" % nomd5[0] and c["ok"] and
