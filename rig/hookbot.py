@@ -3,8 +3,9 @@
 (emu/modemline.py): one run a field (59.94 a second), frozen while it waits for a bundle; up packets by the hook's rules
 (A5 until a span of 0, A6 until a RATE, then A4 with LEAD); bundles parsed byte for byte with its 32-bundle window. The
 down stream crosses the line, then the Saturn's modem hands it to a 16550 at the call's DTE rate, and the FIFO is read
-once a field (the pad read and the step come together) and continuously while waiting, so a field that receives more
-than 16 bytes overruns, as the hook's FIFO does."""
+once a field (the pad read and the step come together) and continuously while waiting. model "hold" (the default, a real
+NetLink + DreamPi, emu/modemline.py): a field that receives more than 16 bytes leaves the rest in the path (the modem's
+ring, then the DreamPi side, then the socket: the helper is slowed); "drop" (the old model): those bytes overrun."""
 
 import os
 import socket
@@ -12,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "emu"))
-from modemline import ModemLine, Uart16550  # noqa: E402
+from modemline import DownPath, ModemLine, Uart16550  # noqa: E402
 
 SYNC, SPAN, UPSYNC2, RATE, UPSYNC3, RESET = 0xA5, 0xA7, 0xA6, 0xA8, 0xA4, 0xA9
 NONE, EVERY, LEAVING = 31, 0x20, 0x80
@@ -27,10 +28,11 @@ def rol(c, b):
 
 
 class HookConsole:
-    def __init__(self, sock, seats, width, line=None, div=8):
+    def __init__(self, sock, seats, width, line=None, div=8, model="hold"):
         self.sock, self.seats, self.width = sock, seats, width
         self.line = ModemLine(*line) if line else None
-        self.uart = Uart16550(div)
+        self.uart = Uart16550(div, mode=model)
+        self.path = DownPath(self.line, self.uart, mode=model) if self.line else None
         self.masks = 2 if seats > 8 else 1
         self.run = self.rx_next = 0
         self.q = {}
@@ -48,13 +50,16 @@ class HookConsole:
     def pump(self, now):
         try:
             while True:
-                data = self.sock.recv(4096)
+                room = min(4096, self.path.room()) if self.path else 4096
+                if room <= 0:                   # the path is full: what is left waits in the socket
+                    break
+                data = self.sock.recv(room)
                 if not data:
                     self.closed = True
                     break
                 self.down_bytes += len(data)
-                if self.line:
-                    self.line.push("down", data, now)
+                if self.path:
+                    self.path.offer(data, now)
                 else:
                     self.uart.arrive(data, now)
         except (BlockingIOError, socket.timeout):
@@ -62,10 +67,7 @@ class HookConsole:
         except OSError:
             self.closed = True
         if self.line:
-            self.line.tick(now)
-            got = self.line.take("down")
-            if got:
-                self.uart.arrive(got, now)
+            self.path.tick(now)
             up = self.line.take("up")
             if up:
                 self._send(up)

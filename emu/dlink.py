@@ -21,7 +21,11 @@ notices such a hang-up after --hangup-notice seconds.
 --line BPS,MS: the call as a modem pair (emu/modemline.py): LAPM frames of what each modem holds when its side of the
 line goes idle, at BPS, then MS one way. 2400,120 matches a real NetLink behind the DreamPi (rig/realsat.py --line1).
 The Saturn's modem then hands each byte to the UART one character after the last at the UART's own divisor (14400: 1440
-B/s), with no flow control, so the FIFO overruns when the game reads it too seldom (--fifo-hold: the old delivery).
+B/s). --line-model hold (the default) is a real NetLink behind a DreamPi (R11's session S43C0ED3): the modem hands a byte
+only while the FIFO has room, its ring (--line-hold RING, 767 B) stops the line when full, the DreamPi side holds up to
+DREAMPI bytes (4096, assumed), and past that the daemon's serial write waits, so the helper is slowed; nothing is lost
+and a game that reads too seldom sees backlog and latency. --line-model drop: the old model, no flow control, so the
+FIFO overruns (real hardware never does). --fifo-hold: the older delivery, at 28.8k only while the FIFO has room.
 --refuse AT: with --drop-on-boot, a dial whose commands carried AT (e.g. \\N0) is never answered (NO CARRIER after S7),
 as the real DreamPi's modem failed ATA for a \\N0 dial.
 
@@ -55,7 +59,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from modemline import ModemLine, char_s  # noqa: E402
+from modemline import DREAMPI_HOLD, MODELS, RING, ModemLine, char_s  # noqa: E402
 from padserver import listen  # noqa: E402
 import procs  # noqa: E402
 RIG = Path(os.environ["RIG"])
@@ -78,6 +82,7 @@ class Wire:
         self.to_game = collections.deque()
         self.dcd = False
         self.dcd_event = None
+        self.full = None        # hold: true while the DreamPi side of the path is full
 
     def open(self): pass
     def close(self): pass
@@ -90,6 +95,8 @@ class Wire:
         return out
 
     def write(self, data):
+        while self.full is not None and self.full():    # the DreamPi's serial write waits for CTS: the daemon's
+            time.sleep(0.002)                           # reader, then the helper's socket, back up behind it
         with self.lock:
             self.to_game.extend(bytes(data))
 
@@ -311,9 +318,10 @@ class DreamPiLine:
 
 
 class Worker:
-    def __init__(self, disc, out):
+    def __init__(self, disc, out, hold=False):
         env = dict(os.environ, SIM_BIOS=os.environ.get("SIM_BIOS") or str(RIG / "local/bios"), SIM_OUTPUT=str(out),
                    SIM_ROLE="sat", SIM_CACHE="full", SIM_RX_CAPACITY="16", SIM_RIG=str(HERE), KIT_RIG=str(RIG),
+                   SIM_RX_HOLD="1" if hold else "",
                    SIM_CORE=os.environ.get("SIM_CORE") or str(RIG / "core-source/mednafen_saturn_libretro.dylib"),
                    PYTHONDONTWRITEBYTECODE="1")
         self.p = subprocess.Popen([sys.executable, str(PROBE), disc], cwd=RIG, env=env, stdin=subprocess.PIPE,
@@ -377,7 +385,10 @@ class Rig:
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         threading.Thread(target=self.daemon, daemon=True).start()
 
-        self.w = Worker(a.disc, self.out)
+        self.hold = a.line_model == "hold"
+        ring, _, dp = a.line_hold.partition(",")
+        self.ring, self.dreampi = int(ring), int(dp or DREAMPI_HOLD)
+        self.w = Worker(a.disc, self.out, self.hold and bool(a.line))
         self.ctl = queue.Queue()
         self.clock = 0
         self.next_due = 0
@@ -401,6 +412,12 @@ class Rig:
             self.line = ModemLine(float(bps), float(ms or 0) / 1000.0)
             self.say("line: %s bps, %s ms one way, LAPM frames of up to %d B + %d" % (
                 bps, ms or 0, ModemLine.N401, ModemLine.H))
+            if self.hold:
+                self.line.hold["down"] = self.ring
+                self.wire.full = self.path_full
+            self.say("line model: %s" % ("hold (a real NetLink: ring %d B, DreamPi side %d B, then the sender waits)" % (
+                self.ring, self.dreampi) if self.hold else "drop (the old model: the FIFO overruns)"))
+        self.worker_held = 0
         self.line_report = time.monotonic() + 10
         if self.line:       # the daemon's tick blocks for a whole call
             threading.Thread(target=self.line_loop, daemon=True).start()
@@ -436,6 +453,14 @@ class Rig:
     def online(self):
         return self.modem.port._online and not (self.dp and self.dp.cut)
 
+    def path_full(self):
+        """hold: the DreamPi side (the line's sending end and what the daemon wrote) holds its share."""
+        return self.online() and self.line.queued("down") + len(self.wire.to_game) >= self.dreampi
+
+    def path_held(self):
+        """Bytes on their way to the game: the DreamPi side, the line, the Saturn's modem (not yet in the FIFO)."""
+        return len(self.wire.to_game) + (self.line.held("down") if self.line else 0) + self.worker_held
+
     def line_loop(self):
         while True:
             try:
@@ -460,8 +485,8 @@ class Rig:
         if now >= self.line_report:
             self.line_report = now + 10
             s = self.line.sent
-            self.say("line: up %d B in %d frames, down %d B in %d frames" % (s["up"][0], s["up"][1], s["down"][0],
-                                                                           s["down"][1]))
+            self.say("line: up %d B in %d frames, down %d B in %d frames; %d B held for the game" % (
+                s["up"][0], s["up"][1], s["down"][0], s["down"][1], self.path_held()))
 
     def to_daemon(self, data):
         if self.line and self.online():
@@ -517,6 +542,9 @@ class Rig:
             char = self.char_ticks()
             t = max(self.clock, self.next_due)
             inc = list(self.line.take("down", max(0, int((self.clock + 2 * self.frame_ticks - t) // char))))
+            if self.hold:
+                with self.line.lock:
+                    self.line.ext["down"] += len(inc)       # in the Saturn's modem from now on: the ring credit
         elif self.line and self.online():
             _, ev = self.wire.take(0)
             inc = list(self.line.take("down", max(0, room)))
@@ -526,7 +554,8 @@ class Rig:
             req["connect" if ev else "disconnect"] = True
             self.say("DCD %s" % ("on" if ev else "off"))
         if inc and self.line and self.online() and not self.fifo_hold:
-            # the Saturn's modem: one byte a character time at the UART's own rate, whether or not the FIFO has room
+            # the Saturn's modem: one byte a character time at the UART's own rate; under hold the worker keeps a byte
+            # (and those behind it, in order) while the FIFO is full; under drop it lands anyway and overruns
             char, t = self.char_ticks(), max(self.clock, self.next_due)
             req["incoming"] = [[t + i * char, b] for i, b in enumerate(inc)]
             self.next_due = t + len(inc) * char
@@ -548,6 +577,10 @@ class Rig:
         self.clock = r.get("clock", self.clock)
         self.div = r.get("div") or self.div
         self.rx_level = r.get("rx", 0)
+        self.worker_held = r.get("held", 0)
+        if self.line and self.hold:
+            with self.line.lock:
+                self.line.ext["down"] = self.worker_held     # the ring credit: what the Saturn's modem still holds
         regs = r.get("regs") or [0] * 8
         if self.dp:
             self.dp.device(r.get("trace") or [], r.get("div") or [0, 0])
@@ -675,7 +708,7 @@ class Rig:
                 continue
             elif req.get("status"):
                 box.update(dcd=self.wire.dcd, name=self.session.name, game="%08X" % self.session.game,
-                           mode=self.session.mode, status=self.session.status())
+                           mode=self.session.mode, status=self.session.status(), held=self.path_held())
                 done.set()
                 continue
             else:
@@ -712,6 +745,10 @@ def main():
     ap.add_argument("--real-lan", action="store_true", help="the helper links and announces on the real network")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS", help="a real NetLink and DreamPi (see above)")
     ap.add_argument("--line", metavar="BPS[,MS]", help="the call as a modem line: LAPM frames at BPS, MS one way")
+    ap.add_argument("--line-model", choices=MODELS, default="hold",
+                    help="with --line: hold (a real NetLink + DreamPi, flow controlled) or drop (the old model, overruns)")
+    ap.add_argument("--line-hold", default="%d,%d" % (RING, DREAMPI_HOLD), metavar="RING[,DREAMPI]",
+                    help="hold: the NetLink modem's ring and the DreamPi side's bytes before the sender waits")
     ap.add_argument("--fifo-hold", action="store_true",
                     help="with --line: hand the game bytes at 28.8k only while its FIFO has room (no overruns), as "
                          "before the line model had the Saturn's modem")
