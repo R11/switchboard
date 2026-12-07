@@ -66,8 +66,9 @@ EXIT, on both consoles, and says so (block 9 makes ones that fit).
 **Camera-test points** (240 fps, press to reaction; the hardware session, not this emulator rehearsal): during each of
 the six S5 steps, and after S8 the classic XBAND 1-on-1 baseline (unscripted).
 
-**The discs:** the ones pinned in the branch's `games.json` (its `switchboard` version and commit). We post the pin and
-the card files on #20. The S0 gate checks the discs the plan uses (SBLINK, SBWH4, SBBOMB) and stops on any other
+**The discs:** the ones pinned in the branch's `games.json` (its `switchboard` version and commit): main 2212266's game
+discs as they are (SBWH4 `32EDF8AD`, SBBOMB `20EB4DDD`, every other disc main's own), and SBLINK rebuilt with lab mode
+at the pinned commit (version `261204`; the same bytes on both fronts). We post the pin and the card files on #20. The S0 gate checks the discs the plan uses (SBLINK, SBWH4, SBBOMB) and stops on any other
 build of those; any other disc in the card's manifest or B's online folders that differs from the pin is only noted
 in `gate.json`.
 - **A (Aether card, `$SD`):** `/aether/ONLINE.MAN` and `/AetherOnlineGames/SBLINK`, `SBWH4`, `SBBOMB` as posted.
@@ -203,16 +204,17 @@ refuses a recording that cannot play within its step's budget at 36 fps plus 60 
 one: **one round of 1:00**, about 6,000 frames with the menus (at most 10,800). A full match (34,506 or 50,213 frames)
 does not fit.
 
-Recordings are made the way R11 made them for rehearsal 3: the two consoles of the lab (A the host, B the other seat),
+Recordings made for the earlier pin (1142fd4: SBBOMB `885D2558`, SBWH4 `AF77040D`) are of other discs: make them
+again. Recordings are made the way R11 made them for rehearsal 3: the two consoles of the lab (A the host, B the other seat),
 each helper outside lab mode with a session file naming both players, A's session file also writing the lsrec. The
 game's pads are yours or scripted presses (sbemu's pad on the Mac, `pad.py` on the MiSTer, as `rig/bomb10.py` does).
 
-1. **Session files.** On the Mac (A, the host, seat 1) for SBBOMB (match id `885D2558`, 1-byte pads); for SBWH4 use
-   `AF77040D` and `"pad": 2`:
+1. **Session files.** On the Mac (A, the host, seat 1) for SBBOMB (match id `20EB4DDD`, 1-byte pads); for SBWH4 use
+   `32EDF8AD` and `"pad": 2`:
 
    ```sh
    cat > "$LAB/rec-session.json" <<EOF
-   {"game": "885D2558", "seats": ["$MAC_NAME", "$MISTER_NAME"], "delay": 4, "pad": 1, "mode": "fixed",
+   {"game": "20EB4DDD", "seats": ["$MAC_NAME", "$MISTER_NAME"], "delay": 4, "pad": 1, "mode": "fixed",
     "record": "$LAB/recordings/rec-SBBOMB-%08X.lsrec", "hashes": "$LAB/recordings/hash-A-SBBOMB-%08X.txt"}
    EOF
    python3 -c "import json; d = json.load(open('$LAB/rec-session.json')); d.pop('record'); d.pop('hashes'); print(json.dumps(d))" > "$LAB/rec-session-B.json"
