@@ -33,7 +33,7 @@ PONG_WAIT_S = 3.0
 PONG_FIELD_NS, PONG_TICK_NS = 1e9 * 1001 / 60000, 1e9 * 128 / 28636360     # the disc's S-stamps (NTSC, nominal)
 PONG_MISSES = 3
 RAW_GRACE_S = 5.0
-RAW_MIN_FPS = 40.0          # a raw window with a field count (SEAT, FIFO) ends on the disc's own count: its RESULT is
+RAW_MIN_FPS = 30.0          # a raw window with a field count (SEAT, FIFO) ends on the disc's own count: its RESULT is
 RAW_CAP_S = 30.0            # waited for its fields at this rate, plus this (R11's step 1 review, 3: a console under
                             # ~59 fields/s failed S5 at raw_s + 5 s, before its cross-check; NTSC is 59.94)
 SD_GRACE_S = 2.0
@@ -75,9 +75,9 @@ def encode_params(probe, p):
 
 
 def window_fields(probe, p):
-    """The fields a raw window lasts on the disc's own count (SEAT, FIFO), or None."""
+    """The fields a step lasts on the disc's own count (SEAT, FIFO raw windows; LINE), or None."""
     try:
-        if probe == lw.P_SEAT:
+        if probe in (lw.P_SEAT, lw.P_LINE):
             return int(p["fields"])
         if probe == lw.P_FIFO:
             return int(p["steps"]) * int(p["fields_per_step"])
@@ -349,7 +349,9 @@ class Session:
                 runner.raw_start(r, self, now)
         else:
             r.state = "running"
-            r.deadline = now + r.step.budget + RESULT_GRACE_S
+            fields = window_fields(r.step.probe, r.params)     # a LINE ends on the disc's own count too
+            r.deadline = now + max(r.step.budget + RESULT_GRACE_S,
+                                   fields / RAW_MIN_FPS + RAW_CAP_S if fields else 0.0)
         self._log("step_running", step=r.step.name, seq=r.seq, raw=raw, until=round(r.deadline - now, 3))
 
     def _on_result(self, m):
@@ -630,7 +632,8 @@ class Session:
                 r.state = "result"
                 why = "no RESULT in the raw window's cap (%.0f s)" % getattr(r, "raw_cap", r.step.raw_s + RAW_GRACE_S)
             else:
-                why = "no RESULT by the budget + %.0f s" % RESULT_GRACE_S
+                why = "no RESULT by the budget + %.0f s (or its fields at %.0f a second + %.0f s)" % (
+                    RESULT_GRACE_S, RAW_MIN_FPS, RAW_CAP_S)
             # the disc may still be running it (its budget is in its own fields): ended there too, so the next step
             # is not "busy" until it runs out (rehearsal 1, N5); its RESULT, if one comes, is then a stale one
             self._abort(r.seq, ABORT_STEP, why, step=r.step.name)

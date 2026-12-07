@@ -544,14 +544,14 @@ class Faults(LabCase):
         self.assertGreaterEqual(min(done - g for g, done in wins), 4.0)    # the window + 1 s, held throughout
 
     def test_a_step_past_the_helpers_deadline_is_aborted_on_the_disc(self):
-        """Rehearsal 1, N5: a LINE that ran past its budget + 10 s (the console at 25 fields a second: the disc's
+        """Rehearsal 1, N5: a LINE that ran past the helper's wait (the console at 10 fields a second: the disc's
         budget is in fields) was failed on the helper and left running on the disc, so the next step was "busy" for
         up to 38 s. The helper aborts it (its RESULT, status 1, is then stale), and the next step runs at once."""
         line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=1200, stamped=1),
-                       budget=10, retry=False)
+                       budget=100, retry=False)     # past the helper's wait (budget + 10 s, or 1200 fields at 30/s + 30 s)
         xor = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=30, retry=False)
-        b = self.bench(cfg=disc_cfg(fps=25.0), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line, xor])
-        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        b = self.bench(cfg=disc_cfg(fps=10.0), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line, xor])
+        self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
         self.assertEqual([x[2] for x in b.outcomes()], ["done", "failed", "done"])
         lr, xr = b.lab.session.history[1], b.lab.session.history[2]
         self.assertIn("no RESULT by the budget", lr.why)
@@ -560,7 +560,7 @@ class Faults(LabCase):
         ab = [e for e in b.events() if e.get("ev") == "abort"]               # rehearsal 2, O2: the abort is an event
         self.assertEqual([(e["seq"], e["reason"], e["step"], e["sent"]) for e in ab], [(lr.seq, 1, "S1 A/A line", True)])
         self.assertIn("no RESULT by the budget", ab[0]["why"])
-        self.assertLess(b.disc.steps[xr.seq]["t"] - (lr.started + 20.0), 2.0)   # XOR ran at once, not "busy"
+        self.assertLess(b.disc.steps[xr.seq]["t"] - (lr.started + 110.0), 2.0)  # XOR ran at once, not "busy"
 
     def test_every_attempt_has_a_check_entry_and_the_counts_are_labelled(self):
         """Rehearsal 2, O4: the summary screen said "18 of 25" while check.jsonl had 19 of 23 ok: the three S8 lines
@@ -568,10 +568,10 @@ class Faults(LabCase):
         its outcome done), so the entries before END are the screen's count; summary.json lists the three counts,
         each labelled."""
         line = ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=1200, stamped=1),
-                       budget=10, retry=False)
-        b = self.bench(cfg=disc_cfg(fps=25.0), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line,
+                       budget=100, retry=False)     # past the helper's wait (budget + 10 s, or 1200 fields at 30/s + 30 s)
+        b = self.bench(cfg=disc_cfg(fps=10.0), plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line,
                                                      ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)])
-        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertTrue(self.run_until(ended(b), 200), b.outcomes())
         self.assertEqual([x[2] for x in b.outcomes()], ["done", "failed", "done"])
         checks = b.events("check")
         self.assertEqual([(c["step"], c["ok"]) for c in checks], [("S0 IDENT", True), ("S1 A/A line", False),
@@ -1851,6 +1851,13 @@ class RawCap(unittest.TestCase):
             self.assertEqual(r.raw_until, p.now() + step.raw_s)
             self.assertAlmostEqual(r.deadline - p.now(), fields / ls.RAW_MIN_FPS + ls.RAW_CAP_S, places=6)
             self.assertGreater(r.deadline - p.now(), fields / 51.0)       # a console at 51 fields/s gets there
+        line = lab_matrix.plan(None, "full", SES)
+        line = next(st for st in line if st.name == "S1 A/A line")       # 10,800 fields: a LINE ends on them too
+        s = ls.Session(p, SES, [line])
+        r = ls.Run(line, 1, 0, p.now())
+        r.ack = dict(flags=0)
+        s._begin_running(r)
+        self.assertAlmostEqual(r.deadline - p.now(), 10800 / ls.RAW_MIN_FPS + ls.RAW_CAP_S, places=6)
         x = ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=10), budget=60, raw_s=2.0)
         s = ls.Session(p, SES, [x])
         r = ls.Run(x, 1, 0, p.now())
