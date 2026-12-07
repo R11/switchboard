@@ -782,6 +782,13 @@ session (one player's press would reset everyone). Instead A+B+C+Start on this c
   lobby place LOAD_HOLD_S (240 s) instead of the 120 s away rule, and peers show it as returning (INFO flags 01, STATE
   where 10).
 
+**A Saturn that drops off while in a room.** When our Saturn goes away with no BYE, no LOADING and not returning (a
+power cycle, a reset, a lost line) while we are in a room, the helper holds its room, seat and lobby place LOAD_HOLD_S
+(240 s) as above and says so in INFO (flags 02). The room's host tells the room "NAME is reconnecting..." and, when it
+calls back, "NAME is back"; a Saturn's STATE shows it as returning (where 10), the page as Reconnecting. A Saturn that
+calls back in time finds itself still in the room (Aether asks "Rejoin?"). Past the hold the away rule acts: a host's
+room goes to the next member. B Leave, the host's end and a BYE are deliberate and get no hold.
+
 **A disc booted for a room's start on a Satiator.** WELCOME names a pending start for this disc and a Satiator
 answered: the switchboard shows one wait line ("Waiting for NAME to load", A+B+C+Start), never the room or the lobby.
 When the start is cancelled, lapses or leaves the console out (ROOM: phase idle without a countdown, or no room), when

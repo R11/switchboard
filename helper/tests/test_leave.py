@@ -191,7 +191,8 @@ class Leave(test_rooms.Rooms):
         self.play(ls, 40)
         self.press(b)
         b.set_present(False)                                            # reset: its switchboard is not back yet
-        c.ls.end("its call ended")                                      # C just goes away: the 120 s rule
+        c.ls.end("its call ended")                                      # C says BYE and goes: the 120 s rule
+        c.saturn_bye = True
         c.set_present(False)
         self.advance(1.0)
         self.assertEqual(self.row(a, "B")[0][0], sb.W_RETURNING)

@@ -344,6 +344,134 @@ class Host(Rooms):
         self.assertIsNone(b.rooms.room())
 
 
+class Grace(Rooms):
+    """A Saturn whose call drops unexpectedly (power cycle, reset, line loss) keeps its room and seat LOAD_HOLD_S;
+    a deliberate leave (B Leave, the host's end, a BYE) does not."""
+
+    def room3(self):
+        a, b, c = self.group("A", "B", "C")
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        for l in (b, c):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "joined")
+        return a, b, c
+
+    @staticmethod
+    def off(l):
+        """l's Saturn is switched off: its call ends with no BYE (what call_ended and the server's presence do)."""
+        l.set_local(where=sb.W_AWAY, partner=sb.NO_HID)
+        l.set_present(False)
+
+    @staticmethod
+    def on(l):
+        l.set_local(where=sb.W_SWITCHBOARD)
+        l.set_present(True)
+
+    def test_the_hosts_saturn_going_off_keeps_the_room_and_the_others_hear_it_is_reconnecting(self):
+        a, b, c = self.room3()
+        rid = a.rooms.mine
+        self.off(a)
+        self.advance(1.0)
+        self.assertEqual(b.rooms.news_now()[1], "A is reconnecting...")
+        self.assertEqual(b._row_where(b.peers[a.hid], True, True), (sb.W_RECONNECTING, 0))
+        self.assertEqual(self.row(b, "A")[0][0], sb.W_RETURNING)             # a Saturn knows "Returning"
+        self.advance(sb.GONE_LEAVE_S + 10)                                     # past the old two minutes
+        self.assertTrue(a.in_lobby)
+        self.assertEqual((a.rooms.mine, a.rooms.hosting()), (rid, True))
+        self.assertEqual(self.room_of(b, a).rid, rid)
+        self.assertEqual(self.seats(c)[:3], ["A", "B", "C"])
+        self.on(a)
+        self.advance(1.0)
+        self.assertEqual(b.rooms.news_now()[1], "A is back")
+        self.assertNotEqual(b._row_where(b.peers[a.hid], True, True)[0], sb.W_RECONNECTING)
+        self.advance(sb.LOAD_HOLD_S)
+        self.assertEqual((a.rooms.mine, a.rooms.hosting(), self.seats(c)[:3]), (rid, True, ["A", "B", "C"]))
+
+    def test_past_the_grace_the_next_member_hosts(self):
+        a, b, c = self.room3()
+        rid = a.rooms.mine
+        self.off(a)
+        self.advance(sb.LOAD_HOLD_S - 5)
+        self.assertTrue(a.rooms.hosting())
+        self.advance(10)
+        self.until(lambda: b.rooms.hosting() and c.rooms.room() and c.rooms.room().host == b.hid, 5, "B hosts")
+        self.assertEqual((b.rooms.mine, a.rooms.mine, a.lobby_state()), (rid, None, sb.LB_GONE_LEFT))
+        self.assertEqual(self.seats(c)[:3], [None, "B", "C"])
+
+    def test_a_members_saturn_going_off_keeps_its_seat_and_the_host_hears_it(self):
+        a, b, c = self.room3()
+        self.off(b)
+        self.advance(1.0)
+        self.assertEqual((a.rooms.news_now()[1], c.rooms.news_now()[1]), ("B is reconnecting...", "B is reconnecting..."))
+        self.advance(sb.GONE_LEAVE_S + 10)
+        self.assertEqual(self.seats(a)[:3], ["A", "B", "C"])
+        self.on(b)
+        self.advance(1.0)
+        self.assertEqual(c.rooms.news_now()[1], "B is back")
+        self.assertEqual(b.rooms.mine, a.rooms.mine)
+
+    def test_a_saturn_that_says_bye_gets_no_grace(self):
+        a, b, c = self.room3()
+        ha, ca = Saturn.helper(self, a)
+        ha.handle(ca, sb.T_BYE, 9, b"\0")
+        ha.call_ended(ca)
+        a.set_present(False)
+        self.advance(1.0)
+        self.assertNotIn("reconnecting", b.rooms.news_now()[1])
+        self.assertFalse(b.peers[a.hid].xflags & sb.X_RECONNECTING)
+        self.advance(sb.GONE_LEAVE_S + 5)
+        self.until(lambda: b.rooms.hosting(), 5, "B hosts at the old two minutes")
+
+    def test_a_bye_counts_for_its_call_only(self):
+        a, b, c = self.room3()
+        ha, ca = Saturn.helper(self, a)
+        ha.handle(ca, sb.T_BYE, 9, b"\0")
+        ha.call_ended(ca)
+        a.set_present(False)
+        self.advance(5.0)
+        ha, ca = Saturn.helper(self, a)                                         # it calls back, then its power goes
+        self.advance(1.0)
+        ha.call_ended(ca)
+        a.set_present(False)
+        self.advance(1.0)
+        self.assertEqual(b.rooms.news_now()[1], "A is reconnecting...")
+
+    def test_a_member_kicked_while_reconnecting_is_held_no_longer(self):
+        a, b, c = self.room3()
+        self.off(b)
+        self.advance(1.0)
+        self.assertEqual(a.rooms.kick(b.hid), (0, 0))
+        self.until(lambda: b.rooms.mine is None, 5, "B out of the room")
+        self.advance(sb.GONE_LEAVE_S + 5)
+        self.assertFalse(b.in_lobby)                                            # the lobby's own two minutes
+
+    def test_the_host_leaving_on_purpose_hands_over_at_once_and_gets_no_grace_after(self):
+        a, b, c = self.room3()
+        a.rooms.leave()                                                         # B Leave on the host's Saturn
+        self.until(lambda: b.rooms.hosting(), 5, "B hosts at once")
+        self.off(a)
+        self.advance(1.0)
+        self.assertFalse(a.held_away())
+        self.assertNotIn("reconnecting", b.rooms.news_now()[1])
+
+    def test_a_saturn_calling_back_in_the_grace_is_told_its_room(self):
+        a, b, c = self.room3()
+        hb, cb = Saturn.helper(self, b)
+        self.off(b)
+        hb.call_ended(cb)
+        self.advance(30.0)
+        hb, cb = Saturn.helper(self, b)                                         # the redial: HELLO, then ROOM?
+        self.advance(1.0)
+        t, _, body = sb.Decoder().feed(hb.handle(cb, sb.T_ROOM_Q, 4, b"\0"))[0]
+        head = struct.unpack(">BBIBBBB", body[1:11])
+        self.assertEqual((t, head[0] != 0, head[1] & sb.RF_MINE), (sb.T_ROOM, True, sb.RF_MINE))   # Aether: Rejoin?
+        self.assertFalse(b.held_away())
+        self.assertEqual(c.rooms.news_now()[1], "B is back")
+
+
 class Start(Rooms):
     def test_a_relay_room_starts_both_seats_through_the_relay(self):
         a, b, c = self.group("A", "B", "C")
