@@ -40,13 +40,15 @@ class Hook(unittest.TestCase):
         self.assertTrue(st["v3"] and st["every"])
         self.assertEqual(st["queue"], 32)
         self.assertLess(st["aux"]["stalls"], 10)
+        self.assertLessEqual(st["ring_max"], 3 * lsharness.sb.LS_FIFO)     # nothing streamed ahead into a load (#38)
         self.assertEqual(st["peek_060631a8"], "00010203")       # players 1-4 on the tap's connectors 1-4
 
     def test_a_slow_line_sends_rarely_and_loses_no_pad(self):
         st = lsharness.run("wh", self.cue, "--seats", 3, "--runs", 1500, "--rare", "--scripted")
         self.check(st, 1500)
         self.assertTrue(st["v3"] and not st["every"])
-        self.assertLess(st["packets"], 1500 // 2)
+        unchanged = st["pads_checked"] - st["changed"]      # a rare line saves only these: a changed pad always goes
+        self.assertLessEqual(st["packets"], st["changed"] + unchanged // lsharness.sb.LS_UPK + 16)    # #38, as in #39
 
     def test_the_title_waits_for_start(self):
         """No START for 3000 runs (stock: the attract demo after 960 frames): the title's countdown stays put."""

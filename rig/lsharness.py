@@ -180,9 +180,11 @@ class Harness:
         self.hook = (bdir / "hook.bin").read_bytes()
         self.S = sym["_S"]
         self.fields = 0
+        self.sub = 0.0                  # seconds into the field: the helper's pump wakes within it (pump)
+        self.ring_max = 0               # the most bytes the rx ring held for the hook
         self.relay = sb.LsRelay(seats, delay, clock=lambda: 0.0, width=2)
         self.relay.consoles = {0}
-        self.feed = sb.LsFeed(0, seats, delay, clock=lambda: self.fields * sb.LS_FIELD_S, width=2)
+        self.feed = sb.LsFeed(0, seats, delay, clock=lambda: self.fields * sb.LS_FIELD_S + self.sub, width=2)
         if window:
             self.feed.queue = self.feed.queue_v2 = window
         if rare:
@@ -259,15 +261,28 @@ class Harness:
             self.feed.add(f, self.relay.bundles[f])
         if self.jitter and self.rng.random() < self.jitter:
             return st
+        f = self.feed
+        self.send(f.out())
+        # the helper's pump also wakes within the field when its FIFO window frees (next_due, wake_in): those bytes
+        # are in the ring before the field runs
+        while f.v2 and f.sent < f.have:
+            w = f.wake_in(f.clock())
+            if self.sub + w >= sb.LS_FIELD_S:
+                break
+            self.sub += w
+            self.send(f.out())
+        self.sub = 0.0
+        return st
+
+    def send(self, out):
         rh, rt = self.s.peek(MB, 2)
         room = (rt - rh - 1) & 0x7F
-        out = self.feed.out()
         assert len(out) <= room, "rx ring full"
         for b in out:
             self.s.poke(MB + 0x10 + rh, bytes([b]))
             rh = (rh + 1) & 0x7F
         self.s.poke(MB, bytes([rh]))
-        return st
+        self.ring_max = max(self.ring_max, (rh - rt) & 0x7F)
 
     def logic_hash(self):
         """The game's state at a held step: its LOGIC ranges of work RAM, its NOISE bytes zeroed."""
@@ -452,7 +467,7 @@ def main():
                every=f.every, spare=f.spare(), rtt=f.rtt, waits=f.waits, queue=f.queue, aux=f.aux, naks=f.naks,
                bundles=f.have, wait_ends=h.wait_ends, pads_checked=len(runs), pad_bad=len(bad), first_bad=bad[:3],
                changed=sum(1 for r in runs if r and h.taken.get(r - 1) is not None and h.taken[r] != h.taken[r - 1]),
-               leaving=getattr(f, "leaving", None))
+               leaving=getattr(f, "leaving", None), ring_max=h.ring_max)
     if h.logic is not None:
         out.update(logic=h.logic, logic_runs=len(h.logic))
     if h.held:
