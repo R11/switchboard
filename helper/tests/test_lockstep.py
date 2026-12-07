@@ -561,15 +561,19 @@ class FeedV2(unittest.TestCase):
             f.add(fr, bytes([fr, fr]))                  # every pad changes: 6-byte bundles, no spans
         self.feed(f, 0)
         clock.t += 10.0
-        first = f.out()                                 # LS_RATE, a span for frame 0, frame 1: frame 2 would pass 16
-        self.assertEqual(len(first), 14)
+        first = f.out()                                 # LS_RATE, a span for frame 0, frame 1, 2 bytes of frame 2
+        self.assertEqual(len(first), 16)
         for _ in range(5):
             self.feed(f, 0, 0, sb.LS_STALL)             # its packets earn nothing
         self.assertEqual(f.out(), b"")
         clock.t += sb.LS_FIFO_WIN_S - 0.001
         self.assertEqual(f.out(), b"")                  # the whole window, however long since the last field
         clock.t += 0.002
-        self.assertEqual(len(f.out()), 12)
+        second = f.out()
+        self.assertEqual(len(second), 16)               # frame 2's other 4 bytes first, then the window full again
+        got = sb.LsDownParser(2)
+        self.assertEqual([fr for fr, _ in got.feed(first + second)], [0, 1, 2, 3, 4])
+        self.assertEqual(got.bad, 0)
 
     def test_ten_busy_seats_never_overrun_a_fifo_read_once_a_field_at_14400(self):
         """The down stream through a 14400 modem (a byte every 10/14400 s, no flow control) into the hook's 16-byte FIFO,
@@ -902,6 +906,78 @@ class FeedV3(unittest.TestCase):
         self.assertEqual(len(got), 1)
         f.feed(sb.ls_up(1, 0, 0, lead=sb.LS_LEAD_EVERY | 3))
         self.assertTrue(f.v3 and f.every)
+
+    @staticmethod
+    def busy(fr, seats):
+        """Every 2-byte pad changes every frame (A held, the rest moving): 4 + 2 x seats bytes a bundle."""
+        return b"".join((((fr * (s + 3)) & 0x7F) | 0x0400).to_bytes(2, "big") for s in range(seats))
+
+    def test_a_menu_at_30_runs_a_second_builds_its_lead_with_the_window_read_once_a_field(self):
+        """#38: Winter Heat's menus, three busy seats (10-byte bundles), one run every 2 fields, out() once a field.
+        Whole bundles only, one fits a 16-byte window: one bundle per 2 fields is the menu's own pace, so the lead
+        never builds and every late field is a stall. Cut at the window, the stream fills it and the lead reaches
+        the delay."""
+        clock = Clock()
+        seats, delay = 3, 6
+        f = sb.LsFeed(0, seats, delay, clock, width=2)
+        for fr in range(delay):
+            f.add(fr, self.busy(fr, seats))
+        leads = []
+        for field in range(600):
+            if field % 2 == 0:
+                run = field // 2
+                f.feed(sb.ls_up(run, 0, 0, 2, lead=sb.LS_LEAD_NONE))
+                f.add(run + delay, self.busy(run + delay, seats))
+                if field >= 200:
+                    leads.append(f.sent - run)
+            data = f.out()
+            self.assertLessEqual(len(data), sb.LS_FIFO)
+            clock.t += sb.LS_FIELD_S
+        self.assertEqual(min(leads), delay)
+
+    def stream(self, f, clock, seats, delay, runs, info_last=0):
+        """A hook that sends every run at 60 runs a second, four busy seats: more than the window carries, so the
+        helper is behind when it stops."""
+        for fr in range(delay):
+            f.add(fr, self.busy(fr, seats))
+        for run in range(runs):
+            f.feed(sb.ls_up(run, 0, info_last if run == runs - 1 else 0, 2,
+                            lead=sb.LS_LEAD_NONE | sb.LS_LEAD_EVERY))
+            f.add(run + delay, self.busy(run + delay, seats))
+            f.out()
+            clock.t += sb.LS_FIELD_S
+
+    def test_a_hook_gone_quiet_is_loading_and_is_not_streamed_ahead(self):
+        """#38: the game loads (no step, no FIFO read) with bundles still to send. A real NetLink holds what the FIFO
+        cannot take, so all of it would arrive late after the load, ahead of what the game then needs: once the hook
+        is quiet past a run's gap, nothing more goes until it sends again."""
+        clock = Clock()
+        f = sb.LsFeed(0, 4, 20, clock, width=2)
+        self.stream(f, clock, 4, 20, 200)
+        self.assertLess(f.sent, f.have)                 # bundles still to send when the load starts
+        quiet_t, d0, late = clock.t, f.down_bytes, 0
+        for k in range(120):                            # two seconds of load
+            n = len(f.out())
+            if clock.t - quiet_t >= 0.2:
+                late += n
+            clock.t += sb.LS_FIELD_S
+        self.assertEqual(late, 0)
+        self.assertLessEqual(f.down_bytes - d0, 5 * sb.LS_FIFO)
+        # the load is from its last packet on: a wait that spans it measures no round trip (#34)
+        self.assertAlmostEqual(f.load_t, quiet_t - sb.LS_FIELD_S)
+        f.feed(sb.ls_up(200, 0, 0, 2, lead=sb.LS_LEAD_NONE | sb.LS_LEAD_EVERY))
+        self.assertEqual(len(f.out()), sb.LS_FIFO)      # its next step: the stream goes on at once
+
+    def test_a_hook_waiting_for_a_bundle_is_reading_its_fifo_and_is_fed(self):
+        """A wait sends its stall packet once, then only every ~0.5 s: that silence is no load."""
+        clock = Clock()
+        f = sb.LsFeed(0, 4, 20, clock, width=2)
+        self.stream(f, clock, 4, 20, 200, info_last=sb.LS_STALL)
+        d0 = f.down_bytes
+        for k in range(30):
+            f.out()
+            clock.t += sb.LS_FIELD_S
+        self.assertGreater(f.down_bytes - d0, 10 * sb.LS_FIFO)
 
     def test_lead_is_the_fewest_held_over_the_last_window_and_none_is_no_sample(self):
         f = sb.LsFeed(0, 1, 2, Clock())

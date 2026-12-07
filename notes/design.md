@@ -691,8 +691,14 @@ reads 0, so no console leaves the wait before a watcher reaches it. A helper sen
 several arrive at once; with 2-byte pads, the largest bundle: 16 bytes for six seats) and never more than 7 bundles past
 its run. To a v2 or v3 hook it sends never more than 16 bytes in any 1.5 fields and never more than 31 bundles past its
 run: a 14400 modem hands the UART a byte every 0.69 ms whether or not the FIFO has room, 24 in a field, and these hooks
-read the 16-byte FIFO once a field. A bundle larger than 16 bytes (Death Tank's seven 2-byte pads: 18) goes in two
-pieces a window apart. A packet that ends in A9 is followed by 00: the hooks take the byte after any A9 they meet outside
+read the 16-byte FIFO once a field. A packet that does not fit what the window has left is cut there and its rest goes
+first in the next window, so every window is full (a transport game's bundle, one window by design, stays whole; the
+hooks' parser takes bytes one at a time; whole packets left 6-8 of a window's 16 bytes unused under 8-12-byte bundles,
+which held Winter Heat's menus to one bundle a window, their own pace, so the lead never built: #38). A v3 hook quiet
+for its gap (a run, or 5 runs if it sends rarely, at the game's pace) and 0.1 s more after a packet that was no wait
+is loading and reads no FIFO: it is sent no more than 16 bytes after that packet until it sends again (a real NetLink
+holds what the FIFO cannot take, so bundles streamed into a load all arrive late after it, ahead of what the game then
+needs: #38). A packet that ends in A9 is followed by 00: the hooks take the byte after any A9 they meet outside
 a packet as RESET's second byte, so a skipped packet ending in A9 would cost the next packet its sync. A repeat for a
 bundle resends from there once it was sent 0.4 s ago and 2.5 measured round trips ago (a modem line holds bundles
 longer than 0.4 s; a late one is not lost), or at once when the Saturn's rx error count rose. Each helper times its

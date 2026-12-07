@@ -260,6 +260,9 @@ LS_BURST = 12               # an A5 hook: bytes earned per packet from the Satur
 LS_BURST_MAX = 24           # ... packets that arrive together have each let the Saturn read its FIFO
 LS_FIFO = 16                # an A6/A4 hook reads its 16-byte FIFO once a field and a 14400 modem hands it 24 bytes a
 LS_FIFO_WIN_S = 1.5 / 60    # field: never more than LS_FIFO bytes in any window this long (a field and send jitter)
+LS_LOAD_S = 0.1             # an A4 hook silent its gap (a run, or LS_UPK if rare) and this long after a packet that was
+LS_LOAD_FPS = 20.0          # no wait is loading (no FIFO read): no more than LS_FIFO bytes after that packet (#38); the
+                            # gap is at the game's measured pace, or this one's before it is measured
 LS_LOST_S = 3.0             # a seat's helper silent this long on the session plays on as an idle pad
 LS_QUIET_S = 1.5            # our Saturn, whose hook says it is alive every few fields, silent this long: it was reset
 LS_HELD_UP_S = 1.0          # a tick this long after the last: this process was held up (a loaded machine), and no
@@ -3079,6 +3082,9 @@ class LsFeed:
         self.win = collections.deque()  # (time, bytes) sent to an A6/A4 hook within the last LS_FIFO_WIN_S
         self.win_bytes = 0
         self.stalled = False            # its last packet said it waits for a bundle
+        self.step_t = None              # when its last packet for a current run came (a step or a wait: a FIFO read)
+        self.since_step = 0             # ... and the bytes sent it since
+        self.loading = False            # it went quiet past a run's gap after that packet (LS_LOAD_S)
         self.run = -1                   # the latest run of the game's input step we have its pad for
         self.pad = 0
         self.bundles = {}
@@ -3156,6 +3162,8 @@ class LsFeed:
             if not self.v2:
                 self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
+            if r >= self.run:
+                self.step_t, self.since_step, self.loading = now, 0, False
             if lead is not None:
                 self._lead(max(r, self.run), lead, now, r >= self.run)
             if self.leaving:
@@ -3342,17 +3350,25 @@ class LsFeed:
         return max(LS_NAK_S, LS_NAK_RTTS * self.rtt) if self.rtt else LS_NAK_S
 
     def room(self, now):
-        """Bytes the Saturn can take now: an A5 hook's credit, or what the FIFO window has left (A6, A4)."""
+        """Bytes the Saturn can take now: an A5 hook's credit, or what the FIFO window has left (A6, A4), and while it
+        loads no more than its FIFO after its last packet."""
         if not self.v2:
             return self.credit
         while self.win and self.win[0][0] <= now - LS_FIFO_WIN_S:
             self.win_bytes -= self.win.popleft()[1]
+        if self.v3 and not self.loading and not self.stalled and self.step_t is not None and \
+                now - self.step_t >= (1 if self.every else LS_UPK) / max(self.fps, LS_LOAD_FPS) + LS_LOAD_S:
+            self.loading = True                     # from its last packet on: a wait that spans it is no round trip
+            self.load_t = max(self.load_t or 0.0, self.step_t)
+        if self.loading:
+            return min(LS_FIFO - self.win_bytes, LS_FIFO - self.since_step)
         return LS_FIFO - self.win_bytes
 
     def _spend(self, now, n):
         if self.v2:
             self.win.append((now, n))
             self.win_bytes += n
+            self.since_step += n
         else:
             self.credit -= n
 
@@ -3403,9 +3419,11 @@ class LsFeed:
                 pkt = ls_down(self.sent, prev, row(self.bundles[self.sent]), self.width)
             pkt = ls_pad_reset(pkt)
             room = self.room(now)
-            if len(pkt) > room and not (self.v2 and len(pkt) > LS_FIFO and room > 0):
+            # a packet is cut at the window, its rest first in the next, so the window stays full (#38); a transport
+            # game's bundle, one window by design, is cut only if it is larger
+            if len(pkt) > room and not (self.v2 and room > 0 and (len(pkt) > LS_FIFO or self.width != LS_TRANSPORT)):
                 break
-            if len(pkt) > room:             # a 16-byte FIFO read once a field takes a larger bundle over two reads
+            if len(pkt) > room:
                 pkt, self.tail = pkt[:room], pkt[room:]
             data += pkt
             self._spend(now, len(pkt))
