@@ -22,8 +22,10 @@ nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max);
 /* Hayes escape with 1.3 s guard times; peer bytes and the OK are discarded. */
 void nlc_escape(void);
 
-/* Before every dial of the helper, with the library open: AT, then ATZ. Returns ATZ's result; *at_ok AT's.
- * Without ATZ a real NetLink keeps what power-on or the last program left, and connects slower. */
+/* Before every dial of the helper, with the library open: AT until OK (at most NLC_AT_WAIT_SECS), then ATZ.
+ * Returns ATZ's result; *at_ok whether AT got its OK. Without ATZ a real NetLink keeps what power-on or the last
+ * program left, and connects slower; right after a hang-up it can miss the first AT. */
+#define NLC_AT_WAIT_SECS 12u
 nlc_result_t nlc_modem_reset(bool* at_ok);
 
 void nlc_drain(void);

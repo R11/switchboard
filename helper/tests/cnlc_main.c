@@ -1,6 +1,7 @@
 /* cnlc_main.c - nlc.c on the host for test_dial: a scripted modem behind saturn_io_read_raw/write_raw.
- *   cnlc_main reset MODE     runs nlc_modem_reset; prints each command line sent, then "atz R at_ok B"
- * MODE: ok (OK to every line), echo (echo, then OK), silent-at (no answer to a bare AT, OK otherwise). */
+ *   cnlc_main reset MODE     runs nlc_modem_reset; prints each command line sent, then "atz R at_ok B s S"
+ * (S: seconds on the clock when ATZ went out). MODE: ok (OK to every line), echo (echo, then OK), silent-at (no
+ * answer to a bare AT, OK otherwise), late-at (the first two bare ATs unanswered). */
 #include <stdio.h>
 #include <string.h>
 
@@ -15,7 +16,8 @@ int saturn_io_modem_dcd(void) { return 0; }
 
 static const char* mode;
 static char line[128], reply[256];
-static int line_n, reply_n, reply_at;
+static int line_n, reply_n, reply_at, ats;
+static uint32_t atz_at;
 
 int saturn_io_write_raw(const uint8_t* buf, int len)
 {
@@ -28,8 +30,10 @@ int saturn_io_write_raw(const uint8_t* buf, int len)
         line_n = 0;
         printf("%s\n", line);
         reply_n = reply_at = 0;
+        if (!strcmp(line, "ATZ")) atz_at = g_frames;
+        bool mute = !strcmp(line, "AT") && (!strcmp(mode, "silent-at") || (!strcmp(mode, "late-at") && ats++ < 2));
         if (!strcmp(mode, "echo")) reply_n = snprintf(reply, sizeof(reply), "%s\r", line);
-        if (strcmp(mode, "silent-at") || strcmp(line, "AT"))
+        if (!mute)
             reply_n += snprintf(reply + reply_n, sizeof(reply) - (size_t)reply_n, "\r\nOK\r\n");
     }
     return len;
@@ -48,6 +52,6 @@ int main(int argc, char** argv)
     if (argc != 3 || strcmp(argv[1], "reset")) return 2;
     mode = argv[2];
     nlc_result_t r = nlc_modem_reset(&at_ok);
-    printf("atz %d at_ok %d\n", (int)r, (int)at_ok);
+    printf("atz %d at_ok %d s %u\n", (int)r, (int)at_ok, (unsigned)(atz_at / g_fps));
     return 0;
 }

@@ -85,7 +85,9 @@ nlc_result_t nlc_cmd(const char* cmd, char* info, int info_max)
 
 nlc_result_t nlc_modem_reset(bool* at_ok)
 {
-    bool ok = nlc_cmd("AT", 0, 0) == NLC_OK;
+    uint32_t end = g_frames + NLC_AT_WAIT_SECS * g_fps;
+    bool ok;
+    while (!(ok = nlc_cmd("AT", 0, 0) == NLC_OK) && before(end)) quiet(g_fps / 2u);
     if (at_ok) *at_ok = ok;
     return nlc_cmd("ATZ", 0, 0);
 }
