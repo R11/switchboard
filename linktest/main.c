@@ -41,6 +41,7 @@
 uint32_t g_frames, g_fps = 60;
 static bool g_last_vb;
 static uint16_t g_held, g_prev = 0xFFFF, g_edges;
+static bool g_combo;                           /* A+B+C+Start held: back to the Satiator menu */
 static uint16_t s_frt_field, s_tpf = 0;        /* FRT ticks per field, measured */
 
 static uint16_t frt(void)
@@ -64,6 +65,7 @@ void tick_quiet(void)
         uint16_t now = pad_collect();
         g_edges |= (uint16_t)(now & ~g_prev);
         g_prev = g_held = now;
+        if (pad_combo(now, g_frames)) g_combo = true;
     }
 }
 
@@ -89,8 +91,10 @@ static uint16_t presses(void)
 {
     static const uint16_t dirs[4] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT };
     static int held[4];
-    uint16_t once = g_edges, out = once & (uint16_t)~(PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
+    uint16_t once = g_edges;
     g_edges = 0;
+    if ((g_held & PAD_ABCS) == PAD_ABCS) once &= (uint16_t)~PAD_ABCS;     /* the menu combo, not presses */
+    uint16_t out = once & (uint16_t)~(PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
     for (int i = 0; i < 4; i++) {
         if (once & dirs[i]) { held[i] = 1; out |= dirs[i]; }
         else if (g_held & dirs[i]) { if (repeat(&held[i])) out |= dirs[i]; }
@@ -1100,6 +1104,8 @@ static void leave(void)
         uint32_t end = g_frames + g_fps;
         while (before(end) && s_tx_head != s_tx_tail) { tick_quiet(); svc(); }
         wait_fields(g_fps / 4u);
+    } else if (s_state == ST_CONTROL) {
+        sbc_bye(0);
     }
     SW.phase = SW_OFF;
     K.run = 0;
@@ -1126,6 +1132,8 @@ static void exit_to_menu(void)
     leave();
     if (s_modem_dirty && s_open) (void)nlc_cmd("ATZ", 0, 0);
     link_close();
+    /* A+B+C+Start held through the reset boots the BIOS CD player: wait for its release, at most 8 s. */
+    for (uint32_t end = g_frames + 8u * g_fps; before(end) && (g_held & PAD_ABCS) == PAD_ABCS;) tick_quiet();
     int r = satiator_return();
     connect();
     say(C_RED, r == -1 || r == -3 ? "No Satiator answered." : "The Satiator menu did not load.");
@@ -1199,6 +1207,7 @@ static void field(void)
 {
     static uint32_t sec_f, cfg_at, drawn;
     uint16_t in = presses();
+    if (g_combo) { g_combo = false; s_want_exit = true; in = 0; }
     if (in) input(in);
     if (s_want_redial) { s_want_redial = false; redial(); s_dirty = true; return; }
     if (s_want_exit) { s_want_exit = false; exit_to_menu(); s_dirty = true; return; }
