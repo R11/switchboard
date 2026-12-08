@@ -1744,6 +1744,29 @@ class Measure(LabCase):
                                                                                          log=never)])), SES, D)
         self.assertIsNone(rep["max_changes_per_s"])
 
+    def test_nothing_measured_reads_unknown_never_0(self):
+        """R11's step 2 review, 5: loss and throughput read 0 with no packets or bytes, a missing common block took
+        the planned field count, and a stall rate with no runs read 0."""
+        class R:
+            pass
+
+        def run(probe, result, params, whole=None, name="x"):
+            r = R()
+            r.step = ls.Step(name, 1, probe, params)
+            r.params, r.result, r.whole, r.helper, r.outcome = params, result, whole, {}, "failed"
+            return r
+        line = run(lw.P_LINE, dict(rtt256={}), dict(fields=600))             # no counts, no common block
+        seat = run(lw.P_SEAT, dict(hist=[0] * 64), dict(fields=600))          # no runs
+        good = run(lw.P_LINE, dict(rtt256={}, up_packets=100, lost=1, up_bytes=1000, down_bytes=500), dict(fields=600),
+                   dict(common=dict(start=(0, 0), end=(60, 0))))
+
+        class L:
+            session = type("S", (), dict(history=[line, seat, good]))
+        rows = lab_summary.line_rows(L)
+        self.assertEqual((rows[0]["loss"], rows[0]["up_Bps"], rows[0]["down_Bps"]), (None, None, None))
+        self.assertEqual((rows[1]["loss"], rows[1]["up_Bps"]), (0.01, int(1000 / (60 * 1001 / 60000.0))))
+        self.assertIsNone(lab_summary.stall_rows(L)[0]["stall_rate"])
+
     def test_h1_and_the_modem_leg_give_p95_jitter_and_the_distribution_over_time(self):
         t = [i * 50_000_000 for i in range(4000)]               # 200 s at 20 Hz
         v = [(20 + (i % 7)) * 1_000_000 for i in range(4000)]

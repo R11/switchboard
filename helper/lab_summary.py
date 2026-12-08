@@ -36,21 +36,28 @@ def _runs(lab, cond):
 
 
 def _fields(run):
+    """The fields the step ran on the disc (its common block), or None: never the planned count."""
     com = (run.whole or {}).get("common") or {}
     try:
-        return max(1, com["end"][0] - com["start"][0])
+        n = com["end"][0] - com["start"][0]
     except (KeyError, TypeError, IndexError):
-        return max(1, int((run.params or {}).get("fields") or 1))
+        return None
+    return n if n > 0 else None
+
+
+def _rate(n, fields):
+    return None if n is None or not fields else int(n / (fields * FIELD_S))
 
 
 def line_rows(lab):
     out = []
     for r in _runs(lab, lambda r: r.step.probe == lw.P_LINE and r.result):
-        res, secs = r.result, _fields(r) * FIELD_S
+        res, fields = r.result, _fields(r)
         q = res.get("rtt256") or {}
+        up = res.get("up_packets")
         out.append(dict(step=r.step.name, outcome=r.outcome, rtt_ms={k: _ms256(q.get(k)) for k in q},
-                        loss=round(res.get("lost", 0) / max(1, res.get("up_packets", 0)), 4),
-                        up_Bps=int(res.get("up_bytes", 0) / secs), down_Bps=int(res.get("down_bytes", 0) / secs)))
+                        loss=round(res.get("lost", 0) / float(up), 4) if up else None,
+                        up_Bps=_rate(res.get("up_bytes"), fields), down_Bps=_rate(res.get("down_bytes"), fields)))
     return out
 
 
@@ -108,7 +115,8 @@ def stall_rows(lab):
         h, res = r.helper.get("seats") or {}, r.result
         out.append(dict(step=r.step.name, mode=h.get("delay_mode"), delay=h.get("delay"), runs=res.get("runs"),
                         stall_fields=res.get("stall_fields"), stalls=res.get("stalls"),
-                        stall_rate=round(res.get("stall_fields", 0) / max(1, res.get("runs", 0)), 4),
+                        stall_rate=round(res["stall_fields"] / float(res["runs"]), 4)
+                        if res.get("runs") and res.get("stall_fields") is not None else None,
                         stress=bool(r.step.meta.get("stress")), console_fps=h.get("console_fps")))
     return out
 
@@ -141,8 +149,9 @@ def mine(lab):
         modem=dict(line=[_q(line, "rtt_ms", "p50"), _q(line, "rtt_ms", "p95")],
                    ping=[_q(pong, "rtt_ms", "p50"), _q(pong, "rtt_ms", "p95")], jitter=line.get("jitter_ms"),
                    n=[line.get("samples", 0), pong.get("samples", 0)]),
-        loss=max((x["loss"] for x in lines), default=None),
-        up=max((x["up_Bps"] for x in lines), default=None), down=max((x["down_Bps"] for x in lines), default=None),
+        loss=max((x["loss"] for x in lines if x["loss"] is not None), default=None),
+        up=max((x["up_Bps"] for x in lines if x["up_Bps"] is not None), default=None),
+        down=max((x["down_Bps"] for x in lines if x["down_Bps"] is not None), default=None),
         connect=[[c["rate"], c["atd_s"], c["answer_s"]] for c in connect_rows(lab)][-8:],
         hold={"x%s" % h["reads"]: [h["holds_up_to"], h["drops_after"], h["slowed"]] for h in holds},
         stress=None if st is None else dict(max=st["max_changes_per_s"], intact=st["intact"],
@@ -215,7 +224,8 @@ def screen(lab, me=None, peer=None, h1=None):
     st = me.get("stalls") or []
     fixed = [x for x in st if x[0] == "fixed"]
     if fixed:
-        out.append("STALL " + " ".join("d%s %s%%" % (d, _n(rate * 100, "%.1f")) for _, d, rate in fixed[:4]))
+        out.append("STALL " + " ".join("d%s %s%%" % (d, _n(None if rate is None else rate * 100, "%.1f"))
+                                       for _, d, rate in fixed[:4]))
     out.append("FPS " + "  ".join("%s %s" % (x["label"], _n(x.get("fps"), "%.1f")) for x in both))
     return [l[:38] for l in out][:20]
 
