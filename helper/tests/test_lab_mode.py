@@ -800,6 +800,19 @@ class Peers(LabCase):
         for x in (a, b):
             self.assertGreaterEqual(self.clock.t - x.srv.helper.links.last_touch, 2.5, x.name)
 
+    def test_a_console_waiting_for_its_lab_peer_is_not_idle_in_the_lobby(self):
+        """Step 4 (#20, 2026-12-08 03:55Z): B ran SBLINK first and waited for A; B has no session until A's HELLO,
+        so the touch above never ran, and after 10 minutes B's helper left room 97's lobby ("idle for 10 minutes"):
+        A's look found nobody waiting. Waiting for the lab peer in link test is activity too."""
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        b = self.bench(links=lb, plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT)], role="B")
+        self.assertTrue(self.run_until(lambda: b.lab.ltgo is not None, 30))
+        self.assertIsNone(b.lab.session)                            # B: no session before A's HELLO
+        b.srv.helper.links.last_touch = self.clock.t - 2 * sb.IDLE_LEAVE_S
+        self.run_until(lambda: False, 1.0)
+        self.assertLess(self.clock.t - b.srv.helper.links.last_touch, 0.5)
+
     def test_s5_never_sends_more_than_a_fifo_in_a_field_and_a_half(self):
         """Our pair after the go-back (#20 fix round): 126 overruns in one 18,000-field window, the go-backs' resends
         overrunning again. S5 gave 16 bytes at each of its own field edges: 16 just before an edge and 16 just after

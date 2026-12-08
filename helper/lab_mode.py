@@ -447,6 +447,8 @@ class Lab:
             L = self.helper.links
             if L is not None and not (self.session.ended or self.session.stopped):
                 L.last_touch = self.clock()     # a lab step is activity: the lobby's idle hang-up never ends one
+        elif self.ltgo is not None and not self.stopped and self.helper.links is not None:
+            self.helper.links.last_touch = self.clock()     # B before A's HELLO: waiting for the lab peer is activity
         self.stamps.tick()
         self.seats.tick()
         self.games.tick()
