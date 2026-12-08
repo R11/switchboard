@@ -2804,9 +2804,28 @@ class Pieces(unittest.TestCase):
         try:
             rows, path = lab_seats.trace_for(d, "bad", 3, 500, SES)
             self.assertEqual(len(rows), 500)
-            again, _ = lab_seats.trace_for(d, "bad", 3, 10, SES + 1)        # the file is read back, not remade
+            again, _ = lab_seats.trace_for(d, "bad", 3, 10, SES)            # the file is read back, not remade
             self.assertEqual(again, lab_seats.read_trace(path))
             self.assertEqual(again[0][2] in "-MI", True)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_a_made_trace_is_for_its_session_and_a_given_one_is_kept(self):
+        """Step 4 (#20, 900A3D3): A's helper read the traces it had made in session F5C2E51 (the files' names carry no
+        session), B's DreamPi made its own for 900A3D3: different up legs for every virtual seat, so the two helpers
+        moved different presses (moved1 A 127/131/142..., B 123/130/146...) and S5's rows differed from runs 0-112 on
+        both attempts, while the stress step (no virtual seat) agreed. Each helper decides the virtual seats from its
+        own trace, so a trace made from the profiles is the session's own: one made for another session is made again.
+        A trace someone gave (write_trace's, no session in it) is kept as it is: both labs must hold the same one."""
+        d = tempfile.mkdtemp()
+        try:
+            lab_seats.trace_for(d, "typical", 2, 300, SES)
+            rows, _ = lab_seats.trace_for(d, "typical", 2, 300, SES + 1)
+            self.assertEqual(rows, lab_seats.make_trace("typical", 2, 300, SES + 1))
+            given = [(10.0, 20.0, "-")] * 5
+            lab_seats.write_trace(os.path.join(d, "typical.3.trace"), given, "recorded")
+            rows, _ = lab_seats.trace_for(d, "typical", 3, 300, SES)
+            self.assertEqual(rows, given)
         finally:
             shutil.rmtree(d, ignore_errors=True)
 

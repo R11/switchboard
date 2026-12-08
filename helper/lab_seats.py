@@ -79,6 +79,7 @@ import collections
 import math
 import os
 import random
+import re
 import struct
 import time
 import zlib
@@ -193,11 +194,24 @@ def read_trace(path):
     return rows
 
 
+def _made_for_another(path, seed):
+    """A trace made here from the profiles ("name=<profile> seat <n>", ours) for another session than seed: each helper
+    decides the virtual seats from its own trace, so both must use this session's (900A3D3: A's from F5C2E51, B's
+    its own, and the rows differed). A trace with no seat in its name (write_trace's: given, recorded) is kept."""
+    try:
+        with open(path) as f:
+            head = f.readline()
+    except OSError:
+        return False
+    m = re.match(r"# lab trace v1 name=\S+ seat \d+(?: session ([0-9A-Fa-f]+))?\s*$", head)
+    return bool(m) and (m.group(1) is None or int(m.group(1), 16) != seed)
+
+
 def _trace_job(folder, profile, seat, n, seed, out):
     """trace_for as a generator: it yields between slices of rows; out gets rows and path when it is done."""
     rows = []
     path = os.path.join(folder, "%s.%d.trace" % (profile, seat)) if folder else None
-    if path and os.path.isfile(path):
+    if path and os.path.isfile(path) and not _made_for_another(path, seed):
         for _ in _read_rows(path, rows):
             yield
     else:
@@ -206,7 +220,7 @@ def _trace_job(folder, profile, seat, n, seed, out):
             try:
                 os.makedirs(folder, exist_ok=True)
                 f = open(path + ".tmp", "w")
-                f.write("# lab trace v1 name=%s seat %d\n" % (profile, seat))
+                f.write("# lab trace v1 name=%s seat %d session %07X\n" % (profile, seat, seed))
             except OSError:
                 f, path = None, None
         try:
