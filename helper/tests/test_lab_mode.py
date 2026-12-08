@@ -763,6 +763,35 @@ class Peers(LabCase):
             sb.LS_DELAY = old
         return a, b
 
+    def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
+        """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
+        LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's
+        value rides in the datagram that decided it and the REDUNDANT after it; a run whose copies were all lost was
+        never sent again, so B played A's seat as a virtual seat from 5355 and the rows were not paired. A run the
+        lab peer has passed but we lack is asked for, and sent again."""
+        seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, mode="fixed", delay=12,
+                                   name="S5 4 seats fixed 12")
+        m = seat.meta
+        seat_b = lab_seats.seat_step(Lab_B, SES, m["profile"], 1300, seats=4, mode="fixed", delay=12, name=seat.name)
+        plan = lambda s: [ls.Step("S0 IDENT", 0, lw.P_IDENT), s]          # noqa: E731
+        a, b = self.pair(plan(seat), plan_b=plan(seat_b))
+        send, LOST = a.lab.peer_send_raw, 600
+        dropped = []
+
+        def lossy(kind, payload):
+            if kind == 0x14 and len(payload) >= 7:
+                lo, n = struct.unpack(">IB", payload[2:7])
+                if lo <= LOST < lo + n and len(dropped) < 1 + lab_seats.REDUNDANT:
+                    dropped.append(lo)
+                    return True                                 # every copy of run 600 lost on the internet
+            return send(kind, payload)
+        a.lab.peer_send_raw = lossy
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        self.assertTrue(dropped)
+        self.assertFalse([e for e in b.events("seats") if e.get("ev") == "peer_seat"])
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], [r.why for r in x.lab.session.history])
+
     def test_s5_four_seats_two_real_two_virtual(self):
         """#20, 19:03Z: a 4-seat config (2 real + 2 virtual) beside the 10-seat one. The disc hashes all 10 of
         lsnet's seats every run (labseat.c), so the helper's W6 hash pads the 4-seat row with six zero pads."""

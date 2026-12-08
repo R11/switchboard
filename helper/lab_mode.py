@@ -34,7 +34,7 @@ import lab_summary
 import labwire as lw
 
 LTD_LAB_SYNC = 0x10         # D_LT kinds between lab helpers (an older helper ignores them)
-LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT = 0x11, 0x12, 0x13, 0x14
+LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT, LTD_LAB_SEAT_ASK = 0x11, 0x12, 0x13, 0x14, 0x15
 PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
 PEER_RESEND_S = 1.0         # hello, gate and "at" go again this often until the other side has answered (UDP)
 PEER_JOIN_S = 600.0         # IDENT waits this long for the lab peer's helper (labrun2: the first console waits)
@@ -424,6 +424,8 @@ class Lab:
             self.stamps.on_datagram(p, kind, body[1:])
         elif kind == LTD_LAB_SEAT:
             self.seats.on_datagram(p, body[1:])
+        elif kind == LTD_LAB_SEAT_ASK:
+            self.seats.on_ask(body[1:])
 
     def next_due(self):
         due = []

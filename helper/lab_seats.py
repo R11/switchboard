@@ -110,6 +110,7 @@ RTT_S = 0.09                # the modem leg's round trip when nothing has measur
 RTT_RECENT_N = 300          # S5 starts from the median of the modem leg's last this many round trips ...
 RTT_RECENT_MIN = 5          # ... when there are at least this many
 QUEUE = 7                   # bundles sent ahead of the Saturn's run (LS_QUEUE - 1)
+ASK_S = 0.1                 # a run the lab peer has passed but we lack is asked for again this often
 REDUNDANT = 8               # decided values repeated in each LAB_SEAT datagram
 PEER_MOST = 200             # runs in one LAB_SEAT datagram at most (its count is a byte)
 REPORT_FMT = ">BHhIIH"      # a LAB_SEAT's report (_report)
@@ -1035,6 +1036,12 @@ class SeatRunner:
                     val = seat["decided"].get(r) if r < st.get("own_next", st["delay0"]) else None
                 elif kind == "peer":
                     val = self.peer_runs.get(r)
+                    if val is None and st["peer_max"] > r and now - st.get("asked_t", -1e9) >= ASK_S:
+                        # its later runs came, this one did not: every copy of it was lost on the internet (S92161FE,
+                        # run 5355); ask for it again rather than wait PEER_SEAT_S and play the seat virtual
+                        st["asked_t"] = now
+                        st["asks"] = st.get("asks", 0) + 1
+                        self.lab.peer_send_raw(0x15, (self.tag or bytes(2)) + struct.pack(">I", r))
                     if val is None and self._peer_waited(st, r, now) >= PEER_SEAT_S:
                         self._peer_gone(st, s, seat, r, now)
                         val = self._virtual(seat, s, r, now)
@@ -1302,6 +1309,18 @@ class SeatRunner:
         first moves row N + its delay, so every row under this one is fixed. It never goes back (our console's run
         never does)."""
         return max(st["sat_run_full"], 0) + DELAY_AHEAD
+
+    def on_ask(self, b):
+        """LAB_SEAT_ASK: tag (2), run (4): the lab peer lacks our decided pad for that run (all its copies lost);
+        it goes again, with the REDUNDANT after it."""
+        st = self.st
+        if st is None or len(b) < 6 or bytes(b[:2]) != (self.tag or bytes(2)):
+            return
+        r = struct.unpack(">I", b[2:6])[0]
+        seat = st["seats"][st["my"]]
+        if seat["kind"] == "own" and r in seat["decided"]:
+            st["resent"] = st.get("resent", 0) + 1
+            self._send_peer(st, r, min(r + REDUNDANT, st.get("own_next", r + 1) - 1))
 
     def on_datagram(self, p, b):
         """LAB_SEAT: tag (2), first run (4), count (1), pads, ask, schedule. Pads are kept by the tag's attempt: a
