@@ -134,6 +134,32 @@ def trace_paths(ses):
     return out
 
 
+def dreampi(b, a, since):
+    """On a DreamPi (its folder there): the dreampi and sb-lab-dreampi journals for the session, each on its own
+    (short-iso), and the md5 of its dreampi.py and netlink.py (step 4, #20: the slow connects need DreamPi's side
+    of each call). Anywhere else: a note."""
+    if not os.path.isdir(a.dreampi_dir):
+        b.notes.append("not a DreamPi (no %s): no DreamPi journals or script md5s" % a.dreampi_dir)
+        return
+    md5 = {}
+    for n in ("dreampi.py", "netlink.py"):
+        p = os.path.join(a.dreampi_dir, n)
+        try:
+            with open(p, "rb") as f:
+                md5[n] = hashlib.md5(f.read()).hexdigest()
+        except OSError:
+            md5[n] = None
+    b.add_bytes("system/dreampi_md5.json", (json.dumps(md5, sort_keys=True) + "\n").encode())
+    if a.no_journal or not shutil.which("journalctl"):
+        return
+    for u in ("dreampi", "sb-lab-dreampi"):
+        rc, out = _run(["journalctl", "--no-pager", "-o", "short-iso", "--since", "@%d" % int(since - 60), "-u", u],
+                       timeout=60)
+        b.add_bytes("system/journal-%s.txt" % u, out)
+        if rc:
+            b.notes.append("journalctl -u %s exited %s" % (u, rc))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR") or default_lab_dir())
@@ -145,6 +171,7 @@ def main(argv=None):
     ap.add_argument("--wrapper-out", default=os.environ.get("SB_LAB_OUT", "/run/sb-lab/out.jsonl"))
     ap.add_argument("--wrapper-ctl", default=os.environ.get("SB_LAB_CTL", "/run/sb-lab/ctl.json"))
     ap.add_argument("--no-journal", action="store_true", help="skip journalctl (tests, or no systemd)")
+    ap.add_argument("--dreampi-dir", default="/home/pi/dreampi", help="DreamPi's folder (its dreampi.py, netlink.py)")
     ap.add_argument("--no-system", action="store_true", help="skip load, uptime and the NTP reading now")
     a = ap.parse_args(argv)
 
@@ -201,6 +228,7 @@ def main(argv=None):
                 b.notes.append("journalctl exited %s" % rc)
         else:
             b.notes.append("journal: no journalctl")
+    dreampi(b, a, since)
     if not a.no_system:
         for path, dst in (("/proc/loadavg", "system/loadavg.txt"), ("/proc/uptime", "system/uptime.txt")):
             if os.path.exists(path):

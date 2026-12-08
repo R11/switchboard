@@ -3184,6 +3184,50 @@ class Bundle(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_on_a_dreampi_its_journals_and_its_scripts_md5s_are_kept(self):
+        """Step 4 (#20, R11 16:3xZ): the slow connects need DreamPi's side of each call. On a DreamPi the bundle keeps
+        the dreampi and sb-lab-dreampi journals for the session (short-iso) and the md5 of its dreampi.py and
+        netlink.py; anywhere else it says so and goes on."""
+        import hashlib
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        try:
+            ses = os.path.join(d, "lab", "S0123ABC")
+            os.makedirs(ses)
+            with open(os.path.join(ses, "events.jsonl"), "w") as f:
+                f.write('{"x": 1}\n')
+            dp = os.path.join(d, "dreampi")
+            os.makedirs(dp)
+            for n in ("dreampi.py", "netlink.py"):
+                with open(os.path.join(dp, n), "wb") as f:
+                    f.write(("# %s\n" % n).encode())
+            calls = []
+
+            def run(cmd, timeout=60):
+                calls.append(cmd)
+                return 0, ("journal of %s\n" % cmd[cmd.index("-u") + 1]).encode()
+            out = os.path.join(d, "b.tar.gz")
+            with mock.patch.object(lab_bundle.shutil, "which", lambda n: "/bin/" + n),                     mock.patch.object(lab_bundle, "_run", run):
+                self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(d, "lab"), "--out", out,
+                                                  "--dreampi-dir", dp, "--no-system"]), 0)
+            with tarfile.open(out) as t:
+                names = {n.split("/", 1)[1]: n for n in t.getnames() if "/" in n}
+                md5 = json.load(t.extractfile(names["system/dreampi_md5.json"]))
+                self.assertIn(b"journal of dreampi", t.extractfile(names["system/journal-dreampi.txt"]).read())
+                self.assertIn(b"journal of sb-lab-dreampi",
+                              t.extractfile(names["system/journal-sb-lab-dreampi.txt"]).read())
+            self.assertEqual(md5["dreampi.py"], hashlib.md5(b"# dreampi.py\n").hexdigest())
+            self.assertEqual(md5["netlink.py"], hashlib.md5(b"# netlink.py\n").hexdigest())
+            self.assertTrue(any("short-iso" in c for c in calls))
+            out2 = os.path.join(d, "c.tar.gz")                      # not a DreamPi: noted, and the bundle is made
+            self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(d, "lab"), "--out", out2, "--dreampi-dir",
+                                              os.path.join(d, "none"), "--no-journal", "--no-system"]), 0)
+            with tarfile.open(out2) as t:
+                man = json.load(t.extractfile([n for n in t.getnames() if n.endswith("MANIFEST.json")][0]))
+            self.assertIn("not a DreamPi", " ".join(man["notes"]))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_member_names_use_slashes_on_any_os(self):
         """Rehearsal 1, N13: on Windows a member's prefix was joined with a backslash (lab-...Z, backslash,
         session/check.jsonl)."""
