@@ -91,7 +91,10 @@ class Checker:
             # interrupt counts on: the disc reports that span, and only a miss beyond it is a wrong readout
             dial = (r.get("dial_missed") or 0) if probe == lw.P_DIAL else 0
             if com["missed"] != dial and not sd:                # R13: signed, either way is a wrong readout
-                p.append("%d fields missed outside an SD window: the readout is wrong" % (com["missed"] - dial))
+                at = (r.get("missed_at") or [])[:4]
+                where = "; at " + ", ".join("field %d run %d %s x%d" % (m["field"], m["run"], m["where"], m["n"])
+                                            for m in at) if at else ""
+                p.append("%d fields missed outside an SD window: the readout is wrong%s" % (com["missed"] - dial, where))
             if not run.helper.get("commons_agree", True):
                 p.append("the parts' common blocks differ")
         if probe == lw.P_IDENT:

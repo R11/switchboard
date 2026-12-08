@@ -146,7 +146,10 @@ static unsigned char ls_rd(int r)
         Z.field_bytes++;
         Z.last_byte = Z.rbr_f;
     } else if (r == 20) {
+        uint8_t was = lab_where;
+        lab_where = LAB_AT_UART;
         tick_quiet();                   /* lsnet.h's ls_send waits on THRE here: the edge is polled while it does */
+        lab_where = was;
         if (v & 2) {
             Z.ovr++;
             if (Z.ovr_field != lab_fields) { Z.ovr_fields++; Z.ovr_field = lab_fields; }
@@ -351,6 +354,7 @@ static int stall(uint32_t f0, uint32_t fields, uint32_t silence)
     ls_send_up(LS_STALL);
     S.waited = 1;
     for (;;) {
+        lab_where = LAB_AT_STALL;
         gap_mark();
         ls_rx();
         mark_runs();
@@ -441,6 +445,8 @@ int lab_seat_run(const uint8_t* p, int* len)
     Z.read_at = labclk_frt();
     Z.counting = 1;
     for (;;) {
+        lab_where = LAB_AT_LOOP;
+        lab_run = S.run;
         if ((status = lab_raw_service())) break;
         labclk_now(&f, &t);
         if (f != cur) {
@@ -473,6 +479,7 @@ int lab_seat_run(const uint8_t* p, int* len)
         }
     }
     Z.counting = 0;
+    lab_where = LAB_AT_TAIL;
     log_flush();
     if (Z.hashes) {
         uint8_t h[6];

@@ -15,6 +15,7 @@
  *   vblank T                  from now on a field edge is visible to tick_quiet only for T ticks (VBlank), as TVSTAT's
  *                             bit: a poll later than that never sees it (0, the default: every edge is seen)
  *   phase T                   tick_quiet until T ticks into a field (the next one when past T already)
+ *   dropedge N                the field edge N fields from now is never seen by tick_quiet (a forced miss)
  *   quietcost T               ticks a tick_quiet costs (40, the default)
  *   gaps                      "GAPS max over": the longest span between two tick_quiet calls since the last "gaps", and
  *                             how many outlasted "vblank T"
@@ -50,6 +51,7 @@ volatile uint32_t lab_fields;
 static uint32_t s_edges;            /* field edges the polled count has not seen yet: tick_quiet sees them */
 static uint32_t s_vblank;           /* "vblank T": an edge is seen only within T ticks of it */
 static uint32_t s_quiet_cost = 40;  /* "quietcost T" */
+static uint32_t s_drop;             /* "dropedge N": lab_fields at which an edge goes unseen (0: none) */
 static uint32_t s_txbyte;           /* "txbyte T": ticks a byte takes to leave the transmit FIFO */
 static uint64_t s_tx_end;           /* when the transmit FIFO is empty */
 static uint64_t s_poll_at, s_gap_max, s_gap_over;   /* "gaps": the spans between tick_quiet calls */
@@ -149,7 +151,9 @@ void tick_quiet(void)
     advance(s_quiet_cost);
     s_poll_at = s_now;
     if (s_vblank && s_edges) s_edges = s_now - s_field_at <= s_vblank;     /* only the last edge, in its VBlank */
+    if (s_drop && s_edges && lab_fields >= s_drop) { s_edges--; s_drop = 0; }
     g_frames += s_edges;
+    if (s_edges) lab_field_polled();    /* labclk_polled's, on the Saturn: the polled edge */
     s_edges = 0;
 }
 void labclk_next_field(void)
@@ -389,6 +393,7 @@ int main(void)
         else if (!strncmp(line, "vblank ", 7)) s_vblank = (uint32_t)atoi(a);
         else if (!strncmp(line, "txbyte ", 7)) s_txbyte = (uint32_t)atoi(a);
         else if (!strncmp(line, "quietcost ", 10)) s_quiet_cost = (uint32_t)atoi(a);
+        else if (!strncmp(line, "dropedge ", 9)) s_drop = lab_fields + (uint32_t)atoi(a);
         else if (!strncmp(line, "gaps", 4)) {
             printf("GAPS %llu %llu\n", (unsigned long long)s_gap_max, (unsigned long long)s_gap_over);
             s_gap_max = s_gap_over = 0;

@@ -34,5 +34,7 @@ void lab_call_lost(void);
 void lab_call_up(void);
 /* dial(): after ATZ, before the dial (AT commands of a DIAL step); 0 when none. */
 extern void (*lab_dial_hook)(void);
+/* Each polled field edge (tick_quiet): an edge the interrupt counted with no poll since is a missed field, listed. */
+void lab_field_polled(void);
 
 #endif

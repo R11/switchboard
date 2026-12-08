@@ -36,6 +36,10 @@ void lab_host_work(uint32_t bytes);     /* the host test's clock: a blob's CRC t
 #else
 #define lab_host_work(bytes) ((void)0)
 #endif
+/* Where a probe's code is (lab_where) and its run (lab_run): a missed field is listed with them (step_finish). */
+enum { LAB_AT_NONE, LAB_AT_LOOP, LAB_AT_STALL, LAB_AT_UART, LAB_AT_TAIL };
+extern volatile uint8_t lab_where;
+extern volatile uint32_t lab_run;
 /* LAB_LOAD: a piece of blob id (total bytes) at off. */
 void lab_blob_piece(uint8_t id, uint16_t total, uint16_t off, const uint8_t* p, int n);
 extern uint16_t lab_probe_gap;       /* a raw probe's longest gap between UART reads (phi/128) */

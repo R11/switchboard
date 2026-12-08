@@ -320,8 +320,31 @@ class Results:
         whole = dict(got[0])
         whole["body"] = b"".join(got[i]["body"] for i in range(d["parts"]))
         whole["raw_parts"] = [got[i]["raw"] for i in range(d["parts"])]
+        whole["body"], miss = split_misses(whole["body"], whole.get("common"))
         whole["result"] = decode_result(whole["probe"], whole["body"])
+        if miss:
+            whole["result"]["missed_at"] = miss
         return whole
+
+
+MISS_WHERE = ("none", "loop", "stall", "uart", "tail")
+
+
+def split_misses(body, common):
+    """A result body's missed-field list (step 4, #20: lab.c step_finish), when the step missed fields: the body
+    without it, and [{field, run, where, n}] (the first 16: field from the step's start, run, where the code polled
+    next, edges missed there)."""
+    if not common or not common.get("missed") or len(body) < 3 or bytes(body[-2:]) != b"MS":
+        return body, []
+    n = body[-3]
+    at = len(body) - 3 - 6 * n
+    if n == 0 or at < 0:
+        return body, []
+    out = []
+    for i in range(n):
+        f, r, w, k = struct.unpack_from(">HHBB", body, at + 6 * i)
+        out.append(dict(field=f, run=r, where=MISS_WHERE[w] if w < len(MISS_WHERE) else w, n=k))
+    return bytes(body[:at]), out
 
 
 def decode_result(probe, b):

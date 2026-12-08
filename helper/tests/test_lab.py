@@ -817,6 +817,31 @@ class Steps(unittest.TestCase):
             self.assertEqual(w["common"]["missed"], 0, line)
             self.assertLessEqual(int(gaps[1]), 1, line)        # one a run before (a stall each): "poll 1"'s own field
 
+    def test_a_missed_field_is_reported_where_it_was(self):
+        """Step 4 (#20, user's request): a step's "fields missed" was a count only, so where a window lost its edges
+        (B: 3-520 a SEAT window, A: 0-1) could not be told without the card's file. The disc lists the first ones:
+        the field from the step's start, the run, where the code was when it polled next, and how many."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_SEAT, lw.seat_params(2, 60, period=8, silence=60)))
+        d.do("line 14", "dropedge 20")
+        prev = bytes(20)
+        for f in range(70):
+            d.do("sendat %d %s" % (f + 1, sb.ls_pad_reset(sb.ls_down(f, prev, bytes(20), 2)).hex()))
+        d.do("poll 1")
+        d.ctrl(lw.grant(SES, 2, 3000))
+        d.do("poll 2")
+        d.run()
+        w = [w for w in d.results() if w["probe"] == lw.P_SEAT][0]
+        self.assertEqual(w["common"]["missed"], 1)
+        at = w["result"]["missed_at"]
+        self.assertEqual(len(at), 1, at)
+        self.assertTrue(18 <= at[0]["field"] <= 24, at)
+        self.assertEqual(at[0]["n"], 1)
+        self.assertIn(at[0]["where"], ("loop", "stall", "uart"))
+        self.assertTrue(10 <= at[0]["run"] <= 24, at)
+
     def test_the_stream_parser_starts_clean_after_a_raw_window_and_after_a_silent_second(self):
         """Rehearsal 1, N6: after an S5 raw window the disc ignored 13 GRANTs (22 s and more). Its stream parser was
         left inside a packet the window cut off (a LAB_LOAD's 191 bytes, from rig.log: any cut there swallows 2 to 13

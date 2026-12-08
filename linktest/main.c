@@ -55,6 +55,7 @@ void tick_quiet(void)
         s_tpf = s_tpf ? (uint16_t)((s_tpf * 15u + d) / 16u) : d;
         g_frames++;
         labclk_polled(t);
+        lab_field_polled();
         if (!g_pad_busy && !(*(volatile uint8_t*)SMPC_SF & 1)) pad_begin();
     }
     g_last_vb = vb;

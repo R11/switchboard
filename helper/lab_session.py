@@ -764,8 +764,11 @@ class Parts:
         whole = dict(self.got[0])
         whole["body"] = b"".join(self.got[i]["body"] for i in range(d["parts"]))
         whole["raw_parts"] = [self.got[i]["raw"] for i in range(d["parts"])]
+        whole["body"], miss = lw.split_misses(whole["body"], whole.get("common"))
         try:
             whole["result"] = lw.decode_result(whole["probe"], whole["body"]) if whole["body"] else {}
+            if miss:
+                whole["result"]["missed_at"] = miss
         except (struct.error, IndexError, ValueError, UnicodeDecodeError) as e:
             whole["result"], whole["error"] = {}, str(e)
         return whole

@@ -176,6 +176,25 @@ static void result_pump(void)
 
 /* ---- a step's frame ---- */
 
+/* The missed fields' list (step 4, #20): the first MISS_MAX of a step, each its field from the step's start, run,
+ * where the code polled next and how many edges it missed there; appended to the result body (MISS_MAGIC last). */
+#define MISS_MAX 16
+volatile uint8_t lab_where;
+volatile uint32_t lab_run;
+static uint8_t s_miss[MISS_MAX][6], s_miss_n, s_miss_on;
+static uint32_t s_miss_irq;
+
+void lab_field_polled(void)
+{
+    uint32_t f = lab_fields, d = f - s_miss_irq;
+    s_miss_irq = f;
+    if (!s_miss_on || d < 2 || s_miss_n >= MISS_MAX) return;
+    uint8_t* e = s_miss[s_miss_n++];
+    uint16_t at = (uint16_t)(f - T.start_field), run = (uint16_t)lab_run;
+    e[0] = (uint8_t)(at >> 8); e[1] = (uint8_t)at; e[2] = (uint8_t)(run >> 8); e[3] = (uint8_t)run;
+    e[4] = lab_where; e[5] = (uint8_t)(d - 1 > 255 ? 255 : d - 1);
+}
+
 static void step_start(void)
 {
     int o = 0;
@@ -184,6 +203,11 @@ static void step_start(void)
     T.start_irq = lab_fields;
     T.start_polled = g_frames;
     T.start_field = lab_fields;
+    s_miss_irq = lab_fields;
+    s_miss_n = 0;
+    s_miss_on = 1;
+    lab_where = LAB_AT_NONE;
+    lab_run = 0;
     (void)labclk_tpf16(1);
     lt_counts(&T.c0, 1);
     lab_samp_reset();
@@ -203,6 +227,14 @@ static void step_finish(int status, int len)
     int o = 0;
     tick_quiet();                       /* a probe ends the moment the interrupt counted: poll that edge first */
     uint32_t irq = lab_fields - T.start_irq, polled = g_frames - T.start_polled;
+    s_miss_on = 0;
+    if (s_miss_n && len + 6 * s_miss_n + 3 <= LAB_BODY_MAX) {     /* entries, count, "MS" */
+        memcpy(lab_body + len, s_miss, 6u * s_miss_n);
+        len += 6 * s_miss_n;
+        lab_body[len++] = s_miss_n;
+        lab_body[len++] = 'M';
+        lab_body[len++] = 'S';
+    }
     lt_counts(&c, 1);
     memcpy(T.common, T.start, LAB_STAMP);
     o = LAB_STAMP;
