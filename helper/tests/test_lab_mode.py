@@ -789,6 +789,20 @@ class Peers(LabCase):
         finally:
             lab_summary.mine = real
 
+    def test_a_paired_line_one_console_redoes_is_redone_by_both(self):
+        """Step 4 (#20, S92161FE): each console redid only the lines that failed for it, so B redid "S2 line comp_off
+        #1" attempt 1 alone (A had it done at attempt 0) and fell 7-9 minutes behind; every redo ran with no peer. A
+        paired (sync) line one console redoes, both redo: the other is told and queues the same attempt."""
+        line = lambda: ls.Step("S3 A/A line", 3, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120,   # noqa
+                                                                  stamped=1), budget=30, meta=dict(sync=True))
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), line(), ls.Step("S8 END", 8, lw.P_END, retry=False)]  # noqa
+        a, b = self.pair(plan(), plan_b=plan(), cfg_b=disc_cfg(status={"LINE": 3}))
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        line_a = [(n, at) for n, at, _ in a.outcomes() if n == "S3 A/A line"]
+        line_b = [(n, at) for n, at, _ in b.outcomes() if n == "S3 A/A line"]
+        self.assertEqual(line_a, line_b)
+        self.assertEqual([at for _, at in line_a], [0, 1, 2])
+
     def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
         """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
         LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's
@@ -1505,23 +1519,20 @@ class Peers(LabCase):
         # in: A's attempt 0 failed the cross-check ("rows differ ... (A's verdict)") 3 times in 8 (R11, #20) and every
         # time with the fake discs' reads a few steps late (step 4's flake hunt)
         seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, name="S5 x")
-        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat]          # noqa: E731
+        end = lambda: ls.Step("S8 END", 8, lw.P_END, retry=False)          # noqa: E731
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat, end()]   # noqa: E731
         old = lab_mode.PEER_WAIT_S
         lab_mode.PEER_WAIT_S = 8.0
         try:
             a, b = self.pair(plan(), cfg_b=disc_cfg(seat_hash_bad=True),     # B's attempts are incomplete: B retries
-                             plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
+                             plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b, end()])
             self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 200), (a.outcomes(), b.outcomes()))
         finally:
             lab_mode.PEER_WAIT_S = old
-        self.assertEqual(a.outcomes()[1:], [("S5 x", 0, "done")])
-        self.assertEqual([x[1] for x in b.outcomes()[1:]], [0, 1, 2], (b.outcomes(), [r.why for r in b.lab.session.history]))
-        # B's attempts 1 and 2 have no A to go with: each waits PEER_WAIT_S for A's attempt and says so
-        waits = [e for e in b.events() if e.get("ev") == "peer_not_there"]
-        self.assertEqual([(e["step"], e.get("attempt")) for e in waits], [("S5 x", 1), ("S5 x", 2)])
-        starts = {(e["step"], e["attempt"]): e["h"] for e in b.events() if e.get("ev") == "step"}
-        overs = {(e["step"], e["attempt"]): e["h"] for e in b.events() if e.get("ev") == "step_over"}
-        self.assertGreaterEqual((starts[("S5 x", 1)] - overs[("S5 x", 0)]) / 1e9, 8.0)
+        self.assertEqual([x[1] for x in b.outcomes()[1:-1]], [0, 1, 2], (b.outcomes(), [r.why for r in b.lab.session.history]))
+        # step 4 (S92161FE, agreed on #20 16:01Z): A redoes B's attempts with it, so no attempt runs alone
+        self.assertEqual([x[1] for x in a.outcomes()[1:-1]], [0, 1, 2], a.outcomes())
+        self.assertFalse([e for e in b.events() if e.get("ev") == "peer_not_there"])
 
     def test_s5_adaptive_does_not_count_a_run_held_by_the_consoles_queue_as_late(self):
         """Rehearsal 3, 4 seats adaptive: A's modem round trip (125 ms, 7.5 fields) was over the QUEUE runs the helper

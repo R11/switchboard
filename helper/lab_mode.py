@@ -554,6 +554,9 @@ class Lab:
             if self.gate.mine and (first or not m.get("have_yours")):
                 self._peer_send(dict(self.gate.mine, have_yours=True))
             self.gate.peer_changed()
+        elif op == "redo":
+            if self.session is not None:
+                self.session.redo(m.get("step"), int(m.get("attempt") or 0))
         elif op == "at":
             key = (m.get("step"), m.get("attempt", 0))
             if key in self.peer_alone:
@@ -621,7 +624,8 @@ class Lab:
     def _barrier(self, step, attempt=0):
         """A sync step's attempt starts with the lab peer's same attempt (rehearsal 3: keyed by the name alone, a retry
         passed on the first attempt's "at" and ran against the other console's earlier attempt)."""
-        if not step.meta.get("sync") or self.peer() is None:
+        # END waits for the lab peer's END too: a paired step it redoes reaches us before ours begins (S92161FE)
+        if not (step.meta.get("sync") or step.probe == lw.P_END) or self.peer() is None:
             return True
         key = (step.name, attempt)
         if key in self.at_passed:
@@ -766,6 +770,10 @@ class Lab:
             self._stop("console %s: IDENT failed twice (%s): the gate cannot pass" % (self.label, run.why))
         if run.step.probe == lw.P_END:
             self.finish()
+        redo = run.outcome in (lab_session.FAILED, lab_session.INCOMPLETE) and run.attempt < 2
+        if redo and run.step.meta.get("sync") and run.step.probe != lw.P_EXIT and run.step.retry and \
+                not run.no_retry and not self.stopped:
+            self._peer_send(dict(op="redo", step=run.step.name, attempt=run.attempt + 1))
 
     def _stop(self, why, tell=True):
         if self.stopped:

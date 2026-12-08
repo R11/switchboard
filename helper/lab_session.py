@@ -566,6 +566,27 @@ class Session:
         if self.on_done:
             self.on_done(r)
 
+    def redo(self, name, attempt):
+        """The lab peer redoes paired step `name` at `attempt` (it failed there): we redo it too, the same attempt at
+        the same point (S92161FE: B redid lines alone, A had them done, and every redo ran with no peer). Nothing if we
+        redo it ourselves already, or never ran it."""
+        if self.stopped or self.ended:
+            return
+        ran = [r for r in self.history if r.step.name == name]
+        if not ran or max(r.attempt for r in ran) >= attempt:
+            return
+        if any(s.name == name and a >= attempt for s, a in list(self.queue) + self.at_end):
+            return
+        if self.run is not None and self.run.step.name == name:
+            return
+        step = ran[-1].step
+        unit = ([step.lead] if step.lead is not None else []) + [step]
+        self._log("redo_with_peer", step=name, attempt=attempt)
+        if attempt == 1 and step.retry is True:
+            self.queue.extendleft(reversed([(s, attempt) for s in unit]))
+        else:
+            self.at_end += [(s, attempt) for s in unit]
+
     def stop(self, why):
         """Stop the session (the S0 gate, the other console): an ABORT for a running step, then nothing more."""
         if self.stopped:
