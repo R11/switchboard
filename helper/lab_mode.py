@@ -303,7 +303,12 @@ class Lab:
                 return
             self.sid = int(hello["session"], 16)
         self.log.open(self.sid)
-        plan = lab_matrix.plan(self, self.opts.plan, self.sid)
+        which = self.opts.plan
+        hello = self.peer_state.get("hello") or {}
+        if self.label == "B" and hello.get("role") == "A" and hello.get("plan") is not None:
+            which = hello["plan"]           # B runs A's plan (step 4, F5C2E51: B's own default was the full plan)
+        plan = lab_matrix.plan(self, which, self.sid)
+        self.plan_steps = plan
         self.session = lab_session.Session(self.port, self.sid, plan, label=self.label,
                                            runners={lw.P_SEAT: self.seats, lw.P_FIFO: self.fifo,
                                                     lw.P_LINE: self.stamps, lw.P_DIAL: self.recovery,
@@ -708,7 +713,19 @@ class Lab:
 
     def _hello(self):
         return dict(op="hello", role=self.label, session=None if self.sid is None else "%07X" % self.sid,
-                    md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER)
+                    md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER, plan=self._plan_spec())
+
+    def _plan_spec(self):
+        """A's plan as B builds it: "full", "short", or the plan file's entries; None from B (or for Steps)."""
+        if self.label != "A":
+            return None
+        p = self.opts.plan
+        if p is None or p in ("full", "short"):
+            return p or "full"
+        if isinstance(p, str):
+            with open(p, encoding="utf-8") as fh:
+                return json.load(fh)
+        return None
 
     def _send_mine(self):
         """Our measurements' compact copy to the lab peer (for its END screen); never fatal."""

@@ -800,6 +800,21 @@ class Peers(LabCase):
         for x in (a, b):
             self.assertGreaterEqual(self.clock.t - x.srv.helper.links.last_touch, 2.5, x.name)
 
+    def test_b_runs_the_plan_a_was_given(self):
+        """Step 4 (#20, F5C2E51): A ran §10.2's plan file, B (no --lab-plan) built the full plan from the same session
+        id, so B was at "S2 line v14 #1" while A was at "S3 dial default": B's lines had no peer. The runbook's "B takes
+        the session and the plan from A" now holds: A's HELLO carries its plan, and B builds that."""
+        path = os.path.join(self.tmp, "plan.json")
+        with open(path, "w") as fh:
+            json.dump(["S0 IDENT", "S0 modem probe", "S3 dial default", "S3 A/A line",
+                       {"step": "S5 10 seats adaptive", "seats": 4}, "S8 END"], fh)
+        a, b = self.pair(path, plan_b="full")
+        self.assertTrue(self.run_until(lambda: a.lab.session is not None and b.lab.session is not None, 30))
+        self.assertEqual(a.lab.plan_names, ["S0 IDENT", "S0 modem probe", "S3 dial default", "S3 A/A line",
+                                            "S5 10 seats adaptive", "S8 END"])
+        self.assertEqual(b.lab.plan_names, a.lab.plan_names)
+        self.assertEqual(b.lab.plan_steps[4].meta["seats"], 4)
+
     def test_a_console_waiting_for_its_lab_peer_is_not_idle_in_the_lobby(self):
         """Step 4 (#20, 2026-12-08 03:55Z): B ran SBLINK first and waited for A; B has no session until A's HELLO,
         so the touch above never ran, and after 10 minutes B's helper left room 97's lobby ("idle for 10 minutes"):

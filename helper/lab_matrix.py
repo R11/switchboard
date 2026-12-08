@@ -92,7 +92,7 @@ def plan(lab, which, session):
     """The Steps for this session. which: "full" (the agreed S0-S8), "short" (one of each, small, for rehearsals
     and tests), or a JSON plan file (load_plan): the full plan's steps it names, in the full plan's order, with any
     S5 step's settings it gives."""
-    if isinstance(which, (list, tuple)):
+    if isinstance(which, (list, tuple)) and all(isinstance(s, ls.Step) for s in which):
         return list(which)              # tests and rehearsals: the Steps themselves
     scale = getattr(lab.opts, "scale", 1.0) if lab is not None else 1.0
     short = which == "short"
@@ -164,12 +164,15 @@ def plan(lab, which, session):
 
 
 def load_plan(lab, path, full, session, fields):
-    """A plan file: a JSON list, each entry a step name from the full plan (kept, in the full plan's order), or for
+    """A plan file (or its entries, as A's HELLO carries them to B): a JSON list, each entry a step name from the full plan (kept, in the full plan's order), or for
     S5 an object {"step": name, "seats": 10|4, "mode": "adaptive"|"fixed", "delay": N, "profile": name}: the step's
     own settings (any left out stay the full plan's). An S5 object whose name is not in the full plan is a new S5 step,
     run after the full plan's S5 steps in the file's order. Anything else is an error that names the entry."""
-    with open(path, encoding="utf-8") as fh:
-        entries = json.load(fh)
+    if isinstance(path, (list, tuple)):
+        entries, path = list(path), "the lab peer's plan"
+    else:
+        with open(path, encoding="utf-8") as fh:
+            entries = json.load(fh)
     if not isinstance(entries, list):
         raise ValueError("%s: a plan file is a JSON list" % path)
     by_name = {s.name: s for s in full}
