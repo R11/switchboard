@@ -26,6 +26,7 @@
 uint32_t g_frames, g_fps = 60;
 static bool g_last_vb;
 static uint16_t g_held, g_prev = 0xFFFF, g_edges;     /* buttons held at boot are not presses */
+static bool g_combo;                                  /* A+B+C+Start held: back to the Satiator menu */
 
 /* Also samples the pad (INTBACK at the frame edge, collected later): sbc.c waits on the helper in here, and a
  * press made while it waits must not be lost. */
@@ -41,6 +42,7 @@ void tick_quiet(void)
         uint16_t now = pad_collect();
         g_edges |= (uint16_t)(now & ~g_prev);
         g_prev = g_held = now;
+        if (pad_combo(now, g_frames)) g_combo = true;
     }
 }
 
@@ -72,6 +74,7 @@ static unsigned pad_presses(void)
     static int held[4];
     uint16_t once = g_edges;
     g_edges = 0;
+    if ((g_held & PAD_ABCS) == PAD_ABCS) once &= (uint16_t)~PAD_ABCS;     /* the menu combo, not presses */
     unsigned out = 0;
     for (int i = 0; i < 4; i++) {
         if (once & dirs[i]) { held[i] = 1; out |= to[i]; }
@@ -208,11 +211,14 @@ int main(void)
     for (;;) {
         next_frame();
         int ev = panel_input(&P, pad_presses());
+        if (g_combo) { g_combo = false; ev = PANEL_EV_EXIT; }
         if (ev == PANEL_EV_CALL) { g_retries = 0; connect(); }
         if (ev == PANEL_EV_EXIT) {             /* the helper ends the call on BYE: the menu's own call finds the line free */
             if (g_on) { sbc_bye(0); hang_up(); }
             link_close();
             g_on = false;
+            /* A+B+C+Start held through the reset boots the BIOS CD player: wait for its release, at most 8 s. */
+            for (uint32_t end = g_frames + 8u * g_fps; before(end) && (g_held & PAD_ABCS) == PAD_ABCS;) next_frame();
             int r = satiator_return();
             g_retries = 0;
             connect();
