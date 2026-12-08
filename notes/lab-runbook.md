@@ -277,3 +277,170 @@ EOF
 **Replays are identical** when the bundle digests (the helper log's `bundles 0-N digest …`) and the state hashes at
 every run both sent (the `hashes` files) equal the recording's. Both need the recording's seed; a replay with another
 seed matches only on the digests.
+
+## 10. Two homes over the internet (step 4: the emulator pair, a short tooling check)
+
+Agreed on #20 (2026-12-07 23:56Z, 00:09Z): one Beetle per home, each behind its own internet connection, so the
+helpers link peer to peer over the real internet. It checks the tools (every step starts, finishes, cross-checks and
+bundles); its numbers are only the emulators' comparison. Stop at the first tool failure, fix it, move on.
+
+- **A, the lab host:** likeagfeld's Windows Beetle (sbemu, Aether front, a fake Satiator folder). A picks the
+  session, runs S5's adaptive delay and replays S6/S7's recordings.
+- **B:** R11's Mac Beetle (sbemu, Aether front, a fake Satiator folder).
+- **Matchmaker:** the real public one, the helpers' default (no `--matchmaker`, no `--stun`, no fakemm), in the
+  lab-only **room 97** (`--room 97` on both helpers: lab players never show in a normal lobby). Each helper finds the
+  other by player name (`--lab-peer`).
+- **The line:** both emulated modem legs are `14400,15` with the hold model. sbemu.ini's `line = 14400,15` (its
+  default) becomes dlink's `--line 14400,15`, and dlink's `--line-model` is `hold` by default (sbemu has no setting
+  for it, so nothing to set).
+- **Discs:** SBLINK at this branch's pin (`games.json`: Track 01 `a0716f8dc7c2a739ccd082b207caea31`, the same on
+  both fronts; build it with `LOBBY_VERSION=261204 LT_COMMIT=2be72b2 bash build.sh`, or take the card files we post).
+  The game discs are main 2212266's builds, not this branch's (block 1): on **Aether's front** (both Beetles) the
+  pin's Aether column applies, SBWH4 `32EDF8AD` Track 01 `0c444afe8177222d69b711b4d9d778d0` and SBBOMB `20EB4DDD`
+  `e7bb415d01d6aed4b93424cfb51030e4` (switchboard's front: `b5ced7392a8b96ebf12dbfbe439d81cc` and
+  `66707e1d1d8abdf3af8ae37ccdfa1ed3`). Each card's `/aether/ONLINE.MAN` lists the three as the card holds them.
+- **Recordings:** R11's (block 9), on A only, in `--lab-recordings`.
+
+### 10.1 Both sides: values
+
+```sh
+# A (Windows, Git Bash)                                   # B (Mac)
+export A_NAME=AETHERA  B_NAME=R11MAC                       # each sbemu.ini's name: the players' names
+export LAB=C:/sblab                                        # export LAB="$HOME/sblab"   (no spaces anywhere in it;
+                                                           # on Windows a C:/ path: the helper is Windows' Python)
+export SBEMU="py -3.10 $LAB/switchboard/emu/sbemu.py --config $LAB/sbemu.ini"
+                                                           # export SBEMU="python3 $LAB/switchboard/emu/sbemu.py --config $HOME/sbemu/sbemu.ini"
+export SBEMU_DATA="$LAB/sbemu-data"                        # sbemu.ini's data folder (default: sbemu-data beside it)
+git clone -b aether-lab-mode https://github.com/R11/switchboard "$LAB/switchboard" 2>/dev/null ||
+  git -C "$LAB/switchboard" pull --ff-only
+git -C "$LAB/switchboard" log -1 --format=%h               # both sides post this: the S0 gate compares the helpers
+```
+
+### 10.2 A: the plan file, the recordings, helper A (Windows)
+
+The short check runs one step of each kind, the length-sensitive ones (S1's and S8's 10,800-field lines, S5's 18,000
+fields) at full length:
+
+```sh
+mkdir -p "$LAB/A" "$LAB/recordings" "$LAB/traces"
+cat > "$LAB/plan.json" <<'EOF'
+["S0 IDENT", "S0 modem probe", "S1 dial default", "S1 A/A line", "S2 dial default #1", "S2 line default #1",
+ "S3 dial default", "S3 A/A line", "S4 FIFO x1", "S4 HOLD x1", "S4 DECODE", "S4 XOR", "S4 FIFO x1 irq off",
+ "S5 10 seats adaptive", "S5 input stress", "S6 EXIT to SBWH4", "S7 EXIT to SBBOMB",
+ "S8 dial default", "S8 A/A line", "S8 END"]
+EOF
+for f in SBWH4 SBBOMB; do
+  gh api gists/0aa4309098d9734f8404701d6b00d181 --jq ".files[\"$f.lsrec\"].content" > "$LAB/recordings/$f.lsrec"
+done
+$SBEMU stop
+$SBEMU setup --helper "$LAB/switchboard/helper/sbhelper.py" --helper-args="--room 97 --lab --lab-role A --lab-peer $B_NAME --lab-dir $LAB/A --lab-keep $LAB/A --lab-plan $LAB/plan.json --lab-traces $LAB/traces --lab-recordings $LAB/recordings --lab-ctl $LAB/A/ctl.json --lab-wrapper-out $LAB/A/out.jsonl --lab-capture off"
+$SBEMU run
+```
+
+(The full plan is `--lab-plan full`, the default; it is the real Saturns' run, block 11.)
+
+### 10.3 B: helper B (Mac)
+
+```sh
+mkdir -p "$LAB/B" "$LAB/traces"
+$SBEMU stop
+$SBEMU setup --helper "$LAB/switchboard/helper/sbhelper.py" --helper-args="--room 97 --lab --lab-role B --lab-peer $A_NAME --lab-dir $LAB/B --lab-keep $LAB/B --lab-traces $LAB/traces --lab-ctl $LAB/B/ctl.json --lab-wrapper-out $LAB/B/out.jsonl --lab-capture off"
+$SBEMU run
+```
+
+B takes the session and the plan from A (`--lab-plan` on B is not read). `setup` changes only `helper` and
+`helper_args` in sbemu.ini: note them first (`grep helper $LAB/sbemu.ini`) to put them back (block 8).
+
+### 10.4 Start, then bundle (both sides)
+
+In Aether on each Beetle: Online, then **SBLINK**. Whichever console comes first waits for the other before S0.
+Leave both until the summary screen. Then:
+
+```sh
+cd "$LAB/switchboard/helper"                               # A (Windows): py -3.10 for python3
+python3 lab_bundle.py --lab-dir "$LAB/A" --no-journal --helper-log "$(cat "$SBEMU_DATA/current.txt")/mac/sbhelper.log" --out "$LAB/lab-A.tar.gz"   # B: $LAB/B, lab-B.tar.gz
+```
+
+Post on #20 unchanged: `lab-A.tar.gz`, `lab-B.tar.gz` and each card's `aether/LAB/S*.LAB`.
+
+## 11. The DreamPi lab helper (steps 5 and 6: the real Saturns)
+
+Each home's DreamPi runs this branch's helper in lab mode for the session, then its play helper again. Both kinds of
+DreamPi helper are covered; both installs are a **systemd drop-in** on the helper's own unit and nothing else: DreamPi's
+`dreampi.service`, `netlink.py` and `netlink_config.ini` are never touched, and the undo removes the drop-in and starts
+the play helper again. The lab's answer wrapper (`helper/lab/dreampi_lab.sh`, for S0's modem probe and the S2/S3 dials)
+runs only while the helper asks for it (`--lab-service-cmd`), as a transient unit that always starts `dreampi.service`
+again. The DreamPi's `pi` user needs password-less `sudo` for it (Raspberry Pi OS's default); check with `sudo -n true`.
+
+### 11.1 Copy the branch to the DreamPi (both kinds; from the PC)
+
+```sh
+export PI=pi@192.168.1.40 OTHER_NAME=R11SAT ROLE=B         # our DreamPi: ROLE=A and OTHER_NAME the other home's player
+ssh $PI 'rm -rf ~/sblab && mkdir -p ~/sblab/out ~/sblab/recordings ~/sblab/traces'
+scp -r "$LAB/switchboard/helper" "$LAB/switchboard/games.json" $PI:sblab/
+scp "$LAB/recordings/SBWH4.lsrec" "$LAB/recordings/SBBOMB.lsrec" $PI:sblab/recordings/     # role A only
+ssh $PI 'sudo -n true && echo sudo ok; md5sum ~/sblab/helper/sbhelper.py'                 # both post the md5
+```
+
+The lab helper's arguments (one line; no quotes or spaces inside any value but `--lab-service-cmd`'s, which the
+drop-in quotes):
+
+```sh
+LABARGS="--room 97 --lab --lab-role $ROLE --lab-peer $OTHER_NAME --lab-dir /tmp/sblab-out --lab-keep /home/pi/sblab/out --lab-traces /home/pi/sblab/traces --lab-recordings /home/pi/sblab/recordings --lab-capture off"
+```
+
+The drop-in is written on the PC and installed whole. Its helper listens where the play helper does, the
+`[server:7926]` entry of DreamPi's `netlink_config.ini` (read only here):
+
+```sh
+ssh $PI "grep -A3 'server:7926' /boot/netlink_config.ini /home/pi/dreampi/netlink_config.ini 2>/dev/null"
+```
+
+### 11.2 (a) A switchboard-installed helper (`helper/install-dreampi.sh`: `sbhelper.service`)
+
+Its ExecStart is `/usr/bin/python3 -u /home/pi/sbhelper/sbhelper.py --host 127.0.0.1 --port 20011` (install-dreampi.sh's
+`SB_PORT` default; use yours if you installed with another). Install:
+
+```sh
+UNIT=sbhelper HP="--host 127.0.0.1 --port 20011"
+cat > zz-lab.conf <<EOF
+[Service]
+WorkingDirectory=/home/pi/sblab/helper
+ExecStart=
+ExecStart=/usr/bin/python3 -u /home/pi/sblab/helper/sbhelper.py $HP $LABARGS --lab-service-cmd "sudo -n sh /home/pi/sblab/helper/lab/dreampi_lab.sh {action}"
+EOF
+cat zz-lab.conf
+scp zz-lab.conf $PI:/tmp/zz-lab.conf
+ssh $PI "sudo install -D -m 644 /tmp/zz-lab.conf /etc/systemd/system/$UNIT.service.d/zz-lab.conf && sudo systemctl daemon-reload && sudo systemctl restart $UNIT && sleep 3 && systemctl is-active $UNIT && journalctl -u $UNIT -n 5 --no-pager"
+```
+
+Undo (after the bundle, 11.4):
+
+```sh
+ssh $PI "sudo sh /home/pi/sblab/helper/lab/dreampi_lab.sh stop 2>/dev/null; sudo rm -f /etc/systemd/system/$UNIT.service.d/zz-lab.conf && sudo rmdir --ignore-fail-on-non-empty /etc/systemd/system/$UNIT.service.d && sudo systemctl daemon-reload && sudo systemctl restart $UNIT && systemctl is-active $UNIT dreampi && systemctl cat $UNIT | grep ExecStart"
+```
+
+### 11.3 (b) Aether's helper service (`aether-sbhelper.service`)
+
+Its ExecStart is `/usr/bin/python3 -u /home/pi/aether-sbhelper/aether_service.py run -- <helper args>`. For the session
+the drop-in runs the branch's helper instead, on the host and port of those helper args:
+
+```sh
+UNIT=aether-sbhelper
+HP=$(ssh $PI "systemctl show -p ExecStart --value $UNIT" | grep -o -- '--host [^ ;]* --port [0-9]*' | head -1)
+HP=${HP:---host 127.0.0.1 --port 20011}; echo "listening as: $HP"     # check it against netlink_config.ini above
+```
+
+then the same `cat > zz-lab.conf`, `scp` and `ssh ... install` lines as 11.2, and its undo with `UNIT=aether-sbhelper`.
+
+### 11.4 The session and the bundle (both DreamPis)
+
+The plan is `--lab-plan full` (the default): S0-S8 at full length with step 2's measurements and the six S5 steps.
+On each Saturn: the Satiator menu (or Aether), Online, **SBLINK**. After the summary screen, on each DreamPi:
+
+```sh
+ssh $PI 'cd ~/sblab/helper && python3 lab_bundle.py --lab-dir /home/pi/sblab/out --out /home/pi/sblab/lab-$(hostname).tar.gz && ls -l /home/pi/sblab/lab-*.tar.gz'
+scp "$PI:sblab/lab-*.tar.gz" "$LAB/"
+```
+
+then the undo (11.2 or 11.3), and post the bundles and the Satiator cards' `aether/LAB/S*.LAB` unchanged.
