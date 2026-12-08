@@ -87,11 +87,35 @@ class Fifo(unittest.TestCase):
         m.response("NO CARRIER", 30 * m.char_ticks())
         self.assertEqual(m.status()["held"], 0)
 
+    def test_an_access_with_nothing_due_costs_nothing(self):
+        """Each advance() is one console UART access. The hold walked its whole queue at a full FIFO and worked out the
+        character time at every access: our pair's S1 line ran 27/35 fields a second against drop's 37/50 (36/49
+        after this). Nothing new and nothing due is no work; a full FIFO moves the queue on in one step."""
+        m = make(True)
+        ch = m.char_ticks()
+        feed(m, bytes(4000), 0)                         # a long backlog, the FIFO full from the first 16
+        m.advance(20 * ch)
+        calls = []
+        orig = m.char_ticks
+        m.char_ticks = lambda: calls.append(1) or orig()
+        for k in range(1000):                           # a console polling LSR between two character ticks
+            m.advance(20 * ch + k % 7)
+        self.assertEqual(calls, [])
+        before = [h[0] for h in list(m.held)[:3]]
+        m.advance(40 * ch)                              # a full FIFO: every tick passes for the whole queue at once
+        self.assertEqual([h[0] for h in list(m.held)[:3]], before)
+        self.assertEqual(len(m.rx), 16)
+        got = read_all(m, 41 * ch)
+        self.assertEqual(len(got), 16)
+
     def test_a_snapshot_is_json(self):
         m = make(True)
         feed(m, bytes(range(40)), 0)
         m.advance(30 * m.char_ticks())
-        json.dumps(m.snapshot())
+        d = json.loads(json.dumps(m.snapshot()))
+        n = make(True)
+        n.restore(d)
+        self.assertEqual(n.status()["held"], m.status()["held"])
 
 
 if __name__ == "__main__":

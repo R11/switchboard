@@ -6,6 +6,7 @@ NetLink does (R11's S43C0ED3; emu/modemline.py): each byte lands on the modem's 
 is full the byte waits and the clock ticks on, so it lands on the first tick after a read makes room. Bytes queued
 behind it keep their order whatever dlink scheduled them for. Unset: the old model, a byte due on a full FIFO is lost
 (an overrun)."""
+import collections
 import heapq
 import importlib.util
 import os
@@ -21,15 +22,20 @@ class Modem(kit.Modem):
     def __init__(self):
         super().__init__()
         self.hold = os.environ.get("SIM_RX_HOLD") == "1"
-        self.held = []                  # hold: [due, byte] in arrival order, each a character after the last
+        self.cap = int(os.environ.get("SIM_RX_CAPACITY", "16"))
+        # hold: (due less shift, byte) in arrival order, each a character after the last. A full FIFO moves every one
+        # on by whole characters: shift does that for all at once (each advance() is one console UART access: a
+        # walk of the queue there cost our pair 10-14% of its fields a second under LINE)
+        self.held = collections.deque()
+        self.shift = 0
 
     def response(self, s, now):
         if not self.connected:          # the worker's disconnect: what the modem held for the call dies with it
-            self.held = []
+            self.held.clear()
 
     def advance(self, now):
         self.clock = now
-        cap = int(os.environ.get("SIM_RX_CAPACITY", "16"))
+        cap = self.cap
         if self.hold:
             self._hold(now, cap)
         while self.pending and self.pending[0][0] <= now:
@@ -47,18 +53,30 @@ class Modem(kit.Modem):
             self.sent.append([due, b])
 
     def _hold(self, now, cap):
+        held = self.held
+        if not self.pending and (not held or held[0][0] + self.shift > now):
+            return                      # most accesses: nothing new, nothing due
         ch = self.char_ticks()
         while self.pending:
             due, b = heapq.heappop(self.pending)
-            self.held.append([max(due, self.held[-1][0] + ch) if self.held else due, b])
-        while self.held and self.held[0][0] <= now:
+            if held:
+                due = max(due, held[-1][0] + self.shift + ch)
+            held.append((due - self.shift, b))
+        while held and held[0][0] + self.shift <= now:
             if len(self.rx) >= cap:     # full: every tick up to `now` passes; the queue keeps its spacing
-                k = (now - self.held[0][0]) // ch + 1
-                for h in self.held:
-                    h[0] += k * ch
+                self.shift += ((now - held[0][0] - self.shift) // ch + 1) * ch
                 break
-            self.rx.append(self.held.pop(0)[1])
+            self.rx.append(held.popleft()[1])
             self.rx_last = now
+
+    def snapshot(self):
+        d = kit.Modem.snapshot(self)
+        d["held"] = [list(h) for h in self.held]        # JSON (a save state)
+        return d
+
+    def restore(self, d):
+        kit.Modem.restore(self, d)
+        self.held = collections.deque(tuple(h) for h in d.get("held", []))
 
     def status(self):
         n = len(self.held) + len(self.pending)
