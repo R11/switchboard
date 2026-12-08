@@ -185,7 +185,9 @@ class Games(tl.LabCase):
 
     def test_the_session_file_comes_after_the_game_discs_hello_and_the_replay_is_checked(self):
         """#20, 23:22Z (R11): a session file there at the game disc's HELLO sends it back to its menu, so it is
-        published after that HELLO (as rig/lsreplay.py does). The EXIT step is judged on the replay too: the host
+        published after that HELLO; step 4's Beetle pair: published at the first of the disc's two HELLOs, Winter Heat
+        went back to Aether 2 s later ("LOADING the menu ... (returning)" after its MY_GAME), so it is published at
+        the game disc's MY_GAME. The EXIT step is judged on the replay too: the host
         relay's checks (parts 0-2 at every run; part 3 only counted) and both helpers' bundle digests."""
         import logging
         level = sb.log.level
@@ -202,6 +204,9 @@ class Games(tl.LabCase):
             self.assertEqual([ev[i]["published"] for i in pub], [False, True])
             self.assertLess(pub[0], hello)
             self.assertGreater(pub[1], hello)
+            hellos = [i for i, e in enumerate(ev) if e["ev"] == "hello" and e["game"] == "%08X" % WH4 and i < pub[1]]
+            self.assertEqual(len(hellos), 2)                # after both of the game disc's HELLOs
+            self.assertEqual(ev[pub[1] - 1]["ev"], "my_game")   # at its MY_GAME
             rep = x.lab.session.history[1].helper["game"]["replay"]
             self.assertTrue(rep["peer"] and rep["digests_compared"] >= 1 and not rep["digests_differ"], rep)
             self.assertEqual((rep["relay"]["desync"], rep["hints"]), (0, 0))

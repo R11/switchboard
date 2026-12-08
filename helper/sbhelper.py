@@ -8196,6 +8196,8 @@ class Helper:
             if self.pick == self.game:
                 self._set_pick(0)
             log.info("MY_GAME %08X %r", self.game, self.title)
+            if self.lab:    # lab mode hook: a game step's session file is published now (lab_game.py)
+                self.lab.on_my_game(self.game)
             return self._ok(seq)
         if ftype == T_POLL:
             if self.links and self.links.returning and not call.get("returning") and \

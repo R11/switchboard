@@ -26,8 +26,8 @@ The replay check (#20, agreed 23:22Z): the host's relay judges every console's c
 a hint count, never a desync), and each helper digests every bundle its console played (LsFeed's digests). At the
 game's end each helper sends the lab peer its digests (and the host its relay's counts); the EXIT step is judged
 once the peer's are in (REPLAY_WAIT_S at most): a desync or a digest that differs fails it, hints are reported.
-The session file is published only after the game disc's HELLO (R11: one there at HELLO sends the disc back to its
-menu), as rig/lsreplay.py does.
+The session file is published only at the game disc's MY_GAME (R11: one there at HELLO sends the disc back to its
+menu; step 4's Beetles: one published at the first of its two HELLOs did too).
 
 Recordings are lsrec files named <id>.lsrec in --lab-recordings. Only the host reads one.
 """
@@ -83,7 +83,7 @@ class Games:
         self.hash_log = None
         self.peer_replay = {}       # step -> the lab peer's replay record (its digests; the host's relay counts)
         self.replay_sent = {}       # step -> (our record, when last sent)
-        self.cfg_pending = None     # (path, cfg): the session file, published at the game disc's HELLO
+        self.cfg_pending = None     # (path, cfg): the session file, published at the game disc's MY_GAME
 
     # ---- facts ----
 
@@ -199,7 +199,7 @@ class Games:
         self.log("session_file", path=base, cfg=cfg, hold=p["hold"], published=False)
 
     def _publish(self):
-        """The session file, once the game disc has said HELLO (the lockstep reads it within 2 s)."""
+        """The session file, once the game disc has said MY_GAME (the lockstep reads it within 2 s)."""
         import json
         if self.cfg_pending is None:
             return
@@ -275,12 +275,18 @@ class Games:
         self.log("hello", caps="%08X" % caps, game="%08X" % game, phase=self.phase)
         gid, disc = self._target()
         if self.phase == FRONT and game == gid:
-            self._publish()
-            self._phase(GAME)
+            self._phase(GAME)               # its session file at its MY_GAME (on_my_game)
             return
         if self.phase == FRONT and self.loaded and srv.launch_at is None:
             self._load_here()
         self._arm(caps, game)
+
+    def on_my_game(self, game):
+        """Server.handle(MY_GAME): the game disc's menu is up; its session file now (not at its HELLOs)."""
+        if self.phase != GAME or self.plan is None or game != int(self.plan["game_id"], 16):
+            return
+        self.log("my_game", game="%08X" % game)
+        self._publish()
 
     def _arm(self, caps, game):
         """T_LOAD of the phase's disc on the client's next POLL, when it loads discs and is not on that disc."""

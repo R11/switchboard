@@ -103,6 +103,8 @@ class Console(fake.Client):
             self.out_q = [(sb.T_HELLO, self._hello(first, self.target, title))]
             if not again:           # the switchboard knocks for its Satiator, finds it and says HELLO again
                 self.out_q.append((sb.T_HELLO, self._hello(GAME_CAPS | 0x100 | 0x2000, self.target, title)))
+            # then MY_GAME, its game once its menu is up (our Beetles' WH4: 0.8 s after the first HELLO)
+            self.out_q.append((sb.T_MY_GAME, struct.pack(">I", self.target) + bytes([len(title)]) + title))
         self.stage = "hello"
 
     def _hello(self, caps, game, title):
@@ -166,6 +168,9 @@ class Console(fake.Client):
             self.loads.append((self.mode, game))
             self.out_q = [(sb.T_LOADING, struct.pack(">IB", game, 0)), (sb.T_BYE, b"\x00")]
             self.stage, self.loading = "loading", game
+            return
+        if t == sb.T_OK and self.stage == "hello" and not self.out_q:
+            self.stage = "poll"             # MY_GAME's OK, the last of the game disc's hellos
             return
         if t == sb.T_OK and self.stage == "loading" and not self.out_q:
             self.stage = "bye"
@@ -297,7 +302,8 @@ class MisterConsole(Console):
         self.dec = sb.Decoder()
         self.next_at = None
         self.poll_at = 0.0
-        self.out_q = [(sb.T_HELLO, self._hello(GAME_CAPS, self.target, b"LAB GAME"))]
+        self.out_q = [(sb.T_HELLO, self._hello(GAME_CAPS, self.target, b"LAB GAME")),
+                      (sb.T_MY_GAME, struct.pack(">I", self.target) + bytes([8]) + b"LAB GAME")]
         self.stage = "hello"
 
 

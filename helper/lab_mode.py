@@ -348,6 +348,10 @@ class Lab:
         """Server.handle(HELLO): a game step's front or game disc called in."""
         self.games.on_hello(caps, game)
 
+    def on_my_game(self, game):
+        """Server.handle(MY_GAME): a game step's disc has its menu up."""
+        self.games.on_my_game(game)
+
     def holding(self):
         s = self.session
         return bool(s and (s.holding() or s.in_raw()))
