@@ -727,7 +727,10 @@ class Peers(LabCase):
                          plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(Lab_B, SES, n)])
         self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
         for x, me in ((a, 0), (b, 1)):
-            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
+            checks = [(c["step"], c.get("attempt"), c.get("problems")) for c in x.events("check")]
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"],
+                             "console %s: %s; why %s; check %s" % (x.name, x.outcomes(),
+                                                                   [r.why for r in x.lab.session.history], checks))
             rep = x.lab.session.history[1].helper["seats"]["stress"]
             self.assertTrue(rep["intact"], rep)
             self.assertEqual(rep["max_changes_per_s"], 60, json.dumps(rep)[:3000])
