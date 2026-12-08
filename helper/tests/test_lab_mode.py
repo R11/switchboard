@@ -737,6 +737,10 @@ class Peers(LabCase):
                 self.assertNotIn("delay_runs", s)                       # always the delay under lockstep
             self.assertEqual(rep["seats"][0]["delay_fields"]["median"], lab_seats.STRESS_DELAY)
             self.assertNotIn("delay_fields", rep["seats"][1])           # no clock of the peer's read here
+        # B's compact numbers go out when its step ends (Lab._send_mine), a datagram: A may end before it is in (step
+        # 4's flake hunt: with the fake discs' reads a step late now and then, 2 runs in 4 read A's copy as None)
+        self.assertTrue(self.run_until(lambda: ((a.lab.peer_state.get("mine") or {}).get("stress") or {}).get("intact")
+                                       is not None, 10), a.lab.peer_state.get("mine"))
         self.assertEqual(a.lab.peer_state["mine"]["label"], "B")
         self.assertTrue(a.lab.peer_state["mine"]["stress"]["intact"])
         self.assertTrue(any(l.startswith("INPUT B ") for l in lab_summary.screen(a.lab)))
@@ -1389,11 +1393,17 @@ class Peers(LabCase):
         in attempt 0 (A 731-735 s against B's attempt 0 until 762 s): no two attempts ran together after the first.
         A retry waits for the lab peer's same attempt; only that one's "at" lets it start."""
         seat = lab_seats.seat_step(None, SES, "good", 1300, seats=4, name="S5 x")
+        # B plays seat 1, as in a lab (lab_matrix: Lab_B's seat_step). With both in seat 0, A's rows (its own pad
+        # first) and B's (B's first) agreed only while the two pads did, which depends on the run each press lands
+        # in: A's attempt 0 failed the cross-check ("rows differ ... (A's verdict)") 3 times in 8 (R11, #20) and every
+        # time with the fake discs' reads a few steps late (step 4's flake hunt)
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1300, seats=4, name="S5 x")
         plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat]          # noqa: E731
         old = lab_mode.PEER_WAIT_S
         lab_mode.PEER_WAIT_S = 8.0
         try:
-            a, b = self.pair(plan(), cfg_b=disc_cfg(seat_hash_bad=True))     # B's attempts are incomplete: B retries
+            a, b = self.pair(plan(), cfg_b=disc_cfg(seat_hash_bad=True),     # B's attempts are incomplete: B retries
+                             plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b])
             self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 200), (a.outcomes(), b.outcomes()))
         finally:
             lab_mode.PEER_WAIT_S = old
