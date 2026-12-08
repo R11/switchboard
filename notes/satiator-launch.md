@@ -139,7 +139,8 @@ The fake Satiator is written from libsatiator. It cannot show:
    rig's own disc back on reset (`SAT_Reset` from `CDB_Reset`), so the rig cannot show this.
 5. **The NetLink call.** On the first real-Saturn test (2026-11-25) the call did not survive the
    menu booting a room's disc, and the helper now ends it within ~1.5 s (b2ff189). The same is
-   expected here, but the mechanism that drops it is unknown.
+   expected here, but the mechanism that drops it is unknown. Probe: run the helper with
+   `--keep-line 60` and read its `keep-line:` log lines (reattached, or no reattach and why).
 6. **An alternative route the rig cannot test**: `s_emulate(target)`, then an SMPC system reset
    (SYSRES). If the Satiator keeps the image across a reset (item 4), the BIOS would do a clean
    power-on-style boot of the target, with no `jhloader` BIOS-flag dependency. But it would get no
