@@ -898,6 +898,15 @@ class SeatRunner:
             # lowering took that sample out), reached its owner (us) now
             if st["lockstep"] and full == st.get("own_seen"):
                 continue                    # lockstep takes a run's first packet only (lsnet.h: a wait's resends)
+            if st["lockstep"]:
+                # samples our console moved past with no packet here (sent before our window opened, or lost on the
+                # modem): each plays the pad before it, as lsnet.h's v2 and the room's relay do. Else run DELAY waited
+                # for good (R11's flake, 19:01Z; B in S92161FE's stress, "run 8 waited 2.0 s")
+                dec = st["seats"][st["my"]]["decided"]
+                for m in range(st.get("own_seen", -1) + 1, full):
+                    k = self.play_of(m)
+                    if k is not None and k not in dec:
+                        dec[k] = (dec.get(k - 1, (IDLE, now))[0], now)
             st["own_seen"] = full
             r = self.play_of(full)
             if r is not None:

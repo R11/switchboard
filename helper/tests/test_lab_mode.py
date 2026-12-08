@@ -748,6 +748,22 @@ class Peers(LabCase):
         self.assertTrue(a.lab.peer_state["mine"]["stress"]["intact"])
         self.assertTrue(any(l.startswith("INPUT B ") for l in lab_summary.screen(a.lab)))
 
+    def test_the_input_stress_goes_on_when_our_consoles_first_pad_never_reached_us(self):
+        """R11's flake (#20 19:01Z, B0 = A: "SEAT applied 8 runs ... B's seat 0 played as a virtual seat from run 8"),
+        and B in S92161FE's real stress window ("run 8 waited 2.0 s", peer_max -1): the lockstep step takes our own pad
+        only from our console's packet for that run, and the console's first ones came before the window opened here
+        (its ACK later), so sample 0 (run 8, the delay) was never decided and our release stopped there for good. A
+        sample our console moved past with no packet for it plays the pad before it, as lsnet.h's v2 and the room's
+        relay do."""
+        n = lab_seats.stress_tail_run(lab_seats.STRESS_DELAY) + 60
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(None, SES, n)],
+                         plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(Lab_B, SES, n)],
+                         cfg_a=disc_cfg(ack_delay_s=0.5))            # A's window opens here 0.5 s after its console's
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"],
+                             "console %s: %s" % (x.name, [r.why for r in x.lab.session.history]))
+
     def s5_pair(self, seat, start=None, cfg=None):
         """Both consoles in one S5 window (A the lab host); start: LS_DELAY for an adaptive one's first delay; cfg: both
         fake discs' faults."""
