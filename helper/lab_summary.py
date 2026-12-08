@@ -122,8 +122,15 @@ def stall_rows(lab):
                         stall_fields=res.get("stall_fields"), stalls=res.get("stalls"),
                         stall_rate=round(res["stall_fields"] / float(res["runs"]), 4)
                         if res.get("runs") and res.get("stall_fields") is not None else None,
-                        stress=bool(r.step.meta.get("stress")), console_fps=h.get("console_fps")))
+                        stress=bool(r.step.meta.get("stress")), console_fps=h.get("console_fps"),
+                        stalls_net=h.get("stalls_net"), stalls_pace=h.get("stalls_pace")))
     return out
+
+
+def stall_split_of(rows):
+    """[network-late, pace] stalled runs over the windows (lab_seats.stall_split), or None when none has them."""
+    got = [x for x in rows if x.get("stalls_net") is not None and x.get("stalls_pace") is not None]
+    return [sum(x["stalls_net"] for x in got), sum(x["stalls_pace"] for x in got)] if got else None
 
 
 def fps_flags(lab):
@@ -179,6 +186,7 @@ def mine(lab):
         hold={"x%s" % h["reads"]: [h["path_held_up_to"], h["drops_after"], h["slowed"]] for h in holds},
         stress=stress_compact(st),
         stalls=[[x["mode"], x["delay"], x["stall_rate"], x.get("seats")] for x in stalls],
+        split=stall_split_of(stall_rows(lab)),
         fps=round(sum(fps) / len(fps), 1) if fps else None)
 
 
@@ -251,6 +259,14 @@ def screen(lab, me=None, peer=None, h1=None):
     for seats in sorted(by_seats, key=lambda v: -(v or 0)):
         out.append("STALL %s d" % ("%s seats" % seats if seats else "") + " d".join(
             "%s %s%%" % (x[1], _n(None if x[2] is None else x[2] * 100, "%.1f")) for x in by_seats[seats][:3]))
-    out.append("FPS " + "  ".join("%s %s" % (x["label"], _n(x.get("fps"), "%.1f")) for x in both))
+    sp = []
+    for x in both:                                      # stalled runs: network-late / pace (lab_seats.stall_split)
+        n, p = x.get("split") or [0, 0]
+        sp.append("%s %d/%d%%" % (x["label"], round(100.0 * n / (n + p)), 100 - round(100.0 * n / (n + p)))
+                  if n + p else "%s --" % x["label"])
+    out.append("STALL net/pace " + " ".join(sp))
+    drift = h1.get("drift_ppm")
+    out.append("FPS " + "  ".join("%s %s" % (x["label"], _n(x.get("fps"), "%.1f")) for x in both) +
+               ("  drift %.1fppm" % drift if drift is not None else ""))
     return [l[:38] for l in out][:20]
 

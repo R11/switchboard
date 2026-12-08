@@ -1805,6 +1805,40 @@ class Measure(LabCase):
                      " modem A L 109/139 P 244/296 j12.0", "CONNECT A 14400 21.3s  B 14400 21.3s"):
             self.assertIn(want, lines)
 
+    def test_stalls_are_split_into_network_late_and_pace(self):
+        """Step 2's smoke: stall_not_pred_late was 10,078 (A) and 11,776 (B) of ~17,000 runs in the 10-seat adaptive
+        window, and 1,990 / 2,254 of ~3,400 at fixed 15, while the network prediction said late for only 54 / 47: two
+        Beetles at ~49 and ~55 fields/s, so the faster one waits for the slower's pads (more unpredicted stalls on B,
+        the faster, in every window; A logged 5,161 slips). The prediction models only the network. Each window's
+        stalls are now split, nothing recounted: network-late (predicted late and stalled) and pace (stalled, not
+        network-late: console speed or clock drift), with each console's rate and the H1 drift beside them, and one
+        END screen line."""
+        st = dict(stall_runs={1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, pred_late={2, 20})
+        self.assertEqual(lab_seats.stall_split(st), dict(net=1, pace=9))
+        self.assertEqual(lab_seats.stall_split({}), dict(net=0, pace=0))
+
+        class R:
+            pass
+        r = R()
+        r.step = ls.Step("S5 x", 5, lw.P_SEAT, dict(fields=600))
+        r.result = dict(runs=600, stall_fields=30, stalls=10)
+        r.helper = dict(seats=dict(delay_mode="fixed", delay=15, seats=10, console_fps=55.0, stalls_net=1,
+                                   stalls_pace=9))
+
+        class S:
+            history = [r]
+
+        class L:
+            session, sid, label, peer_state = S(), 0xC487AAF, "A", {}
+        row = lab_summary.stall_rows(L)[0]
+        self.assertEqual((row["stalls_net"], row["stalls_pace"], row["console_fps"]), (1, 9, 55.0))
+        self.assertEqual(lab_summary.stall_split_of([row]), [1, 9])
+        me = dict(label="A", modem=dict(line=[109, 139], ping=[244, 296], jitter=12.0), loss=0.0, up=998, down=1011,
+                  connect=[], hold={}, stress=None, stalls=[], split=[1, 9], fps=49.0)
+        lines = lab_summary.screen(L, me, dict(me, label="B", split=[0, 0], fps=55.0), dict(drift_ppm=2.5))
+        self.assertIn("STALL net/pace A 10/90% B --", lines)
+        self.assertIn("FPS A 49.0  B 55.0  drift 2.5ppm", lines)
+
     def test_the_stress_line_with_no_own_seat_says_its_stalls_are_unknown(self):
         """R11's step 4 approval, F3: a stress report with no own seat printed "0 late"; it says unknown."""
         st = dict(max_changes_per_s=None, intact=False, seats=[dict(own=False, levels=[dict(late=3)])])

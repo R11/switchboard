@@ -411,6 +411,14 @@ def stress_report(result, session, delay):
     return out
 
 
+def stall_split(st):
+    """A window's stalled runs, split (none recounted): net, the network prediction had them late; pace, it did not
+    (console speed or clock drift: lockstep stalls the console ahead of the other's pace too). Step 2's smoke: pace was
+    nearly all of them on two Beetles at ~49 and ~55 fields/s."""
+    runs, late = st.get("stall_runs") or set(), st.get("pred_late") or set()
+    return dict(net=len(runs & late), pace=len(runs - late))
+
+
 def _pcts(v):
     """min, median, p95, max (None when empty)."""
     if not v:
@@ -1547,6 +1555,7 @@ class SeatRunner:
             rtt_src=st["rtt_src"], rtt_updates=st["rtt_n"], rtt_spikes=st["spikes"],
             pred_late_no_stall=len(st.get("pred_late", set()) - st.get("stall_runs", set())),
             stall_not_pred_late=len(st.get("stall_runs", set()) - st.get("pred_late", set())),
+            stalls_net=stall_split(st)["net"], stalls_pace=stall_split(st)["pace"],
             peer_virtual=st["peer_virtual"], horizon_held=st["horizon_held"], sched_lost=st["sched_lost"],
             delay_late=len(st["delay_late"]), delay_late_first=st["delay_late"][:8],
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
