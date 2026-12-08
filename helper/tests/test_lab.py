@@ -465,6 +465,43 @@ class Steps(unittest.TestCase):
         st = [w for w in d.results() if w["probe"] == lw.P_SEAT][0]["result"]["stress"]
         self.assertEqual(st["seats"][0]["log"], [(3, 3), (3, 3), (lw.STRESS_NONE,) * 2, (lw.STRESS_NONE,) * 2])
 
+    def test_seat_stress_finds_its_place_again_after_more_changes_missed_than_it_looks_ahead(self):
+        """Step 4 (#20, S92161FE, S5 input stress): at the 60 changes/s level the peer seat's changes matched up to a
+        run of 8 skipped (STRESS_LOOK), then never again: 169 "never applied" and 138 "bad", values that did come but
+        lay past the matcher's look-ahead from the last change it had matched, every one after it too. A burst of
+        merged or lost changes longer than STRESS_LOOK must not stop the matching: the next value that is a change of
+        the script at or before this run is found again, and the burst is counted skipped."""
+        D = 3
+        own = [(0, 0), (5, 1), (40, 0)]
+        peer = [(0, 0)] + [(r, r) for r in range(1, 40)] + [(40, 0)]
+        rows = []
+        for R in range(50):
+            a = lw.pad_at(own, R - D) if R >= D else 0
+            k = R - D
+            b = lw.pad_at(peer, 9 if 10 <= k <= 21 else k) if R >= D else 0     # runs 10-21: 12 changes merged
+            rows.append(struct.pack(">HH", a, b))
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        ob, pb = lw.pad_changes(own), lw.pad_changes(peer)
+        for blob, data in ((5, ob), (6, pb)):
+            for p in lw.load(SES, blob, data):
+                d.ctrl(p)
+        d.ctrl(step(2, lw.P_SEAT, lw.seat_params(0, 50, 5, lw.crc32(ob), seats=2, period=8, silence=20,
+                                                 stress=dict(peer=1, blob=6, crc=lw.crc32(pb)))))
+        d.do("line 14")
+        prev = bytes(4)
+        for f, row in enumerate(rows):
+            d.do("sendat %d %s" % (f + 1, sb.ls_pad_reset(sb.ls_down(f, prev, row, 2)).hex()))
+            prev = row
+        d.do("poll 1")
+        d.run()
+        theirs = [w for w in d.results() if w["probe"] == lw.P_SEAT][0]["result"]["stress"]["seats"][1]
+        log = theirs["log"]
+        self.assertEqual(theirs["bad"], 0)
+        self.assertEqual([x[0] == lw.STRESS_SKIPPED for x in log[9:21]], [True] * 12)       # changes of runs 10-21
+        self.assertNotIn(lw.STRESS_NONE, [x[0] for x in log[21:40]])                        # 22-40 applied again
+
     def seat(self, rows, late=(), seats=10, fields=None, changes=(), period=8):
         """A SEAT window fed the helper's bundles, each sent a field before its run (late: those runs' bundles go five
         fields late; the line is one byte stream, so the bundles behind one wait for it, then come at once)."""

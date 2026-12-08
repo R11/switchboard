@@ -70,25 +70,29 @@ static void stress_apply(int j, uint16_t v, uint32_t row)
     st->prev = v;
     st->crc = crc16be(st->crc, v);
     st->applied++;
-    for (int e = st->at, c = st->chg, look = 0; e < st->n && look <= STRESS_LOOK; e++) {
+    /* the next change it is, within STRESS_LOOK; past that (a longer burst merged or lost: S92161FE's stress, 60/s),
+       the latest change at or before this run with this value, so the matching goes on after the burst */
+    int found = -1, fc = 0;
+    for (int e = st->at, c = st->chg, look = 0; e < st->n; e++) {
         if (!is_change(st->list, e)) continue;
-        uint32_t r = lw_get32(st->list + 6 * e);
-        if (r > row) break;
+        if (lw_get32(st->list + 6 * e) > row) break;
         if (entry_pad(st->list, e) == v) {
-            for (int x = st->chg; x < c && x < STRESS_LOG; x++) s_slog[j][x][0] = s_slog[j][x][1] = 0xFF;
-            uint32_t runs = row - r, f = (uint16_t)((uint16_t)lab_fields - s_readf[r & 63]);
-            if (c < STRESS_LOG) {
-                s_slog[j][c][0] = (uint8_t)(runs >= 64 ? 0xFD : f > 0xFD ? 0xFD : f);
-                s_slog[j][c][1] = (uint8_t)(runs > 0xFD ? 0xFD : runs);
-            }
-            st->at = e + 1;
-            st->chg = (uint16_t)(c + 1);
-            return;
+            found = e; fc = c;
+            if (look <= STRESS_LOOK) break;
         }
         c++;
         look++;
     }
-    st->bad++;
+    if (found < 0) { st->bad++; return; }
+    uint32_t r = lw_get32(st->list + 6 * found);
+    for (int x = st->chg; x < fc && x < STRESS_LOG; x++) s_slog[j][x][0] = s_slog[j][x][1] = 0xFF;
+    uint32_t runs = row - r, f = (uint16_t)((uint16_t)lab_fields - s_readf[r & 63]);
+    if (fc < STRESS_LOG) {
+        s_slog[j][fc][0] = (uint8_t)(runs >= 64 ? 0xFD : f > 0xFD ? 0xFD : f);
+        s_slog[j][fc][1] = (uint8_t)(runs > 0xFD ? 0xFD : runs);
+    }
+    st->at = found + 1;
+    st->chg = (uint16_t)(fc + 1);
 }
 
 static void stress_start(const uint8_t* p, const uint8_t* mine, int mlen)
