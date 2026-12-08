@@ -118,6 +118,7 @@ def stall_rows(lab):
     for r in _runs(lab, lambda r: r.step.probe == lw.P_SEAT and r.result):
         h, res = r.helper.get("seats") or {}, r.result
         out.append(dict(step=r.step.name, mode=h.get("delay_mode"), delay=h.get("delay"), runs=res.get("runs"),
+                        seats=h.get("seats"),
                         stall_fields=res.get("stall_fields"), stalls=res.get("stalls"),
                         stall_rate=round(res["stall_fields"] / float(res["runs"]), 4)
                         if res.get("runs") and res.get("stall_fields") is not None else None,
@@ -168,7 +169,7 @@ def mine(lab):
         stress=None if st is None else dict(max=st["max_changes_per_s"], intact=st["intact"],
                                             own=[_q(own, "delay_fields", "median"), _q(own, "delay_fields", "p95")],
                                             stalls=sum(lv.get("late", 0) for lv in (own or {}).get("levels", []))),
-        stalls=[[x["mode"], x["delay"], x["stall_rate"]] for x in stalls],
+        stalls=[[x["mode"], x["delay"], x["stall_rate"], x.get("seats")] for x in stalls],
         fps=round(sum(fps) / len(fps), 1) if fps else None)
 
 
@@ -231,13 +232,16 @@ def screen(lab, me=None, peer=None, h1=None):
         out.append("INPUT %s press->play %s/%s f, %s late" % (x["label"], _n(s["own"][0]), _n(s["own"][1]),
                                                              _n(s.get("stalls"))))
         mx = s["max"]
-        out.append("  max %s changes/s intact %s" % ("--" if mx is None else "none clean," if mx == 0 else mx,
-                                                     "YES" if s["intact"] else "NO"))
+        out.append("  %s, intact %s" % ("no level clean" if mx == 0 else "max %s changes/s" % _n(mx),
+                                        "YES" if s["intact"] else "NO"))
     st = me.get("stalls") or []
-    fixed = [x for x in st if x[0] == "fixed"]
-    if fixed:
-        out.append("STALL " + " ".join("d%s %s%%" % (d, _n(None if rate is None else rate * 100, "%.1f"))
-                                       for _, d, rate in fixed[:4]))
+    by_seats = {}
+    for x in st:                                        # the fixed delays' stall rates, a line per seat config
+        if x[0] == "fixed":
+            by_seats.setdefault(x[3] if len(x) > 3 else None, []).append(x)
+    for seats in sorted(by_seats, key=lambda v: -(v or 0)):
+        out.append("STALL %s d" % ("%s seats" % seats if seats else "") + " d".join(
+            "%s %s%%" % (x[1], _n(None if x[2] is None else x[2] * 100, "%.1f")) for x in by_seats[seats][:3]))
     out.append("FPS " + "  ".join("%s %s" % (x["label"], _n(x.get("fps"), "%.1f")) for x in both))
     return [l[:38] for l in out][:20]
 

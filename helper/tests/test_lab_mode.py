@@ -1767,6 +1767,25 @@ class Measure(LabCase):
                                                                                          log=never)])), SES, D)
         self.assertIsNone(rep["max_changes_per_s"])
 
+    def test_the_end_screen_fits_and_says_each_number_once(self):
+        """Step 2's short smoke: four fixed-delay windows ran the STALL line off the screen's 38 characters, and "max
+        none clean, changes/s" read badly. A line per seat config, and the stress line says when no level was clean."""
+        me = dict(label="A", modem=dict(line=[109, 139], ping=[244, 296], jitter=12.0), loss=0.0, up=998, down=1011,
+                  connect=[[14400, 21.3, None]], hold={"x1": [7713, None, False], "x2": [None, 3005, False]},
+                  stress=dict(max=0, intact=True, own=[8, 10], stalls=308),
+                  stalls=[["fixed", 12, 0.25, 10], ["fixed", 15, 0.256, 10], ["fixed", 12, 0.265, 4],
+                          ["fixed", 15, 0.27, 4], ["adaptive", 18, 0.3, 10]], fps=49.0)
+
+        class L:
+            sid, label, peer_state = 0xC487AAF, "A", {}
+        lines = lab_summary.screen(L, me, dict(me, label="B", stress=dict(me["stress"], max=30)),
+                                   dict(rtt_ms=dict(p50=21, p95=40, p99=55), jitter_ms=0.5))
+        self.assertTrue(all(len(l) <= 38 for l in lines) and len(lines) <= 20, lines)
+        for want in ("STALL 10 seats d12 25.0% d15 25.6%", "STALL 4 seats d12 26.5% d15 27.0%",
+                     "  no level clean, intact YES", "  max 30 changes/s, intact YES", " A x1 7713B x2 drop@3005B",
+                     " modem A L 109/139 P 244/296 j12.0", "CONNECT A 14400 21.3s  B 14400 21.3s"):
+            self.assertIn(want, lines)
+
     def test_nothing_measured_reads_unknown_never_0(self):
         """R11's step 2 review, 5: loss and throughput read 0 with no packets or bytes, a missing common block took
         the planned field count, and a stall rate with no runs read 0."""
