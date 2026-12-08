@@ -282,7 +282,7 @@ class Lab:
         v = lw.parse_go(body)
         caps = getattr(self.helper, "saturn_caps", 0)
         self.log.write("events", ev="lt_go", ver=v["ver"], lab_ver=v["lab_ver"], caps=v["caps"], wire=v["wire"],
-                       build=v["build"], connect=v["connect"], hello_lab=bool(caps & lw.CAP_LAB))
+                       build=v["build"], connect=v["connect"], dial=v["dial"], hello_lab=bool(caps & lw.CAP_LAB))
         self.recovery.call_up(v)
         if not caps & lw.CAP_LAB or v["ver"] < lw.GO_VER or v["lab_ver"] < 1:
             self._stop("console %s: linktest has no lab mode (LT_GO v%d): update the card" % (self.label, v["ver"]))

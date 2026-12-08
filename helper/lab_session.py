@@ -372,6 +372,19 @@ class Session:
         r = self.run
         if not r or m["seq"] != r.seq:
             self._log("result_again", seq=m["seq"])
+            # a step already over, its RESULT late (S92161FE: B's slow DIALs, "no RESULT by the budget + 10 s"):
+            # decoded and logged whole, the disc's dial record and ATD time with it
+            late = self.__dict__.setdefault("late_results", lw.Results())
+            try:
+                whole = late.add(m) if m.get("parts") else None
+            except (struct.error, IndexError, ValueError, UnicodeDecodeError) as e:
+                whole = None
+                self._log("result_late", seq=m["seq"], error=str(e))
+            if whole is not None:
+                step = next((h.step.name for h in self.history if h.seq == m["seq"]), None)
+                res = whole.get("result") or {}
+                self._log("result_late", seq=m["seq"], step=step, status=whole.get("status"),
+                          common=whole.get("common"), result=_jsonable(res))
             self._grant(m["seq"], 0)    # a step already over (our GRANT was lost): no second window
             return
         if r.whole is not None:

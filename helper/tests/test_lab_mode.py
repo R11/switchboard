@@ -892,6 +892,25 @@ class Peers(LabCase):
         self.assertEqual(lab.service_mode, "wrapper")
         self.assertTrue(os.path.exists(os.path.join(tmp, "ctl.json")))
 
+    def test_a_dials_late_result_and_the_saturns_dial_record_are_kept(self):
+        """Step 4 (#20, S92161FE): B's slow dials ended "no RESULT by the budget + 10 s"; the disc's DIAL RESULT came
+        later ("result_again", seq only) and was dropped, with its commands, CONNECT and ATD time. A RESULT for a step
+        already over is decoded and logged whole; and each call's LT_GO dial record ("N3 AT? Z no answer") is
+        logged with it."""
+        b = self.bench(plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S8 END", 8, lw.P_END, retry=False)])
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertTrue(all("dial" in e for e in b.events() if e.get("ev") == "lt_go"))
+        body = lw.dial_result(2, [(0, "OK", "ATZ"), (0, "none", "AT?")], "CONNECT 14400", 125)
+        com = lw.common_block()
+        payload = struct.pack(">IHBBBBBB", SES, 777, 2, lw.P_DIAL, 0, 0, 0, 1) + com + body
+        b.lab.session.on_msg(lw.parse(lw.T_RESULT, payload))
+        late = [e for e in b.events() if e.get("ev") == "result_late"]
+        self.assertEqual(len(late), 1, late)
+        self.assertEqual(late[0]["seq"], 777)
+        self.assertEqual(late[0]["result"]["connect"], "CONNECT 14400")
+        self.assertEqual(late[0]["result"]["atd_fields"], 125)
+        self.assertEqual([c["text"] for c in late[0]["result"]["commands"]], ["ATZ", "AT?"])
+
     def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
         """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
         LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's
