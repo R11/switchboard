@@ -67,6 +67,9 @@ class FakeDisc:
         dial_answer=None,           # per command result name ("OK", "ERROR", ...)
         sd_dir=None,                # the SD card (a folder); None: in memory
         seat_hash_bad=False,        # the disc's SEAT hash differs from the helper's (W6)
+        backlog_after=None,         # {probe name: s}: once, when a raw window of that probe ends, the path down still
+                                    # holds that long of it (a HOLD's tail, #20 step 2): what the helper sends next
+                                    # comes only then, all at once
         seat_fifo=False,            # SEAT reads a 16-byte UART FIFO once a field (labseat.c): more bytes in between
                                     # overrun it, and lsnet.h drops what it holds and resyncs (rx_bad)
         seat_lose=(),               # SEAT runs whose bundle the modem leg loses, once each
@@ -96,6 +99,7 @@ class FakeDisc:
         self.session = None
         self.out = []               # (when, bytes) to the helper
         self.inq = []               # (when, bytes) from the helper
+        self.down_until = 0.0       # backlog_after: nothing from the helper arrives before this
         self.parser = lw.parser()
         self.connected = False
         self.want_close = False
@@ -190,7 +194,7 @@ class FakeDisc:
     # ---- bytes ----
 
     def feed(self, data):
-        self.inq.append((self.clock() + self.cfg["delay_s"], bytes(data)))
+        self.inq.append((max(self.clock() + self.cfg["delay_s"], self.down_until), bytes(data)))
 
     def take(self):
         now = self.clock()
@@ -607,6 +611,9 @@ class FakeDisc:
         silent = now - w["last"] >= w["silence"]
         if now >= w["until"] or silent:
             st = self.steps[w["seq"]]
+            back = (self.cfg["backlog_after"] or {}).pop(self.lw.PROBES[w["probe"]], None)
+            if back:
+                self.down_until = now + back
             if w["probe"] == self.lw.P_FIFO:
                 p = w["p"]
                 per = [0] * p["steps"]

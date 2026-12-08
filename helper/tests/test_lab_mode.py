@@ -2114,6 +2114,24 @@ class RawWindow(LabCase):
         self.assertTrue(got and all(0x30 <= c <= 0x6F for c in got), got[:40])
         self.assertEqual(len(got), sum(r.helper["fifo_sent"]))
 
+    def test_a_raw_step_waits_for_the_path_down_to_drain_before_its_step(self):
+        """#20 step 2's smoke: S4 HOLD x2's first rate step read 6,957 (A) and 1,485 (B) bytes "lost", and took 239 and
+        53 bytes more than the helper sent. HOLD x1 left its tail in the path, so x2's STEP came seconds late and the
+        helper resent it every second (A 3 times, B once); the resends, in the path behind the first, came into the
+        raw window as if they were the pattern. Before a FIFO step's STEP the helper now sends a PING and waits for its
+        PONG (DRAIN_MAX_S at most): the path down is empty then, so one STEP goes and nothing else comes inside."""
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), self.fifo(1), self.fifo(1)]
+        plan[2].name = "S4 FIFO x2"
+        b = self.bench(plan=plan, cfg=disc_cfg(backlog_after=dict(FIFO=8.0)))
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        r = next(x for x in b.lab.session.history if x.step is plan[2])
+        self.assertEqual(r.outcome, "done", r.why)
+        self.assertNotIn("step_resends", r.helper)
+        self.assertGreater(r.helper["drain_s"], 2.0)          # the PONG came behind the backlog
+        taken = sum(s["taken"] for s in r.result["steps"])
+        self.assertLessEqual(taken, sum(r.helper["fifo_sent"]))  # nothing but the pattern in the window (before: the
+        #                                                         two resent STEPs' 84 bytes more than the helper sent)
+
     def test_bytes_that_look_like_a_long_packet_do_not_swallow_the_result(self):
         """lsnet bytes before the RESULT are not the stream: a parser fed B4 00 03 FF would wait for 1,023 bytes and
         take the RESULT in with them, so the step would end only once its resends filled that."""

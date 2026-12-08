@@ -6,6 +6,9 @@ The rules it keeps (interface sections 2 and 5, our answers of 15:20Z, section 9
 - LAB_STEP is resent with the same seq every 1 s until its ACK; every RESULT that comes is granted.
 - LAB_PING after 1 s with nothing else sent (STEP resends do not count), never in a raw or SD window; 3 PINGs in a
   row with no PONG within 3 s each is a lost console.
+- A FIFO step (S4 FIFO, HOLD) is sent only once the path down is empty: a PING, then its PONG (DRAIN_MAX_S at most).
+  #20 step 2's smoke: HOLD x1 left its tail in the path, x2's STEP came seconds late and was resent each second, and
+  the resends came inside x2's raw window as if they were the pattern ("lost" 6,957 bytes).
 - A raw window (ACK flag 01): nothing goes to the console but the probe's own stream; its RESULT is awaited for the
   window's length + 5 s, or, for a window of a field count (SEAT, FIFO: the disc ends it on its own fields), those
   fields at RAW_MIN_FPS + RAW_CAP_S when that is longer. A step with no RESULT by then (or by its budget + 10 s) fails and is aborted on the disc.
@@ -33,6 +36,7 @@ PONG_WAIT_S = 3.0
 BLOB_LINE_BPS = 1000.0      # LAB_LOAD bytes a second the line is taken to carry (no PING behind them before then)
 PONG_FIELD_NS, PONG_TICK_NS = 1e9 * 1001 / 60000, 1e9 * 128 / 28636360     # the disc's S-stamps (NTSC, nominal)
 PONG_MISSES = 3
+DRAIN_MAX_S = 30.0          # a FIFO step's wait for the path down to drain (a PONG to a PING sent after it began)
 RAW_GRACE_S = 5.0
 RAW_MIN_FPS = 30.0          # a raw window with a field count (SEAT, FIFO) ends on the disc's own count: its RESULT is
 RAW_CAP_S = 30.0            # waited for its fields at this rate, plus this (R11's step 1 review, 3: a console under
@@ -126,6 +130,8 @@ class Run:
         self.outcome = None
         self.why = ""
         self.skip = None            # a runner's prepare: why the step cannot run (it is skipped, never sent)
+        self.drain_t = None         # a FIFO step: when its wait for the path down began; drained once a PONG came to
+        self.drained = False        # a PING sent since
         self.no_retry = False       # a judge: running it again cannot help
 
 
@@ -152,6 +158,7 @@ class Session:
         self.sdreq = None
         self.last_tx = None
         self.ping_n = 0
+        self.ping_t = {}            # PING n -> when it went (the last few): a drain's PONG must be to one after it began
         self.ping_out = None
         self.misses = 0
         self.lost = False
@@ -264,6 +271,12 @@ class Session:
                     self.on_rtt(rtt)
             self._log("pong", n=m["n"], got=m["got"], sent=m["sent"], state=m["state"], cur=m["seq"],
                       rtt_ms=None if rtt is None else round(rtt / 1e6, 3))
+            r = self.run
+            sent = self.ping_t.get(m["n"])
+            if r is not None and r.drain_t is not None and not r.drained and sent is not None and sent >= r.drain_t:
+                r.drained = True
+                r.helper["drain_s"] = round(self.port.now() - r.drain_t, 3)
+                self._log("drained", step=r.step.name, seq=r.seq, waited_s=r.helper["drain_s"])
             return
         self.misses, self.ping_out = 0, None
         if t == lw.T_ACK:
@@ -479,7 +492,8 @@ class Session:
         self._log("step", step=step.name, sstep=step.sstep, probe=lw.PROBES[step.probe], seq=r.seq, attempt=attempt,
                   params=_jsonable(r.params), budget=step.budget, meta=step.meta)
         self._send_blobs(r)
-        self._send_step(r)
+        if not self._draining(r, self.port.now()):
+            self._send_step(r)
 
     def _send_blobs(self, r):
         total = 0
@@ -584,7 +598,10 @@ class Session:
             due.append(self.hold_until)
         r = self.run
         if r is not None and r.state == "send" and self.connected:
-            due.append(now if r.sent_t is None else r.sent_t + STEP_RESEND_S)
+            if r.drain_t is not None and not r.drained:
+                due.append(min(now + 0.05, r.drain_t + DRAIN_MAX_S))
+            else:
+                due.append(now if r.sent_t is None else r.sent_t + STEP_RESEND_S)
         if r is not None and r.deadline is not None and r.state != "xwait":
             due.append(r.deadline)
         if r is not None and r.state == "xwait":
@@ -633,7 +650,7 @@ class Session:
             self._judge(r)
             r = self.run
         if r is not None and r.state == "send" and self.connected and \
-                (r.sent_t is None or now - r.sent_t >= STEP_RESEND_S):
+                (r.sent_t is None or now - r.sent_t >= STEP_RESEND_S) and not self._draining(r, now):
             self._send_step(r)
         if r is not None and r.state == "away" and now >= r.deadline:
             self._finish(r, FAILED, "the console did not come back within the step's budget")
@@ -660,10 +677,35 @@ class Session:
                 if self.misses >= PONG_MISSES:
                     self._lost_console()
             if self.ping_out is None and (self.last_tx is None or now - self.last_tx >= PING_IDLE_S):
-                self.ping_n = (self.ping_n + 1) & 0xFFFF
-                if self._send(lw.ping(self.session, self.ping_n, self.port.hstamp())):
-                    self.ping_out = (self.ping_n, now)
+                self._ping(now)
         self._next_step()
+
+    def _ping(self, now):
+        self.ping_n = (self.ping_n + 1) & 0xFFFF
+        if not self._send(lw.ping(self.session, self.ping_n, self.port.hstamp())):
+            return False
+        self.ping_out = (self.ping_n, now)
+        self.ping_t[self.ping_n] = now
+        while len(self.ping_t) > 16:
+            del self.ping_t[next(iter(self.ping_t))]
+        return True
+
+    def _draining(self, r, now):
+        """True while a FIFO step waits, before its first STEP, for the path down to drain: a PONG to a PING sent
+        after the wait began (on_msg), or DRAIN_MAX_S passed. One PING goes at once; later ones are the keepalive's."""
+        if r.step.probe != lw.P_FIFO or r.sent_t is not None or r.drained or not self.idented:
+            return False
+        if r.drain_t is None:
+            r.drain_t = now
+            self._log("drain", step=r.step.name, seq=r.seq)
+            self.ping_out = None
+            self._ping(now)
+        elif now - r.drain_t >= DRAIN_MAX_S:
+            r.drained = True
+            r.helper["drain_s"] = None
+            self._log("drain_timeout", step=r.step.name, seq=r.seq, waited_s=DRAIN_MAX_S)
+            return False
+        return True
 
     def _lost_console(self):
         self.misses = 0
