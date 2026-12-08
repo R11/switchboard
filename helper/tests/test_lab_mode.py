@@ -763,6 +763,32 @@ class Peers(LabCase):
             sb.LS_DELAY = old
         return a, b
 
+    def test_the_periodic_copy_of_our_numbers_is_not_recomputed_in_the_loop(self):
+        """Step 4 (#20, S92161FE, B's stamps): every 15 s (PEER_MINE_S) B's helper stopped reading for 0.8 s at 12:58,
+        1.5 s at 13:34 and 3.4 s at 15:02 (A's datagrams came in bursts, each that late): _send_mine recomputed
+        lab_summary.mine, whose modem leg sorts every PING and LINE sample of the session, in the helper's loop, on a
+        DreamPi. It is computed when a step ends (it changes then); the periodic resend repeats that copy."""
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT),               # noqa: E731
+                        ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=6000,
+                                                                  stamped=1), budget=200, meta=dict(sync=True))]
+        a, b = self.pair(plan())
+        calls = []
+        real = lab_summary.mine
+
+        def counted(lab):
+            calls.append(lab.label)
+            return real(lab)
+        lab_summary.mine = counted
+        try:
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 300), (a.outcomes(), b.outcomes()))
+            n = calls.count("A")
+            sent = [e for e in b.events() if e.get("ev") == "peer" and e.get("op") == "mine"]
+            steps = len(a.lab.session.history)
+            self.assertLessEqual(n, steps + 2, "mine() computed %d times for %d steps" % (n, steps))
+            self.assertGreater(len(sent), steps)                # the copy still goes every PEER_MINE_S
+        finally:
+            lab_summary.mine = real
+
     def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
         """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
         LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's

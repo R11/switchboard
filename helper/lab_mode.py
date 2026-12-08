@@ -462,7 +462,7 @@ class Lab:
         self._peer_resend()
         raw = self.session is not None and self.session.in_raw()
         if not raw and self.session is not None and self.clock() - getattr(self, "mine_t", -1e9) >= PEER_MINE_S:
-            self._send_mine()
+            self._send_mine(again=getattr(self, "mine_copy", None) is not None)
         if self.session is not None and self.clock() - getattr(self, "where_t", -1e9) >= PEER_WHERE_S:
             self.where_t = self.clock()
             r = self.session.run
@@ -731,13 +731,17 @@ class Lab:
                 return json.load(fh)
         return None
 
-    def _send_mine(self):
-        """Our measurements' compact copy to the lab peer (for its END screen); never fatal."""
+    def _send_mine(self, again=False):
+        """Our measurements' compact copy to the lab peer (for its END screen); never fatal. It is computed at a step's
+        end (it changes then); again: the last copy goes once more (S92161FE: recomputed every PEER_MINE_S in the loop,
+        it sorted every modem sample of the session and held B's DreamPi helper 0.8-3.4 s each time)."""
         self.mine_t = self.clock()
         if self.peer() is None:
             return
         try:
-            self._peer_send(dict(op="mine", mine=lab_summary.mine(self)))
+            if not again or getattr(self, "mine_copy", None) is None:
+                self.mine_copy = lab_summary.mine(self)
+            self._peer_send(dict(op="mine", mine=self.mine_copy))
         except Exception as e:          # noqa: BLE001
             self.log.write("events", ev="mine_not_sent", error=repr(e))
 
