@@ -754,6 +754,32 @@ class Steps(unittest.TestCase):
             missed[phase] = w[0]["common"]["missed"]
         self.assertEqual({p: m for p, m in missed.items() if m}, {})
 
+    def test_a_seat_window_whose_runs_stall_misses_no_field(self):
+        """Step 4 (#20, S5 on both consoles, Beetle and a real Saturn alike): SEAT "missed" fields in about 23% of its
+        stalls (A 2,598 of 11,256, stress 632 of 2,709; R11's B 2,305 and 520), and none in FIFO, HOLD or XOR. lsnet.h's
+        ls_send waits for THRE, the transmit FIFO empty, with no poll: a run played the moment a stall ends (its edge
+        passed during the stall) sends its pad behind the stall's last packet, and a stall sends LS_STALL behind that,
+        so up to 14 bytes leave the UART at the line's rate (145 ticks a byte at 14,400 bps) at any point of the field,
+        past VBlank's 550: the polled count never sees that edge. SEAT polls the edge at every LSR read."""
+        for line in (5, 9):                                     # bundles slower than a field: stalls end anywhere
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            d.ctrl(step(2, lw.P_SEAT, lw.seat_params(2, 300, period=8, silence=60)))
+            d.do("line %d" % line, "vblank 550", "txbyte 145", "gaps")
+            prev = bytes(20)
+            for f in range(120):
+                d.do("sendat %d %s" % (f + 2, sb.ls_pad_reset(sb.ls_down(f, prev, bytes(20), 2)).hex()))
+            d.do("poll 1", "gaps")
+            d.ctrl(lw.grant(SES, 2, 3000))
+            d.do("poll 2")
+            d.run()
+            w = [w for w in d.results() if w["probe"] == lw.P_SEAT][0]
+            gaps = [v for k, v in d.lines if k == "GAPS"][1].split()
+            self.assertGreater(w["result"]["stalls"], 100, line)
+            self.assertEqual(w["common"]["missed"], 0, line)
+            self.assertLessEqual(int(gaps[1]), 1, line)        # one a run before (a stall each): "poll 1"'s own field
+
     def test_the_stream_parser_starts_clean_after_a_raw_window_and_after_a_silent_second(self):
         """Rehearsal 1, N6: after an S5 raw window the disc ignored 13 GRANTs (22 s and more). Its stream parser was
         left inside a packet the window cut off (a LAB_LOAD's 191 bytes, from rig.log: any cut there swallows 2 to 13

@@ -142,6 +142,7 @@ static unsigned char ls_rd(int r)
         Z.field_bytes++;
         Z.last_byte = Z.rbr_f;
     } else if (r == 20) {
+        tick_quiet();                   /* lsnet.h's ls_send waits on THRE here: the edge is polled while it does */
         if (v & 2) {
             Z.ovr++;
             if (Z.ovr_field != lab_fields) { Z.ovr_fields++; Z.ovr_field = lab_fields; }

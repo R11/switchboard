@@ -15,6 +15,11 @@
  *   vblank T                  from now on a field edge is visible to tick_quiet only for T ticks (VBlank), as TVSTAT's
  *                             bit: a poll later than that never sees it (0, the default: every edge is seen)
  *   phase T                   tick_quiet until T ticks into a field (the next one when past T already)
+ *   quietcost T               ticks a tick_quiet costs (40, the default)
+ *   gaps                      "GAPS max over": the longest span between two tick_quiet calls since the last "gaps", and
+ *                             how many outlasted "vblank T"
+ *   txbyte T                  from now on each byte written to THR takes T ticks to leave the transmit FIFO, and LSR's
+ *                             THRE/TEMT are set only once it is empty (0, the default: always empty)
  *   crc HEX | seal TYPE HEX | stats V... | hist V... | span FA TA FB TB TPF16 | padat RUN HEX | rand SEED N
  *                             labwire.c's pure functions, one answer line each
  * The interrupt counts a field at its edge; the polled count (g_frames) at the next tick_quiet, as on the Saturn.
@@ -44,6 +49,10 @@ uint32_t g_frames, g_fps = 60;
 volatile uint32_t lab_fields;
 static uint32_t s_edges;            /* field edges the polled count has not seen yet: tick_quiet sees them */
 static uint32_t s_vblank;           /* "vblank T": an edge is seen only within T ticks of it */
+static uint32_t s_quiet_cost = 40;  /* "quietcost T" */
+static uint32_t s_txbyte;           /* "txbyte T": ticks a byte takes to leave the transmit FIFO */
+static uint64_t s_tx_end;           /* when the transmit FIFO is empty */
+static uint64_t s_poll_at, s_gap_max, s_gap_over;   /* "gaps": the spans between tick_quiet calls */
 volatile uint8_t lab_clk_on;
 static uint64_t s_now, s_field_at;
 static uint8_t s_fifo[16], s_fn, s_oe, s_dcd = 1, s_press;
@@ -100,7 +109,7 @@ uint8_t saturn_uart_reg_read(const saturn_uart16550_t* u, int reg)
         return b;
     }
     if (reg == SATURN_UART_LSR) {
-        uint8_t v = (uint8_t)(0x60 | (s_fn ? 1 : 0) | (s_oe ? 2 : 0));
+        uint8_t v = (uint8_t)((s_now >= s_tx_end ? 0x60 : 0) | (s_fn ? 1 : 0) | (s_oe ? 2 : 0));
         s_oe = 0;
         return v;
     }
@@ -113,6 +122,7 @@ void saturn_uart_reg_write(const saturn_uart16550_t* u, int reg, uint8_t v)
     (void)u;
     advance(1);
     if (reg == SATURN_UART_THR && s_upn < sizeof(s_up)) s_up[s_upn++] = v;
+    if (reg == SATURN_UART_THR) s_tx_end = (s_tx_end > s_now ? s_tx_end : s_now) + s_txbyte;
 }
 
 /* ---- the clock ---- */
@@ -133,7 +143,11 @@ uint32_t labclk_tpf16(int restart) { (void)restart; return FIELD * 16u; }
 void labclk_fast(int on) { (void)on; }
 void tick_quiet(void)
 {
-    advance(40);
+    uint64_t g = s_now - s_poll_at;
+    if (s_poll_at && g > s_gap_max) s_gap_max = g;
+    if (s_poll_at && s_vblank && g > s_vblank) s_gap_over++;
+    advance(s_quiet_cost);
+    s_poll_at = s_now;
     if (s_vblank && s_edges) s_edges = s_now - s_field_at <= s_vblank;     /* only the last edge, in its VBlank */
     g_frames += s_edges;
     s_edges = 0;
@@ -373,6 +387,12 @@ int main(void)
             printf("EXISTS %d\n", !stat(path, &st));
         } else if (!strncmp(line, "now", 3)) printf("F %u %u\n", (unsigned)lab_fields, (unsigned)(s_now - s_field_at));
         else if (!strncmp(line, "vblank ", 7)) s_vblank = (uint32_t)atoi(a);
+        else if (!strncmp(line, "txbyte ", 7)) s_txbyte = (uint32_t)atoi(a);
+        else if (!strncmp(line, "quietcost ", 10)) s_quiet_cost = (uint32_t)atoi(a);
+        else if (!strncmp(line, "gaps", 4)) {
+            printf("GAPS %llu %llu\n", (unsigned long long)s_gap_max, (unsigned long long)s_gap_over);
+            s_gap_max = s_gap_over = 0;
+        }
         else if (!strncmp(line, "phase ", 6)) {
             uint32_t t = (uint32_t)atoi(a), f = lab_fields;
             if (s_now - s_field_at >= t)
