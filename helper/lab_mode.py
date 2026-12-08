@@ -601,8 +601,9 @@ class Lab:
         """Whichever console starts first waits for the other (labrun2; rehearsal 1, N8: A ran S0 before B's helper
         had linked, stopped, and B never joined): with a lab peer named (--lab-peer) or one helper linked, IDENT waits
         for its hello. After PEER_JOIN_S the session goes on, and the gate says why (a named peer not linked)."""
-        if self.peer_state.get("hello") or (not self.opts.peer and self.peer() is None):
-            return True
+        hello = self.peer_state.get("hello")
+        if (hello and hello.get("saturn", True)) or (not self.opts.peer and self.peer() is None):
+            return True             # the peer's Saturn too (B5F9598: a DreamPi helper says HELLO with none)
         now = self.clock()
         since = getattr(self, "join_since", None)
         if since is None:
@@ -713,7 +714,8 @@ class Lab:
 
     def _hello(self):
         return dict(op="hello", role=self.label, session=None if self.sid is None else "%07X" % self.sid,
-                    md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER, plan=self._plan_spec())
+                    md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER, plan=self._plan_spec(),
+                    saturn=self.ltgo is not None and bool(self.lt.active))
 
     def _plan_spec(self):
         """A's plan as B builds it: "full", "short", or the plan file's entries; None from B (or for Steps)."""

@@ -800,6 +800,30 @@ class Peers(LabCase):
         for x in (a, b):
             self.assertGreaterEqual(self.clock.t - x.srv.helper.links.last_touch, 2.5, x.name)
 
+    def test_a_waits_for_the_peers_saturn_not_only_its_helper(self):
+        """Mixed session (#20, B5F9598): B was a DreamPi helper, up and linked while its Saturn sat in Aether's menu.
+        A's IDENT waited only for B's helper's HELLO, so A ran S0 and S1 alone. A now waits until B's HELLO says its
+        Saturn is in the link test."""
+        la = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        la.set_local(name="ALICE", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S8 END", 8, lw.P_END, retry=False)]
+        a = self.bench(links=la, plan=plan, role="A")
+        b = self.bench(links=lb, plan=plan, role="B")
+        b.client.close()                                # B's Saturn is not on its helper yet
+        b.step = lambda: b.srv.step(0)
+        la.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", lb.port))
+        lb.start_find(None, sb.ROLE_DIRECT, ("127.0.0.1", la.port))
+        self.assertTrue(self.run_until(lambda: a.lab.peer_state.get("hello"), 20, dt=0.01))
+        self.run_until(lambda: False, 30)
+        self.assertFalse(a.lab.session.history, "A ran %s before B's Saturn came" % a.outcomes())
+        b.client = fake.Client(b.srv.addr[1], clock=self.clock, cfg=disc_cfg(), sb=sb)
+        b.disc = b.client.disc
+        del b.step
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 120), (a.outcomes(), b.outcomes()))
+        self.assertEqual([o for _, _, o in a.outcomes()], ["done", "done"])
+
     def test_b_runs_the_plan_a_was_given(self):
         """Step 4 (#20, F5C2E51): A ran §10.2's plan file, B (no --lab-plan) built the full plan from the same session
         id, so B was at "S2 line v14 #1" while A was at "S3 dial default": B's lines had no peer. The runbook's "B takes
