@@ -293,8 +293,8 @@ bundles); its numbers are only the emulators' comparison. Stop at the first tool
 - **The line:** both emulated modem legs are `14400,15` with the hold model. sbemu.ini's `line = 14400,15` (its
   default) becomes dlink's `--line 14400,15`, and dlink's `--line-model` is `hold` by default (sbemu has no setting
   for it, so nothing to set).
-- **Discs:** SBLINK at this branch's pin (`games.json`: Track 01 `fc0a2a25b9431a5bd03c35aa4277f919`, the same on
-  both fronts; build it with `LOBBY_VERSION=261204 LT_COMMIT=3b8fa83 bash build.sh`, or take the card files we post).
+- **Discs:** SBLINK at this branch's pin (`games.json`: Track 01 `4b160c218f8db335ab29bb3fa8021243`, the same on
+  both fronts; build it with `LOBBY_VERSION=261204 LT_COMMIT=941cf9e bash build.sh`, or take the card files we post).
   The game discs are main 2212266's builds, not this branch's (block 1): on **Aether's front** (both Beetles) the
   pin's Aether column applies, SBWH4 `32EDF8AD` Track 01 `0c444afe8177222d69b711b4d9d778d0` and SBBOMB `20EB4DDD`
   `e7bb415d01d6aed4b93424cfb51030e4` (switchboard's front: `b5ced7392a8b96ebf12dbfbe439d81cc` and
