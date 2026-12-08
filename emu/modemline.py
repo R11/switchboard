@@ -5,15 +5,17 @@ and the Saturn's own modem handing what it receives to the NetLink's 16550 at th
 Line models (dlink.py --line-model): "hold" (the default) is a real NetLink behind a DreamPi, as R11's session
 S43C0ED3 measured it (CONNECT 14400; FIFO x1 at 18-22 B a field read once a field: 0 overruns, 0 gaps, ~16 B taken a
 field, ~1.5 KB held, the helper never slowed). The NetLink's modem hands the 16550 a byte only while its FIFO has room
-(the firmware's data_line_to_host waits on the FIFO-full bit), from its RING; a full ring stops the line (V.42 flow
-control), so the DreamPi side holds the rest, up to DREAMPI_HOLD; past that the DreamPi's serial write waits (RTS/CTS)
+(the firmware's data_line_to_host waits on the FIFO-full bit), from its RING; once the ring holds XOFF bytes its V.42
+flow control stops the line until it holds under XON (RING the hard bound), so the DreamPi side holds the rest, up to DREAMPI_HOLD; past that the DreamPi's serial write waits (RTS/CTS)
 and the sender is slowed. Nothing is dropped. "drop" is the old model: no flow control, a full FIFO overruns."""
 
 import collections
 import threading
 
 UART_CLOCK = 115200             # the NetLink UART's rate at divisor 1 (DLL 8: 14400, the switchboard's call)
-RING = 767                      # the NetLink modem's line->host ring (firmware decomp, data_line_to_host)
+RING = 767                      # the NetLink modem's line->host ring (firmware decomp, data_line_to_host): the hard bound
+XOFF, XON = 361, 150            # its V.42 flow control asserts once the ring holds this much received and not handed on,
+                                # and releases under XON (R11's decomp, FUN_bank2__13d9 / $71.2: unverified)
 DREAMPI_HOLD = 4096             # ASSUMED, not measured: the DreamPi side's hold before its serial write waits (a
                                 # Linux serial transmit buffer). S43C0ED3 only bounds it: RING + this >= ~1.5 KB.
 MODELS = ("hold", "drop")
@@ -39,6 +41,9 @@ class ModemLine:
         self.sent = {"up": [0, 0], "down": [0, 0]}      # bytes, frames
         self.hold = {"up": None, "down": None}
         self.ext = {"up": 0, "down": 0}
+        self.xoff = {"up": None, "down": None}      # flow control's assert and release points (None: a full ring)
+        self.xon = {"up": None, "down": None}
+        self.flow_off = {"up": False, "down": False}
 
     @staticmethod
     def _dir():
@@ -67,6 +72,15 @@ class ModemLine:
                 if start > now:
                     break
                 most = self.N401
+                if self.xoff[name] is not None:     # the receiver's flow control: what it holds, not what is in the air
+                    fill = self.ext[name] + len(d["out"])
+                    if self.flow_off[name] and fill < self.xon[name]:
+                        self.flow_off[name] = False
+                    elif not self.flow_off[name] and fill >= self.xoff[name]:
+                        self.flow_off[name] = True
+                    if self.flow_off[name]:
+                        d["busy"] = max(d["busy"], now)
+                        break
                 if self.hold[name] is not None:
                     most = min(most, self.hold[name] - self.ext[name] - len(d["out"]) -
                                sum(len(f) for _, f in d["air"]))
@@ -169,6 +183,7 @@ class DownPath:
         self.line, self.uart, self.mode, self.dreampi = line, uart, mode, dreampi
         if mode == "hold":
             line.hold["down"] = ring
+            line.xoff["down"], line.xon["down"] = XOFF, XON
 
     def room(self):
         return max(0, self.dreampi - self.line.queued("down")) if self.mode == "hold" else 1 << 30

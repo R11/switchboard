@@ -23,10 +23,11 @@ S43_X2_TAKEN = [912, 1188, 1439, 1673, 1910, 2165, 2396, 2638]
 
 class Call:
     """The helper -> Saturn direction of one call: the helper's own queue (what the path refused: the sender slowed),
-    the DreamPi side, the modem line at S43C0ED3's 14400 bps and 120 ms one way (the real DreamPi path's latency, as
-    rig/realsat.py --line1; step 0's shortfall of ~50 B at 8 B a field fits it), the NetLink modem and its 16550."""
+    the DreamPi side, the modem line at S43C0ED3's 14400 bps and 60 ms one way (R11's real lines: round trips of
+    106-129 ms; 120 ms one way starves the FIFO once flow control releases under XON), the NetLink modem and its
+    16550."""
 
-    def __init__(self, mode, bps=14400, owd=0.120):
+    def __init__(self, mode, bps=14400, owd=0.060):
         self.mode = mode
         self.line = ModemLine(bps, owd)
         self.uart = Uart16550(8, mode=mode)
@@ -121,7 +122,7 @@ class S43C0ED3(unittest.TestCase):
         self.assertEqual(c.gaps, 0)
         self.assertGreater(c.slowed, 0)
         self.assertLessEqual(c.path.held(), modemline.RING + modemline.DREAMPI_HOLD + modemline.ModemLine.N401)
-        self.assertGreaterEqual(c.path.held(), modemline.RING + modemline.DREAMPI_HOLD - 64)
+        self.assertGreaterEqual(c.path.held(), modemline.XOFF + modemline.DREAMPI_HOLD - modemline.ModemLine.N401)
 
 
 class Uart(unittest.TestCase):
@@ -161,6 +162,29 @@ class Line(unittest.TestCase):
             ln.push("down", bytes(1000), 0.0)
             ln.tick(5.0)
         self.assertEqual(a.take("down"), b.take("down"))
+
+    def test_flow_control_asserts_at_361_and_releases_under_150(self):
+        """R11's step 2 review (the step-3 model; their decomp, unverified): the NetLink asserts flow control once its
+        ring holds ~361 B received from the line and not yet handed on, and releases it under 150 B; 767 B is the hard
+        bound. The model stopped the line only at a full ring (counting bytes in the air), ~400 B deeper."""
+        ln = ModemLine(14400, 0.05)
+        ln.hold["down"], ln.xoff["down"], ln.xon["down"] = modemline.RING, modemline.XOFF, modemline.XON
+        ln.push("down", bytes(3000), 0.0)
+        for k in range(1, 300):                         # 3 s, nothing taken: the ring fills, then the line stops
+            ln.tick(k * 0.01)
+        held = len(ln.dirs["down"]["out"])
+        self.assertTrue(modemline.XOFF <= held < modemline.XOFF + 2 * ModemLine.N401, held)   # frames in the air land
+        self.assertLessEqual(held, modemline.RING)
+        sent = ln.sent["down"][0]
+        ln.take("down", held - 200)                     # 200 still held: over XON, still stopped
+        for k in range(300, 400):
+            ln.tick(k * 0.01)
+        self.assertEqual(ln.sent["down"][0], sent)
+        ln.take("down", 60)                             # 140: under XON, the line goes again
+        for k in range(400, 500):
+            ln.tick(k * 0.01)
+        self.assertGreater(ln.sent["down"][0], sent)
+        self.assertLessEqual(len(ln.dirs["down"]["out"]), modemline.RING)
 
     def test_the_ring_stops_the_line(self):
         ln = ModemLine(14400, 0.0)
