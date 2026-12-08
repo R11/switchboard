@@ -12,6 +12,9 @@
  *   errors O F B NO NF NB      the link test's overruns, framing errors and bad packets now, and after a redial
  *   draw                      lab_draw: "ROW row colour text" each
  *   press | dcd 0/1 | now | mark NAME (prints "MARK NAME") | exists PATH (in the card: "EXISTS 0/1")
+ *   vblank T                  from now on a field edge is visible to tick_quiet only for T ticks (VBlank), as TVSTAT's
+ *                             bit: a poll later than that never sees it (0, the default: every edge is seen)
+ *   phase T                   tick_quiet until T ticks into a field (the next one when past T already)
  *   crc HEX | seal TYPE HEX | stats V... | hist V... | span FA TA FB TB TPF16 | padat RUN HEX | rand SEED N
  *                             labwire.c's pure functions, one answer line each
  * The interrupt counts a field at its edge; the polled count (g_frames) at the next tick_quiet, as on the Saturn.
@@ -40,6 +43,7 @@
 uint32_t g_frames, g_fps = 60;
 volatile uint32_t lab_fields;
 static uint32_t s_edges;            /* field edges the polled count has not seen yet: tick_quiet sees them */
+static uint32_t s_vblank;           /* "vblank T": an edge is seen only within T ticks of it */
 volatile uint8_t lab_clk_on;
 static uint64_t s_now, s_field_at;
 static uint8_t s_fifo[16], s_fn, s_oe, s_dcd = 1, s_press;
@@ -127,8 +131,25 @@ void labclk_put(uint8_t* b, int* o)
 }
 uint32_t labclk_tpf16(int restart) { (void)restart; return FIELD * 16u; }
 void labclk_fast(int on) { (void)on; }
-void labclk_next_field(void) { uint32_t f = lab_fields; while (lab_fields == f) advance(16); }
-void tick_quiet(void) { advance(40); g_frames += s_edges; s_edges = 0; }
+void tick_quiet(void)
+{
+    advance(40);
+    if (s_vblank && s_edges) s_edges = s_now - s_field_at <= s_vblank;     /* only the last edge, in its VBlank */
+    g_frames += s_edges;
+    s_edges = 0;
+}
+void labclk_next_field(void)
+{
+    uint32_t f = lab_fields;
+    if (s_vblank) {                     /* labclk.c's: tick_quiet while it waits, then once more for the polled edge */
+        while (lab_fields == f) tick_quiet();
+        tick_quiet();
+        return;
+    }
+    while (lab_fields == f) advance(16);
+}
+/* labprobe.c's blob CRC: ~0.225 phi/128 ticks a byte on the Saturn (2,931 B in 659 ticks, Beetle, #20 step 2) */
+void lab_host_work(uint32_t bytes) { advance(bytes * 9u / 40u); }
 void tick(void) { tick_quiet(); }
 bool before(uint32_t d) { return (int32_t)(g_frames - d) < 0; }
 
@@ -351,6 +372,13 @@ int main(void)
             snprintf(path, sizeof(path), "%s%.*s", s_root, (int)strcspn(a, "\n"), a);
             printf("EXISTS %d\n", !stat(path, &st));
         } else if (!strncmp(line, "now", 3)) printf("F %u %u\n", (unsigned)lab_fields, (unsigned)(s_now - s_field_at));
+        else if (!strncmp(line, "vblank ", 7)) s_vblank = (uint32_t)atoi(a);
+        else if (!strncmp(line, "phase ", 6)) {
+            uint32_t t = (uint32_t)atoi(a), f = lab_fields;
+            if (s_now - s_field_at >= t)
+                while (lab_fields == f) tick_quiet();
+            while (s_now - s_field_at < t) tick_quiet();
+        }
         else pure(line, a, b);
         lab_tx_ready();
         flush_up();

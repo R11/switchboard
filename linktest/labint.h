@@ -31,6 +31,11 @@ int  lab_service(void);
 int  lab_raw_service(void);
 /* A loaded blob, whole and matching crc: its bytes and length, else 0 with *missing the first offset not in. */
 const uint8_t* lab_blob(uint8_t id, uint32_t crc, int* len, uint16_t* missing);
+#ifdef LAB_HOST_TEST
+void lab_host_work(uint32_t bytes);     /* the host test's clock: a blob's CRC takes the Saturn's time */
+#else
+#define lab_host_work(bytes) ((void)0)
+#endif
 /* LAB_LOAD: a piece of blob id (total bytes) at off. */
 void lab_blob_piece(uint8_t id, uint16_t total, uint16_t off, const uint8_t* p, int n);
 extern uint16_t lab_probe_gap;       /* a raw probe's longest gap between UART reads (phi/128) */

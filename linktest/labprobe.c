@@ -11,6 +11,7 @@
 
 #define BLOBS 4
 #define UNIT 64                      /* bytes marked as one; pieces in order also extend a blob's whole prefix */
+#define CRC_PIECE 256                /* a blob's CRC between two polls of the field edge: ~58 ticks, well inside VBlank */
 static uint8_t s_arena[LAB_BLOB_MAX], s_have[LAB_BLOB_MAX / UNIT / 8];
 static struct { uint8_t id; uint16_t total, prefix; uint32_t at; } s_blob[BLOBS];
 static uint32_t s_used;
@@ -64,7 +65,16 @@ const uint8_t* lab_blob(uint8_t id, uint32_t crc, int* len, uint16_t* missing)
             return 0;
         }
     }
-    if (lw_crc32(0, s_arena + a, s_blob[i].total) != crc) { *missing = s_blob[i].total; return 0; }
+    /* The CRC polls the field edge between pieces: a whole 2,931 B blob took 659 ticks with no poll, longer than
+     * VBlank, and a run that began just before an edge then missed it (#20 step 2, DECODE "1 fields missed"). */
+    uint32_t c = 0;
+    for (int k = 0, n; k < s_blob[i].total; k += n) {
+        n = s_blob[i].total - k < CRC_PIECE ? s_blob[i].total - k : CRC_PIECE;
+        lab_host_work((uint32_t)n);
+        c = lw_crc32(c, s_arena + a + k, n);
+        tick_quiet();
+    }
+    if (c != crc) { *missing = s_blob[i].total; return 0; }
     *len = s_blob[i].total;
     return s_arena + a;
 }

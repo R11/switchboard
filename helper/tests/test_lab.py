@@ -53,7 +53,8 @@ class Disc:
             srcs = [LABC if os.path.basename(s) == os.path.basename(LABC) else s for s in srcs]
         cls.exe = os.path.join(tmp, "clab")
         san = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] if sys.platform == "darwin" else []
-        subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-Wno-unused-parameter", "-g"] + san + ["-I",
+        subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Werror", "-Wno-unused-parameter", "-g", "-DLAB_HOST_TEST"] +
+                              san + ["-I",
                                os.path.join(HERE, "stub"), "-I", REPO, "-I", os.path.join(REPO, "linktest"), "-o",
                                cls.exe, os.path.join(HERE, "clab_main.c"), os.path.join(REPO, "sbframe.c")] + srcs)
 
@@ -725,6 +726,33 @@ class Steps(unittest.TestCase):
             w = [w for w in d.results() if w["probe"] == probe]
             self.assertTrue(w, lw.PROBES[probe])
             self.assertEqual(w[0]["common"]["missed"], 0, lw.PROBES[probe])
+
+    def test_a_blob_check_across_a_field_edge_misses_no_field(self):
+        """#20 step 2's smoke (session C487AAF): DECODE (irq on) said "1 fields missed" on every attempt on both Beetles.
+        Its run checks its blob's CRC again first: 2,931 B in 659 phi/128 ticks with no poll, longer than VBlank (~550),
+        so a step that began ~100 ticks before an edge (where S4 HOLD x2 left it) let VBlank end before the next
+        tick_quiet: the interrupt counted the field and the polled count never saw it (a debug build: missed 0 at the
+        run's entry, 1 after lab_blob; the sort after labclk_next_field added none). The CRC polls the edge between
+        pieces. The sort stays after labclk_next_field: it starts at VBlank-IN and its ~1,040 ticks end long before the
+        next edge, where anywhere else they would outlast a VBlank too."""
+        rng = random.Random(20)
+        blob = lw.down_stream([bytes(rng.getrandbits(8) for _ in range(20)) for _ in range(150)])
+        self.assertGreater(len(blob) * 9 // 40, 550 + 100)     # the CRC outlasts VBlank
+        missed = {}
+        for phase in range(0, FIELD, 50):
+            d = Disc(self.card)
+            self.ident(d)
+            d.ctrl(lw.grant(SES, 1, 0))
+            for p in lw.load(SES, 3, blob):
+                d.ctrl(p)
+            d.do("vblank 550")
+            d.ctrl(step(2, lw.P_DECODE, lw.decode_params(10, 3, lw.crc32(blob), 1)))
+            d.do("phase %d" % phase, "poll 3")
+            d.run()
+            w = [w for w in d.results() if w["probe"] == lw.P_DECODE]
+            self.assertTrue(w, phase)
+            missed[phase] = w[0]["common"]["missed"]
+        self.assertEqual({p: m for p, m in missed.items() if m}, {})
 
     def test_the_stream_parser_starts_clean_after_a_raw_window_and_after_a_silent_second(self):
         """Rehearsal 1, N6: after an S5 raw window the disc ignored 13 GRANTs (22 s and more). Its stream parser was
