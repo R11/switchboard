@@ -140,21 +140,27 @@ class Stamps:
             self.modem.extend((self.lab.mono_ns(), int(rtt_ns), 0))
 
     def modem_recent(self, last, least):
-        """The median of the modem leg's last `last` round trips (s), or None with fewer than least (our Beetle pair:
-        "the last 2 min" held none on console A after two HOLD steps and an S5 window, all raw windows)."""
+        """The median of the modem leg's last `last` PING-to-PONG round trips (s: the helper's clock, as the host
+        measures its own), or None with fewer than least (our Beetle pair: "the last 2 min" held none on console A
+        after two HOLD steps and an S5 window, all raw windows)."""
         a = self.modem
-        v = sorted(a[i + 1] for i in range(max(0, len(a) - 3 * int(last)), len(a), 3))
+        v = [a[i + 1] for i in range(0, len(a), 3) if a[i + 2] == 0][-int(last):]
+        v.sort()
         return v[len(v) // 2] / 1e9 if len(v) >= least else None
 
     def modem_summary(self):
         """The modem leg (this console and its helper): the round trip's stats, jitter and its distribution over
-        time from every sample (PONG and LINE), each source's count, and LINE's per-direction variation
+        time, apart for PING to PONG (the helper's clock) and LINE's echoes (the console's field clock), and the
+        difference of their medians; and LINE's per-direction variation
         (h1_analysis on the Saturn's and the helper's stamps: the drift is the console's field clock against the
         helper's, C5; no absolute one-way delay)."""
         a = self.modem
-        t, v = list(a[0::3]), list(a[1::3])
-        out = leg_stats(t, v)
-        out["sources"] = dict(pong=sum(1 for x in a[2::3] if x == 0), line=sum(1 for x in a[2::3] if x == 1))
+        out = {}
+        for name, src in (("pong", 0), ("line", 1)):       # two clocks, never pooled (R11's step 2 review, 4)
+            idx = [i for i in range(0, len(a), 3) if a[i + 2] == src]
+            out[name] = leg_stats([a[i] for i in idx], [a[i + 1] for i in idx])
+        p, q = _q50(out["pong"]), _q50(out["line"])
+        out["diff_p50_ms"] = None if p is None or q is None else round(p - q, 3)
         d = self.modem_dir
         if len(d) >= 4:
             sp = h1_analysis((d[i], d[i + 1], d[i + 2], d[i + 3]) for i in range(0, len(d), 4))
@@ -302,6 +308,10 @@ def _ms_stats(v):
     v = sorted(v)
     return dict(min=round(v[0] / 1e6, 3), p50=round(_pct(v, 0.5) / 1e6, 3), p90=round(_pct(v, 0.9) / 1e6, 3),
                 p95=round(_pct(v, 0.95) / 1e6, 3), p99=round(_pct(v, 0.99) / 1e6, 3), max=round(v[-1] / 1e6, 3))
+
+
+def _q50(leg):
+    return (leg.get("rtt_ms") or {}).get("p50")
 
 
 def jitter_ms(v):

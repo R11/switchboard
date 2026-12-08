@@ -129,6 +129,7 @@ def _q(d, *keys):
 def mine(lab):
     """This console's compact numbers for the lab peer's screen (a datagram: well under 2 KB)."""
     leg = lab.stamps.modem_summary()
+    pong, line = leg.get("pong") or {}, leg.get("line") or {}
     lines = [x for x in line_rows(lab)]
     holds = hold_rows(lab)
     st = stress_of(lab)
@@ -137,8 +138,9 @@ def mine(lab):
     own = next((s for s in (st or {}).get("seats", []) if s["own"]), None)
     return dict(
         label=lab.label,
-        modem=dict(n=leg.get("samples", 0), **{k: _q(leg, "rtt_ms", k) for k in ("min", "p50", "p95", "p99")},
-                   jitter=leg.get("jitter_ms")),
+        modem=dict(line=[_q(line, "rtt_ms", "p50"), _q(line, "rtt_ms", "p95")],
+                   ping=[_q(pong, "rtt_ms", "p50"), _q(pong, "rtt_ms", "p95")], jitter=line.get("jitter_ms"),
+                   n=[line.get("samples", 0), pong.get("samples", 0)]),
         loss=max((x["loss"] for x in lines), default=None),
         up=max((x["up_Bps"] for x in lines), default=None), down=max((x["down_Bps"] for x in lines), default=None),
         connect=[[c["rate"], c["atd_s"], c["answer_s"]] for c in connect_rows(lab)][-8:],
@@ -175,13 +177,14 @@ def screen(lab, me=None, peer=None, h1=None):
     h1 = h1 if h1 is not None else lab.stamps.h1_summary()
     both = [me] + ([peer] if peer else [])
     out = ["MEASURED %s  console %s" % ("S%07X" % lab.sid if lab.sid is not None else "", lab.label),
-           "RTT ms     med  p95  p99  jitter"]
+           "RTT ms med/p95 L=line P=ping j=jitter"]
     for x in both:
         m = x["modem"]
-        out.append(" modem %-2s %4s %4s %4s  %s" % (x["label"], _n(m.get("p50")), _n(m.get("p95")), _n(m.get("p99")),
-                                                   _n(m.get("jitter"), "%.1f")))
+        ln, pg = m.get("line") or [None, None], m.get("ping") or [None, None]
+        out.append(" modem %s L %s/%s P %s/%s j%s" % (x["label"], _n(ln[0]), _n(ln[1]), _n(pg[0]), _n(pg[1]),
+                                                     _n(m.get("jitter"), "%.1f")))
     r = h1.get("rtt_ms") or {}
-    out.append(" internet %4s %4s %4s  %s" % (_n(r.get("p50")), _n(r.get("p95")), _n(r.get("p99")),
+    out.append(" internet %s/%s p99 %s j%s" % (_n(r.get("p50")), _n(r.get("p95")), _n(r.get("p99")),
                                               _n(h1.get("jitter_ms"), "%.1f")))
     out.append("LOSS " + "  ".join("%s %s%%" % (x["label"], _n(None if x["loss"] is None else x["loss"] * 100, "%.1f"))
                                    for x in both))

@@ -1654,9 +1654,14 @@ class Measure(LabCase):
         self.assertFalse(st["intact"])              # 900 fields: the later levels never came
         # the legs: the modem leg's round trip all session (PONGs and LINE's echoes), and LINE's split by direction
         leg = m["legs"]["modem"]["A"]
-        self.assertTrue(leg["sources"]["pong"] > 0 and leg["sources"]["line"] > 100, leg["sources"])
-        self.assertTrue(60 <= leg["rtt_ms"]["p50"] <= 110, leg["rtt_ms"])       # the fake's 40 ms each way
-        self.assertTrue(leg["over_time"] and leg["jitter_ms"] is not None)
+        # two clocks, never pooled (R11's step 2 review, 4): PING to PONG on the helper's, LINE's echoes on the
+        # console's field clock; each apart, and their medians' difference
+        self.assertTrue(leg["pong"]["samples"] > 0 and leg["line"]["samples"] > 100, leg)
+        for k in ("pong", "line"):
+            self.assertTrue(60 <= leg[k]["rtt_ms"]["p50"] <= 110, leg[k]["rtt_ms"])     # the fake's 40 ms each way
+            self.assertTrue(leg[k]["over_time"] and leg[k]["jitter_ms"] is not None)
+        self.assertAlmostEqual(leg["diff_p50_ms"], leg["pong"]["rtt_ms"]["p50"] - leg["line"]["rtt_ms"]["p50"], 2)
+        self.assertNotIn("rtt_ms", leg)
         self.assertIn("up_var_ms", leg["line_split"])
         pongs = [e for e in b.events() if e.get("ev") == "pong" and e.get("rtt_ms") is not None]
         self.assertTrue(pongs and all(60 <= e["rtt_ms"] <= 110 for e in pongs), pongs[:3])
@@ -2159,6 +2164,8 @@ class AdaptRules(unittest.TestCase):
         self.assertEqual((round(rtt, 3), src), (0.1, "measured"))
         del r.lab.line_rtt_s
         r.lab.stamps.modem = lab_stamps.array.array("q")
+        for i in range(lab_seats.RTT_RECENT_N):                         # LINE's echoes are the console's clock: not
+            r.lab.stamps.modem.extend((now_ns[0], 50 * 10 ** 6, 1))     # the helper-side value S5 is seeded with
         self.assertEqual(r.start_rtt(), (lab_seats.RTT_S, "default"))
         st = r.st = dict(rtt=0.1, rtt_t=10.0, spike=None, spikes=0, rtt_n=0, sent_at={50: 10.0}, waiting=50,
                          step="S5 x", nseats=4, mode="adaptive", sched=[(0, 12, 0)], sat_run_full=60)
