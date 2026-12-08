@@ -235,6 +235,44 @@ class QuitDlink(unittest.TestCase):
             procs.end(p)
 
 
+class Lid(unittest.TestCase):
+    def test_the_menu_comes_back_with_a_reset_and_a_game_without(self):
+        """Step 4 (#20, F5C2E51, S6): SBLINK's EXIT is satret.c's s_emulate("") then SYSRES, after which a real
+        Satiator boots its menu. lid() put the menu disc in with no reset, and the SYSRES had already run with the tray
+        open, so Beetle sat in the BIOS CD player. The menu's disc now comes back with a reset (as `ctl disc` does); a
+        card menu's own launch (s_emulate of an image) still gets no reset: the menu boots that disc itself."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        sd = tmp / "sd"
+        (sd / "AetherOnlineGames" / "SBLINK").mkdir(parents=True)
+        ds = [str(tmp / "data" / "autoboot.cue"), str(sd / "AetherOnlineGames" / "SBLINK" / "SBLINK.cue")]
+        log = tmp / "worker-stderr.log"
+        log.write_text("")
+        calls = []
+
+        class FakePad:
+            def do(self, req):
+                calls.append(req)
+                return {}
+        threading.Thread(target=padserver.lid, args=(FakePad(), str(log), ds, str(sd)), daemon=True).start()
+        time.sleep(0.5)
+
+        def said(line, n):
+            with open(log, "a") as f:
+                f.write(line + "\n")
+            end = time.time() + 5
+            while len(calls) < n and time.time() < end:
+                time.sleep(0.05)
+            time.sleep(0.3)
+            got = [c.get("raw") for c in calls if "raw" in c]
+            del calls[:]
+            return got
+        game = said("[satiator] emulate '/AetherOnlineGames/SBLINK/out.desc'", 6)
+        self.assertEqual(game, [dict(eject=True), dict(disc=1), dict(eject=False)])
+        menu = said("[satiator] emulate ''", 8)
+        self.assertEqual(menu, [dict(eject=True), dict(disc=0), dict(eject=False), dict(reset=True)])
+
+
 class PadErrors(unittest.TestCase):
     def test_a_console_that_is_gone_answers_error_not_ok(self):
         dl, port = free_ports(2)                        # nothing listens on dl: dlink is gone

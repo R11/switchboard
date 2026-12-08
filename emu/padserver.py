@@ -162,10 +162,13 @@ def lid(pad, log, ds, sd):
             if n is None:
                 say("lid: %s is not in the disc list" % m.group(1))
                 continue
-            for raw in (dict(eject=True), dict(disc=n), dict(eject=False)):
+            # s_emulate(''): back to the menu (a disc's exit, satret.c: then SYSRES, and a real Satiator boots its
+            # menu). The SYSRES has run with the tray still open (the BIOS CD player): reset with the menu disc in.
+            back = () if m.group(1) else (dict(reset=True),)
+            for raw in (dict(eject=True), dict(disc=n), dict(eject=False)) + back:
                 pad.do(dict(raw=raw))
                 pad.do(dict(frames=10))
-            say("lid: s_emulate '%s' -> disc %d (%s) in" % (m.group(1), n, disc_name(ds[n])))
+            say("lid: s_emulate '%s' -> disc %d (%s) in%s" % (m.group(1), n, disc_name(ds[n]), ", reset" if back else ""))
 
 
 def disc_name(cue):
