@@ -1363,6 +1363,27 @@ class Peers(LabCase):
             self.assertGreater(st["next_run"], 200, x.name)
         self.assertLess(max(longest.values()), 0.06, longest)
 
+    def test_a_sync_step_waits_for_a_lab_peer_still_in_an_earlier_step(self):
+        """Step 2's short smoke: A's console at ~36 fields/s took 80 s longer than B's over S1's 10,800-field line, so
+        B waited PEER_WAIT_S (60 s) at the next LINE's barrier and ran it alone, and A, there 20 s later, ran its own
+        alone: every S2 line after was unpaired. A lab peer that says it is still in an earlier step of the plan is
+        waited for (its "where", every PEER_WHERE_S), up to PEER_BEHIND_MAX_S."""
+        def line(name, fields):
+            return ls.Step(name, 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=fields, stamped=1),
+                           budget=int(fields / 20) + 20, meta=dict(sync=True))
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), line("S1 A/A line", 1200), line("S3 A/A line", 300)]  # noqa
+        old = lab_mode.PEER_WAIT_S
+        lab_mode.PEER_WAIT_S = 8.0
+        try:
+            a, b = self.pair(plan(), cfg_a=disc_cfg(fps=30.0))          # A's 1200 fields: 40 s against B's 20 s
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 300), (a.outcomes(), b.outcomes()))
+        finally:
+            lab_mode.PEER_WAIT_S = old
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done"] * 3, (x.name, x.outcomes()))
+            self.assertFalse([e for e in x.events() if e.get("ev") == "peer_not_there"], x.name)
+        self.assertGreater(b.lab.session.history[2].helper["line"]["peer_in"], 50)  # A's B5s came during B's line
+
     def test_a_retried_sync_step_waits_for_the_peers_same_attempt(self):
         """Rehearsal 3: the barrier kept attempt 0's "at", so A's retry of an S5 step started at once, while B was still
         in attempt 0 (A 731-735 s against B's attempt 0 until 762 s): no two attempts ran together after the first.

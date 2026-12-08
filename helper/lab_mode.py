@@ -38,6 +38,8 @@ LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT = 0x11, 0x12, 0x1
 PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
 PEER_RESEND_S = 1.0         # hello, gate and "at" go again this often until the other side has answered (UDP)
 PEER_JOIN_S = 600.0         # IDENT waits this long for the lab peer's helper (labrun2: the first console waits)
+PEER_WHERE_S = 5.0          # where we are in the plan goes to the lab peer this often: a sync step waits for a peer still
+PEER_BEHIND_MAX_S = 1800.0  # in an earlier step (a slower console falls behind over a long step), up to this
 PEER_MINE_S = 15.0          # our measurements' compact copy goes to the lab peer this often (outside raw windows) and
                             # at every step's end, so each END screen has both consoles' numbers (#20 step 2)
 LOG_FLUSH_S = 10.0          # the lab log is written this often outside raw windows, and at every step's end
@@ -315,7 +317,8 @@ class Lab:
         self.session.away_failed = self.games.away_failed
         self.session.ready = lambda: self.gate.passed
         self.session.next_ok = self._next_ok
-        self.log.write("events", ev="session", session="%07X" % self.sid, plan=[s.name for s in plan])
+        self.plan_names = [s.name for s in plan]
+        self.log.write("events", ev="session", session="%07X" % self.sid, plan=self.plan_names)
         if self.opts.capture:
             try:
                 self.capture_stop = self.opts.capture(self.log.dir)
@@ -447,6 +450,12 @@ class Lab:
         raw = self.session is not None and self.session.in_raw()
         if not raw and self.session is not None and self.clock() - getattr(self, "mine_t", -1e9) >= PEER_MINE_S:
             self._send_mine()
+        if self.session is not None and self.clock() - getattr(self, "where_t", -1e9) >= PEER_WHERE_S:
+            self.where_t = self.clock()
+            r = self.session.run
+            self._peer_send(dict(op="where", step=r.step.name if r is not None else None,
+                                 attempt=r.attempt if r is not None else None,
+                                 done=len(self.session.history)))
         if self.log.due(self.clock()) and not (self.session is not None and self.session.in_raw()):
             self.log.flush()        # outside raw windows only: a step's end flushes anyway
 
@@ -551,6 +560,8 @@ class Lab:
             self.games.replay_acked(m.get("step"))
         elif op in ("seat_rows", "seat_verdict"):
             self.seats.on_peer(m)
+        elif op == "where":
+            self.peer_state["where"] = (m, self.clock())
         elif op == "mine" and isinstance(m.get("mine"), dict):
             self.peer_state["mine"] = m["mine"]
         elif op == "stop":
@@ -609,6 +620,8 @@ class Lab:
             self.log.write("events", ev="peer_ran_alone", step=step.name, attempt=attempt)
             self.at_alone.add(key)
             passed = True
+        if not passed and self._peer_behind(step.name, now):
+            self.at_since[key] = max(self.at_since[key], now - PEER_WAIT_S / 2.0)  # it is coming: keep waiting
         if not passed and now - self.at_since[key] >= PEER_WAIT_S:
             self.log.write("events", ev="peer_not_there", step=step.name, attempt=attempt)
             self.at_alone.add(key)
@@ -619,6 +632,18 @@ class Lab:
             self.peer_state.get("at", set()).discard(key)
             self.at_sent.pop(key, None)
         return passed
+
+    def _peer_behind(self, name, now):
+        """The lab peer said (within 3 PEER_WHERE_S) it is running an earlier step of the plan than `name`: a slower
+        console behind us, coming to this barrier. Waited for up to PEER_BEHIND_MAX_S from our own first wait here."""
+        w = self.peer_state.get("where")
+        names = getattr(self, "plan_names", None) or []
+        if not w or now - w[1] > 3 * PEER_WHERE_S or name not in names or w[0].get("step") not in names:
+            return False
+        first = self.__dict__.setdefault("behind_since", {}).setdefault(name, now)
+        if now - first >= PEER_BEHIND_MAX_S:
+            return False
+        return names.index(w[0]["step"]) < names.index(name)
 
     def paired(self, name, attempt):
         """A sync step's attempt runs with the lab peer's same attempt: its barrier passed on the peer's "at", not on
