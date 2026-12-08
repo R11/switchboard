@@ -386,7 +386,7 @@ def stress_report(result, session, delay):
                 if own and delay < f:
                     lv["late"] += 1
         for k, lv in enumerate(per):
-            if lv["n"] and lv["never"] < lv["n"]:
+            if lv["n"]:                 # measured, even with every change never applied: then not clean (F2)
                 seen[k] = True
             if lv["n"] == 0 or lv["applied"] != lv["n"] or lv.get("late"):
                 clean[k] = False

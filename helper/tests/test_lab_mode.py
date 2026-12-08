@@ -1758,13 +1758,20 @@ class Measure(LabCase):
         log0[lv.index(7) + 5] = (D + 1, D)                  # the top level late too: 30 is the most
         rep = lab_seats.stress_report(res, SES, D)
         self.assertEqual(rep["max_changes_per_s"], 30)
-        bad = [(D + 3, D)] * len(vals0)                     # every level late: none clean, 0; no data: None
+        bad = [(D + 3, D)] * len(vals0)                     # every level late: none clean, 0
         rep = lab_seats.stress_report(dict(res, stress=dict(res["stress"], seats=[dict(res["stress"]["seats"][0],
                                                                                          log=bad)])), SES, D)
         self.assertEqual(rep["max_changes_per_s"], 0)
         never = [(lw.STRESS_NONE,) * 2] * len(vals0)
         rep = lab_seats.stress_report(dict(res, stress=dict(res["stress"], seats=[dict(res["stress"]["seats"][0],
                                                                                          log=never)])), SES, D)
+        # R11's step 4 approval, F2: a level whose every change was never applied (the link dead for the whole run)
+        # was measured and is not clean: 0, not unknown. Only a log with no change at all says nothing (None).
+        self.assertEqual(rep["max_changes_per_s"], 0)
+        self.assertEqual((rep["measured_levels"], rep["clean_levels"]), ([True] * 8, [False] * 8))
+        rep = lab_seats.stress_report(dict(res, stress=dict(res["stress"], seats=[dict(s, log=[])
+                                                                                  for s in res["stress"]["seats"]])),
+                                      SES, D)
         self.assertIsNone(rep["max_changes_per_s"])
 
     def test_the_end_screen_fits_and_says_each_number_once(self):
