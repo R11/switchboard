@@ -473,13 +473,18 @@ class Lab:
 
     # ---- the lab peer ----
 
+    def _named(self, p):
+        """--lab-peer names a linked peer by its player name or its helper's id (16 hex digits, R11's F6)."""
+        v = self.opts.peer.strip()
+        return (p.name or "").upper() == v.upper() or (isinstance(p.hid, bytes) and p.hid.hex() == v.lower())
+
     def peer(self):
         L = self.helper.links
         if not L:
             return None
         live = [p for p in L.peers.values() if p.state == "linked"]
         if self.opts.peer:
-            live = [p for p in live if (p.name or "").upper() == self.opts.peer.upper()]
+            live = [p for p in live if self._named(p)]
         if self.peer_hid is not None:
             mine = [p for p in live if p.hid == self.peer_hid]
             if mine:
@@ -494,7 +499,7 @@ class Lab:
             return None
         live = [p for p in L.peers.values() if p.state == "linked"]
         if self.opts.peer:
-            if not any((p.name or "").upper() == self.opts.peer.upper() for p in live):
+            if not any(self._named(p) for p in live):
                 return "console %s: the lab peer %s (--lab-peer) is not linked" % (self.label, self.opts.peer)
             return None
         if len(live) > 1:

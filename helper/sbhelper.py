@@ -9883,7 +9883,8 @@ def build_parser():
     ap.add_argument("--lab-wrapper-out", default=os.environ.get("SB_LAB_OUT", "/run/sb-lab/out.jsonl"),
                     help="the answer wrapper's results file")
     ap.add_argument("--lab-peer", default=os.environ.get("SBHELPER_LAB_PEER"),
-                    help="the other console's player name (default: the one linked peer)")
+                    help="the other console's player name or its helper's id (16 hex digits; default: the one "
+                         "linked peer)")
     ap.add_argument("--lab-traces", default=os.environ.get("SBHELPER_LAB_TRACES"),
                     help="S5's line traces folder (missing traces are made there from the profiles)")
     ap.add_argument("--lab-service-cmd", default=os.environ.get("SBHELPER_LAB_SERVICE_CMD"),

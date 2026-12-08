@@ -289,7 +289,8 @@ bundles); its numbers are only the emulators' comparison. Stop at the first tool
 - **B:** R11's Mac Beetle (sbemu, Aether front, a fake Satiator folder).
 - **Matchmaker:** the real public one, the helpers' default (no `--matchmaker`, no `--stun`, no fakemm), in the
   lab-only **room 97** (`--room 97` on both helpers: lab players never show in a normal lobby). Each helper finds the
-  other by player name (`--lab-peer`).
+  other by player name (`--lab-peer`), or by its helper id (16 hex digits, the other helper log's "identity" line)
+  when the names could clash.
 - **The line:** both emulated modem legs are `14400,15` with the hold model. sbemu.ini's `line = 14400,15` (its
   default) becomes dlink's `--line 14400,15`, and dlink's `--line-model` is `hold` by default (sbemu has no setting
   for it, so nothing to set).

@@ -1591,6 +1591,18 @@ class Peers(LabCase):
         self.assertTrue(self.run_until(lambda: a.lab.gate.passed, lab_mode.PEER_JOIN_S + 60, dt=0.05), a.lab.stopped)
         self.assertEqual(a.lab.peer().name, "BOB")
 
+    def test_the_lab_peer_can_be_named_by_its_helper_id(self):
+        """R11's step 4 approval, F6: two homes over the internet may share a player name; --lab-peer also takes the
+        peer helper's id (16 hex digits, as its log's "identity" line says)."""
+        a = self.trio(peer="BOB")
+        bob = next(p for p in a.lab.helper.links.peers.values() if p.name == "BOB")
+        for v in (bob.hid.hex(), bob.hid.hex().upper()):
+            a.lab.opts.peer = v
+            self.assertIs(a.lab.peer(), bob, v)
+            self.assertIsNone(a.lab.peer_problem(), v)
+        a.lab.opts.peer = "00" * 8
+        self.assertIsNone(a.lab.peer())
+
     def test_a_named_lab_peer_that_is_not_linked_fails_the_gate(self):
         a = self.trio(peer="DAVE")
         self.assertTrue(self.run_until(lambda: a.lab.stopped, lab_mode.PEER_JOIN_S + 60, dt=0.05))
