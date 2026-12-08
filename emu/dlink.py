@@ -19,7 +19,8 @@ off (SMPC NETLINKOFF 0x0B, seen with a rig/smpccore.sh core in SIM_CORE), DTR lo
 init sets &D0), or +++ with 1 s guard times then ATH; and a UART divisor changed mid-call garbles every byte. The far end
 notices such a hang-up after --hangup-notice seconds.
 --line BPS,MS: the call as a modem pair (emu/modemline.py): LAPM frames of what each modem holds when its side of the
-line goes idle, at BPS, then MS one way. 2400,120 matches a real NetLink behind the DreamPi (rig/realsat.py --line1).
+line goes idle, at BPS, then MS one way. A real NetLink behind the DreamPi fits 60 ms one way at most (14400,60): its
+measured 106-129 ms round trips include the DreamPi's and the helper's time, so 60 ms is an upper bound, not a match.
 The Saturn's modem then hands each byte to the UART one character after the last at the UART's own divisor (14400: 1440
 B/s). --line-model hold (the default) is a real NetLink behind a DreamPi (R11's session S43C0ED3): the modem hands a byte
 only while the FIFO has room, its ring (--line-hold RING, 767 B) stops the line when full, the DreamPi side holds up to

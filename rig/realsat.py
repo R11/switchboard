@@ -18,8 +18,9 @@ and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTe
 MEDIA holds DISC/ (--disc, default SBBOMB); each player's SD card gets Online/DISC, and its m3u is [menu, DISC] so a reset
 of a running image can boot that image again (the fake Satiator puts the menu back on reset; the real one does not).
 --helper2: another sbhelper for player 2 (an older one: a helper that never ends a call itself).
---players: 1 to 5 (default 2). --line: every player's call as a modem line (dlink.py --line), e.g. 2400,120 for the
-measured DreamPi call; --lineN: player N's.
+--players: 1 to 5 (default 2). --line: every player's call as a modem line (dlink.py --line), e.g. 14400,60 for the
+measured DreamPi call (an upper bound: its 106-129 ms round trips include the DreamPi's and the helper's time);
+--lineN: player N's.
 --helper: the sbhelper both players run (default this checkout's; --helper2 still overrides player 2's).
 --menu: default $SB_MENU_CUE, else out/satmenu/menutest.cue (rig/satmenu.sh builds it)."""
 
