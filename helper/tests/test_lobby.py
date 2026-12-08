@@ -1084,7 +1084,8 @@ class MenuClientC(Lobby):
     def test_the_switchboards_own_calls_are_unchanged(self):
         a, b = self.pair(GAME_B)
         ha, c = self.client(a, hello="hello_sb %X DIE HARD" % GAME_A)
-        self.assertEqual(c.sent[0], (sb.T_HELLO, bytes([5]) + struct.pack(">II", 0x5F, GAME_A) + b"\x08DIE HARD"))
+        self.assertEqual(c.sent[0], (sb.T_HELLO, bytes([5]) + struct.pack(">II", 0x5F | sb.CAP_DEBUG, GAME_A) +
+                                     b"\x08DIE HARD"))
         self.partners(a, b)
         b.pick_want(GAME_B)
         self.advance(1.0)

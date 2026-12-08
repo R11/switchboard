@@ -10,7 +10,7 @@
 enum { LT_UP = 0xB1, LT_ECHO = 0xB2, LT_PEER = 0xB3, LT_CTRL = 0xB4,
        LT_STAMPED_UP = 0xB5, LT_STAMPED_ECHO = 0xB6, LT_STAMPED_PEER = 0xB7 };
 enum { LTC_CFG = 0x01, LTC_REPORT = 0x02, LTC_INFO = 0x03, LTC_BYE = 0x04, LTC_SWEEP = 0x05,
-       LTC_PEERS = 0x10, LTC_HREPORT = 0x11, LTC_SET = 0x12 };
+       LTC_PEERS = 0x10, LTC_HREPORT = 0x11, LTC_SET = 0x12, LTC_PAD = 0x13 };
 #define LT_UNKNOWN 0xFFFFu
 
 uint8_t lt_chk(const uint8_t* p, int n);

@@ -10,7 +10,8 @@
  *   room  -> "handle flags game seats my_seat host note N|idx seat flags req name|..." or "fail ERR"
  *   wait Y -> R (ROOM_DO 17 / 18) | line -> "N|name:place|..." (each row's place in the wait line, 0: none)
  *   pings -> "N|name:ms|..." (the last poll's peers, 65535: unknown) | rping -> the same for our room's rows
- *   step Y -> sets sbc_step (one try a call) */
+ *   step Y -> sets sbc_step (one try a call)
+ *   rpad -> "FRAME HELD" (the remote pad now) | rpad_at FRAME -> HELD | padin HEX -> sbc_pad_in(bytes), then HELD */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,6 +139,18 @@ int main(int argc, char** argv)
             sscanf(rest, "%lu", &a);
             sbc_step = a != 0;
             printf("%d\n", sbc_step);
+        } else if (strcmp(cmd, "rpad") == 0) {
+            printf("%u %x\n", (unsigned)g_frames, sbc_remote_pad(g_frames));
+        } else if (strcmp(cmd, "rpad_at") == 0) {
+            sscanf(rest, "%lu", &a);
+            printf("%x\n", sbc_remote_pad((uint32_t)a));
+        } else if (strcmp(cmd, "padin") == 0) {
+            uint8_t b[16];
+            int n = 0;
+            unsigned v;
+            while (n < 16 && sscanf(rest + 2 * n, "%2x", &v) == 1) b[n++] = (uint8_t)v;
+            sbc_pad_in(b, n);
+            printf("%x\n", sbc_remote_pad(g_frames));
         } else if (strcmp(cmd, "wait") == 0) {
             sscanf(rest, "%lu", &a);
             printf("%d\n", sbc_room_wait(a != 0));
