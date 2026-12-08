@@ -1793,6 +1793,20 @@ class Measure(LabCase):
                      " modem A L 109/139 P 244/296 j12.0", "CONNECT A 14400 21.3s  B 14400 21.3s"):
             self.assertIn(want, lines)
 
+    def test_the_stress_line_with_no_own_seat_says_its_stalls_are_unknown(self):
+        """R11's step 4 approval, F3: a stress report with no own seat printed "0 late"; it says unknown."""
+        st = dict(max_changes_per_s=None, intact=False, seats=[dict(own=False, levels=[dict(late=3)])])
+        c = lab_summary.stress_compact(st)
+        self.assertEqual((c["stalls"], c["own"]), (None, [None, None]))
+        me = dict(label="A", modem=dict(line=[109, 139], ping=[244, 296], jitter=12.0), loss=0.0, up=998, down=1011,
+                  connect=[], hold={}, stress=c, stalls=[], fps=49.0)
+
+        class L:
+            sid, label, peer_state = 0xC487AAF, "A", {}
+        self.assertIn("INPUT A press->play --/-- f, -- late", lab_summary.screen(L, me, dict(me, label="B"), {}))
+        own = dict(own=True, delay_fields=dict(median=8, p95=10), levels=[dict(late=2), dict(late=1)])
+        self.assertEqual(lab_summary.stress_compact(dict(st, seats=[own]))["stalls"], 3)
+
     def test_nothing_measured_reads_unknown_never_0(self):
         """R11's step 2 review, 5: loss and throughput read 0 with no packets or bytes, a missing common block took
         the planned field count, and a stall rate with no runs read 0."""

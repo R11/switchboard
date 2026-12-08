@@ -146,6 +146,18 @@ def _q(d, *keys):
     return d
 
 
+def stress_compact(st):
+    """The input stress for the screen: max changes/s, intact, our press to effect (median, p95) and our changes that
+    came late; with no own seat in the report its timing and lateness are unknown (None), not 0 (R11's step 4
+    approval, F3)."""
+    if st is None:
+        return None
+    own = next((s for s in st.get("seats", []) if s["own"]), None)
+    return dict(max=st["max_changes_per_s"], intact=st["intact"],
+                own=[_q(own, "delay_fields", "median"), _q(own, "delay_fields", "p95")],
+                stalls=None if own is None else sum(lv.get("late", 0) for lv in own.get("levels", [])))
+
+
 def mine(lab):
     """This console's compact numbers for the lab peer's screen (a datagram: well under 2 KB)."""
     leg = lab.stamps.modem_summary()
@@ -155,7 +167,6 @@ def mine(lab):
     st = stress_of(lab)
     stalls = [x for x in stall_rows(lab) if not x["stress"]]
     fps = [x["console_fps"] for x in stall_rows(lab) if x["console_fps"]]
-    own = next((s for s in (st or {}).get("seats", []) if s["own"]), None)
     return dict(
         label=lab.label,
         modem=dict(line=[_q(line, "rtt_ms", "p50"), _q(line, "rtt_ms", "p95")],
@@ -166,9 +177,7 @@ def mine(lab):
         down=max((x["down_Bps"] for x in lines if x["down_Bps"] is not None), default=None),
         connect=[[c["rate"], c["atd_s"], c["answer_s"]] for c in connect_rows(lab)][-8:],
         hold={"x%s" % h["reads"]: [h["path_held_up_to"], h["drops_after"], h["slowed"]] for h in holds},
-        stress=None if st is None else dict(max=st["max_changes_per_s"], intact=st["intact"],
-                                            own=[_q(own, "delay_fields", "median"), _q(own, "delay_fields", "p95")],
-                                            stalls=sum(lv.get("late", 0) for lv in (own or {}).get("levels", []))),
+        stress=stress_compact(st),
         stalls=[[x["mode"], x["delay"], x["stall_rate"], x.get("seats")] for x in stalls],
         fps=round(sum(fps) / len(fps), 1) if fps else None)
 
