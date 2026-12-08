@@ -210,6 +210,22 @@ refuses a recording that cannot play within its step's budget at 36 fps plus 60 
 one: **one round of 1:00**, about 6,000 frames with the menus (at most 10,800). A full match (34,506 or 50,213 frames)
 does not fit.
 
+**This pin's recordings are R11's** (#20, 2026-12-07 23:22Z), made on main 2212266's discs, each replayed twice
+identically with its seed: gist `0aa4309098d9734f8404701d6b00d181`, SBWH4 `32EDF8AD` (session 2C0E884B, seed
+D36A68CB, 7,950 bundles) and SBBOMB `20EB4DDD` (session 01212FB9, seed 00D6A7EB, 9,127 bundles). On the lab host:
+
+```sh
+for f in SBWH4 SBBOMB; do
+  gh api gists/0aa4309098d9734f8404701d6b00d181 --jq ".files[\"$f.lsrec\"].content" > "$LAB/recordings/$f.lsrec"
+done
+head -2 "$LAB/recordings/SBWH4.lsrec" "$LAB/recordings/SBBOMB.lsrec"   # lsrec 1 seats 2 width 2/1, # seed D36A68CB/00D6A7EB
+```
+
+S6 and S7 are judged on the replay as well as the stop frame: the host relay's checks (state, fpf and fields at every
+run; cd only counted, as main's LS_HINTS) and both helpers' bundle digests. Each helper publishes its game session
+file only after the game disc's HELLO (one there at HELLO sends the disc back to its menu), as `rig/lsreplay.py` does.
+The blocks below are how to make new ones.
+
 Recordings made for the earlier pin (1142fd4: SBBOMB `885D2558`, SBWH4 `AF77040D`) are of other discs: make them
 again. Recordings are made the way R11 made them for rehearsal 3: the two consoles of the lab (A the host, B the other seat),
 each helper outside lab mode with a session file naming both players, A's session file also writing the lsrec. The

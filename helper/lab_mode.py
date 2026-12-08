@@ -545,6 +545,10 @@ class Lab:
             self.games.on_peer(m)
         elif op == "game_ok":
             self.peer_state.setdefault("game_ok", {})[m.get("step")] = m.get("n")
+        elif op == "game_replay":
+            self.games.on_replay(m)
+        elif op == "game_replay_ok":
+            self.games.replay_acked(m.get("step"))
         elif op in ("seat_rows", "seat_verdict"):
             self.seats.on_peer(m)
         elif op == "mine" and isinstance(m.get("mine"), dict):

@@ -3,7 +3,7 @@
 an EXIT, then what a Satiator console does: its front (Aether: HELLO game 0, caps 100) calls back and takes T_LOAD,
 says LOADING and BYE; the game disc's switchboard calls (HELLO, then HELLO again with caps 100 once it finds the
 Satiator), takes START and GO; the game's hook plays one run per field in lockstep (A4 packets whose LEAD says it
-takes LS_RESET, a state hash every 4th run from the bundles it played) until LS_RESET; the reset brings the game's
+takes LS_RESET, a state hash every 4th run from the bundles it played before that run) until LS_RESET; the reset brings the game's
 switchboard back, which takes T_LOAD of the link test disc; then linktest again (a fresh boot: IDENT again).
 
 Everything runs under the tests' virtual clock, on non-blocking sockets. Faults (Console.DEFAULTS): when the front
@@ -207,6 +207,9 @@ class Console(fake.Client):
         if now < p["next"]:
             return
         r = p["run"]
+        while p.get("crc_n", 0) < min(r, len(p["bundles"])):     # the state: the bundles played before run r
+            p["crc"] = zlib.crc32(p["bundles"][p.get("crc_n", 0)], p["crc"])
+            p["crc_n"] = p.get("crc_n", 0) + 1
         info = sb.LS_VALID | (p["crc"] & 0x3F) if r % 4 == 0 else 0
         self._up(r, info)
         p["waiting"], p["stall_t"] = r, now
@@ -221,7 +224,6 @@ class Console(fake.Client):
         p = self.play
         for _, row in p["down"].feed(data):
             p["bundles"].append(row)
-            p["crc"] = zlib.crc32(row, p["crc"])
         if p["down"].resets:
             p["reset_at_run"] = p["run"]
             self.play = None

@@ -21,9 +21,18 @@ The flow, on each helper:
 A front that does not come back within the step's budget fails the step (it goes again at the end of the session);
 the helper then still answers a late front with SBLINK, so the session goes on when it does come back.
 
+The replay check (#20, agreed 23:22Z): the host's relay judges every console's check at every run as main does
+(LsRelay: with the hooks checking in parts, part (run >> 2) & 3: state, fpf and fields must agree, cd is LS_HINTS,
+a hint count, never a desync), and each helper digests every bundle its console played (LsFeed's digests). At the
+game's end each helper sends the lab peer its digests (and the host its relay's counts); the EXIT step is judged
+once the peer's are in (REPLAY_WAIT_S at most): a desync or a digest that differs fails it, hints are reported.
+The session file is published only after the game disc's HELLO (R11: one there at HELLO sends the disc back to its
+menu), as rig/lsreplay.py does.
+
 Recordings are lsrec files named <id>.lsrec in --lab-recordings. Only the host reads one.
 """
 
+import logging
 import os
 
 import labwire as lw
@@ -32,6 +41,8 @@ FRONT, GAME, LINK = "front", "game", "link"    # the phases: load the game, the 
 INFO_EVERY_S = 1.0
 GAME_MIN_FPS = 36.0         # the slowest console rate a game step is planned for (rehearsal 3: the pair ran 36-60)
 GAME_OVERHEAD_S = 60.0      # the front's return, the two disc loads and linktest's return, at the least
+REPLAY_WAIT_S = 60.0        # an EXIT step waits this long, once linktest is back, for the lab peer's replay check
+REPLAY_RESEND_S = 1.0
 
 
 def rec_path(lab, rec):
@@ -70,6 +81,9 @@ class Games:
         self.info_t = -1e9
         self.n = 0
         self.hash_log = None
+        self.peer_replay = {}       # step -> the lab peer's replay record (its digests; the host's relay counts)
+        self.replay_sent = {}       # step -> (our record, when last sent)
+        self.cfg_pending = None     # (path, cfg): the session file, published at the game disc's HELLO
 
     # ---- facts ----
 
@@ -154,6 +168,7 @@ class Games:
                      why="the recording ends at %d, before the stop frame %d: every console stops at its end" % (
                          plan["frames"], plan["stop"]))
         self._session_file()
+        self._watch_digests()
         self._phase(FRONT)
         return True
 
@@ -170,15 +185,32 @@ class Games:
             cfg["seed"] = p["seed"]     # both consoles' game seed is the recording's (rehearsal 3: WH's slRandom)
         if self.lab.label == "A":
             cfg["replay"] = p["path"]
-        with open(base, "w") as f:
-            json.dump(cfg, f)
+        try:
+            os.remove(base)                     # none there at the game disc's HELLO (R11): _publish writes it
+        except OSError:
+            pass
         with open(base + ".hold", "w") as f:
             f.write("%d\n" % p["hold"])
         if self.saved_path is None:
             self.saved_path = (ls.path,)
         ls.path, ls.mtime, ls.next_check = base, None, 0.0
         self.plan["file"] = base
-        self.log("session_file", path=base, cfg=cfg, hold=p["hold"])
+        self.cfg_pending = (base, cfg)
+        self.log("session_file", path=base, cfg=cfg, hold=p["hold"], published=False)
+
+    def _publish(self):
+        """The session file, once the game disc has said HELLO (the lockstep reads it within 2 s)."""
+        import json
+        if self.cfg_pending is None:
+            return
+        base, cfg = self.cfg_pending
+        self.cfg_pending = None
+        with open(base, "w") as f:
+            json.dump(cfg, f)
+        ls = self.ls()
+        if ls is not None:
+            ls.mtime, ls.next_check = None, 0.0
+        self.log("session_file", path=base, published=True)
 
     def _restore(self):
         ls = self.ls()
@@ -243,6 +275,7 @@ class Games:
         self.log("hello", caps="%08X" % caps, game="%08X" % game, phase=self.phase)
         gid, disc = self._target()
         if self.phase == FRONT and game == gid:
+            self._publish()
             self._phase(GAME)
             return
         if self.phase == FRONT and self.loaded and srv.launch_at is None:
@@ -286,6 +319,10 @@ class Games:
                 self._phase(GAME)
             if ls.feed is not None and ls.feed.hash_log is not None:
                 self.hash_log = ls.feed.hash_log    # the lockstep leaves it open when the session ends
+            rel = ls.relay
+            if rel is not None:                     # the host: main's own judgement of the checks (LS_HINTS)
+                r["relay"] = dict(desync=rel.desync, hints=rel.hints, parts=rel.parts, text=rel.parts_text(),
+                                  first=None if rel.first_desync is None else rel.first_desync[0])
             frame = ls.relay.next if ls.relay is not None else (ls.feed.run if ls.feed is not None else None)
             r["last_frame"] = frame
             if ls.stop is not None and ls.stop.get("frame") is not None:
@@ -319,6 +356,7 @@ class Games:
             r["ended"] = why
             self.log("ended", why=why, sid="%08X" % r["sid"], stopped_at=r["stopped_at"], last=r["last_frame"],
                      summary=r.get("summary"))
+            self._send_replay()
         self._phase(LINK)
 
     def away_failed(self, run):
@@ -334,8 +372,89 @@ class Games:
             self.rec["ended"] = "the step's budget ran out in phase %s" % self.phase
         self._phase(LINK)
 
+    # ---- the replay check ----
+
+    def _watch_digests(self):
+        """The lockstep logs (and drops) each bundle digest as it comes (Lockstep.pump: "bundles 0-N digest H"): a log
+        handler keeps those of the game's session in its record, the play helper's code untouched."""
+        if getattr(self, "digest_handler", None) is not None:
+            return
+        games = self
+
+        class Keep(logging.Handler):
+            def emit(self, rec):
+                if not str(rec.msg).startswith("lockstep %08X: bundles 0-%d digest") or not rec.args:
+                    return
+                sid, last, hexd = rec.args[:3]
+                r = games.rec
+                if r is not None and r.get("sid") == sid:
+                    r.setdefault("digests", []).append([last + 1, hexd])
+        self.digest_handler = Keep(logging.INFO)
+        self.sb().log.addHandler(self.digest_handler)
+
+    def _send_replay(self):
+        r, p = self.rec or {}, self.plan or {}
+        if r.get("sid") is None or not p.get("step"):
+            return
+        m = dict(op="game_replay", step=p["step"], n=p.get("n"), digests=r.get("digests") or [],
+                 relay=r.get("relay"), stopped_at=r.get("stopped_at"))
+        self.replay_sent[p["step"]] = [m, self.lab.clock()]
+        self.lab._peer_send(m)
+
+    def on_replay(self, m):
+        """The lab peer's replay record for a game step (its digests; the host's relay counts too)."""
+        self.peer_replay[m.get("step")] = m
+        self.lab._peer_send(dict(op="game_replay_ok", step=m.get("step")))
+
+    def judge_ready(self, run, now):
+        """An EXIT step with a game waits, once linktest is back, for the lab peer's replay record (REPLAY_WAIT_S at
+        most); our own goes again each REPLAY_RESEND_S until the peer says it has it."""
+        if not is_game(run.step) or self.lab.peer() is None or not (self.rec or {}).get("sid"):
+            return True
+        name = run.step.name
+        sent = self.replay_sent.get(name)
+        if sent is not None and not sent[0].get("acked") and now - sent[1] >= REPLAY_RESEND_S:
+            sent[1] = now
+            self.lab._peer_send(sent[0])
+        since = run.helper.setdefault("replay_wait_t", now)
+        return name in self.peer_replay or now - since >= REPLAY_WAIT_S
+
+    def replay_acked(self, step):
+        sent = self.replay_sent.get(step)
+        if sent is not None:
+            sent[0]["acked"] = True
+
+    def replay_check(self, name):
+        """(problems, record): the host's relay counts (parts 0-2 at every run; part 3 hints only) and both helpers'
+        bundle digests at the frames both have."""
+        r = self.rec or {}
+        peer = self.peer_replay.get(name)
+        host = r.get("relay") if self.lab.label == "A" else (peer or {}).get("relay")
+        out = dict(relay=host, digests_compared=0, digests_differ=[], peer=peer is not None)
+        problems = []
+        if self.lab.peer() is None:
+            return problems, out
+        if peer is None:
+            return ["replay not checked: no replay record from the lab peer in %.0f s" % REPLAY_WAIT_S], out
+        if host is None:
+            problems.append("replay not checked: no relay counts from the lab host")
+        elif host["desync"]:
+            problems.append("replay: the consoles' checks differed %d times%s (first at run %s)" % (
+                host["desync"], " in state, fpf or fields" if host["parts"] else "", host["first"]))
+        mine = dict((f, h) for f, h in r.get("digests") or [])
+        theirs = dict((f, h) for f, h in peer.get("digests") or [])
+        common = sorted(set(mine) & set(theirs))
+        out["digests_compared"] = len(common)
+        out["digests_differ"] = [f for f in common if mine[f] != theirs[f]]
+        if out["digests_differ"]:
+            problems.append("replay: the bundles played differ from the lab peer's by frame %d" %
+                            out["digests_differ"][0])
+        out["hints"] = (host or {}).get("hints")
+        return problems, out
+
     def judge(self, run):
-        """The EXIT step's problems once linktest is back: [] when the game ran to its planned frame."""
+        """The EXIT step's problems once linktest is back: [] when the game ran to its planned frame and its replay
+        check passed (part 3, cd, only counted)."""
         if self.plan is None or run.step.name != self.plan.get("step"):
             return []
         r = self.rec or {}
@@ -349,7 +468,10 @@ class Games:
         if r.get("short"):
             run.no_retry = True     # a recording too short for the stop frame does not get longer
             return ["the recording ends at frame %d, before the stop frame %d" % (r["frames"], r["stop"])]
-        return []
+        problems, rep = self.replay_check(run.step.name)
+        run.helper["game"]["replay"] = rep
+        self.log("replay", **rep)
+        return problems
 
     # ---- lab_session's runner for EXIT ----
 

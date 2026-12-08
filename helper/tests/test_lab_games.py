@@ -173,6 +173,61 @@ class Games(tl.LabCase):
             self.assertEqual(cfg.get("seed"), "0BADC0DE")
             self.assertEqual(x.client.session_seeds, [0x0BADC0DE])
 
+    def test_the_session_file_comes_after_the_game_discs_hello_and_the_replay_is_checked(self):
+        """#20, 23:22Z (R11): a session file there at the game disc's HELLO sends it back to its menu, so it is
+        published after that HELLO (as rig/lsreplay.py does). The EXIT step is judged on the replay too: the host
+        relay's checks (parts 0-2 at every run; part 3 only counted) and both helpers' bundle digests."""
+        import logging
+        level = sb.log.level
+        sb.log.setLevel(logging.INFO)                       # as a helper runs: the lockstep's digests are INFO lines
+        self.addCleanup(sb.log.setLevel, level)
+        data = rows(700)                                    # past LS_DIGEST_EVERY: a bundle digest to compare
+        a, b = self.pair(lambda: [ident(), game(6, "SBWH4", "WH", None)], {"WH": data})
+        self.both_end(a, b, 400)
+        for x in (a, b):
+            self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
+            ev = x.games()
+            hello = next(i for i, e in enumerate(ev) if e["ev"] == "hello" and e["game"] == "%08X" % WH4)
+            pub = [i for i, e in enumerate(ev) if e["ev"] == "session_file"]
+            self.assertEqual([ev[i]["published"] for i in pub], [False, True])
+            self.assertLess(pub[0], hello)
+            self.assertGreater(pub[1], hello)
+            rep = x.lab.session.history[1].helper["game"]["replay"]
+            self.assertTrue(rep["peer"] and rep["digests_compared"] >= 1 and not rep["digests_differ"], rep)
+            self.assertEqual((rep["relay"]["desync"], rep["hints"]), (0, 0))
+
+    def test_the_replay_check_fails_on_parts_0_to_2_and_digests_and_counts_part_3(self):
+        import lab_game
+
+        class Peer:
+            name = "BOB"
+
+        class Lab:
+            label = "A"
+            sent = []
+
+            def peer(self):
+                return Peer()
+
+            def _peer_send(self, m):
+                self.sent.append(m)
+        g = lab_game.Games(Lab())
+        digests = [[600, "aa"], [1200, "bb"]]
+        for relay, theirs, want in (
+                (dict(desync=0, hints=3, parts=True, text="", first=None), digests, []),
+                (dict(desync=2, hints=0, parts=True, text="", first=48), digests, ["differed 2 times"]),
+                (dict(desync=0, hints=0, parts=True, text="", first=None), [[600, "aa"], [1200, "cc"]],
+                 ["differ from the lab peer's by frame 1200"])):
+            g.rec = dict(sid=1, relay=relay, digests=digests)
+            g.peer_replay = {"S6 EXIT to SBWH4": dict(digests=theirs)}
+            problems, rep = g.replay_check("S6 EXIT to SBWH4")
+            self.assertEqual(len(problems), len(want), problems)
+            for p, w in zip(problems, want):
+                self.assertIn(w, p)
+            self.assertEqual(rep["hints"], relay["hints"])        # part 3 (cd): counted, never a failure
+        g.peer_replay = {}
+        self.assertIn("no replay record", g.replay_check("S6 EXIT to SBWH4")[0][0])
+
     def test_a_recording_too_long_for_its_steps_budget_is_refused_before_the_exit(self):
         """Rehearsal 3: R11's SBBOMB recordings were full matches, 50,213 and 34,506 frames: 10-23 minutes at the
         pair's 36-60 fps, against S7's 360 s, so S7 could only time out. S7 plays a short recording (one 1:00 round,

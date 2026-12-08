@@ -215,8 +215,8 @@ class Session:
             r.sent_t = None
         if r and r.state == "away":
             r.helper["back_s"] = round(now - r.started, 3)
-            problems = list(self.away_judge(r)) if self.away_judge else []
-            self._finish(r, INCOMPLETE if problems else DONE, "; ".join(problems))
+            r.back = True                   # judged by away_judge, once its runner is ready (a game's replay check)
+            self._judge(r)
 
     def call_closed(self, why):
         now = self.port.now()
@@ -511,8 +511,13 @@ class Session:
         runner = self.runners.get(r.step.probe)
         if runner is not None and hasattr(runner, "judge_ready") and not runner.judge_ready(r, self.port.now()):
             if r.state != "xwait":          # S5: the lab peer's rows are not in yet (tick judges it again)
-                self._log("step_waits", step=r.step.name, seq=r.seq, attempt=r.attempt, why="the lab peer's rows")
+                self._log("step_waits", step=r.step.name, seq=r.seq, attempt=r.attempt, why="the lab peer's %s" % (
+                    "replay record" if getattr(r, "back", False) else "rows"))
             r.state = "xwait"
+            return
+        if getattr(r, "back", False):       # an EXIT step: its game's verdict
+            problems = list(self.away_judge(r)) if self.away_judge else []
+            self._finish(r, INCOMPLETE if problems else DONE, "; ".join(problems))
             return
         status = r.whole["status"] if r.whole else None
         problems = []
