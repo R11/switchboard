@@ -267,10 +267,10 @@ def pad_script(seed, seat, runs):
 # (labseat.c) and the helper reads which levels came through whole, in order and on time.
 STRESS_LEVELS = (2, 4, 6, 10, 15, 20, 30, 60)   # distinct input changes a second
 STRESS_LEVEL_RUNS = 300                         # 5 s a level: the five patterns, 60 runs each
-STRESS_GAP_RUNS = 60                            # idle between levels
+STRESS_GAP_RUNS = 120                           # idle between levels: the line re-settles (R11's review)
 STRESS_START = 120                              # the first change (the delay's idle runs, and a margin, before it)
 STRESS_DELAY = 8                                # the step's fixed delay (a plan file can set another)
-STRESS_FIELDS = 4200                            # 70 s: the script's 48 s, the delay and room for stalls
+STRESS_FIELDS = 4800                            # 80 s: the script's 56 s, the delay and room for stalls
 STRESS_LOG = 768                                # the disc logs this many changes a seat (labseat.c)
 STRESS_PATTERNS = ("tap", "alternate", "every", "together", "hold_tap")
 
@@ -344,25 +344,33 @@ def stress_tail_run(delay):
 
 
 def stress_report(result, session, delay):
-    """The input stress result of one console (labseat.c's tail) against both seats' scripts: per seat, each
-    change's delay in fields (own: our pad read to applied here; peer: this console's field at the change's run to
-    applied here, run-indexed, not a cross-console clock) and in runs, which changes were skipped (merged or dropped),
-    never applied or late (applied more runs or more fields than the fixed delay after its read: moved, or a stall
-    before it); per level, whether it came through whole, in order and on time; and the CRC32 checks (sent, and each
-    seat's applied stream, against the scripts)."""
+    """The input stress result of one console (labseat.c's tail) against both seats' scripts (R11's step 2 review, 3).
+    Per level, each seat's changes applied, skipped (merged or dropped) or never applied, and the CRC32 checks (sent,
+    and each seat's applied stream, against the scripts): no change lost. Our own seat's changes also give the press
+    to effect on this console (fields from our pad read to the field it was applied) and its stalls: a change late
+    is one applied more fields than the fixed delay after its read (lockstep moves no pad: runs are always the delay,
+    so they are not reported). The peer seat's changes are never timed: this console has no clock of the peer's
+    read. Each level is judged alone (an idle gap re-settles the line between them): clean when every change of both
+    seats was applied and none of ours was late; the most changes a second is the highest clean level (None: no level
+    measured; 0: none clean)."""
     st = (result or {}).get("stress")
     if not st:
         return None
     out = dict(seats=[], levels=list(STRESS_LEVELS), delay=delay)
     clean = [True] * len(STRESS_LEVELS)
+    seen = [False] * len(STRESS_LEVELS)
     intact = True
-    for s in st["seats"]:
+    for idx, s in enumerate(st["seats"]):
+        own = idx == 0
         script, levels = stress_script(session, s["seat"])
         values = [v for _, v in script[1:]]
         want = lw.change_crc(values)
-        per = [dict(n=0, applied=0, skipped=0, never=0, late=0) for _ in STRESS_LEVELS]
-        fields, runs = [], []
-        for i, (f, r) in enumerate(s["log"]):
+        per = [dict(n=0, applied=0, skipped=0, never=0) for _ in STRESS_LEVELS]
+        if own:
+            for lv in per:
+                lv["late"] = 0
+        fields = []
+        for i, (f, _runs) in enumerate(s["log"]):
             lv = per[levels[i]] if i < len(levels) else None
             if lv is None:
                 continue
@@ -373,33 +381,33 @@ def stress_report(result, session, delay):
                 lv["never"] += 1
             else:
                 lv["applied"] += 1
-                runs.append(r)
-                if f < 0xFD:
+                if own and f < 0xFD:
                     fields.append(f)
-                if r > delay or delay < f < 0xFD:
+                if own and delay < f:
                     lv["late"] += 1
         for k, lv in enumerate(per):
-            if lv["n"] == 0 or lv["applied"] != lv["n"] or lv["late"]:
+            if lv["n"] and lv["never"] < lv["n"]:
+                seen[k] = True
+            if lv["n"] == 0 or lv["applied"] != lv["n"] or lv.get("late"):
                 clean[k] = False
         ok = s["crc"] == want and s["applied"] == len(values) and not s["bad"]
         intact = intact and ok
-        out["seats"].append(dict(seat=s["seat"], own=False,
-                                 crc=s["crc"], want_crc=want, applied=s["applied"], changes=len(values), bad=s["bad"],
-                                 intact=ok, delay_fields=_pcts(fields), delay_runs=_pcts(runs), levels=per))
-    own = stress_script(session, st["seats"][0]["seat"])[0] if st["seats"] else [(0, IDLE)]
-    sent_want = lw.change_crc([v for _, v in own[1:]])
+        row = dict(seat=s["seat"], own=own, crc=s["crc"], want_crc=want, applied=s["applied"], changes=len(values),
+                   bad=s["bad"], intact=ok, levels=per)
+        if own:
+            row["delay_fields"] = _pcts(fields)
+        out["seats"].append(row)
+    mine = stress_script(session, st["seats"][0]["seat"])[0] if st["seats"] else [(0, IDLE)]
+    sent_want = lw.change_crc([v for _, v in mine[1:]])
     out["sent"] = dict(crc=st["sent_crc"], n=st["sent_n"], want_crc=sent_want, ok=st["sent_crc"] == sent_want)
-    out["seats"][0]["own"] = True
-    for x in out["seats"][1:]:
-        x["own"] = False
     out["intact"] = bool(intact and out["sent"]["ok"])
-    out["clean_levels"] = clean
-    top = 0
-    for k, ok in enumerate(clean):
-        if not ok:
-            break
-        top = STRESS_LEVELS[k]
-    out["max_changes_per_s"] = top
+    out["clean_levels"] = [c and v for c, v in zip(clean, seen)]
+    out["measured_levels"] = seen
+    if not any(seen):
+        out["max_changes_per_s"] = None
+    else:
+        top = [STRESS_LEVELS[k] for k, c in enumerate(out["clean_levels"]) if c]
+        out["max_changes_per_s"] = max(top) if top else 0
     return out
 
 

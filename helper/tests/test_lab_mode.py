@@ -722,8 +722,9 @@ class Peers(LabCase):
         self.assertEqual(sa["watcher_waits"], 0)                    # W4
 
     def test_two_consoles_input_stress_every_change_in_order_and_on_time(self):
-        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(None, SES, 3100)],
-                         plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(Lab_B, SES, 3100)])
+        n = lab_seats.stress_tail_run(lab_seats.STRESS_DELAY) + 60           # the script, and a second past it
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(None, SES, n)],
+                         plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), lab_seats.stress_step(Lab_B, SES, n)])
         self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
         for x, me in ((a, 0), (b, 1)):
             self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"], x.outcomes())
@@ -732,8 +733,10 @@ class Peers(LabCase):
             self.assertEqual(rep["max_changes_per_s"], 60, json.dumps(rep)[:3000])
             self.assertEqual([s["seat"] for s in rep["seats"]], [me, 1 - me])
             for s in rep["seats"]:
-                self.assertEqual(s["delay_runs"]["median"], lab_seats.STRESS_DELAY)
                 self.assertEqual(s["applied"], s["changes"])
+                self.assertNotIn("delay_runs", s)                       # always the delay under lockstep
+            self.assertEqual(rep["seats"][0]["delay_fields"]["median"], lab_seats.STRESS_DELAY)
+            self.assertNotIn("delay_fields", rep["seats"][1])           # no clock of the peer's read here
         self.assertEqual(a.lab.peer_state["mine"]["label"], "B")
         self.assertTrue(a.lab.peer_state["mine"]["stress"]["intact"])
         self.assertTrue(any(l.startswith("INPUT B ") for l in lab_summary.screen(a.lab)))
@@ -1645,7 +1648,7 @@ class Measure(LabCase):
         # the input stress (alone: seat 1 plays its script as a virtual seat): our changes at the fixed delay
         st = m["stress"]
         own = next(x for x in st["seats"] if x["own"])
-        self.assertEqual((own["delay_runs"]["median"], st["delay"]), (lab_seats.STRESS_DELAY, lab_seats.STRESS_DELAY))
+        self.assertEqual((own["delay_fields"]["median"], st["delay"]), (lab_seats.STRESS_DELAY, lab_seats.STRESS_DELAY))
         self.assertEqual(own["levels"][0], dict(n=11, applied=11, skipped=0, never=0, late=0))
         self.assertTrue(st["sent"]["n"] > 0 and sum(lv["never"] for lv in own["levels"]) > 0, st)
         self.assertFalse(st["intact"])              # 900 fields: the later levels never came
@@ -1691,7 +1694,12 @@ class Measure(LabCase):
         self.assertEqual((rows[0]["holds_up_to"], rows[0]["drops_after"], rows[0]["slowed"]), (500, 16, True))
         self.assertEqual(rows[0]["steps"][1]["offered_per_field"], round((960 + 528) / 60.0, 1))
 
-    def test_the_stress_report_finds_the_first_level_that_merged_dropped_or_came_late(self):
+    def test_the_stress_report_judges_each_level_alone(self):
+        """R11's step 2 review, 3: "max changes/s" said when the first stall came (the levels ran in a row, and the
+        first unclean one ended the count). Each level is judged alone: clean when every change of both seats was
+        applied (none lost or merged: the CRCs) and none of ours came late (a stall before it); the most changes a
+        second is the highest clean level. The peer seat's changes are not timed (no clock of the peer's read), and
+        the runs (always the delay under lockstep) are not reported."""
         mine, lv = lab_seats.stress_script(SES, 0)
         theirs, lv1 = lab_seats.stress_script(SES, 1)
         self.assertTrue(len(mine) - 1 <= lab_seats.STRESS_LOG and max(r for r, _ in mine) < lab_seats.STRESS_FIELDS)
@@ -1703,30 +1711,33 @@ class Measure(LabCase):
         log1 = [(D, D)] * len(vals1)
         first4 = lv1.index(4)
         log1[first4] = (lw.STRESS_SKIPPED,) * 2             # level 4 (15/s): one change merged away
-        log0[lv.index(3) + 2] = (D + 2, D + 2)              # level 3 (10/s): one change two runs late
+        log0[lv.index(3) + 2] = (D + 2, D)                  # level 3 (10/s): one of ours after a 2-field stall
+        log1[lv1.index(6) + 1] = (D + 9, D)                 # the peer's change "late" here: not timed, not judged
         res = dict(stress=dict(sent_crc=lw.change_crc(vals0), sent_n=len(vals0), seats=[
             dict(seat=0, crc=lw.change_crc(vals0), applied=len(vals0), bad=0, log=log0),
             dict(seat=1, crc=lw.change_crc(vals1[:first4] + vals1[first4 + 1:]), applied=len(vals1) - 1, bad=0,
                  log=log1)]))
         rep = lab_seats.stress_report(res, SES, D)
-        self.assertEqual(rep["max_changes_per_s"], lab_seats.STRESS_LEVELS[2])
-        self.assertEqual(rep["clean_levels"][:5], [True, True, True, False, False])
+        self.assertEqual(rep["clean_levels"], [True, True, True, False, False, True, True, True])
+        self.assertEqual(rep["max_changes_per_s"], 60)      # the highest clean level, not the first stall
         self.assertFalse(rep["intact"])
         self.assertEqual([x["intact"] for x in rep["seats"]], [True, False])
-        self.assertEqual(rep["seats"][1]["levels"][4]["skipped"], 1)
-        self.assertEqual(rep["seats"][0]["levels"][3]["late"], 1)
-        self.assertTrue(rep["sent"]["ok"])
+        self.assertEqual((rep["seats"][1]["levels"][4]["skipped"], rep["seats"][0]["levels"][3]["late"]), (1, 1))
+        self.assertNotIn("late", rep["seats"][1]["levels"][6])
+        self.assertNotIn("delay_fields", rep["seats"][1])
+        self.assertTrue(all("delay_runs" not in x for x in rep["seats"]))
         self.assertEqual(rep["seats"][0]["delay_fields"]["median"], D)
-        clean = dict(res, stress=dict(res["stress"], seats=[
-            dict(seat=0, crc=lw.change_crc(vals0), applied=len(vals0), bad=0, log=[(D, D)] * len(vals0)),
-            dict(seat=1, crc=lw.change_crc(vals1), applied=len(vals1), bad=0, log=[(D, D)] * len(vals1))]))
-        rep = lab_seats.stress_report(clean, SES, D)
-        self.assertEqual((rep["max_changes_per_s"], rep["intact"]), (60, True))
-        self.assertEqual(rep["seats"][1]["delay_fields"]["p95"], D)
-        clean["stress"]["seats"][1]["log"][lv1.index(6)] = (D + 3, D)       # a 3-field stall before one: late
-        rep = lab_seats.stress_report(clean, SES, D)
-        self.assertEqual((rep["max_changes_per_s"], rep["intact"]), (lab_seats.STRESS_LEVELS[5], True))
-        self.assertEqual(rep["seats"][1]["levels"][6]["late"], 1)
+        log0[lv.index(7) + 5] = (D + 1, D)                  # the top level late too: 30 is the most
+        rep = lab_seats.stress_report(res, SES, D)
+        self.assertEqual(rep["max_changes_per_s"], 30)
+        bad = [(D + 3, D)] * len(vals0)                     # every level late: none clean, 0; no data: None
+        rep = lab_seats.stress_report(dict(res, stress=dict(res["stress"], seats=[dict(res["stress"]["seats"][0],
+                                                                                         log=bad)])), SES, D)
+        self.assertEqual(rep["max_changes_per_s"], 0)
+        never = [(lw.STRESS_NONE,) * 2] * len(vals0)
+        rep = lab_seats.stress_report(dict(res, stress=dict(res["stress"], seats=[dict(res["stress"]["seats"][0],
+                                                                                         log=never)])), SES, D)
+        self.assertIsNone(rep["max_changes_per_s"])
 
     def test_h1_and_the_modem_leg_give_p95_jitter_and_the_distribution_over_time(self):
         t = [i * 50_000_000 for i in range(4000)]               # 200 s at 20 Hz

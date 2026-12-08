@@ -37,7 +37,7 @@ their md5s).
 
 The plan file: the full S0-S8. S4 has the long pause (S4 HOLD x1 and x2: 16 to 60 B a field, 3 s with nothing read,
 then 8 s draining). S5 is 10 seats, then 4, each with the delay adaptive, fixed 12 and fixed 15, then the input stress
-(both consoles, 2 seats, lockstep at fixed delay 8, 70 s). The END screen shows the measurements on both TVs.
+(both consoles, 2 seats, lockstep at fixed delay 8, 80 s; each level judged alone). The END screen shows the measurements on both TVs.
 
 ```sh
 cat > "$LAB/plan.json" <<'EOF'

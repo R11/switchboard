@@ -135,7 +135,6 @@ def mine(lab):
     stalls = [x for x in stall_rows(lab) if not x["stress"]]
     fps = [x["console_fps"] for x in stall_rows(lab) if x["console_fps"]]
     own = next((s for s in (st or {}).get("seats", []) if s["own"]), None)
-    peer = next((s for s in (st or {}).get("seats", []) if not s["own"]), None)
     return dict(
         label=lab.label,
         modem=dict(n=leg.get("samples", 0), **{k: _q(leg, "rtt_ms", k) for k in ("min", "p50", "p95", "p99")},
@@ -146,7 +145,7 @@ def mine(lab):
         hold={"x%s" % h["reads"]: [h["holds_up_to"], h["drops_after"], h["slowed"]] for h in holds},
         stress=None if st is None else dict(max=st["max_changes_per_s"], intact=st["intact"],
                                             own=[_q(own, "delay_fields", "median"), _q(own, "delay_fields", "p95")],
-                                            peer=[_q(peer, "delay_fields", "median"), _q(peer, "delay_fields", "p95")]),
+                                            stalls=sum(lv.get("late", 0) for lv in (own or {}).get("levels", []))),
         stalls=[[x["mode"], x["delay"], x["stall_rate"]] for x in stalls],
         fps=round(sum(fps) / len(fps), 1) if fps else None)
 
@@ -205,9 +204,11 @@ def screen(lab, me=None, peer=None, h1=None):
         if s is None:
             out.append("INPUT %s --" % x["label"])
             continue
-        out.append("INPUT %s own %s/%s peer %s/%s f" % (x["label"], _n(s["own"][0]), _n(s["own"][1]),
-                                                       _n(s["peer"][0]), _n(s["peer"][1])))
-        out.append("  max %d changes/s intact %s" % (s["max"], "YES" if s["intact"] else "NO"))
+        out.append("INPUT %s press->play %s/%s f, %s late" % (x["label"], _n(s["own"][0]), _n(s["own"][1]),
+                                                             _n(s.get("stalls"))))
+        mx = s["max"]
+        out.append("  max %s changes/s intact %s" % ("--" if mx is None else "none clean," if mx == 0 else mx,
+                                                     "YES" if s["intact"] else "NO"))
     st = me.get("stalls") or []
     fixed = [x for x in st if x[0] == "fixed"]
     if fixed:
