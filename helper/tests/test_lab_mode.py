@@ -803,6 +803,22 @@ class Peers(LabCase):
         self.assertEqual(line_a, line_b)
         self.assertEqual([at for _, at in line_a], [0, 1, 2])
 
+    def test_a_peer_waiting_at_an_earlier_steps_start_is_behind(self):
+        """Step 4 (#20, S92161FE, 13:32-13:33): B waited at the start of "S2 line comp_off #1" (its "where" said no
+        step), so A's barrier for S3 did not take B as behind and ran S3 alone after PEER_WAIT_S. A peer waiting to
+        start an earlier step of the plan is behind: its "where" names that step."""
+        plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT),                   # noqa: E731
+                        ls.Step("S1 A/A line", 1, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                                budget=30, meta=dict(sync=True), retry=False),
+                        ls.Step("S3 A/A line", 3, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=120, stamped=1),
+                                budget=30, meta=dict(sync=True))]
+        a, b = self.pair(plan(), plan_b=plan())
+        b.lab._barrier = lambda step, attempt=0: step.name != "S1 A/A line"     # B holds at S1's start
+        self.assertTrue(self.run_until(lambda: any(n == "S1 A/A line" for n, _, _ in a.outcomes()), 120))
+        self.run_until(lambda: False, lab_mode.PEER_WAIT_S + 20)      # A at S3's start, B still at S1's
+        self.assertFalse([n for n, _, _ in a.outcomes() if n == "S3 A/A line"], a.outcomes())
+        self.assertFalse(b.outcomes()[1:], b.outcomes())
+
     def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
         """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
         LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's

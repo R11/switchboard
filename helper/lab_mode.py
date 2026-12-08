@@ -466,9 +466,11 @@ class Lab:
         if self.session is not None and self.clock() - getattr(self, "where_t", -1e9) >= PEER_WHERE_S:
             self.where_t = self.clock()
             r = self.session.run
-            self._peer_send(dict(op="where", step=r.step.name if r is not None else None,
-                                 attempt=r.attempt if r is not None else None,
-                                 done=len(self.session.history)))
+            q = self.session.queue[0] if r is None and self.session.queue else None
+            # waiting to start a step (its barrier), we are at that step: the peer's behind-wait counts it (S92161FE)
+            self._peer_send(dict(op="where", step=r.step.name if r is not None else q[0].name if q else None,
+                                 attempt=r.attempt if r is not None else q[1] if q else None,
+                                 done=len(self.session.history), waiting=r is None and q is not None))
         if self.log.due(self.clock()) and not (self.session is not None and self.session.in_raw()):
             self.log.flush()        # outside raw windows only: a step's end flushes anyway
 
