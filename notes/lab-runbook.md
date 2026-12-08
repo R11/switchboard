@@ -294,8 +294,8 @@ bundles); its numbers are only the emulators' comparison. Stop at the first tool
 - **The line:** both emulated modem legs are `14400,15` with the hold model. sbemu.ini's `line = 14400,15` (its
   default) becomes dlink's `--line 14400,15`, and dlink's `--line-model` is `hold` by default (sbemu has no setting
   for it, so nothing to set).
-- **Discs:** SBLINK at this branch's pin (`games.json`: Track 01 `ae3638bc98bdd701cc2ca0ab0622f040`, the same on
-  both fronts; build it with `LOBBY_VERSION=261204 LT_COMMIT=b437ddc bash build.sh`, or take the card files we post).
+- **Discs:** SBLINK at this branch's pin (`games.json`: Track 01 `1e8b5965064d03f29a93482298667fcc`, the same on
+  both fronts; build it with `LOBBY_VERSION=261204 LT_COMMIT=11d7b57 bash build.sh`, or take the card files we post).
   The game discs are main 2212266's builds, not this branch's (block 1): on **Aether's front** (both Beetles) the
   pin's Aether column applies, SBWH4 `32EDF8AD` Track 01 `0c444afe8177222d69b711b4d9d778d0` and SBBOMB `20EB4DDD`
   `e7bb415d01d6aed4b93424cfb51030e4` (switchboard's front: `b5ced7392a8b96ebf12dbfbe439d81cc` and
@@ -372,6 +372,15 @@ DreamPi helper are covered; both installs are a **systemd drop-in** on the helpe
 the play helper again. The lab's answer wrapper (`helper/lab/dreampi_lab.sh`, for S0's modem probe and the S2/S3 dials)
 runs only while the helper asks for it (`--lab-service-cmd`), as a transient unit that always starts `dreampi.service`
 again. The DreamPi's `pi` user needs password-less `sudo` for it (Raspberry Pi OS's default); check with `sudo -n true`.
+
+### 11.0 A Satiator card on switchboard's own front
+
+`/menu.bin` a menu with "Online play" (docs/player-setup.md) and no `/autoboot.iso` (the Satiator would boot it);
+`/online/SBLINK`, `/online/SBWH4` and `/online/SBBOMB` at the pin's switchboard column (SBWH4 Track 01
+`b5ced7392a8b96ebf12dbfbe439d81cc`, SBBOMB `66707e1d1d8abdf3af8ae37ccdfa1ed3`, SBLINK as in block 10); and the
+manifest at **`/aether/ONLINE.MAN`** with `"front":"switchboard"` and `/online/...` paths: SBLINK reads it only there
+(linktest/labsd.c), so a root `/ONLINE.MAN` (what Aether's `online-man` writes on a card without `/aether`) fails S0
+with "no card manifest". Its `switchboard_commit` is the pin's (`games.json` "switchboard"."commit").
 
 ### 11.1 Copy the branch to the DreamPi (both kinds; from the PC)
 
