@@ -446,7 +446,10 @@ class Games:
         common = sorted(set(mine) & set(theirs))
         out["digests_compared"] = len(common)
         out["digests_differ"] = [f for f in common if mine[f] != theirs[f]]
-        if out["digests_differ"]:
+        if not common:              # nothing to compare is not a pass (R11's step 4 approval, F1)
+            problems.append("replay not checked: no frame both helpers digested (ours %d, the lab peer's %d)" % (
+                len(mine), len(theirs)))
+        elif out["digests_differ"]:
             problems.append("replay: the bundles played differ from the lab peer's by frame %d" %
                             out["digests_differ"][0])
         out["hints"] = (host or {}).get("hints")

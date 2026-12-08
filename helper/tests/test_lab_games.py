@@ -227,6 +227,16 @@ class Games(tl.LabCase):
             self.assertEqual(rep["hints"], relay["hints"])        # part 3 (cd): counted, never a failure
         g.peer_replay = {}
         self.assertIn("no replay record", g.replay_check("S6 EXIT to SBWH4")[0][0])
+        # R11's step 4 approval, F1: no frame both helpers digested (an empty list, or a game that ended before the
+        # first checkpoint) is a replay not checked, never a pass
+        ok = dict(desync=0, hints=0, parts=True, text="", first=None)
+        for mine, theirs in ((digests, []), ([], digests), ([[600, "aa"]], [[1200, "bb"]])):
+            g.rec = dict(sid=1, relay=ok, digests=mine)
+            g.peer_replay = {"S6 EXIT to SBWH4": dict(digests=theirs)}
+            problems, rep = g.replay_check("S6 EXIT to SBWH4")
+            self.assertEqual(rep["digests_compared"], 0)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("replay not checked", problems[0])
 
     def test_a_recording_too_long_for_its_steps_budget_is_refused_before_the_exit(self):
         """Rehearsal 3: R11's SBBOMB recordings were full matches, 50,213 and 34,506 frames: 10-23 minutes at the
