@@ -838,6 +838,28 @@ class Peers(LabCase):
         self.assertNotEqual(r.outcome, "done", r.why)
         self.assertIn("not in this step", r.why)
 
+    def test_a_console_away_in_a_running_session_keeps_its_lab_peer(self):
+        """Step 4 (#20, S92161FE, B's journal): 11 times "left the lobby (our Saturn has been away 2 minutes): hung up
+        on 1", the lab peer, while B's Saturn was slow to come back from an S2 redial, mid-session. A console away in
+        a running lab session is the session's to judge (a DIAL's budget, console lost): the lobby's away rule never
+        hangs up the lab peer then."""
+        lb = sb.Links(port=0, host="127.0.0.1", clock=self.clock, broadcast_ports=())
+        lb.set_local(name="BOB", game=sb.LT_MATCH, title="LINK TEST", where=sb.W_SWITCHBOARD)
+        b = self.bench(links=lb, plan=[ls.Step("S0 IDENT", 0, lw.P_IDENT),
+                                       ls.Step("S3 A/A line", 3, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0,
+                                                                                  fields=60000, stamped=1),
+                                               budget=3000)])
+        self.assertTrue(self.run_until(lambda: b.lab.session is not None and b.lab.session.history, 60))
+        L = b.srv.helper.links
+        b.client.close()                                        # our Saturn is away (a redial slow to come back)
+        b.step = lambda: b.srv.step(0)
+        self.run_until(lambda: not L.present, 10)
+        L.lobby_on, L.in_lobby, L.online = True, True, True
+        L.absent_since = self.clock.t - (sb.GONE_LEAVE_S - 5)   # away almost 2 minutes, and on past them
+        self.assertIsNone(b.lab.session.stopped)
+        self.run_until(lambda: False, 30.0)
+        self.assertTrue(L.in_lobby)
+
     def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
         """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
         LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's

@@ -454,6 +454,11 @@ class Lab:
             L = self.helper.links
             if L is not None and not (self.session.ended or self.session.stopped):
                 L.last_touch = self.clock()     # a lab step is activity: the lobby's idle hang-up never ends one
+                gone = getattr(self.sb, "GONE_LEAVE_S", 120.0)
+                if L.absent_since is not None and self.clock() - L.absent_since >= gone - 1.0:
+                    # away in a running session (a redial slow to come back): the session judges it, and the lobby's
+                    # away hang-up never ends the lab peer's link (S92161FE: B hung up on A 11 times)
+                    L.absent_since = self.clock() - (gone - 1.0)
         elif self.ltgo is not None and not self.stopped and self.helper.links is not None:
             self.helper.links.last_touch = self.clock()     # B before A's HELLO: waiting for the lab peer is activity
         self.stamps.tick()
