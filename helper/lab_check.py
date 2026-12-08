@@ -116,7 +116,11 @@ class Checker:
                     p.append("only %d of %d B5s echoed" % (ln.get("echoes", 0), ln["ups"]))
                 if self.lab.peer() is not None and ln.get("ups") and ln.get("fwd", 0) < ln["ups"] * 0.9:
                     p.append("only %d of %d B5s forwarded to the lab peer" % (ln.get("fwd", 0), ln["ups"]))
-                if self.lab.peer() is not None:         # hops 4-6: the lab peer's stamped packets, here
+                if self.lab.peer() is not None and run.step.meta.get("sync") and \
+                        not self.lab.paired(run.step.name, run.attempt):
+                    # its B5s, if any came, were from another of the peer's steps (S92161FE: A's S3 "done" on B's S2)
+                    p.append("ran without the lab peer: it was not in this step (its barrier ran out)")
+                elif self.lab.peer() is not None:       # hops 4-6: the lab peer's stamped packets, here
                     if not ln.get("peer_in"):
                         p.append("no B5 from the lab peer's Saturn reached this helper while the LINE ran (hops "
                                  "4-5)")

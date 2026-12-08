@@ -819,6 +819,25 @@ class Peers(LabCase):
         self.assertFalse([n for n, _, _ in a.outcomes() if n == "S3 A/A line"], a.outcomes())
         self.assertFalse(b.outcomes()[1:], b.outcomes())
 
+    def test_a_line_whose_peer_was_in_another_step_is_not_done(self):
+        """Step 4 (#20, S92161FE): A's barrier for "S3 A/A line" ran out (peer_not_there) and A ran it alone, but B's
+        Saturn was in its own redo of an S2 line, so B5s from it came and A's S3 counted as done, paired with a
+        different line of B's. A paired line run without the lab peer in the same step is not done."""
+        line = lambda n: ls.Step(n, 3, lw.P_LINE, dict(size=16, rate=0, dir=2, mode=0, fields=600, stamped=1),  # noqa
+                                 budget=30, meta=dict(sync=True), retry=False)
+        old = lab_mode.PEER_WAIT_S
+        lab_mode.PEER_WAIT_S = 3.0
+        try:
+            a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), line("S3 A/A line")],
+                             plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), line("S2 line x #1")])
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 200), (a.outcomes(), b.outcomes()))
+        finally:
+            lab_mode.PEER_WAIT_S = old
+        self.assertTrue([e for e in a.events() if e.get("ev") == "peer_not_there"])
+        r = [x for x in a.lab.session.history if x.step.name == "S3 A/A line"][0]
+        self.assertNotEqual(r.outcome, "done", r.why)
+        self.assertIn("not in this step", r.why)
+
     def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
         """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
         LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's
