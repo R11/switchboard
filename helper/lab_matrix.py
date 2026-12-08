@@ -18,6 +18,7 @@ M1 setups (each on both ends unless S0 recorded that a modem refused it):
 
 import json
 import os
+import threading
 import time
 
 import labwire as lw
@@ -261,7 +262,9 @@ def put_ctl(lab, path, ctl):
 
 def service_switch(lab):
     """At a DIAL step's hang-up: start or stop the wrapper's lab unit if this step wants the other service. Without
-    a command (--lab-service-cmd), the operator's setup is taken as right and the assumption is logged."""
+    a command (--lab-service-cmd), the operator's setup is taken as right and the assumption is logged. The command
+    runs on its own thread (S92161FE: `sudo sh dreampi_lab.sh stop` held B's helper loop 7 s); service_poll, from the
+    loop, notes it once it is done."""
     want = getattr(lab, "service_pending", None)
     if not want:
         return
@@ -269,12 +272,37 @@ def service_switch(lab):
     cmd = lab.opts.service_cmd
     if cmd is None:
         lab.log.write("events", ev="service", mode=want, done=False, note="no --lab-service-cmd: assumed in place")
-    else:
+        _service_done(lab, want)
+        return
+    box = {}
+
+    def run():
         try:
             cmd(want)
-            lab.log.write("events", ev="service", mode=want, done=True)
+            box["ok"] = True
         except Exception as e:      # noqa: BLE001
-            lab.log.write("events", ev="service", mode=want, done=False, error=str(e))
+            box["error"] = str(e)
+    th = threading.Thread(target=run, name="lab-service", daemon=True)
+    lab.service_job = (want, th, box)
+    th.start()
+
+
+def service_poll(lab):
+    """The loop's look at a service switch running on its thread: noted, and the wrapper's control file written
+    after a switch to it, once it is done."""
+    job = getattr(lab, "service_job", None)
+    if job is None or job[1].is_alive():
+        return
+    lab.service_job = None
+    want, _, box = job
+    if box.get("ok"):
+        lab.log.write("events", ev="service", mode=want, done=True)
+    else:
+        lab.log.write("events", ev="service", mode=want, done=False, error=box.get("error"))
+    _service_done(lab, want)
+
+
+def _service_done(lab, want):
     lab.service_mode = want
     pend = getattr(lab, "pending_ctl", None)
     if want == "wrapper" and pend:

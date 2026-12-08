@@ -860,6 +860,38 @@ class Peers(LabCase):
         self.run_until(lambda: False, 30.0)
         self.assertTrue(L.in_lobby)
 
+    def test_the_dreampi_service_switch_runs_off_the_helpers_loop(self):
+        """Step 4 (#20, S92161FE, B's journal 12:46:46-53): `sudo sh dreampi_lab.sh stop` ran inside the helper's loop
+        for 7 s, and every datagram of the lab peer waited (7.3 s late). The switch runs on its own thread; the loop
+        notes it (and writes the wrapper's control file after a switch to it) once it is done."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+
+        class Log:
+            def __init__(self):
+                self.rows = []
+
+            def write(self, stream, **kw):
+                self.rows.append(kw)
+
+        class Opts:
+            service_cmd = staticmethod(lambda mode: time.sleep(0.5))
+
+        class Lab:
+            opts, log, service_pending, service_mode = Opts(), Log(), "wrapper", "dreampi"
+            pending_ctl = (os.path.join(tmp, "ctl.json"), dict(setup="S2-x"))
+        lab = Lab()
+        t0 = time.monotonic()
+        lab_matrix.service_switch(lab)
+        self.assertLess(time.monotonic() - t0, 0.2)                     # the loop goes on
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not [r for r in lab.log.rows if r.get("ev") == "service"]:
+            lab_matrix.service_poll(lab)
+            time.sleep(0.02)
+        self.assertEqual([r.get("done") for r in lab.log.rows if r.get("ev") == "service"], [True])
+        self.assertEqual(lab.service_mode, "wrapper")
+        self.assertTrue(os.path.exists(os.path.join(tmp, "ctl.json")))
+
     def test_a_lab_seat_datagram_lost_on_the_internet_is_sent_again(self):
         """Step 4 (#20, S92161FE, S5 4 seats fixed 12 attempt 0): B's release stopped at run 5355 for 2.0 s while A's
         LAB_SEAT datagrams kept coming (quiet_ms 24.1, peer_max 8009): run 5355's value alone never came. Each run's

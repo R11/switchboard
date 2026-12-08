@@ -428,7 +428,7 @@ class Lab:
             self.seats.on_ask(body[1:])
 
     def next_due(self):
-        due = []
+        due = [0.1] if getattr(self, "service_job", None) is not None else []   # its end is looked at (service_poll)
         if self.session is not None:            # a stopped one still grants its SDREQ and tells the console
             d = self.session.next_due()
             if d is not None:
@@ -461,6 +461,7 @@ class Lab:
                     L.absent_since = self.clock() - (gone - 1.0)
         elif self.ltgo is not None and not self.stopped and self.helper.links is not None:
             self.helper.links.last_touch = self.clock()     # B before A's HELLO: waiting for the lab peer is activity
+        lab_matrix.service_poll(self)       # a service switch running on its thread (S92161FE: 7 s in the loop)
         self.stamps.tick()
         self.seats.tick()
         self.games.tick()
