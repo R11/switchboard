@@ -2254,6 +2254,22 @@ class AdaptRules(unittest.TestCase):
         self.assertEqual(r.st["host"].lowered, (self.R - 100, 4))      # not put back: B is faster, not judged
         self.assertEqual(r.st["backoff"], sb.LS_LOWER_BACKOFF_S[0])
 
+    def test_a_lowering_is_dated_at_the_run_it_takes_effect(self):
+        """R11's step 2 review, 2: the lowering was dated at the run it was decided (rel.next) though it lands at the
+        horizon, past both consoles' runs, plus the delay: a wait while the old delay still played put it back, and
+        "held" was judged ~230 runs after the real change. Main's `changed` is the frame a change lands."""
+        r = self.runner()
+        self.st(r, have=14, own=dict(spare=6))
+        r.st["host"].asked[0] = 0
+        k = 6 - sb.LS_LOWER_SPARE
+        self.assertEqual(self.look(r), 14 - k)
+        n = r.st["sched"][-1][0]
+        self.assertEqual(n, self.R + lab_seats.DELAY_AHEAD)
+        self.assertEqual((r.st["host"].lowered, r.st["host"].relay.changed), ((n + 14, k), n + 14))
+        r.st.update(waits=1, wait_run=self.R + 30, ask=5)               # a wait while the old delay still plays
+        self.assertEqual(self.look(r, at=self.R + 31), 14 - k)          # not put back
+        self.assertEqual((r.st["host"].lowered, r.st["backoff"]), ((n + 14, k), sb.LS_LOWER_BACKOFF_S[0]))
+
     def test_the_lab_runs_the_hosts_own_adapt_delay(self):
         """The decision is sbhelper's code, not a copy: a change to Lockstep._adapt_delay is the lab's."""
         r = self.runner()

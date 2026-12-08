@@ -520,6 +520,7 @@ class _HostRelay:
         self.next = 0
         self.changed = 0
         self.repeat = self.lower = 0
+        self.landed = None              # the run the last add_delay lands at
         self.consoles = [0]
         self.dead = set()
         self.last = [0, 0]
@@ -541,6 +542,9 @@ class _HostRelay:
             why = "every console held %s over the last %d runs" % (h.held_text, h.runner.lab.sb.LS_LOWER_RUNS)
         h.runner._change(h.st, have + n, "run %d: %s; the asks %s (sbhelper's _adapt_delay)" % (
             self.next, why, h.asks_text))
+        # main's `changed`: the frame the change lands, here its first sample's row at the delay before it
+        self.landed = h.st["sched"][-1][0] + have
+        self.changed = max(self.changed, self.landed)
 
 
 class HostModel:
@@ -1442,8 +1446,8 @@ class SeatRunner:
         pending = last[0] > max(0, st["sat_run_full"])      # a change asked for that our console has not reached
         before = st["sched"][-2][1] if len(st["sched"]) > 1 else st["delay0"]
         rel.repeat, rel.lower = int(pending and last[1] > before), int(pending and last[1] < before)
-        if len(st["sched"]) > 1:                            # the relay's changed: the last row a change moved
-            rel.changed = max(rel.changed, min(r, last[0] + max(last[1], before)))
+        if len(st["sched"]) > 1:                            # the relay's changed: where the last change landed
+            rel.changed = max(rel.changed, last[0] + before)
         lt = st.get("last_total") or {}
         rel.last = [lt.get("own", 0) & 0xFFFF, lt.get("peer", 0) & 0xFFFF]
         held, held_from = self._held(st)
@@ -1469,7 +1473,11 @@ class SeatRunner:
             h = st["host"] = HostModel(self, st, now)
         self._feed(st, h, r)
         paced, h.was_lowered = h.paced, h.lowered
+        h.relay.landed = None
         h.adapt()
+        if h.lowered is not None and h.lowered[0] == r and h.relay.landed is not None:
+            h.lowered = (h.relay.landed, h.lowered[1])      # dated where it lands, as main's (R11's step 2 review)
+            h.relay.changed = max(h.relay.changed, h.relay.landed)
         if h.paced != paced:
             st["paced"] = [h.NAMES[c] for c in h.paced]
             fast = [h.NAMES[c] for c in h.relay.consoles if c not in h.paced]
