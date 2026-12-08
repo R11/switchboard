@@ -12,8 +12,10 @@ From what the steps and the clocks already gave, nothing measured here:
   hold      the long pause (S4 HOLD): per rate step what the helper sent before and in the pause, what the disc read
             after it (the path's backlog: the helper is silent then), intact up to the first gap or overrun, and
             fifohold's verdict (R11, claude/fifo-hold-test): DROP on an overrun or a gap; HOLD with neither and more
-            than the UART's 16 bytes read after the pause; else UNDECIDED. "Holds up to" is the most a HOLD step read
-            after its pause; "drops after" the fewest intact bytes of a DROP step
+            than the UART's 16 bytes read after the pause; else UNDECIDED. "Path held up to" is the most a HOLD step
+            read after its pause: the WHOLE path's backlog (the NetLink's ring, the DreamPi, the sockets and the
+            helper), never the NetLink's own capacity (R11's step 2 review, 6); "drops after" the fewest intact bytes
+            of a DROP step
   stress    the input stress step's report (lab_seats.stress_report)
   stalls    each S5 window's stall fields over its runs, by delay mode
 """
@@ -103,7 +105,8 @@ def hold_rows(lab):
         held = [x["held"] for x in rows if x["verdict"] == "HOLD"]
         drop = [x["intact"] for x in rows if x["verdict"] == "DROP"]
         out.append(dict(step=r.step.name, reads=p.get("reads"), outcome=r.outcome, steps=rows,
-                        holds_up_to=max(held) if held else None, drops_after=min(drop) if drop else None,
+                        path_held_up_to=max(held) if held else None, drops_after=min(drop) if drop else None,
+                        what="the whole path's backlog: ring + DreamPi + socket + helper",
                         slowed=any(x["slowed_at"] is not None for x in rows),
                         verdicts=sorted({x["verdict"] for x in rows})))
     return out
@@ -153,7 +156,7 @@ def mine(lab):
         up=max((x["up_Bps"] for x in lines if x["up_Bps"] is not None), default=None),
         down=max((x["down_Bps"] for x in lines if x["down_Bps"] is not None), default=None),
         connect=[[c["rate"], c["atd_s"], c["answer_s"]] for c in connect_rows(lab)][-8:],
-        hold={"x%s" % h["reads"]: [h["holds_up_to"], h["drops_after"], h["slowed"]] for h in holds},
+        hold={"x%s" % h["reads"]: [h["path_held_up_to"], h["drops_after"], h["slowed"]] for h in holds},
         stress=None if st is None else dict(max=st["max_changes_per_s"], intact=st["intact"],
                                             own=[_q(own, "delay_fields", "median"), _q(own, "delay_fields", "p95")],
                                             stalls=sum(lv.get("late", 0) for lv in (own or {}).get("levels", []))),
@@ -204,13 +207,14 @@ def screen(lab, me=None, peer=None, h1=None):
         c = x["connect"][-1] if x["connect"] else [None, None, None]
         con.append("%s %s %ss" % (x["label"], _n(c[0]), _n(c[1], "%.1f")))
     out.append("CONNECT " + "  ".join(con))
+    out.append("PATH HELD (ring+DreamPi+socket+helper)")
     for x in both:
         hs = x.get("hold") or {}
         parts = []
         for k in sorted(hs):
             up, drop, _ = hs[k]
             parts.append("%s %s" % (k, ("%dB" % up) if up is not None else ("drop@%sB" % _n(drop))))
-        out.append("HOLDS UP TO %s %s" % (x["label"], " ".join(parts) or "--"))
+        out.append(" %s %s" % (x["label"], " ".join(parts) or "--"))
     for x in both:
         s = x.get("stress")
         if s is None:

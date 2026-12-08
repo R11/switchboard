@@ -1644,7 +1644,7 @@ class Measure(LabCase):
             self.assertEqual(row["read_before"] + row["held"], row["sent_before"] + row["sent_pause"], row)
             self.assertTrue(row["sent_pause"] <= row["held"] <= row["sent_pause"] + 8 * rate, row)
             self.assertEqual(row["intact"], row["held"])
-        self.assertEqual(h["holds_up_to"], max(r["held"] for r in h["steps"]))
+        self.assertEqual(h["path_held_up_to"], max(r["held"] for r in h["steps"]))
         # the input stress (alone: seat 1 plays its script as a virtual seat): our changes at the fixed delay
         st = m["stress"]
         own = next(x for x in st["seats"] if x["own"])
@@ -1673,10 +1673,12 @@ class Measure(LabCase):
         end = next(x for x in b.disc.steps.values() if x["probe"] == lw.P_END)
         lines = end["params"]["lines"]
         self.assertTrue(lines[0].startswith("MEASURED S0123ABC") and len(lines) <= 20, lines)
-        self.assertTrue(any(l.startswith("HOLDS UP TO A x1 ") for l in lines), lines)
+        # the whole path's backlog (R11's step 2 review, 6): never to be read as the NetLink's own capacity
+        at = lines.index("PATH HELD (ring+DreamPi+socket+helper)")
+        self.assertTrue(lines[at + 1].startswith(" A x1 "), lines)
         self.assertTrue(any(l.startswith(" modem A ") for l in lines), lines)
         self.assertTrue(all(len(l) <= 38 for l in lines))
-        self.assertTrue(any(t == lw.R_STEP and b"HOLDS UP TO" in p for t, p in lw.records(bytes(b.disc.sd))[0]))
+        self.assertTrue(any(t == lw.R_STEP and b"PATH HELD" in p for t, p in lw.records(bytes(b.disc.sd))[0]))
 
     def test_a_dropping_path_is_drop_with_the_intact_bytes_before_the_first_gap(self):
         res = dict(steps=[dict(taken=900, lost=0, overruns=0, overrun_fields=0, most=17,
@@ -1696,7 +1698,7 @@ class Measure(LabCase):
             session = type("S", (), dict(history=[r]))
         rows = lab_summary.hold_rows(L)
         self.assertEqual([x["verdict"] for x in rows[0]["steps"]], ["HOLD", "DROP"])
-        self.assertEqual((rows[0]["holds_up_to"], rows[0]["drops_after"], rows[0]["slowed"]), (500, 16, True))
+        self.assertEqual((rows[0]["path_held_up_to"], rows[0]["drops_after"], rows[0]["slowed"]), (500, 16, True))
         self.assertEqual(rows[0]["steps"][1]["offered_per_field"], round((960 + 528) / 60.0, 1))
 
     def test_the_stress_report_judges_each_level_alone(self):
