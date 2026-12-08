@@ -26,6 +26,7 @@ import labwire as lw
 
 FIELD_S = 1001 / 60000.0        # NTSC
 FIFO = 16
+FPS_FLOOR = 55.0                # a console under this many fields a second in a window is flagged (NTSC: 59.94)
 
 
 def _ms256(v):
@@ -122,6 +123,13 @@ def stall_rows(lab):
                         if res.get("runs") and res.get("stall_fields") is not None else None,
                         stress=bool(r.step.meta.get("stress")), console_fps=h.get("console_fps")))
     return out
+
+
+def fps_flags(lab):
+    """A flag for each window a console ran under FPS_FLOOR (R11's step 2 review, 8): never a fail, but its numbers are
+    not a real Saturn's."""
+    return ["console %s ran %s at %.1f fields/s, under %.0f" % (lab.label, x["step"], x["console_fps"], FPS_FLOOR)
+            for x in stall_rows(lab) if x["console_fps"] is not None and x["console_fps"] < FPS_FLOOR]
 
 
 def stress_of(lab):

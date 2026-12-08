@@ -1769,6 +1769,27 @@ class Measure(LabCase):
         self.assertEqual((rows[1]["loss"], rows[1]["up_Bps"]), (0.01, int(1000 / (60 * 1001 / 60000.0))))
         self.assertIsNone(lab_summary.stall_rows(L)[0]["stall_rate"])
 
+    def test_a_console_under_55_fields_a_second_is_flagged(self):
+        """R11's step 2 review, 8: the console's field rate was shown, never judged. Under FPS_FLOOR (55; NTSC is
+        59.94) in a window it is a flag in summary.json (the session's numbers are not a real Saturn's), not a fail."""
+        class R:
+            pass
+
+        def seat(name, fps):
+            r = R()
+            r.step = ls.Step(name, 5, lw.P_SEAT, dict(fields=600))
+            r.params, r.result, r.whole, r.outcome = r.step.params, dict(runs=600, stall_fields=0), None, "done"
+            r.helper = dict(seats=dict(console_fps=fps, delay_mode="fixed", delay=12))
+            return r
+
+        class L:
+            label = "A"
+            session = type("S", (), dict(history=[seat("S5 a", 59.9), seat("S5 b", 48.2), seat("S5 c", None)]))
+        self.assertEqual(lab_summary.FPS_FLOOR, 55.0)
+        self.assertEqual(lab_summary.fps_flags(L), ["console A ran S5 b at 48.2 fields/s, under 55"])
+        self.assertEqual((lab_seats.LOOP_SAMPLES, lab_seats.LOOP_SHARE, lab_seats.DELAY_CAP),
+                         (sb.LS_LOOP_RUNS, sb.LS_LOOP_Q, sb.LS_QUEUE2 - 2))     # main's own, not copies
+
     def test_h1_and_the_modem_leg_give_p95_jitter_and_the_distribution_over_time(self):
         t = [i * 50_000_000 for i in range(4000)]               # 200 s at 20 Hz
         v = [(20 + (i % 7)) * 1_000_000 for i in range(4000)]

@@ -733,6 +733,10 @@ class Lab:
             self.log.write("events", ev="h1", **h1)
             flags = [] if h1.get("valid") is not False else [h1["why"]]
             try:
+                flags += lab_summary.fps_flags(self)
+            except Exception as e:      # noqa: BLE001
+                flags.append("fps flags: %r" % e)
+            try:
                 measure = lab_summary.measure(self)
             except Exception as e:      # noqa: BLE001 - the summary's numbers never stop the session's end
                 measure = dict(error=repr(e))

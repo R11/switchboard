@@ -379,7 +379,12 @@ static char* dial_text(int i) { return (char*)lab_body + DIAL_AT + i * DIAL_TEXT
 /* A command that changes a modem for good is refused, in any case and anywhere in the line (#20, as the lab answer
  * wrapper's refused()): &W, &Y, &Z, ** and a %! write; only the %!aa peek (two hex digits) is allowed. A modem
  * ignores spaces in a command line (V.250), so they are dropped first: AT& W is AT&W. */
-static __attribute__((noinline, optimize("Os"))) int refused(const uint8_t* p, int len)
+#if defined(__clang__)                  /* clang has no optimize attribute (a host test build on macOS, -Werror) */
+#define LAB_SMALL __attribute__((noinline))
+#else
+#define LAB_SMALL __attribute__((noinline, optimize("Os")))
+#endif
+static LAB_SMALL int refused(const uint8_t* p, int len)
 {
     uint8_t s[64];                      /* the command without spaces or tabs, lower case (& * % ! digits keep 0x20) */
     int n = 0;
