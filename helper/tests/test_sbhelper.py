@@ -320,6 +320,87 @@ class Socket(unittest.TestCase):
         b.close()
 
 
+class KeepLine(unittest.TestCase):
+    """--keep-line: after LOADING the call waits for the booted disc's reattach instead of the quiet hang-up."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.t = 1000.0
+        self.srv = sb.Server(sb.Helper(os.path.join(self.dir, "p.txt")), "127.0.0.1", 0, clock=lambda: self.t)
+        self.srv.keep_line_s = 60.0
+
+    def tearDown(self):
+        self.srv.close()
+        shutil.rmtree(self.dir)
+
+    def step(self, n=3):
+        for _ in range(n):
+            self.srv.step(0.02)
+
+    def frame(self, s, d):
+        s.setblocking(False)
+        for _ in range(100):
+            self.srv.step(0.02)
+            try:
+                data = s.recv(4096)
+            except BlockingIOError:
+                continue
+            out = d.feed(data)
+            if out:
+                return out[0]
+        self.fail("no frame")
+
+    def loading(self):
+        s = socket.create_connection(self.srv.addr, timeout=2)
+        d = sb.Decoder()
+        s.sendall(sb.encode(0x01, 1, hello_body(ver=5)))
+        self.assertEqual(self.frame(s, d)[0], sb.T_WELCOME)
+        s.sendall(sb.encode(sb.T_LOADING, 2, struct.pack(">IB", GAME, 0)))
+        self.assertEqual(self.frame(s, d)[:2], (sb.T_OK, 2))
+        return s, d
+
+    def advance(self, secs):
+        self.t += secs
+        self.step()
+
+    def test_the_disc_reattaches_on_the_kept_call(self):
+        s, d = self.loading()
+        with self.assertLogs(sb.log, "INFO") as logs:
+            self.advance(sb.LOADING_DROP_S + 1)
+            self.advance(20)
+            self.assertIsNotNone(self.srv.conn, "hung up during the wait")
+            s.sendall(b"\xA5" * 8 + sb.encode(0x01, 1, hello_body(ver=5)))      # the booted disc, carrier still up
+            self.assertEqual(self.frame(s, d)[0], sb.T_WELCOME)
+        text = "\n".join(logs.output)
+        self.assertIn("keep-line: waiting for reattach", text)
+        self.assertIn("keep-line: reattached after 24.0 s", text)
+        self.advance(120)                   # back in control mode: no LOADING bound left to hang up on
+        self.assertIsNotNone(self.srv.conn)
+        s.close()
+
+    def test_no_reattach_hangs_up_at_the_bound(self):
+        s, d = self.loading()
+        with self.assertLogs(sb.log, "INFO") as logs:
+            self.advance(sb.LOADING_DROP_S + 1)
+            self.advance(50)
+            self.assertIsNotNone(self.srv.conn)
+            self.advance(10)
+            self.assertIsNone(self.srv.conn)
+        self.assertIn("keep-line: no reattach after 64.0 s: hanging up", "\n".join(logs.output))
+        s.settimeout(2)
+        self.assertEqual(s.recv(10), b"")
+        s.close()
+
+    def test_off_by_default(self):
+        self.assertEqual(sb.Server(sb.Helper(os.path.join(self.dir, "q.txt")), "127.0.0.1", 0).keep_line_s, 0.0)
+        self.assertEqual(sb.build_parser().parse_args([]).keep_line, 0.0)
+        self.srv.keep_line_s = 0.0
+        s, _ = self.loading()
+        self.advance(sb.LOADING_DROP_S + 0.1)
+        self.assertIsNone(self.srv.conn)
+        s.close()
+
+
 class Process(unittest.TestCase):
     def test_launch_contract_env(self):
         d = tempfile.mkdtemp()

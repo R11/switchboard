@@ -9300,6 +9300,7 @@ class Server:
         self.lingering = {}             # socket -> when it closes anyway
         self.ncall = 0
         self.status_file, self.status = None, None     # STATUS_FILE's path (main), what it says
+        self.keep_line_s = 0.0          # --keep-line: after LOADING keep the call this long for a reattach (0: off)
         self.web = None
         if web is not None and self.links:      # (host, port, udp host)
             self.web = Web(Companion(helper), self.sel, web[0], web[1], self.clock, web[2])
@@ -9310,6 +9311,9 @@ class Server:
         if c is None:
             return
         sock, dec = c["sock"], c["dec"]
+        if "keep_t" in c:
+            log.info("keep-line: the call ended %.1f s after LOADING, before a reattach (%s)", self.clock() - c["keep_t"],
+                     why)
         self.sel.unregister(sock)
         if linger:
             self.sel.register(sock, selectors.EVENT_READ, ("linger",))
@@ -9340,6 +9344,38 @@ class Server:
     def _hangup(self):
         if self.conn and self.conn["mode"] == "relay":
             self._close("hung up: the game's partner is gone")
+
+    def _keep_line_frame(self, c, ftype):
+        now = self.clock()
+        if ftype == T_HELLO and "keep_t" in c:
+            log.info("keep-line: reattached after %.1f s (HELLO)", now - c.pop("keep_t"))
+            c["call"]["loading"] = False
+            for k in ("keep_wait", "keep_rx"):
+                c.pop(k, None)
+        elif c["call"].get("loading") and "keep_t" not in c:
+            c["keep_t"] = now
+            log.info("keep-line: LOADING; the call is kept up to %.0f s for the disc to reattach", self.keep_line_s)
+
+    def _keep_line(self, c):
+        """--keep-line: a quiet LOADING call stays up until the disc's HELLO, or keep_line_s after LOADING."""
+        now = self.clock()
+        t = c.setdefault("keep_t", now)
+        if not c.get("keep_wait") and now - c["last_rx"] >= LOADING_DROP_S:
+            c["keep_wait"] = True
+            log.info("keep-line: waiting for reattach (LOADING %.1f s ago; last byte from the Saturn %.1f s after it)",
+                     now - t, c["last_rx"] - t)
+        if now - t >= self.keep_line_s:
+            log.info("keep-line: no reattach after %.1f s: hanging up (last byte from the Saturn %.1f s after LOADING)",
+                     now - t, c["last_rx"] - t)
+            del c["keep_t"]
+            self._close("keep-line: no reattach")
+
+    def _keep_line_due(self, c):
+        now, t = self.clock(), c.get("keep_t", self.clock())
+        due = t + self.keep_line_s
+        if not c.get("keep_wait"):
+            due = min(due, c["last_rx"] + LOADING_DROP_S)
+        return max(0.0, due - now)
 
     def _after_game(self, c):
         """A lockstep call whose session is over, on a line a reset drops: the game waits on, alive, until reset."""
@@ -9448,7 +9484,12 @@ class Server:
         elif c["mode"] == "linktest":
             self._linktest_in(c, data)
         else:
-            c["last_rx"] = self.clock()
+            now = self.clock()
+            if c.get("keep_wait") and not c.get("keep_rx"):
+                c["keep_rx"] = True
+                log.info("keep-line: bytes from the Saturn again, %.1f s after LOADING (silent %.1f s)",
+                         now - c["keep_t"], now - c["last_rx"])
+            c["last_rx"] = now
             self._control_in(c, data)
 
     def _control_in(self, c, data):
@@ -9456,6 +9497,8 @@ class Server:
             for ftype, seq, body in c["dec"].feed(data[i:i + 1]):
                 c["last_frame"] = self.clock()
                 reply = self.helper.handle(c["call"], ftype, seq, body)
+                if self.keep_line_s:
+                    self._keep_line_frame(c, ftype)
                 if reply and not self._send(c, reply):
                     return
                 why = c["call"].pop("close", None)
@@ -9562,7 +9605,7 @@ class Server:
             due = max(0.0, c["hold_until"] - self.clock())
             timeout = due if timeout is None else min(timeout, due)
         if c and c["mode"] == "control" and c["call"].get("loading"):
-            due = max(0.0, c["last_rx"] + LOADING_DROP_S - self.clock())
+            due = self._keep_line_due(c) if self.keep_line_s else max(0.0, c["last_rx"] + LOADING_DROP_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
         if self._after_game(c):
             due = max(0.0, self.quiet_from(c) + LS_QUIET_S - self.clock())
@@ -9594,7 +9637,9 @@ class Server:
         if c and c["hold"] is not None and self.clock() >= c["hold_until"]:
             self._release(c)
         c = self.conn
-        if c and c["mode"] == "control" and c["call"].get("loading") and self.clock() - c["last_rx"] >= LOADING_DROP_S:
+        if c and c["mode"] == "control" and c["call"].get("loading") and self.keep_line_s:
+            self._keep_line(c)
+        elif c and c["mode"] == "control" and c["call"].get("loading") and self.clock() - c["last_rx"] >= LOADING_DROP_S:
             self._close("our Saturn is booting the disc: its line is free for the disc's call")
         c = self.conn
         if self._after_game(c) and self.drop_due(c, self.clock()):
@@ -9686,6 +9731,9 @@ def build_parser():
     ap.add_argument("--page-theme", metavar="NAME", default=os.environ.get("SBHELPER_PAGE_THEME") or None,
                     help="the companion page's look: themes/NAME.json beside this script (default: the theme named "
                          "like this Saturn's menu, e.g. AETHER: aether.json, when there is one; else switchboard's)")
+    ap.add_argument("--keep-line", type=float, metavar="SECS", default=float(os.environ.get("SBHELPER_KEEP_LINE", "0")),
+                    help="hardware probe: after LOADING keep the call up to SECS for the booted disc to reattach, "
+                         "instead of hanging up after %.0f s of silence (default 0: off)" % LOADING_DROP_S)
     ap.add_argument("--log-level", default="info")
     return ap
 
@@ -9720,6 +9768,9 @@ def main(argv=None):
         log.error("cannot listen on %s:%d / UDP %d: %s", a.host, a.port, a.udp_port, e)
         return 1
     srv.status_file = os.path.join(os.path.dirname(os.path.abspath(state)), STATUS_FILE)
+    srv.keep_line_s = max(0.0, a.keep_line)
+    if srv.keep_line_s:
+        log.info("keep-line: on, %.0f s: after LOADING the call waits for the disc to reattach", srv.keep_line_s)
     if srv.web:
         srv.web.theme = a.page_theme
     log.info("version %d listening on %s:%d pid %d; player file %s; links on UDP %d id %s room %s; lobby %s", VERSION,
