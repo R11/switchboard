@@ -47,7 +47,6 @@ cat > "$LAB/plan.json" <<'EOF'
  "S2 dial ec_off #1", "S2 line ec_off #1", "S2 dial ec_off #2", "S2 line ec_off #2",
  "S2 dial comp_off #1", "S2 line comp_off #1", "S2 dial comp_off #2", "S2 line comp_off #2",
  "S2 dial ec_comp_off #1", "S2 line ec_comp_off #1", "S2 dial ec_comp_off #2", "S2 line ec_comp_off #2",
- "S2 dial v14 #1", "S2 line v14 #1", "S2 dial v14 #2", "S2 line v14 #2",
  "S2 dial v32b #1", "S2 line v32b #1", "S2 dial v32b #2", "S2 line v32b #2",
  "S2 dial default_raw #1", "S2 line default_raw #1",
  "S3 dial default", "S3 A/A line",

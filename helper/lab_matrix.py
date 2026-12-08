@@ -12,7 +12,7 @@ A step that must run on the untouched dreampi.service (S1, S8) removes the file 
 M1 setups (each on both ends unless S0 recorded that a modem refused it):
   default        the Saturn's own dial; the answering modem as DreamPi sets it
   ec_off         \\N0 both ends                 comp_off     %C0 both ends
-  ec_comp_off    \\N0 + %C0 both ends           v14          character mode (\\N1 here: see the PR's questions)
+  ec_comp_off    \\N0 + %C0 both ends           (v14, \\N1 direct mode: dropped, S92161FE)
   v32b           +MS=V32B (14400) both ends     default_raw  the default dial, LINE unstamped (B5's own A/B)
 """
 
@@ -31,10 +31,9 @@ SETUPS = {
     "ec_off": ((1, 0, 0, 0), [], ["AT\\N0"]),
     "comp_off": ((0, 1, 0, 0), [], ["AT%C0"]),
     "ec_comp_off": ((1, 1, 0, 0), [], ["AT\\N0", "AT%C0"]),
-    "v14": ((0, 0, 0, 0), ["AT\\N1"], ["AT\\N1"]),
     "v32b": ((0, 0, 3, 0), [], ["AT+MS=V32B"]),
 }
-MATRIX = ("default", "ec_off", "comp_off", "ec_comp_off", "v14", "v32b")
+MATRIX = ("default", "ec_off", "comp_off", "ec_comp_off", "v32b")
 STATS_AT = ["AT&V", "AT&V1", "AT%L", "AT%Q"]       # L7: settings, line level, EQM
 PROBE_CMDS = ["AT\\N0", "AT\\N1", "AT\\N2", "AT\\N3", "AT%C0", "AT%C1", "AT+MS=V32B", "AT+MS=V22B", "AT\\V1",
               "AT&V", "AT&V1", "AT%L", "AT%Q"]
