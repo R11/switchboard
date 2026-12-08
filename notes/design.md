@@ -271,6 +271,7 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 46 | S->H | SAVE? | off u16 -> SAVE |
 | 47 | H->S | SAVE | has u8 (0: this session shares no save), total u16, off u16, piece (at most 100): the session's shared save |
 | 50 | S->H | LT_GO | the link test disc: see *Link test* |
+| 60 | H->S | PAD | unasked, frame seq 0, just before the reply to a request: seq u8, pad u16 (smpcpad.h PAD_* bits, 1 = held), fields u8 (0: release). Only from a helper run with `--debug-remote` to a client that said caps 10000 |
 | 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable; rooms: 15 not the host, 16 no room, 17 private, 18 playing, 19 no game, 20 nobody can play it, 21 seat taken or out of range) |
 
 Caps: 01 name, 02 game, 04 peers, 08 play, 10 games, 20 launch (MiSTer), 40 lobby, 80 menu clients
@@ -280,7 +281,8 @@ rooms, so an invite reaches it, and it is the lobby panel), 400 lobby disc (help
 lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends a SAVE_PUT after WELCOME), 1000 link test (helper:
 takes LT_GO; client: the link test disc), 2000 menu return (client only: a game disc's switchboard that takes LOAD
 of FFFFFFFF, *Leaving a game* below), 4000 pings (client only: it reads each row's ping in STATE and ROOM, and
-ROOM's Ready mask; Aether's menu, title AETHER, is taken as one without it). Row flags for a
+ROOM's Ready mask; Aether's menu, title AETHER, is taken as one without it), 10000 remote pad (helper: run with
+`--debug-remote`, PAD may come; client: it ORs PAD into its pad reads for the fields given). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -858,7 +860,7 @@ BYE 04 (the helper ends the call), SWEEP 05 (one step's result). H->S PEERS 10 (
 its Saturn sends, 04 its helper echoes, 08 lost), name len+bytes}; on a change, at most once a second, and every
 15 s), HREPORT 11 (every 4 s: up and down bytes/s, bad, lost, resent, its round trip n/min/median/p90 in ms; n x {idx,
 that peer's Saturn's offset of ours, median and minimum}), SET 12 (action u8 (1 redial, 2 sweep, 3 stop the sweep),
-then CFG's body: the companion page's knobs).
+then CFG's body: the companion page's knobs), PAD 13 (control frame 60's body, `--debug-remote` only).
 
 Between helpers, D_LT (22): kind 1 DATA (flags: 01 from a Saturn, 02 bounce it if your Saturn does not take it; seq,
 t, size u16; the pad is not sent), 2 REFLECT (seq, t, size), 3 REPORT (n x {helper id 8, offset median, minimum}: the

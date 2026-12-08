@@ -102,6 +102,16 @@ Any sh-elf gcc works: ours is `docker/Dockerfile`, and the upstream menu uses gc
 8. **Hang up** before booting anything that is not a pick, and when the player goes offline: `sbc_bye(0)`,
    `nlc_escape()`, `nlc_cmd("ATH0", 0, 0)`, wait up to 3 s for DCD to drop, then `saturn_io_release()`.
 
+## Remote pad (unattended testing)
+
+A helper run with `--debug-remote` can press buttons on the console (`sbhelper.py ctl pad A`). It does this only for a
+client whose HELLO caps include `SB_CAP_DEBUG` (10000; it is in `SB_CAPS`), and says the same bit in its WELCOME.
+The press arrives as a PAD frame (type 60, frame seq 0) just before the helper's reply to any request: seq u8, pad u16
+(big-endian, `smpcpad.h` PAD_* bits, 1 = held), fields u8 (0: release). `sbc.c` takes it while it waits for a reply
+(`sbc_pad_in`) and holds it for that many fields: OR `sbc_remote_pad(g_frames)` into every pad read (our discs do it
+in `smpcpad.c`'s `pad_collect()`). `ctl menu` holds A+B+C+Start for 20
+fields; `ctl load DISC` sends the menu a LOAD (why 1) on its next POLL.
+
 Before a change to the panel, run its host tests: `panel/tests/run.sh`, and `panel/tests/prove_fail.py` to check
 that the tests catch a broken panel.
 

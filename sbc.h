@@ -21,8 +21,9 @@
 #define SB_CAP_SAVE    0x00000800u    /* SAVE_PUT and SAVE? (a lockstep session's shared save); client: it sends one */
 #define SB_CAP_MENU_RETURN 0x00002000u /* client: a game disc that takes LOAD of SB_PICK_LOBBY (back to its menu) */
 #define SB_CAP_PINGS   0x00004000u    /* client: STATE / ROOM add each row's ping, ROOM the Ready mask, the start's ms */
+#define SB_CAP_DEBUG   0x00010000u    /* helper: it may send PAD (--debug-remote); client: it merges PAD into its pad */
 #define SB_PICK_LOBBY  0xFFFFFFFFu
-#define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY)
+#define SB_CAPS        (0x00000003u | SB_CAP_PEERS | SB_CAP_PLAY | SB_CAP_GAMES | SB_CAP_LOBBY | SB_CAP_DEBUG)
 
 enum { SB_T_HELLO = 0x01, SB_T_WELCOME = 0x02, SB_T_BYE = 0x03, SB_T_SET_NAME = 0x10, SB_T_MY_GAME = 0x11,
        SB_T_POLL = 0x12, SB_T_STATE = 0x13, SB_T_TITLE_Q = 0x14, SB_T_TITLE = 0x15, SB_T_GAMES_Q = 0x16,
@@ -30,7 +31,7 @@ enum { SB_T_HELLO = 0x01, SB_T_WELCOME = 0x02, SB_T_BYE = 0x03, SB_T_SET_NAME = 
        SB_T_CANCEL_FIND = 0x21, SB_T_DROP = 0x22, SB_T_READY = 0x30, SB_T_UNREADY = 0x31, SB_T_START = 0x32,
        SB_T_GO = 0x33, SB_T_GO_ACK = 0x34, SB_T_ASK = 0x35, SB_T_ANSWER = 0x36, SB_T_ONLINE = 0x37,
        SB_T_LOAD = 0x38, SB_T_ROOMS_Q = 0x40, SB_T_ROOMS = 0x41, SB_T_ROOM_Q = 0x42, SB_T_ROOM = 0x43,
-       SB_T_ROOM_DO = 0x44, SB_T_SAVE_PUT = 0x45, SB_T_SAVE_Q = 0x46, SB_T_SAVE = 0x47,
+       SB_T_ROOM_DO = 0x44, SB_T_SAVE_PUT = 0x45, SB_T_SAVE_Q = 0x46, SB_T_SAVE = 0x47, SB_T_PAD = 0x60,
        SB_T_OK = 0x7E, SB_T_ERROR = 0x7F };
 
 enum { SB_E_NONE = 0, SB_E_VERSION = 1, SB_E_BAD_NAME = 2, SB_E_NEED_HELLO = 3, SB_E_BAD_BODY = 4,
@@ -232,6 +233,11 @@ int  sbc_room_wait(bool yes);                  /* join (or leave) the wait line:
 bool sbc_save_put(const uint8_t* save, int n);
 /* The session's shared save into out: its length, or -1 when the session has none (or no answer). */
 int  sbc_save_get(uint8_t* out, int max);
+/* PAD's body (seq u8, pad u16 in smpcpad.h's bit order, fields u8), from a control frame or the link test's LT_CTRL:
+ * held for that many fields, only while the helper's WELCOME said SB_CAP_DEBUG; a repeated seq is ignored. */
+void sbc_pad_in(const uint8_t* body, int n);
+/* The buttons PAD holds at `frame` (0: none): OR them into every pad read. */
+uint16_t sbc_remote_pad(uint32_t frame);
 /* GO -> GO_ACK: after true, the call is relayed raw to the peer. */
 bool sbc_go(uint8_t idx, uint32_t game);
 

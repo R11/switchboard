@@ -779,6 +779,7 @@ static void rx_packet(void)
         if (h[0] == LTC_PEERS && hl >= 2) on_peers(h + 1, hl - 1);
         else if (h[0] == LTC_HREPORT) on_hreport(h + 1, hl - 1);
         else if (h[0] == LTC_SET) apply_set(h + 1, hl - 1);
+        else if (h[0] == LTC_PAD) sbc_pad_in(h + 1, hl - 1);
         break;
     default: break;
     }

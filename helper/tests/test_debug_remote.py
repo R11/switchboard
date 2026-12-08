@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """--debug-remote: `sbhelper.py ctl` on the helper's unix socket, PAD to a disc that says CAP_DEBUG (a control frame
-before a reply, or LT_CTRL in the link test stream) and LOAD to a menu.  /usr/bin/python3 -m unittest -v test_debug_remote"""
+before a reply, or LT_CTRL in the link test stream), LOAD to a menu, and sbc.c / smpcpad.c taking PAD on the host.
+/usr/bin/python3 -m unittest -v test_debug_remote"""
 
 import importlib.util
 import os
+import select
 import shutil
 import socket
 import struct
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -257,6 +260,124 @@ class Off(unittest.TestCase):
             self.assertEqual(os.listdir(d), [])
         finally:
             shutil.rmtree(d)
+
+
+class CClient(unittest.TestCase):
+    """sbc.c built for the host (csbc_main.c): PAD taken in its wait for a reply, held for its fields, only after a
+    WELCOME with CAP_DEBUG."""
+
+    @classmethod
+    def setUpClass(cls):
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        cls.bin = tempfile.mkdtemp()
+        cls.exe = os.path.join(cls.bin, "csbc")
+        subprocess.check_call([cc, "-std=c99", "-Wall", "-Werror", "-D_POSIX_C_SOURCE=200809L",
+                               "-I", os.path.join(HERE, "stub"), "-I", REPO, "-o", cls.exe,
+                               os.path.join(HERE, "csbc_main.c"),
+                               os.environ.get("SBC_UNDER_TEST") or os.path.join(REPO, "sbc.c"),
+                               os.path.join(REPO, "sbframe.c")])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.bin)
+
+    def setUp(self):
+        self.h = sb.Helper(os.path.join(tempfile.mkdtemp(), "p.txt"), shelf=sb.GameShelf(folders=[]))
+        self.h.call = self.h.new_call()
+        self.before = b""               # written ahead of the next reply (a PAD)
+        self.pad_seq = 0                # PAD's frame seq: None = the request's own
+        self.to_c, self.c_in = os.pipe()
+        self.c_out, self.from_c = os.pipe()
+        self.p = subprocess.Popen([self.exe, str(self.to_c), str(self.from_c)], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, pass_fds=(self.to_c, self.from_c))
+        os.close(self.to_c)
+        os.close(self.from_c)
+        self.dec = sb.Decoder()
+
+    def tearDown(self):
+        self.p.stdin.close()
+        self.p.wait()
+        self.p.stdout.close()
+        os.close(self.c_in)
+        os.close(self.c_out)
+
+    def sat(self, line):
+        self.p.stdin.write((line + "\n").encode())
+        self.p.stdin.flush()
+        out = self.p.stdout.fileno()
+        while True:
+            ready = select.select([out, self.c_out], [], [], 10)[0]
+            if not ready:
+                raise AssertionError("no answer to " + line)
+            if self.c_out in ready:
+                for t, seq, body in self.dec.feed(os.read(self.c_out, 4096)):
+                    reply = self.h.handle(self.h.call, t, seq, body) or b""
+                    if self.before:
+                        pre = sb.Decoder().feed(self.before)[0]
+                        reply = sb.encode(pre[0], seq if self.pad_seq is None else self.pad_seq, pre[2]) + reply
+                        self.before = b""
+                    if reply:
+                        os.write(self.c_in, reply)
+            elif out in ready:
+                return self.p.stdout.readline().decode().strip()
+
+    def pad(self, seq, pad, fields):
+        self.before = sb.encode(sb.T_PAD, 0, sb.pad_body(seq, pad, fields))
+
+    def hello(self, debug=True):
+        self.h.debug_caps = sb.CAP_DEBUG if debug else 0
+        self.assertEqual(self.sat("hello 1005F 4 0 LOBBY")[:2], "ok")
+
+    def held(self):
+        """(frame, remote pad) after the last poll."""
+        f, held = self.sat("rpad").split()
+        return int(f), int(held, 16)
+
+    def test_pad_before_a_poll_reply_is_held_for_its_fields(self):
+        self.hello()
+        self.pad(1, 0x0005, 8)
+        self.assertEqual(self.sat("poll_sb")[0], "1")      # the STATE after it is still the reply
+        f, held = self.held()
+        self.assertEqual(held, 0x0005)
+        self.assertEqual(self.sat("rpad_at %d" % (f + 8)), "0")     # taken at f or before: over 8 fields on
+
+    def test_a_pad_with_the_requests_seq_is_not_the_reply(self):
+        self.hello()
+        self.pad(1, 0x0008, 8)
+        self.pad_seq = None                             # the same seq as the POLL it comes before
+        self.assertEqual(self.sat("poll")[0], "1")
+        self.assertEqual(self.held()[1], 0x0008)
+
+    def test_ignored_without_debug_in_the_welcome(self):
+        self.hello(debug=False)
+        self.pad(1, 0x0005, 8)
+        self.assertEqual(self.sat("poll_sb")[0], "1")
+        self.assertEqual(self.held()[1], 0)
+
+    def test_a_repeated_seq_is_ignored_a_new_one_taken(self):
+        self.hello()
+        self.pad(4, 0x0004, 1)
+        self.sat("poll_sb")
+        self.pad(4, 0x0008, 200)
+        self.sat("poll_sb")
+        self.assertEqual(self.held()[1], 0)            # the first one's one field is over; its repeat changed nothing
+        self.pad(5, 0x0008, 200)
+        self.sat("poll_sb")
+        self.assertEqual(self.held()[1], 0x0008)
+
+    def test_fields_0_releases(self):
+        self.hello()
+        self.pad(1, 0x0004, 200)
+        self.sat("poll_sb")
+        self.pad(2, 0x0004, 0)
+        self.sat("poll_sb")
+        self.assertEqual(self.held()[1], 0)
+
+    def test_lt_ctrl_body_through_sbc_pad_in(self):
+        self.hello()
+        self.assertEqual(self.sat("padin 03000F14"), "f")   # the link test's LTC_PAD body: seq 3, A+B+C+Start, 20
 
 
 if __name__ == "__main__":

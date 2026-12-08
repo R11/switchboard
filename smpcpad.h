@@ -22,7 +22,7 @@ extern bool g_pad_busy;          /* an INTBACK is in flight: pad_collect() owes 
 
 bool     smpc_idle(void);        /* waits a bounded time for the SMPC */
 void     pad_begin(void);        /* starts an INTBACK */
-uint16_t pad_collect(void);      /* held buttons, from either port's digital or 3D pad */
+uint16_t pad_collect(void);      /* held buttons, from either port's digital or 3D pad, and sbc_remote_pad's */
 /* Feed every pad read: true once per hold, when A+B+C+Start stayed held across reads PAD_COMBO_FRAMES apart. */
 bool     pad_combo(uint16_t held, uint32_t frame);
 

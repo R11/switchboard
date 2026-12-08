@@ -14,6 +14,9 @@ char     sbc_pending_name[13];
 uint8_t  sbc_rooms_gen, sbc_room_gen, sbc_room_secs = 0xFF;
 
 static uint8_t      s_seq, s_type;
+static int          s_pad_seq = -1;
+static uint16_t     s_pad;
+static uint32_t     s_pad_until;
 static sb_decoder_t s_dec;
 
 static void send_frame(uint8_t type, uint8_t seq, const uint8_t* body, int n)
@@ -36,7 +39,9 @@ static int await(uint8_t seq, uint8_t want, uint8_t* out, int max, uint32_t fram
         for (int i = 0; i < got; i++) {
             nc = buf[i] == (uint8_t)"NO CARRIER"[nc] ? nc + 1 : buf[i] == 'N';
             if (nc == 10) { sbc_error = SB_E_CALL_ENDED; return -1; }
-            if (!sb_dec_feed(&s_dec, buf[i]) || sb_seq(&s_dec) != seq) continue;
+            if (!sb_dec_feed(&s_dec, buf[i])) continue;
+            if (sb_type(&s_dec) == SB_T_PAD) { sbc_pad_in(sb_body(&s_dec), sb_body_len(&s_dec)); continue; }
+            if (sb_seq(&s_dec) != seq) continue;
             if (sb_type(&s_dec) == SB_T_ERROR) {
                 sbc_error = sb_body_len(&s_dec) ? sb_body(&s_dec)[0] : SB_E_BAD_BODY;
                 return -1;
@@ -137,6 +142,7 @@ bool hello(uint32_t caps, int tries, uint32_t game, const char* title, char name
         sbc_pending_name[r[at + 4]] = '\0';
     }
     sbc_helper_caps = (uint32_t)r[1] << 24 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 8 | r[4];
+    s_pad_seq = -1;
     return true;
 }
 
@@ -310,6 +316,20 @@ int sbc_save_get(uint8_t* out, int max)
         off += n - 5;
     } while (off < total);
     return total;
+}
+
+void sbc_pad_in(const uint8_t* body, int n)
+{
+    if (!(sbc_helper_caps & SB_CAP_DEBUG) || n < 4 || body[0] == s_pad_seq) return;
+    s_pad_seq = body[0];
+    s_pad = (uint16_t)(body[1] << 8 | body[2]);
+    s_pad_until = g_frames + body[3];
+}
+
+uint16_t sbc_remote_pad(uint32_t frame)
+{
+    if (s_pad && (int32_t)(frame - s_pad_until) >= 0) s_pad = 0;
+    return s_pad;
 }
 
 bool sbc_go(uint8_t idx, uint32_t game)
