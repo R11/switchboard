@@ -80,6 +80,16 @@ def seat_b(plan):
 
 
 class Games(tl.LabCase):
+    def setUp(self):
+        super().setUp()
+        # a digest every 120 frames, not 600, logged as a helper logs them (INFO lines): these games are a few hundred
+        # frames, and a replay with no digest both helpers made is "not checked" (R11's step 4 approval, F1)
+        import logging
+        old, sb.LS_DIGEST_EVERY = sb.LS_DIGEST_EVERY, 120
+        self.addCleanup(setattr, sb, "LS_DIGEST_EVERY", old)
+        self.addCleanup(sb.log.setLevel, sb.log.level)
+        sb.log.setLevel(logging.INFO)
+
     def pair(self, plan, recs, ca=None, cb=None, **opt):
         self.recs = os.path.join(self.tmp, "recordings")
         os.makedirs(self.recs, exist_ok=True)
