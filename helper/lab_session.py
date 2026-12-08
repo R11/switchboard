@@ -563,6 +563,10 @@ class Session:
                 self.queue.extendleft(reversed([(s, 1) for s in unit]))     # once at once
             elif r.attempt == 1:
                 self.at_end += [(s, 2) for s in unit]       # once more at the end
+        later = getattr(self, "redo_after", None)
+        if later is not None and later[0] == r.step.name:
+            self.redo_after = None
+            self.redo(*later)
         if self.on_done:
             self.on_done(r)
 
@@ -573,11 +577,14 @@ class Session:
         if self.stopped or self.ended:
             return
         ran = [r for r in self.history if r.step.name == name]
+        if self.run is not None and self.run.step.name == name and not ran:
+            ran = [self.run]
         if not ran or max(r.attempt for r in ran) >= attempt:
             return
         if any(s.name == name and a >= attempt for s, a in list(self.queue) + self.at_end):
             return
         if self.run is not None and self.run.step.name == name:
+            self.redo_after = (name, attempt)       # we are still in it: once ours is over (_finish)
             return
         step = ran[-1].step
         unit = ([step.lead] if step.lead is not None else []) + [step]
