@@ -764,6 +764,19 @@ class Peers(LabCase):
             self.assertEqual([o for _, _, o in x.outcomes()], ["done", "done"],
                              "console %s: %s" % (x.name, [r.why for r in x.lab.session.history]))
 
+    def test_a_delay_over_the_round_trip_leaves_the_console_no_wait(self):
+        """#20 S92161FE (R11 21:01Z): the lab sent at most QUEUE = 7 bundles ahead of the console (a v1 hook's 8) while
+        SBLINK's hook holds LS_QN 32 and the host model is told LS_QUEUE2: a round trip over 7 fields left the console
+        waiting on every run whatever the delay, and every wait after a lowering put it back. At a fixed delay over
+        the round trip the console has its bundles in time."""
+        seat = lab_seats.seat_step(None, SES, "good", 1800, seats=4, mode="fixed", delay=22, name="S5 4 seats fixed 22")
+        seat_b = lab_seats.seat_step(Lab_B, SES, "good", 1800, seats=4, mode="fixed", delay=22, name=seat.name)
+        a, b = self.pair([ls.Step("S0 IDENT", 0, lw.P_IDENT), seat], plan_b=[ls.Step("S0 IDENT", 0, lw.P_IDENT), seat_b],
+                         cfg_a=disc_cfg(delay_s=0.125), cfg_b=disc_cfg(delay_s=0.005))
+        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        res = a.lab.session.history[1].result
+        self.assertLess(res["stalls"], res["runs"] * 0.05, (res["stalls"], res["runs"]))
+
     def s5_pair(self, seat, start=None, cfg=None):
         """Both consoles in one S5 window (A the lab host); start: LS_DELAY for an adaptive one's first delay; cfg: both
         fake discs' faults."""
@@ -1190,7 +1203,12 @@ class Peers(LabCase):
                 orig(*held.pop(0))
             orig(p, body)
         a.lab.seats.on_datagram = hiccup
-        self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        old = lab_seats.QUEUE
+        lab_seats.QUEUE = 7     # A's release 7 runs ahead of its console, so B's pads are ~20 runs ahead of it (the
+        try:                    # scenario: a stall shorter than those runs plus PEER_SEAT_S is no virtual seat)
+            self.assertTrue(self.run_until(lambda: ended(a)() and ended(b)(), 400), (a.outcomes(), b.outcomes()))
+        finally:
+            lab_seats.QUEUE = old
         return seat, a, b
 
     def test_s5_peer_seat_is_timed_from_the_first_run_that_waits_on_it(self):
