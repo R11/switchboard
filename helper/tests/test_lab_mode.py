@@ -2271,23 +2271,28 @@ class AdaptRules(unittest.TestCase):
             sb.Lockstep._adapt_delay = orig
         self.assertEqual(called, [r.st["host"]])
 
-    def test_an_ask_is_remeasured_only_on_a_wait(self):
-        """R11's step 1 review, 2: `if late:` -> `if True:` was caught by nothing. A run released in time adds a loop
-        sample and moves no ask; a late one remeasures it from the samples, counts a wait and dates it."""
+    def test_an_ask_is_remeasured_only_on_a_wait_the_console_reports(self):
+        """R11's step 1 review, 2 (`if late:` -> `if True:` was caught by nothing), and step 2's, 1: a wait is the
+        console's own (its LS_STALL, over when its next run comes in), dated by that run, as the hook's waits reach
+        main's host; a run the helper only predicted late (its queue may cover it) moves no ask, and how often the
+        two disagree is counted apart."""
         import collections
         r = self.runner()
         st = r.st = dict(sched=[(0, 12, 0)], delay0=12, anchor=0.0, rtt=0.05, loops=collections.deque(maxlen=600),
                          loops_sorted=[], slack=collections.deque(), slack_min=collections.deque(), slack_from=None,
                          late_win=collections.deque(), late_n=0, late_total=0, last_win=collections.deque(),
                          last_n=collections.Counter(), last_total=collections.Counter(), waits=0, wait_run=None,
-                         ask=None, mode="fixed", decider=True, sat_run_full=0, step="S5 x", nseats=4)
+                         ask=None, mode="fixed", decider=True, sat_run_full=0, step="S5 x", nseats=4,
+                         waiting=None, sent_at={}, spike=None, spikes=0, rtt_n=0, rtt_t=0.0)
         for k in range(50):                                             # in time: needs of 3.4 fields, no ask
             r._loop_sample(st, 100 + k, (100 + k - 12 + 3.4) * lab_seats.FIELD_S - 0.05, 0.0, False)
-        self.assertEqual((st["ask"], st["waits"], st["wait_run"]), (None, 0, None))
-        r._loop_sample(st, 150, (150 - 12 + 9.4) * lab_seats.FIELD_S - 0.05, 0.0, True)     # late: a wait
-        self.assertEqual((st["waits"], st["wait_run"]), (1, 150))
+        r._loop_sample(st, 150, (150 - 12 + 9.4) * lab_seats.FIELD_S - 0.05, 0.0, True)     # predicted late only
+        self.assertEqual((st["ask"], st["waits"], st["wait_run"], st["late_total"]), (None, 0, None, 0))
+        st["waiting"], st["sent_at"][140] = 140, 0.0                    # the console's own wait, at run 140
+        r._rtt_waited(st, 0.1)
+        self.assertEqual((st["waits"], st["wait_run"], st["late_total"]), (1, 140, 1))
         self.assertEqual(st["ask"], 4 + sb.LS_DELAY_MARGIN)             # the 95th percentile of the 51 samples (3.4)
-        self.assertEqual(st["late_total"], 1)
+        self.assertEqual((st["pred_late"] - st["stall_runs"], st["stall_runs"] - st["pred_late"]), ({150}, {140}))
 
     def test_last_in_counts_only_a_run_the_helper_waited_on(self):
         """R11's step 1 review, 2: last in (#34) is the console whose value completed a row after the run before it

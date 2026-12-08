@@ -14,11 +14,14 @@ review, so the model cannot drift from the system measured), on the lab's timeli
 virtual seats ask for nothing). What it is fed stands in for each console's LsFeed.link() and the host's counters:
   - need, waits, wait_run (#28's loop ask): every released run r gives a loop sample, the delay that would have
     brought r to the console in time (its release less its sample's time on the console's timeline, plus the modem
-    round trip, in fields); a run released late is a wait, and only a wait remeasures the console's ask: the 95th
-    percentile of the last 600 samples plus LS_DELAY_MARGIN (0 before its first wait). B's wait_run is its own run
-    (as D_LS_IN carries it), not when its report came;
-  - the stall count (the host's _stalls_of): the console's late runs, a running count; the last-in count (the relay's
-    last): runs whose row the helper waited on and that console's value completed;
+    round trip, in fields). A wait is one the console reports (its LS_STALL for a run, over when its next run comes
+    in: R11's step 2 review, as the hook's waits reach main's host in D_LS_IN), dated by that run; only a wait
+    remeasures its ask: the 95th percentile of the last LS_LOOP_RUNS samples plus LS_DELAY_MARGIN (0 before its
+    first). A run the helper predicted late (released after its due time) is not a wait: the console's queue may
+    cover it; how often the prediction and the console disagree is counted apart (pred_late_no_stall,
+    stall_not_pred_late). B's wait_run is its own console's (its report);
+  - the stall count (the host's _stalls_of): the waits the console reported, a running count; the last-in count (the
+    relay's last): runs whose row the helper waited on and that console's value completed;
   - held, held_from (LEAD): the fewest spare fields over the last LS_LOWER_RUNS runs since the last delay change, + 1
     (a bundle held is a field to spare), once that many runs are in; the queue: the disc's LS_QN (32), so the cap is
     DELAY_CAP;
@@ -1131,6 +1134,19 @@ class SeatRunner:
         st["q_in"] += len(pkt)
         st["marks"].append((r, st["q_in"]))
 
+    def _console_wait(self, st, w):
+        """The console waited at run w (its LS_STALL; over now): a wait, as the hook's waits reach main's host. Its ask
+        is remeasured from the loop samples so far; the stall count and the disagreement with the prediction too."""
+        sb = self.lab.sb
+        st["waits"] = st.get("waits", 0) + 1
+        st["wait_run"] = w
+        st["late_total"] = st.get("late_total", 0) + 1          # the console's reported stalls (main's _stalls_of)
+        st.setdefault("stall_runs", set()).add(w)
+        q = st.get("loops_sorted") or []
+        if q:
+            st["ask"] = min(DELAY_CAP, int(math.ceil(q[min(len(q) - 1, int(LOOP_SHARE * len(q)))])) +
+                            sb.LS_DELAY_MARGIN)
+
     def start_rtt(self):
         """(the modem round trip an S5 window starts from in s, its source): the measured leg's recent median, else the
         last LINE step's median, else RTT_S."""
@@ -1146,6 +1162,7 @@ class SeatRunner:
         waited for, by the host's rule (sbhelper's Lockstep._waited, #34's spike rule)."""
         sb = self.lab.sb
         w, st["waiting"] = st["waiting"], None
+        self._console_wait(st, w)
         sent = st["sent_at"].get(w)
         if sent is None:
             return
@@ -1384,7 +1401,8 @@ class SeatRunner:
                 smin.popleft()
         st["late_win"].append((r, late))                # the last LS_LOWER_RUNS runs: late, and whose value was last
         st["late_n"] += bool(late)
-        st["late_total"] = st.get("late_total", 0) + bool(late)     # the host's stall count (running)
+        if late:
+            st.setdefault("pred_late", set()).add(r)    # predicted only: a wait is the console's own (_rtt_waited)
         while st["late_win"][0][0] <= r - sb.LS_LOWER_RUNS:
             st["late_n"] -= bool(st["late_win"].popleft()[1])
         st["last_win"].append((r, last))
@@ -1395,11 +1413,6 @@ class SeatRunner:
             y = st["last_win"].popleft()[1]
             if y:
                 st["last_n"][y] -= 1
-        if late:
-            st["waits"] += 1
-            st["wait_run"] = r
-            st["ask"] = min(DELAY_CAP, int(math.ceil(q[min(len(q) - 1, int(LOOP_SHARE * len(q)))])) +
-                            sb.LS_DELAY_MARGIN)
         if st["mode"] == "adaptive" and st["decider"]:
             self._adapt(st, r, now)
 
@@ -1512,6 +1525,8 @@ class SeatRunner:
             delay_changes=st["changes"][:64], delay_runs=dict(st["delay_runs"]),
             ask=st["ask"], waits=st["waits"], paced=st["paced"], rtt_ms=round(st["rtt"] * 1000, 1),
             rtt_src=st["rtt_src"], rtt_updates=st["rtt_n"], rtt_spikes=st["spikes"],
+            pred_late_no_stall=len(st.get("pred_late", set()) - st.get("stall_runs", set())),
+            stall_not_pred_late=len(st.get("stall_runs", set()) - st.get("pred_late", set())),
             peer_virtual=st["peer_virtual"], horizon_held=st["horizon_held"], sched_lost=st["sched_lost"],
             delay_late=len(st["delay_late"]), delay_late_first=st["delay_late"][:8],
             watcher_waits=st["watcher_waits"], watcher_lag_ms=dict(p50=round(lag[len(lag) // 2] * 1000, 1),
