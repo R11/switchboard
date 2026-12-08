@@ -2250,6 +2250,22 @@ class AdaptRules(unittest.TestCase):
         r._adapt(r.st, self.R if at is None else at, 1.0)
         return r.st["sched"][-1][1]
 
+    def test_the_peer_link_is_not_reported_before_bs_first_report(self):
+        """R11's step 4 approval, F4: before B's first report the lab host fed the model a peer link of waits 0, need
+        0 and wait run 0, a console that never waited. Main's _console_links says "not reported" (None) while a
+        played console has no link, and the host then moves nothing; the lab leaves B's link out until it reports."""
+        r = self.runner()
+        st = self.st(r, own=dict(ask=20, waits=3, wait_run=self.R - 5), peer=dict(ask=9, waits=1))
+        st["peer_rep"] = st["peer_ask"] = st["peer_wait_run"] = None       # B in the window, no report yet
+        r._feed(st, st["host"], self.R)
+        consoles, links = st["host"]._console_links()
+        self.assertIsNone(consoles)
+        self.assertNotIn(1, links)
+        self.assertEqual(self.look(r), 12)          # nothing moves on our console's ask alone
+        st = self.st(r, own=dict(ask=20, waits=3, wait_run=self.R - 5), peer=dict(ask=9, waits=1))
+        r._feed(st, st["host"], self.R)
+        self.assertEqual(st["host"]._console_links()[0], [0, 1])
+
     def test_s5_starts_from_the_measured_modem_leg_and_its_waits_move_it_by_the_hosts_rule(self):
         """R11, #20 22:01Z: S5's adaptive model takes the modem leg's round trip as measured all session, not the LINE
         step's one value: a window starts from its recent median (the PONGs and LINE echoes before it), and each wait

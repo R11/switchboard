@@ -1156,8 +1156,11 @@ class SeatRunner:
         st.setdefault("stall_runs", set()).add(w)
         q = st.get("loops_sorted") or []
         if q:
+            # main's need (LsFeed._waited): a rare hook's pad reaches the host up to LS_UPK - 1 runs after its run. The
+            # lab sends no LS_RATE, so its consoles send every run: rare is 0, the term kept so the two stay one rule
+            rare = 0
             st["ask"] = min(DELAY_CAP, int(math.ceil(q[min(len(q) - 1, int(LOOP_SHARE * len(q)))])) +
-                            sb.LS_DELAY_MARGIN)
+                            sb.LS_DELAY_MARGIN + (sb.LS_UPK - 1) * rare)
 
     def start_rtt(self):
         """(the modem round trip an S5 window starts from in s, its source): the measured leg's recent median, else the
@@ -1464,12 +1467,13 @@ class SeatRunner:
         h.stalls = {0: st.get("late_total", 0) & 0xFFFF}
         rel.consoles = [0]
         if st["has_peer"]:
-            rep = st.get("peer_rep") or {}
             rel.consoles = [0, 1]
-            links[1] = dict(queue=sb.LS_QUEUE2, need=st.get("peer_ask") or 0, waits=rep.get("waits", 0),
-                            wait_run=st.get("peer_wait_run") or 0, held=rep.get("held"),
-                            held_from=rep.get("held_from", 0))
-            h.stalls[1] = rep.get("late_total")
+            rep = st.get("peer_rep")
+            if rep is not None:     # before B's first report its link is not reported, as main's _console_links (F4)
+                links[1] = dict(queue=sb.LS_QUEUE2, need=st.get("peer_ask") or 0, waits=rep.get("waits", 0),
+                                wait_run=st.get("peer_wait_run") or 0, held=rep.get("held"),
+                                held_from=rep.get("held_from", 0))
+                h.stalls[1] = rep.get("late_total")
         h.links_of = links
         h.asks_text = ", ".join("%s %s" % (h.NAMES[c], links[c]["need"]) for c in sorted(links))
         h.held_text = ", ".join("%s %s" % (h.NAMES[c], links[c]["held"]) for c in sorted(links))
