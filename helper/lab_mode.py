@@ -239,6 +239,7 @@ class Lab:
         self.recovery = lab_stamps.Recovery(self)
         self.games = lab_game.Games(self)
         self.peer_hid = None
+        self.loop = getattr(self.opts, "loop", 0)      # --lab-loop: this Lab's session in the loop
         self.peer_state = {}        # what the lab peer said: hello, gate, at (step name), stop
         self.at_since = {}
         self.at_passed = set()      # (step, attempt) barriers passed
@@ -546,6 +547,8 @@ class Lab:
         op = m.get("op")
         self.log.write("events", ev="peer", op=op, msg=m)
         if op == "hello":
+            if m.get("loop", 0) != self.loop:
+                return              # the lab peer's Lab of another --lab-loop session
             self.peer_state["hello"] = m
             if self.sid is None and m.get("role") == "A":
                 self.sid = int(m["session"], 16)
@@ -729,7 +732,7 @@ class Lab:
     def _hello(self):
         return dict(op="hello", role=self.label, session=None if self.sid is None else "%07X" % self.sid,
                     md5=self.helper_md5, commit=self.commit(), lab=lw.LAB_VER, plan=self._plan_spec(),
-                    saturn=self.ltgo is not None and bool(self.lt.active))
+                    saturn=self.ltgo is not None and bool(self.lt.active), loop=self.loop)
 
     def _plan_spec(self):
         """A's plan as B builds it: "full", "short", or the plan file's entries; None from B (or for Steps)."""

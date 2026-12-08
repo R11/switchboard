@@ -445,6 +445,11 @@ then the same `cat > zz-lab.conf`, `scp` and `ssh ... install` lines as 11.2, an
 ### 11.4 The session and the bundle (both DreamPis)
 
 The plan is `--lab-plan full` (the default): S0-S8 at full length with step 2's measurements and the six S5 steps.
+
+With nobody at the consoles, add `--debug-remote` (and `--lab-loop N` on both helpers for N more sessions) to
+`LABARGS`: a menu that comes online is sent SBLINK by its helper (S6/S7's way back included), END goes back to the menu
+when a loop is left, and `python3 ~/sblab/helper/sbhelper.py ctl status|pad|load|menu` (as `pi`) drives the console.
+
 On each Saturn: the Satiator menu (or Aether), Online, **SBLINK**. After the summary screen, on each DreamPi:
 
 ```sh

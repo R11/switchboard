@@ -11,7 +11,9 @@ import socket
 import struct
 import subprocess
 import tempfile
+import sys
 import threading
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -241,6 +243,111 @@ class Ctl(unittest.TestCase):
         code, text = self.ctl_end(th, box)
         self.assertEqual(code, 0, text)
         self.assertEqual([b[0] for b in sent], [1, 1])
+
+
+class LabHooks(Ctl):
+    """--lab with --debug-remote (DebugRemote._lab, driven here with a stand-in Lab; the Server's own lab hooks stay
+    off): our menu back online is sent SBLINK; --lab-loop sends an ended session's SBLINK back to the menu and starts
+    the next session's Lab once its call is down."""
+
+    def lab(self, ended=False, stopped=None, phase=None, session=True):
+        s = types.SimpleNamespace(ended=ended, stopped=stopped) if session else None
+        return types.SimpleNamespace(session=s, sid=0x1234567, games=types.SimpleNamespace(phase=phase),
+                                     opts=types.SimpleNamespace(session=0x1234567), sb=sb,
+                                     log=types.SimpleNamespace(close=lambda: None))
+
+    def menu(self):
+        s, d, _ = self.call(0x5F | CAP_LOADS_DISCS | CAP_DEBUG, game=0, title=b"AETHER")
+        part = struct.pack(">I", LT_MATCH) + b"\x09LINK TEST"
+        s.sendall(sb.encode(sb.T_MY_GAMES, 2, bytes([1, 0, 1, 0, 1]) + part))
+        self.assertEqual(self.frames(s, d)[0][0], sb.T_OK)
+        return s, d
+
+    def poll(self, s, d, seq):
+        s.sendall(sb.encode(sb.T_POLL, seq, b"\x00\x00"))
+        return self.frames(s, d)[0]
+
+    def test_the_menu_back_online_is_sent_sblink(self):
+        s, d = self.menu()
+        lab = self.lab(session=False)
+        self.srv.debug._lab(lab)
+        self.assertFalse(self.srv.debug.jobs)                 # not before its first POLL
+        self.assertEqual(self.poll(s, d, 3)[0], sb.T_STATE)
+        self.srv.debug._lab(lab)
+        t, _, body = self.poll(s, d, 4)
+        self.assertEqual((t, body[:5]), (sb.T_LOAD, struct.pack(">IB", LT_MATCH, sb.LOAD_OWN)))
+        self.srv.debug._lab(lab)
+        self.assertEqual(self.poll(s, d, 5)[0], sb.T_STATE)  # once a HELLO
+
+    def test_not_while_a_game_step_loads_its_disc_or_the_session_is_over(self):
+        s, d = self.menu()
+        self.poll(s, d, 3)
+        for lab in (self.lab(phase="front"), self.lab(phase="game"), self.lab(ended=True),
+                    self.lab(stopped="why")):
+            self.srv.debug._lab(lab)
+            self.assertFalse(self.srv.debug.jobs, lab)
+        self.srv.helper.load = (LT_MATCH, sb.LOAD_OWN)         # the lab's own LOAD (lab_game's LINK phase) goes first
+        self.srv.debug._lab(self.lab(phase="link"))
+        self.assertFalse(self.srv.debug.jobs)
+        self.srv.helper.load = None
+        self.srv.debug._lab(self.lab(phase="link"))
+        self.assertEqual(self.srv.debug.jobs[0]["game"], LT_MATCH)
+
+    def test_lab_loop_goes_back_to_the_menu_then_starts_the_next_lab(self):
+        made = []
+        self.srv.debug.lab_loops, self.srv.debug.lab_attach = 2, lambda sbm, h, opts: made.append(opts)
+        s, d, _ = self.call(0x5F | CAP_LINKTEST | CAP_DEBUG, game=LT_MATCH, title=b"LINK TEST")
+        s.sendall(sb.encode(sb.T_LT_GO, 2, bytes([1, 0, 0])))
+        self.frames(s, d)
+        lab = self.lab(ended=True)
+        self.srv.debug._lab(lab)
+        self.srv.debug.pump()
+        p, got = sb.LtParser(), []
+        for _ in range(20):
+            self.srv.step(0.02)
+            try:
+                got += p.feed(s.recv(4096))
+            except BlockingIOError:
+                pass
+        self.assertIn(bytes([LTC_PAD, 1, 0, 0x0F, sb.PAD_COMBO_FIELDS]), [h for y, h, _ in got if y == sb.LT_CTRL])
+        self.srv.debug._lab(lab)
+        self.assertEqual(made, [])                            # SBLINK still on the call
+        s.close()
+        for _ in range(20):
+            self.srv.step(0.02)
+        self.srv.debug._lab(lab)
+        self.assertEqual(len(made), 1)
+        self.assertEqual((made[0].session, made[0].loop, self.srv.debug.lab_loops), (None, 1, 1))
+
+    def test_no_loop_without_lab_loop(self):
+        s, d, _ = self.call(0x5F | CAP_LINKTEST | CAP_DEBUG, game=LT_MATCH, title=b"LINK TEST")
+        s.sendall(sb.encode(sb.T_LT_GO, 2, bytes([1, 0, 0])))
+        self.frames(s, d)
+        self.srv.debug.lab_attach = lambda *a: self.fail("a new Lab")
+        self.srv.debug._lab(self.lab(ended=True))
+        self.assertFalse(self.srv.debug.jobs)
+
+
+class LabLoopHello(unittest.TestCase):
+    """lab_mode: a Lab of --lab-loop session k takes the lab peer's hello of session k only."""
+
+    def test_a_hello_from_another_loop_is_not_ours(self):
+        sys.path.insert(0, os.path.dirname(SUT))
+        import lab_mode
+        d = tempfile.mkdtemp()
+        try:
+            h = sb.Helper(os.path.join(d, "p.txt"))
+            opts = lab_mode.Options(dir=None, role="B", plan=[])
+            opts.loop = 1
+            lab = lab_mode.attach(sb, h, opts)
+            lab._on_peer(dict(op="hello", role="A", session="0ABCDEF", loop=0))
+            self.assertIsNone(lab.sid)
+            self.assertIsNone(lab.peer_state.get("hello"))
+            lab._on_peer(dict(op="hello", role="A", session="0ABCDEF", loop=1))
+            self.assertEqual(lab.sid, 0xABCDEF)
+            self.assertEqual(lab._hello()["loop"], 1)
+        finally:
+            shutil.rmtree(d)
 
 
 class Off(unittest.TestCase):

@@ -9491,6 +9491,9 @@ class DebugRemote:
         self.ready_t = 0.0                  # the next pad goes no earlier: the last one's hold, then CTL_GAP_S
         self.hello_t, self.hello_caps = None, 0
         self.clients = {}
+        self.menu_up = self.lab_loaded = False  # lab: our menu has polled since its HELLO; SBLINK was sent it
+        self.lab_loops, self.lab_loop_n, self.lab_looping = 0, 0, False    # --lab-loop: sessions still to run
+        self.lab_attach = None                  # lab_mode.attach, for the next session's Lab
         if os.path.exists(path):
             probe = socket.socket(socket.AF_UNIX)
             try:
@@ -9703,7 +9706,10 @@ class DebugRemote:
         """Control mode: the reply to one request, with a queued pad before it or a queued LOAD instead of STATE."""
         if ftype == T_HELLO:
             self.hello_t, self.hello_caps = self.clock(), c["call"].get("caps", 0)
+            self.menu_up = self.lab_loaded = False
             return reply
+        if ftype == T_POLL and not self.h.game and self.h.saturn_caps & CAP_LOADS_DISCS:
+            self.menu_up = True
         if not reply or not self.jobs or ftype == T_BYE:
             return reply
         job = self.jobs[0]
@@ -9729,6 +9735,8 @@ class DebugRemote:
             job = self.jobs.popleft()
             self._answer(job["sock"], "error: %s not delivered in %.0f s: no request from %s" %
                          (job["what"], CTL_WAIT_S, self.where()))
+        if getattr(self.h, "lab", None) is not None:  # lab mode hook (helper/lab_mode.py)
+            self._lab(self.h.lab)
         if not self.jobs or self._mode() != "linktest" or now < self.ready_t:
             return
         job = self.jobs[0]
@@ -9739,6 +9747,40 @@ class DebugRemote:
                 self._done(job, "sent in the link test stream")
             else:
                 self.ready_t = now + CTL_GAP_S      # the stream holds what it is sent (a lab window): look again
+
+    def _lab(self, lab):
+        """--lab with --debug-remote: our menu, back online with the session not over and no game step loading its
+        own disc (S6/S7's FRONT and GAME), is sent SBLINK; with --lab-loop, a session's END goes back to the menu and
+        the next session begins when SBLINK is back."""
+        s = lab.session
+        mode = self._mode()
+        if self.lab_looping:
+            if mode != "linktest":
+                self.lab_looping, self.lab_loops, self.lab_loop_n = False, self.lab_loops - 1, self.lab_loop_n + 1
+                old = lab.sid
+                lab.opts.session, lab.opts.loop = None, self.lab_loop_n
+                try:
+                    lab.log.close()
+                except (OSError, AttributeError):
+                    pass
+                self.lab_attach(lab.sb, self.h, lab.opts)
+                log.info("debug-remote lab: session %s over; loop %d begins when SBLINK is back (%d more after it)",
+                         "?" if old is None else "%07X" % old, self.lab_loop_n, self.lab_loops)
+            return
+        over = s is not None and (s.ended or s.stopped)
+        if over and s.ended and not s.stopped and self.lab_loops and self.lab_attach and mode == "linktest" and \
+                not self.jobs:
+            self.lab_looping = True
+            self.jobs.append(dict(kind="pad", pad=PAD_ABCS, fields=PAD_COMBO_FIELDS, sock=None, t=self.clock(),
+                                  what="lab loop: SBLINK back to the menu (A+B+C+START %d)" % PAD_COMBO_FIELDS))
+            return
+        if over or self.jobs or not self.menu_up or self.lab_loaded or self.h.load is not None or \
+                getattr(lab.games, "phase", None) in ("front", "game"):
+            return
+        game, title = self.resolve("SBLINK")
+        self.lab_loaded = True
+        self.jobs.append(dict(kind="load", game=game, why=LOAD_OWN, title=title, sock=None, t=self.clock(),
+                              what="lab: load %08X %s" % (game, title)))
 
     def next_due(self):
         if not self.jobs:
@@ -10310,6 +10352,8 @@ def build_parser():
                     help="S6/S7's recorded inputs: <id>.lsrec files (default: recordings/ in --lab-dir)")
     ap.add_argument("--lab-capture", default=os.environ.get("SBHELPER_LAB_CAPTURE", "auto"),
                     help="a packet capture for the session: auto (tcpdump if present), off, or an interface")
+    ap.add_argument("--lab-loop", type=int, metavar="N", default=int(os.environ.get("SBHELPER_LAB_LOOP", "0")),
+                    help="with --debug-remote: after END, run N more sessions (both helpers need the same N)")
     return ap
 
 
@@ -10361,6 +10405,10 @@ def main(argv=None):
             srv.close()
             return 1
         srv.helper.debug_caps = CAP_DEBUG
+        if a.lab:  # lab mode hook (helper/lab_mode.py)
+            srv.debug.lab_attach, srv.debug.lab_loops = lab_mode.attach, max(0, a.lab_loop)
+    elif a.lab_loop:
+        log.warning("--lab-loop needs --debug-remote (the console goes back to its menu by the remote pad): ignored")
     if srv.web:
         srv.web.theme = a.page_theme
     log.info("version %d listening on %s:%d pid %d; player file %s; links on UDP %d id %s room %s; lobby %s", VERSION,
