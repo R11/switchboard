@@ -84,6 +84,7 @@ class FakeDisc:
         dial_atd=1500,              # a DIAL's ATD -> CONNECT fields (None: not measured)
         dial_missed=0,              # the fields a DIAL's blocking modem I/O kept from the polled count
         end_window_short=0,         # END's window writes this many bytes less than were waiting (O3)
+        answered=None,              # callable() -> bool: a dial now reaches the helper (False: DreamPi not listening)
         sd_window_bytes=None,       # a window writes at most this many bytes of whole records (labsd.c: 8 x 2 KB)
         backlog=0,                  # bytes of BULK records waiting from the start of the session (earlier steps' logs)
         sdreq_after_window_s=0.2,   # after a window, the next SDREQ (records still waiting) comes this much later
@@ -805,6 +806,10 @@ class Client:
     def pump(self):
         d = self.disc
         now = d.clock()
+        if self.sock is None and d.connect_at is not None and now >= d.connect_at and not d.silent() and \
+                d.cfg.get("answered") and not d.cfg["answered"]():
+            d.log.append(("dial not answered", round(now, 3)))
+            d.connect_at = now + d.cfg["redial_s"]          # nobody listening: the disc dials again later
         if self.sock is None and d.connect_at is not None and now >= d.connect_at and not d.silent():
             self.sock = socket.create_connection(self.addr)
             self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)    # as the helper's side: no Nagle wait

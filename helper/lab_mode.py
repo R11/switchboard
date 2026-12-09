@@ -168,6 +168,8 @@ class Options:
         self.helper_file = kw.get("helper_file")
         self.ntp = kw.get("ntp")                        # callable() -> (offset, root distance, source[, jitter])
         self.service_cmd = kw.get("service_cmd")        # callable(mode) for the dreampi/wrapper switch, or None
+        self.listening = kw.get("listening", journal_listening)    # callable(mode, since) -> True/False/None
+        self.listen_poll_s = kw.get("listen_poll_s", 1.0)
         self.traces = kw.get("traces")                  # folder of line traces for S5 (lab_seats format)
         self.scale = kw.get("scale", 1.0)               # tests: every step length times this
         self.capture = kw.get("capture")                # callable(dir) -> stop callable, or None (tcpdump)
@@ -463,6 +465,12 @@ class Lab:
                     L.absent_since = self.clock() - (gone - 1.0)
         elif self.ltgo is not None and not self.stopped and self.helper.links is not None:
             self.helper.links.last_touch = self.clock()     # B before A's HELLO: waiting for the lab peer is activity
+        if getattr(self, "switch_hangup", False):
+            self.switch_hangup = False
+            if self.lt.active and self.lt.close_call:
+                self.lt.close_call("lab: the DreamPi service switches before the next DIAL", linger=False)
+            else:
+                lab_matrix.service_switch(self)
         lab_matrix.service_poll(self)       # a service switch running on its thread (S92161FE: 7 s in the loop)
         self.stamps.tick()
         self.seats.tick()
@@ -606,6 +614,8 @@ class Lab:
         the other helper has it, the other helper's comes from the host. IDENT waits for the lab peer (_peer_here)."""
         if step.probe == lw.P_IDENT and not self._peer_here():
             return False
+        if step.probe == lw.P_DIAL and not self._service_ready(step):
+            return False
         if step.probe == lw.P_SEAT and not self.seats.warm(step, self.session.session):
             return False            # S5's traces load first, a slice a pass; the barrier's "at" waits for them
         if not self._barrier(step, attempt):
@@ -613,6 +623,27 @@ class Lab:
         if lab_game.is_game(step):
             return self._game_plan_ready(step)
         return True
+
+    def _service_ready(self, step):
+        """A DIAL that wants the other DreamPi service: the switch is made first and the DIAL waits until DreamPi
+        listens again (0FF11EF: 7 of 7 first dials after a switch at the DIAL's own hang-up failed). The call ends for
+        the switch; the console redials by itself, and its DIAL goes out on that call."""
+        want = step.meta.get("service")
+        if not want or self.opts.service_cmd is None:
+            return True                 # no switch to make (the operator's setup is taken as right)
+        if getattr(self, "service_job", None) is not None or self.service_pending is not None:
+            return False
+        if want == self.service_mode:
+            return True
+        self.service_pending = want
+        self.pending_ctl = None
+        try:
+            os.remove(self.opts.ctl)    # the redial is answered plainly, never with the last DIAL's setup
+        except (OSError, TypeError):
+            pass
+        self.log.write("events", ev="service_before_dial", step=step.name, mode=want)
+        self.switch_hangup = True
+        return False
 
     def _peer_here(self):
         """Whichever console starts first waits for the other (labrun2; rehearsal 1, N8: A ran S0 before B's helper
@@ -872,6 +903,30 @@ def service_command(template):
         subprocess.run(shlex.split(template.replace("{action}", action)), check=True, timeout=120,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return run
+
+
+def journal_listening(mode, since):
+    """True once the unit DreamPi runs as (mode: "dreampi", or the lab's "wrapper") logged `<LISTENING>` since `since`
+    (epoch s); None when its journal cannot be read."""
+    import shutil
+    import subprocess
+    exe = shutil.which("journalctl")
+    if not exe:
+        return None
+    unit = "sb-lab-dreampi" if mode == "wrapper" else "dreampi"
+
+    def read(*args):
+        try:
+            out = subprocess.run([exe, "--no-pager", "-q", "-o", "cat", "-u", unit] + list(args),
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return None if out.returncode else out.stdout
+    got = read("--since", "@%d" % int(since))
+    if got and b"<LISTENING>" in got:
+        return True
+    # a user who cannot read the unit's journal sees none of it: unknown, not "not yet"
+    return False if got or read("-n", "1", "-u", "dreampi", "-u", "sb-lab-dreampi") else None
 
 
 def tcpdump_capture(spec):

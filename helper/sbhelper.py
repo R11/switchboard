@@ -10070,9 +10070,9 @@ class Server:
         c = self.conn
         return bool(c and c["mode"] == "linktest" and self._send(c, data))
 
-    def _lt_close(self, why):
+    def _lt_close(self, why, linger=True):
         if self.conn and self.conn["mode"] == "linktest":
-            self._close(why, linger=True)
+            self._close(why, linger=linger)
 
     def _linger_end(self, sock):
         if self.helper.lab:  # lab mode hook (helper/lab_mode.py): after a BYE, the line is down when the far end closes (L8)

@@ -373,6 +373,10 @@ DreamPi helper are covered; both installs are a **systemd drop-in** on the helpe
 the play helper again. The lab's answer wrapper (`helper/lab/dreampi_lab.sh`, for S0's modem probe and the S2/S3 dials)
 runs only while the helper asks for it (`--lab-service-cmd`), as a transient unit that always starts `dreampi.service`
 again. The DreamPi's `pi` user needs password-less `sudo` for it (Raspberry Pi OS's default); check with `sudo -n true`.
+A DIAL that needs the other service has the switch made first: the helper ends the call, switches, and sends the DIAL
+only once DreamPi's journal says `<LISTENING>` (the console redials by itself in between). `pi` must be able to read
+that journal (`journalctl -u dreampi -n 1` shows a line; Raspberry Pi OS's `adm` group); without it each switch waits
+60 s instead.
 
 ### 11.0 A Satiator card on switchboard's own front
 

@@ -59,6 +59,8 @@ HOLD = dict(start_bps=960, step_bps=528, steps=6, fields_per_step=720, most=48, 
 # every console stops at (None: the recording's end). S6 stops 1800 frames (30 s) past 7DCCCA07's split at 4160. The
 # budget covers the front's return, two disc loads, the game and linktest's return.
 EXIT_BUDGET = {6: 480, 7: 360}
+LISTEN_MAX_S = 180.0        # after a service switch, DreamPi's `<LISTENING>` is waited for this long at most ...
+LISTEN_UNKNOWN_S = 60.0     # ... or this long when its journal cannot be read
 GAMES = {6: "SBWH4", 7: "SBBOMB"}
 RECORDINGS = {6: "SBWH4", 7: "SBBOMB"}
 STOP_FRAME = {6: 4160 + 1800, 7: None}
@@ -274,13 +276,34 @@ def service_switch(lab):
         _service_done(lab, want)
         return
     box = {}
+    listening = getattr(lab.opts, "listening", None)
+    poll = getattr(lab.opts, "listen_poll_s", 1.0)
 
     def run():
+        since = time.time()
         try:
             cmd(want)
             box["ok"] = True
         except Exception as e:      # noqa: BLE001
             box["error"] = str(e)
+        if listening is None:
+            return
+        t0 = time.monotonic()
+        while True:                 # DreamPi's startup to `<LISTENING>`: 35-57 s on our Pis (#20, 0FF11EF)
+            try:
+                heard = listening(want, since - 1)
+            except Exception:       # noqa: BLE001
+                heard = None
+            waited = time.monotonic() - t0
+            if heard:
+                box["listening"] = round(waited, 1)
+                return
+            if heard is None and waited >= LISTEN_UNKNOWN_S or waited >= LISTEN_MAX_S:
+                box["listening"] = None
+                box["listen_why"] = "no journal: waited %.0f s" % waited if heard is None else \
+                    "no <LISTENING> in %.0f s" % waited
+                return
+            time.sleep(poll)
     th = threading.Thread(target=run, name="lab-service", daemon=True)
     lab.service_job = (want, th, box)
     th.start()
@@ -294,10 +317,11 @@ def service_poll(lab):
         return
     lab.service_job = None
     want, _, box = job
+    heard = dict(listening_s=box.get("listening"), listen_why=box.get("listen_why"))
     if box.get("ok"):
-        lab.log.write("events", ev="service", mode=want, done=True)
+        lab.log.write("events", ev="service", mode=want, done=True, **heard)
     else:
-        lab.log.write("events", ev="service", mode=want, done=False, error=box.get("error"))
+        lab.log.write("events", ev="service", mode=want, done=False, error=box.get("error"), **heard)
     _service_done(lab, want)
 
 

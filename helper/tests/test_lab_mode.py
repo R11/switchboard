@@ -202,6 +202,62 @@ class Session(LabCase):
         self.assertEqual(svc[:3], ["wrapper", "dreampi", "wrapper"])
 
 
+class Listening(LabCase):
+    def test_a_dial_after_a_service_switch_goes_out_once_dreampi_listens(self):
+        """#20 (0FF11EF, A): 7 of 7 first-attempt dial failures came right after a DreamPi service switch, 0 on dials
+        with none: DreamPi's startup takes ~35-57 s to `<LISTENING>`, and the switch ran at the DIAL's own hang-up,
+        2 s before its dial. A DIAL that needs the other service has the switch made first (the call ends, the
+        console redials once DreamPi listens), and goes out only once DreamPi listens."""
+        switches = []
+        listen_s = 40.0
+
+        def service(mode):
+            switches.append((mode, self.clock.t))
+
+        def listening(mode, since):
+            return bool(switches) and self.clock.t >= switches[-1][1] + listen_s
+
+        def answered():                 # a dial reaches DreamPi only while it listens (and not mid-switch)
+            return not switches or self.clock.t >= switches[-1][1] + listen_s
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT),
+                lab_matrix._dial("S1 dial default", 1, "default", "S1-default", "dreampi"),
+                lab_matrix._dial("S2 dial ec_off #1", 2, "ec_off", "S2-ec_off-1", "wrapper"),
+                lab_matrix._dial("S2 dial ec_off #2", 2, "ec_off", "S2-ec_off-2", "wrapper"),
+                lab_matrix._dial("S8 dial default", 8, "default", "S8-default", "dreampi"),
+                ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
+        b = self.bench(plan=plan, cfg=disc_cfg(answered=answered), service_cmd=service, listening=listening,
+                       listen_poll_s=0.0)
+        self.assertTrue(self.run_until(ended(b), 900, dt=0.01), b.outcomes())
+        self.assertEqual([(n, a, o) for n, a, o in b.outcomes()],
+                         [(s.name, 0, "done") for s in plan], b.outcomes())
+        self.assertEqual([m for m, _ in switches], ["dreampi", "wrapper", "dreampi"])
+        sent = {e["step"]: e["h"] / 1e9 for e in b.events() if e.get("ev") == "step"}
+        for (mode, t), name in zip(switches, ("S1 dial default", "S2 dial ec_off #1", "S8 dial default")):
+            self.assertGreaterEqual(sent[name], t + listen_s, (name, mode, t))
+        dials = [x[2] for x in b.disc.log if x[:2] == ("hangup", "dial")]
+        missed = [x[1] for x in b.disc.log if x[0] == "dial not answered"]
+        self.assertEqual(len(dials), 4)
+        for t in dials:                                     # each DIAL's own redial is answered the first time
+            self.assertFalse([m for m in missed if abs(m - (t + 6.0)) < 0.5], (t, b.disc.log))
+
+
+    def test_listening_is_read_from_the_units_journal_and_unknown_when_it_cannot_be(self):
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        for body, want in (('case "$*" in *sb-lab-dreampi*--since*) echo "Starting dcvoip"; echo "<LISTENING>";; '
+                            '*) echo x;; esac', (True, False)),
+                           ('case "$*" in *--since*) echo "Starting dcvoip";; *) echo x;; esac', (False, False)),
+                           ('exit 0', (None, None))):
+            p = os.path.join(d, "journalctl")
+            with open(p, "w") as f:
+                f.write("#!/bin/sh\n%s\n" % body)
+            os.chmod(p, 0o755)
+            with mock.patch.dict(os.environ, {"PATH": d}):
+                got = (lab_mode.journal_listening("wrapper", 1e9), lab_mode.journal_listening("dreampi", 1e9))
+            self.assertEqual(got, want, body)
+
+
 class Drain(LabCase):
     def test_the_sd_backlog_is_drained_below_64_kb_before_the_next_step(self):
         """#20 (0FF11EF, A): `sdreq pending 151128` at the start of S5 10 seats fixed 12: 151 KB of records left over
