@@ -33,16 +33,23 @@ Recordings are lsrec files named <id>.lsrec in --lab-recordings. Only the host r
 """
 
 import logging
+import math
 import os
 
 import labwire as lw
 
 FRONT, GAME, LINK = "front", "game", "link"    # the phases: load the game, the game, load the link test disc
 INFO_EVERY_S = 1.0
-GAME_MIN_FPS = 36.0         # the slowest console rate a game step is planned for (rehearsal 3: the pair ran 36-60)
-GAME_OVERHEAD_S = 60.0      # the front's return, the two disc loads and linktest's return, at the least
+GAME_FPS = 30.0             # the lockstep rate a game step is planned for (below SBBOMB's ~33 on two Saturns)
+GAME_OVERHEAD_S = 120.0     # the front's return and the two disc loads (~60 s), linktest's return and redial (~48 s)
+EXIT_BUDGET_MAX = 900       # a recording that needs longer is refused: record a short one
 REPLAY_WAIT_S = 60.0        # an EXIT step waits this long, once linktest is back, for the lab peer's replay check
 REPLAY_RESEND_S = 1.0
+
+
+def exit_budget(hold):
+    """A game step's budget in seconds for `hold` frames of play."""
+    return int(math.ceil(hold / GAME_FPS + GAME_OVERHEAD_S))
 
 
 def rec_path(lab, rec):
@@ -135,13 +142,15 @@ class Games:
             if why is None:
                 stop = m.get("stop")
                 hold = frames if stop is None else min(stop, frames)
-                need = hold / GAME_MIN_FPS + GAME_OVERHEAD_S
-                if need > step.budget:
-                    # rehearsal 3: full SBBOMB matches (34,506 and 50,213 frames) against S7's 360 s could only time
-                    # out after the EXIT; say so before it, on both consoles
+                need = exit_budget(hold)
+                cap = EXIT_BUDGET_MAX if m.get("auto_budget") else step.budget
+                plan["budget"] = max(step.budget, need) if m.get("auto_budget") else step.budget
+                if need > cap:
+                    # rehearsal 3: full SBBOMB matches (34,506 and 50,213 frames) could only time out after the EXIT;
+                    # say so before it, on both consoles
                     why = "recording %s plays %d frames: %d s at %d fps with the front and the loads, past the " \
                           "step's %d s budget: record a short one (notes/lab-runbook.md, Recordings)" % (
-                              path, hold, need, GAME_MIN_FPS, step.budget)
+                              path, hold, need, GAME_FPS, cap)
                 me = (self.lab.helper.links.local.get("name") or "").upper()
                 plan.update(game_id="%08X" % gid, seats=[me, (peer.name or "").upper()], pad=width, frames=frames,
                             hold=hold, delay=int(m.get("delay") or delay or sb.LS_DELAY), path=path,
@@ -490,6 +499,8 @@ class Games:
             return
         plan = self.lab.take_game_plan(run.step)
         run.helper["plan"] = {k: v for k, v in plan.items() if k != "op"}
+        if plan.get("budget"):
+            run.budget = int(plan["budget"])
         if not self.begin(plan):
             run.skip = plan.get("skip") or "no game"
 

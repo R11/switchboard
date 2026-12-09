@@ -205,10 +205,10 @@ had, and stop `fakemm` (Ctrl-C in its terminal).
 
 ## 9. Recordings for S6 and S7 (before the run; Mac and MiSTer, lab mode off)
 
-S6 replays `SBWH4.lsrec` to frame 5,960 within 480 s; S7 replays all of `SBBOMB.lsrec` within 360 s. The lab host
-refuses a recording that cannot play within its step's budget at 36 fps plus 60 s for the loads, so S7 takes a short
-one: **one round of 1:00**, about 6,000 frames with the menus (at most 10,800). A full match (34,506 or 50,213 frames)
-does not fit.
+S6 replays `SBWH4.lsrec` to frame 5,960; S7 replays all of `SBBOMB.lsrec`. Each step's budget is the frames at 30 fps
+plus 120 s for the loads and the return (at least 480 s for S6, 360 s for S7); the lab host refuses a recording that
+needs more than 900 s, so S7 takes a short one: **one round of 1:00**, about 6,000 frames with the menus (at most
+23,400). A full match (34,506 or 50,213 frames) does not fit.
 
 **This pin's recordings are R11's** (#20, 2026-12-07 23:22Z), made on main 2212266's discs, each replayed twice
 identically with its seed: gist `0aa4309098d9734f8404701d6b00d181`, SBWH4 `32EDF8AD` (session 2C0E884B, seed

@@ -125,6 +125,7 @@ class Run:
         self.result = None          # the decoded probe body ({} when none)
         self.raw_until = None
         self.deadline = None
+        self.budget = step.budget   # a game step's comes from the host's plan (lab_game)
         self.params = dict(step.params)
         self.helper = {}            # the helper's own records for this step (the checker reads them)
         self.outcome = None
@@ -338,8 +339,8 @@ class Session:
         # left and its later IDENTs never ended.
         if r.step.probe == lw.P_EXIT:
             r.state = "away"            # (its SD window,) BYE, the game, then the disc again: done when it calls back
-            r.deadline = self.port.now() + r.step.budget
-            self._log("away", step=r.step.name, budget=r.step.budget)
+            r.deadline = self.port.now() + r.budget
+            self._log("away", step=r.step.name, budget=r.budget)
             if m["flags"] & lw.ACK_SD:
                 self._grant(r.seq, self.sd_window_ms if self.satiator else 0)
             return
@@ -503,7 +504,7 @@ class Session:
             self._finish(r, SKIPPED, r.skip)
             return
         self._log("step", step=step.name, sstep=step.sstep, probe=lw.PROBES[step.probe], seq=r.seq, attempt=attempt,
-                  params=_jsonable(r.params), budget=step.budget, meta=step.meta)
+                  params=_jsonable(r.params), budget=r.budget, meta=step.meta)
         self._send_blobs(r)
         if not self._draining(r, self.port.now()):
             self._send_step(r)
@@ -525,7 +526,7 @@ class Session:
     def _send_step(self, r):
         hs = self.port.hstamp()
         pkt = lw.step(self.session, r.seq, r.step.sstep, r.step.probe, r.attempt, hs,
-                      min(0xFFFF, int(r.step.budget)), encode_params(r.step.probe, r.params))
+                      min(0xFFFF, int(r.budget)), encode_params(r.step.probe, r.params))
         if self._send(pkt, idle=r.sent_t is None):
             if r.sent_t is not None:
                 r.helper["step_resends"] = r.helper.get("step_resends", 0) + 1

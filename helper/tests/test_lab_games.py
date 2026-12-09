@@ -15,6 +15,8 @@ import test_lab_mode as tl  # noqa: E402
 
 sb, lw, ls = tl.sb, tl.lw, tl.ls
 import fake_front  # noqa: E402
+import lab_game  # noqa: E402
+import lab_matrix  # noqa: E402
 import lab_seats  # noqa: E402
 
 SES = tl.SES
@@ -37,9 +39,12 @@ def ident():
     return ls.Step("S0 IDENT", 0, lw.P_IDENT)
 
 
-def game(sstep, disc, rec, stop, budget=120):
+def game(sstep, disc, rec, stop, budget=300, auto=False):
+    m = dict(sync=True, game=disc, rec=rec, stop=stop)
+    if auto:
+        m["auto_budget"] = True
     return ls.Step("S%d EXIT to %s" % (sstep, disc), sstep, lw.P_EXIT, dict(why=sstep), budget=budget,
-                   expect_drop=True, retry="end", meta=dict(sync=True, game=disc, rec=rec, stop=stop))
+                   expect_drop=True, retry="end", meta=m)
 
 
 def line(name, sstep, fields=240):
@@ -256,7 +261,7 @@ class Games(tl.LabCase):
     def test_a_recording_too_long_for_its_steps_budget_is_refused_before_the_exit(self):
         """Rehearsal 3: R11's SBBOMB recordings were full matches, 50,213 and 34,506 frames: 10-23 minutes at the
         pair's 36-60 fps, against S7's 360 s, so S7 could only time out. S7 plays a short recording (one 1:00 round,
-        notes/lab-runbook.md); one that cannot play within the step's budget at GAME_MIN_FPS, with GAME_OVERHEAD_S for
+        notes/lab-runbook.md); one that cannot play within the step's budget at GAME_FPS, with GAME_OVERHEAD_S for
         the front and the loads, is refused on both consoles before EXIT, saying so. A short one runs."""
         long_rec, short_rec = rows(20000), rows(3000, salt=4)
         a, b = self.pair(lambda: [ident(), game(7, "SBBOMB", "LONG", None, budget=360),
@@ -269,6 +274,36 @@ class Games(tl.LabCase):
         why = a.lab.session.history[1].why
         self.assertIn("20000 frames", why)
         self.assertIn("record a short one", why)
+
+    def test_every_exit_budget_covers_its_game_at_the_measured_rate_with_loads_and_return(self):
+        """#20 (0FF11EF, A): S7 failed "the console did not call back" at 03:00:38, exactly its 360 s budget, while
+        SBBOMB's replay of 9,127 bundles ran in lockstep at ~33 frames/s on the two Saturns (~273 s), after ~60 s of
+        loads, with ~45 s of return and redial still to come. The full plan's EXIT budgets come from the recording's
+        length at the game's rate, plus the loads and the return, never a fixed number."""
+        measured = {"SBWH4": 30.0, "SBBOMB": 33.0}     # frames/s: WH is a 30 Hz game; SBBOMB on hardware (0FF11EF)
+        loads_s, return_s = 60.0, 48.0                 # 0FF11EF S7: step 02:54:38 -> GO 02:55:38; END -> back 48 s
+        frames = {"SBWH4": 7950, "SBBOMB": 9127}       # the pinned recordings' lengths
+        exits = [s for s in lab_matrix.plan(None, "full", SES) if s.probe == lw.P_EXIT]
+        self.assertEqual(len(exits), 2)
+        for s in exits:
+            g = s.meta["game"]
+            hold = frames[g] if s.meta["stop"] is None else min(s.meta["stop"], frames[g])
+            need = hold / measured[g] + loads_s + return_s
+            self.assertTrue(s.meta.get("auto_budget"), s.name)
+            self.assertGreaterEqual(lab_game.exit_budget(hold), need, s.name)
+            self.assertLessEqual(lab_game.exit_budget(hold), lab_game.EXIT_BUDGET_MAX, s.name)
+
+    def test_the_hosts_budget_from_the_recording_is_both_consoles_deadline(self):
+        """The plan's budget is a floor; the host derives the step's own from its recording and sends it with the game
+        plan, so B (which has no recording) waits as long as A."""
+        def plan():
+            return [ident(), game(6, "SBWH4", "WH", 120, budget=70, auto=True)]
+        a, b = self.pair(plan, {"WH": rows(300)}, ca=dict(front_s=(95.0, 3.0)))
+        self.both_end(a, b, 600)
+        for x in (a, b):
+            ex = [r for r in x.lab.session.history if r.step.probe == lw.P_EXIT]
+            self.assertEqual([(r.attempt, r.outcome) for r in ex], [(0, "done")], x.outcomes())
+            self.assertEqual(ex[0].helper["plan"]["budget"], lab_game.exit_budget(120))
 
     def test_the_stop_frame_is_honoured_on_both_consoles(self):
         data = rows(600)
@@ -286,9 +321,9 @@ class Games(tl.LabCase):
 
     def test_a_front_that_does_not_come_back_is_logged_and_retried_at_the_end(self):
         def plan():
-            return [ident(), game(6, "SBWH4", "WH", 120, budget=70), line("S7 A/A line", 7),
+            return [ident(), game(6, "SBWH4", "WH", 120, budget=150), line("S7 A/A line", 7),
                     ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
-        a, b = self.pair(plan, {"WH": rows(300)}, ca=dict(front_s=(95.0, 3.0)))
+        a, b = self.pair(plan, {"WH": rows(300)}, ca=dict(front_s=(200.0, 3.0)))
         self.both_end(a, b, 900)
         for x in (a, b):
             got = [(n, at, o) for n, at, o in x.outcomes() if not n.startswith("S0")]

@@ -153,7 +153,7 @@ def plan(lab, which, session):
             steps.append(ls.Step("S%d EXIT to %s" % (sstep, GAMES[sstep]), sstep, lw.P_EXIT, dict(why=sstep),
                                  budget=EXIT_BUDGET[sstep], expect_drop=True, retry="end",
                                  meta=dict(sync=True, game=GAMES[sstep], rec=RECORDINGS[sstep],
-                                           stop=STOP_FRAME[sstep])))
+                                           stop=STOP_FRAME[sstep], auto_budget=True)))
     # S8: the A/A control again on the untouched service, then END
     d = _dial("S8 dial default", 8, "default", "S8-default", "dreampi")
     steps += [d, _line("S8 A/A line", 8, f(AA_FIELDS), meta=dict(aa="S8"), lead=d),
