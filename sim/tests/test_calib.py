@@ -13,6 +13,9 @@ class Calib(unittest.TestCase):
         self.assertIn("S0FF11EF", p["provenance"]["session"])
         self.assertFalse(p["split"]["supported"])
         self.assertAlmostEqual(p["modem"]["A"]["rtt_ms"]["p50"], 121.6)
+        self.assertAlmostEqual(p["modem"]["B"]["rtt_ms"]["p50"], 129.0)      # B's own A/A lines, measured
+        self.assertIn("B0FF", p["provenance"]["source_B"])
+        self.assertIn("variation_ms", p["split"])
 
     def test_its_scenario_runs_both_models(self):
         sc = calib.scenario(2)
