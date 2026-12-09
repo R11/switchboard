@@ -868,7 +868,7 @@ def service_command(template):
 
     def run(mode):
         action = "start" if mode == "wrapper" else "stop"
-        subprocess.run(shlex.split(template.replace("{action}", action)), check=True, timeout=60,
+        subprocess.run(shlex.split(template.replace("{action}", action)), check=True, timeout=120,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return run
 

@@ -9,6 +9,14 @@ set -eu
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${SB_LAB_DIR:-/run/sb-lab}"
 USER_="${SB_LAB_USER:-pi}"
+STOP_S="${SB_LAB_STOP_S:-30}"
+# A stop that hangs (dreampi with a call up held one for 72 min) is killed and stopped again; nothing waits unbounded.
+stop_unit() {
+    timeout "$STOP_S" systemctl stop "$1" && return 0
+    echo "lab: $1 did not stop in $STOP_S s; killing it" >&2
+    systemctl kill -s KILL "$1" || true
+    timeout "$STOP_S" systemctl stop "$1"
+}
 case "${1:-}" in
 start)
     max="${2:-7200}"
@@ -24,15 +32,15 @@ start)
     for kv in $(systemctl show -p Environment --value dreampi.service); do
         case "$kv" in SB_DREAMPI=*|SB_ANSWER_CODES=*) passed="$passed --setenv=$kv" ;; esac
     done
-    systemctl stop dreampi.service
+    stop_unit dreampi.service || { echo "lab: dreampi.service did not stop; not starting the lab" >&2; exit 1; }
     # shellcheck disable=SC2086
-    systemd-run --unit=sb-lab-dreampi --collect -p "RuntimeMaxSec=$max" \
-        -p "ExecStopPost=/bin/systemctl start dreampi.service" \
+    systemd-run --unit=sb-lab-dreampi --collect -p "RuntimeMaxSec=$max" -p "TimeoutStopSec=$STOP_S" \
+        -p "ExecStopPost=/bin/systemctl --no-block start dreampi.service" \
         --setenv="SB_LAB_CTL=$DIR/ctl.json" --setenv="SB_LAB_OUT=$DIR/out.jsonl" --setenv="SB_LAB_UID=$uid" $passed \
         /usr/bin/env python "$HERE/dreampi_lab.py" --no-daemon \
         || { echo "lab: the lab unit did not start; starting dreampi.service again" >&2
-             systemctl start dreampi.service; exit 1; } ;;
-stop)   systemctl stop sb-lab-dreampi.service ;;
+             systemctl --no-block start dreampi.service; exit 1; } ;;
+stop)   stop_unit sb-lab-dreampi.service ;;
 status) systemctl --no-pager status sb-lab-dreampi.service dreampi.service || true ;;
 *)      echo "usage: $0 start [max_seconds] | stop | status" >&2; exit 2 ;;
 esac

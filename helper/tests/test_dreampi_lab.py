@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import textwrap
+import time
 import types
 import unittest
 
@@ -314,9 +315,14 @@ class Runner(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d)
         log = os.path.join(d, "calls").replace(os.sep, "/")
         open(log, "w").close()
+        hang = opt.get("hang", "")          # a unit whose stop hangs until it is killed (with a call up, #20)
         stubs = {
             "systemctl": ('case "$1" in is-active) exit %d ;; show) echo "%s"; exit 0 ;; esac\n'
-                          'echo "systemctl $*" >> "%s"\n' % (0 if opt.get("active") else 3, opt.get("env", ""), log)),
+                          'echo "systemctl $*" >> "%s"\n'
+                          'if [ "$1" = kill ]; then touch "%s.killed"; fi\n'
+                          'if [ "$1 $2" = "stop %s" ] && [ ! -e "%s.killed" ]; then exec sleep 30; fi\n'
+                          % (0 if opt.get("active") else 3, opt.get("env", ""), log, log, hang, log)),
+            "timeout": 'exec perl -e \'alarm shift; exec @ARGV or exit 127\' "$@"\n',
             "systemd-run": 'echo "systemd-run $*" >> "%s"\nexit %d\n' % (log, opt.get("systemd_run", 0)),
             "chown": 'echo "chown $*" >> "%s"\n' % log,
             "id": 'echo 1000\n',
@@ -328,8 +334,11 @@ class Runner(unittest.TestCase):
             os.chmod(p, 0o755)
         import subprocess
         sh = os.path.join(os.path.dirname(HERE), "lab", "dreampi_lab.sh")
-        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], SB_LAB_DIR=os.path.join(d, "lab").replace(os.sep, "/"))
-        rc = subprocess.call(["sh", sh] + list(args), env=env)
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], SB_LAB_DIR=os.path.join(d, "lab").replace(os.sep, "/"),
+                   SB_LAB_STOP_S="1")
+        t0 = time.monotonic()
+        rc = subprocess.call(["sh", sh] + list(args), env=env, timeout=25)
+        self.secs = time.monotonic() - t0
         with open(log) as f:
             return rc, [c for c in f.read().splitlines() if not c.startswith("chown ")]
 
@@ -352,16 +361,36 @@ class Runner(unittest.TestCase):
         self.assertEqual(calls[0], "systemctl stop dreampi.service")
         self.assertTrue(calls[1].startswith("systemd-run --unit=sb-lab-dreampi"))
         self.assertIn("RuntimeMaxSec=600", calls[1])
-        self.assertIn("ExecStopPost=/bin/systemctl start dreampi.service", calls[1])
+        self.assertIn("ExecStopPost=/bin/systemctl --no-block start dreampi.service", calls[1])
         self.assertIn("dreampi_lab.py --no-daemon", calls[1])
         self.assertIn("--collect", calls[1])             # a timed-out unit does not block the next start
         self.assertEqual(len(calls), 2)
+
+    def test_a_dreampi_that_hangs_on_stop_is_killed_within_the_bound(self):
+        """#20 (B, 2026-12-09): `systemctl restart dreampi` with a call up hung ~72 min. Every stop is bounded
+        (SB_LAB_STOP_S), then the unit is killed and stopped again."""
+        rc, calls = self.run_sh("start", "600", hang="dreampi.service")
+        self.assertEqual(rc, 0)
+        self.assertLess(self.secs, 10)
+        self.assertEqual(calls[:3], ["systemctl stop dreampi.service", "systemctl kill -s KILL dreampi.service",
+                                     "systemctl stop dreampi.service"])
+        self.assertTrue(calls[3].startswith("systemd-run --unit=sb-lab-dreampi"))
+
+    def test_the_lab_unit_stops_within_a_bound_and_never_waits_on_dreampis_start(self):
+        rc, calls = self.run_sh("stop", hang="sb-lab-dreampi.service")
+        self.assertEqual(rc, 0)
+        self.assertLess(self.secs, 10)
+        self.assertEqual(calls, ["systemctl stop sb-lab-dreampi.service", "systemctl kill -s KILL sb-lab-dreampi.service",
+                                 "systemctl stop sb-lab-dreampi.service"])
+        rc, calls = self.run_sh("start", "600")
+        self.assertIn("ExecStopPost=/bin/systemctl --no-block start dreampi.service", calls[1])
+        self.assertIn("TimeoutStopSec=", calls[1])
 
     def test_a_unit_that_does_not_start_starts_dreampi_again(self):
         rc, calls = self.run_sh("start", systemd_run=1)
         self.assertNotEqual(rc, 0)
         self.assertIn("RuntimeMaxSec=7200", calls[1])
-        self.assertEqual(calls[-1], "systemctl start dreampi.service")
+        self.assertEqual(calls[-1], "systemctl --no-block start dreampi.service")
 
 
 if __name__ == "__main__":
