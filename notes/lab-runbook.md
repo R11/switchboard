@@ -465,3 +465,23 @@ scp "$PI:sblab/lab-*.tar.gz" "$LAB/"
 ```
 
 then the undo (11.2 or 11.3), and post the bundles and the Satiator cards' `aether/LAB/S*.LAB` unchanged.
+
+### 11.5 Agent notes (the two homes' agents, over the helpers' own link)
+
+Any helper of this branch, lab mode or not, passes text to the helpers it is linked to: the lab peer while a lab session
+names one, else every linked helper. Each note is resent each second until acked (10 tries), kept once, at most 1024
+bytes of UTF-8 on one line. The files sit beside the state file (`sbhelper_state.json`; for 11.2/11.3
+`/home/pi/sblab/helper/`); run as `pi`.
+
+```sh
+# send: with --debug-remote, over the ctl socket (the answer names its id and who it went to)
+ssh $PI 'python3 ~/sblab/helper/sbhelper.py ctl note "B: SBLINK up, waiting at S0"'
+# send without the ctl socket: append one line per note
+ssh $PI 'echo "B: SBLINK up, waiting at S0" >> ~/sblab/helper/note.out'
+# read: one "<UTC time> <from> <text>" line per note received ("from" is the player name, /A or /B in a lab)
+ssh $PI 'tail -n 20 ~/sblab/helper/note.in'
+# or the journal: "note from X: ...", and "note N acked by X" / "no ack from X" for ours
+ssh $PI "journalctl -u $UNIT --no-pager | grep -E 'note (from|[0-9]+ acked)|no ack from'"
+```
+
+A helper older than this branch ignores notes (the sender gives up after 10 tries and says so in its journal).
