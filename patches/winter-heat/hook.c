@@ -53,7 +53,7 @@ struct per {                        /* SGL PerDigital */
 /* bss in the IP's security code and AIP (hook.ld), zeroed by hook_boot. */
 static struct {
     unsigned char off, ready;                          /* off: always 0, the callback's frame flag in a session */
-    unsigned short f_any, f_last, f_prev;              /* this console's port 1 since the last step, per field */
+    unsigned short f_any;                              /* this console's port 1 at every field since the last step */
     unsigned long seed, fc, f109;
     unsigned short held[PLAYERS];
     struct per tab[PER_N + 1];                         /* [0]: a player with no pad reads record -1 */
@@ -199,10 +199,11 @@ void synch_step(unsigned long caller, unsigned long sp)
         phase_ring[S.run & 63] = h;
     }
 #endif
-    S.local = G.f_last | ((G.f_any & ~G.f_last & ~S.up_pad) & 0x0700);
-    if (B(FPF) > 1)
-        S.local |= (((unsigned int)G.f_prev ^ G.f_last) >> 8) & F1;
-    G.f_any = G.f_prev = G.f_last;
+    /* SGL refreshes its record after a frame's last vblank-in: read here, it is the pad both fields of the next frame
+       would sample. A C B seen only at a vblank-in since the last step go up too. */
+    n = digital((const volatile struct per *)SGL_TABLE);
+    S.local = (unsigned short)n | ((G.f_any & ~n & ~S.up_pad) & 0x0700);
+    G.f_any = (unsigned short)n;
     ls_next();
     if (!S.seats) {
         disarm();
@@ -261,11 +262,8 @@ void hook_vbl(void)
 {
     const volatile struct per *p = (const volatile struct per *)SGL_TABLE;
 
-    if (S.armed) {
-        G.f_prev = G.f_last;
-        G.f_last = digital(p);
-        G.f_any |= G.f_last;
-    }
+    if (S.armed)
+        G.f_any |= digital(p);
     if (!ls_waiting())
         VBL_CB();
 }
