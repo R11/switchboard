@@ -96,6 +96,8 @@ One local call, two modes, switched by the helper:
 - **Back to the Satiator menu.** A Satiator boots the same image again on Reset, so a game disc's
   panel has "Back to the Satiator menu" (not on a MiSTer): BYE (the helper ends the call), then
   libsatiator's `s_reset_to_satiator` with bounded waits (`satret.c`). The menu dials the helper.
+  A helper run with `--keep-line` says so in WELCOME; the disc then sends BYE reason 2 and no `ATH0`,
+  and the menu re-attaches on the same call.
 - **Game redial.** The record's redial pointers (+0x1C master, +0x2C slave) get
   `ATS91=15S92=15DT<code>` / the wait init plus `DT<code>`. A driver that loses carrier mid-game
   then redials the helper. A local call that drops mid-game holds the patch (150 s) and the peer's
@@ -238,7 +240,7 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 |---|---|---|---|
 | 01 | S->H | HELLO | ver u8, caps u32, game u32, title len+bytes (<=24) |
 | 02 | H->S | WELCOME | ver u8, caps u32, name len+bytes (0 = none stored), patch_was u32 (game left on re-attach, 0 if none); to version 5, then pending game u32 and partner name len+bytes if a start is agreed and waiting for a disc |
-| 03 | S->H | BYE | reason u8 (local call ending) |
+| 03 | S->H | BYE | reason u8 (local call ending); 2: back to the menu on this call (only to a helper whose WELCOME has caps 0x20000, `--keep-line`: it keeps the call for the menu's HELLO) |
 | 10 | S->H | SET_NAME | name len+bytes (1-12 of `A-Z 0-9 space . ! ? _ -`) -> OK/ERROR |
 | 11 | S->H | MY_GAME | game u32, title len+bytes; a different game ends a pending start (the same game, sent after HELLO, does not) |
 | 12 | S->H | POLL | empty (before version 5), or page start u8, touched u8 (bit 0: a button since the last POLL); sent every 0.5 s and after each input |

@@ -1139,8 +1139,9 @@ static void connect(void)
         say(C_RED, "No helper answered on " SB_HELPER_CODE);
 }
 
-/* BYE (the helper ends its side, so a DreamPi listens again), then hang up. */
-static void leave(void)
+/* BYE (the helper ends its side, so a DreamPi listens again), then hang up; keep: a helper that keeps the call for
+ * the menu's re-attach is left on it. True: the call is kept. */
+static bool leave(bool keep)
 {
     if (s_state == ST_TEST) {
         uint8_t r = 0;
@@ -1149,20 +1150,24 @@ static void leave(void)
         while (before(end) && s_tx_head != s_tx_tail) { tick_quiet(); svc(); }
         wait_fields(g_fps / 4u);
     } else if (s_state == ST_CONTROL) {
-        sbc_bye(0);
+        keep = keep && (sbc_helper_caps & SB_CAP_KEEP_LINE);
+        sbc_bye(keep ? SB_BYE_KEEP : 0);
+    } else {
+        keep = false;
     }
     SW.phase = SW_OFF;
     K.run = 0;
     U = 0;
     s_state = ST_OFF;
-    if (s_open && saturn_io_modem_dcd() == 1) hang_up();
+    if (!keep && s_open && saturn_io_modem_dcd() == 1) hang_up();
+    return keep;
 }
 
 static void redial(void)
 {
     say(C_YELLOW, "Hanging up to redial...");
     draw();
-    leave();
+    (void)leave(false);
     link_close();
     wait_fields(2u * g_fps);
     if (!call_helper() && s_state != ST_CONTROL && s_msg_col != C_RED)
@@ -1173,8 +1178,7 @@ static void exit_to_menu(void)
 {
     say(C_YELLOW, "Back to the Satiator menu...");
     draw();
-    leave();
-    if (s_modem_dirty && s_open) (void)nlc_cmd("ATZ", 0, 0);
+    if (!leave(true) && s_modem_dirty && s_open) (void)nlc_cmd("ATZ", 0, 0);
     link_close();
     /* A+B+C+Start held through the reset boots the BIOS CD player: wait for its release, at most 8 s. */
     for (uint32_t end = g_frames + 8u * g_fps; before(end) && (g_held & PAD_ABCS) == PAD_ABCS;) tick_quiet();
