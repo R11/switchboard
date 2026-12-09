@@ -96,6 +96,11 @@ for _h in (hashlib.sha1(), hashlib.blake2b()):         # the helper's digests: a
 class Rig:
     def __init__(self, a, g):
         self.a, self.g, self.h, self.inj = a, g, None, []
+        if "hook_per" in g and a.mode != "stock":     # it moves with the hook's bss: read it from the build in use
+            bdir = Path(a.bdir) if a.bdir else SWB / "patches" / "winter-heat" / (
+                "build-harness" if a.mode == "session" else "build")
+            sym = dict(l.split()[::-2] for l in (bdir / "hook.sym").read_text().splitlines() if len(l.split()) == 3)
+            self.g = g = dict(g, hook_per=int(sym["_hook_per"], 16))
         if a.game == "bomb" and a.mode != "stock":
             import harness as BH
             self.h = BH.Harness(a.cue, a.out, 2, a.delay, hook=a.bdir and Path(a.bdir) / "hook.bin")
