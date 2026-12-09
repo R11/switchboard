@@ -107,7 +107,8 @@ LS_FN unsigned long ls_fold(unsigned long v)
 
 #if defined(LS_LAG_PROBE) && defined(LS_PROBE)
 #define LS_PROBE_CAP LS_CAP_PROBE
-#define LS_AUX_OF(r) (((r) & 7) == 6 ? ls_probe_age() : S.aux[(r) & 3])
+#define LS_PROBE_SLOT(r) (((r) & 7) == 6)
+#define LS_AUX_OF(r) (LS_PROBE_SLOT(r) ? ls_probe_age() : S.aux[(r) & 3])
 /* Saturated, not wrapped: a change the helper never saw reads as old, never as a later one. */
 LS_FN unsigned long ls_probe_age(void)
 {
@@ -117,6 +118,7 @@ LS_FN unsigned long ls_probe_age(void)
 }
 #else
 #define LS_PROBE_CAP 0
+#define LS_PROBE_SLOT(r) 0
 #define LS_AUX_OF(r) S.aux[(r) & 3]
 #endif
 #ifdef LS_PARTS
@@ -549,7 +551,7 @@ LS_FN void ls_offer(void)
     ((volatile unsigned short *)(LS_MBP + 0xD0))[S.run & 63] = S.local;
 #endif
 #ifdef LS_EARLY_WAIT
-    if (S.v2 && S.up_run == S.run)          /* a wait in the pad read already sent it */
+    if (S.v2 && S.up_run == S.run && !LS_PROBE_SLOT(S.run))     /* a wait in the pad read already sent it */
         ;
     else
 #endif

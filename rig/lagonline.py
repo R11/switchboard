@@ -70,7 +70,10 @@ def run(a):
                        check=True, stdout=open(out / "macemu.log", "w"), stderr=subprocess.STDOUT, env=env)
         log = mac / "current" / "mac" / "sbhelper.log"
         game = wait_log(log, r"HELLO ver \d+ caps \w+ game (\w{8})", 240).group(1)
-        sfile.write_text(json.dumps(dict(seats=seats, delay=a.delay, pad=width, mode="fixed", pin=True, game=game)))
+        sess = dict(seats=seats, delay=a.delay, pad=width, mode="fixed", pin=True, game=game)
+        if a.record:
+            sess["record"] = str(out / "match.lsrec")
+        sfile.write_text(json.dumps(sess))
         bots = subprocess.Popen(["/usr/bin/python3", str(HERE / "lsbots.py"), str(out / "bots"), "--session",
                                  str(sfile), "--names", "LAGBOT", "--port", str(BOT_PORT), "--title", title,
                                  "--control", str(BOT_CTL), "--matchmaker", mmurl, "--stun", "127.0.0.1:%d" % MM_STUN,
@@ -80,6 +83,12 @@ def run(a):
         procs.append(bots)
         wait_log(log, r"our Saturn said GO", 300)
         say("lockstep started (game %s, delay %d%s)" % (game, a.delay, ", line %s" % a.line if a.line else ""))
+        if a.watch:                     # emu/dlink.py: each frame's changed values in mac/current/mac/watch.log
+            import socket
+            with socket.create_connection(("127.0.0.1", DL), timeout=60) as c:
+                w = [(n, ad, int(k)) for n, ad, k in (x.split(":") for x in a.watch.split(","))]
+                c.sendall((json.dumps({"watch": w}) + "\n").encode())
+                say("watch: %s" % c.makefile().readline().strip())
         m = wait_log(log, r"lag probe summary (\{.*\})", a.secs)
         text = log.read_text(errors="replace")
         rep["summary"] = json.loads(m.group(1))
@@ -109,6 +118,8 @@ def main():
     ap.add_argument("--delay", type=int, default=1)
     ap.add_argument("--line", metavar="BPS,MS", help="the Beetle console's call on emu/dlink.py's line model")
     ap.add_argument("--bot-first", action="store_true")
+    ap.add_argument("--record", action="store_true", help="the host's bundles to OUT/match.lsrec")
+    ap.add_argument("--watch", metavar="NAME:ADDR:N,...", help="work RAM the Beetle console logs every frame it changes")
     ap.add_argument("--secs", type=float, default=900, help="how long the scenario may take once lockstep starts")
     return run(ap.parse_args())
 
