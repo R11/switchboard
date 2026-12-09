@@ -1,0 +1,9 @@
+{"ev": "answer_at", "setup": "ec_off", "cmd": "AT\\N0", "result": "OK", "lines": [], "t": 1796849980.0}
+{"ev": "answer", "setup": "ec_off", "t": 1796849980.1}
+{"ev": "answered", "setup": "ec_off", "connect": true, "t": 1796849996.0}
+{"ev": "stats", "setup": "ec_off", "cmd": "AT&V1", "result": "OK", "lines": ["TERMINATION REASON.......... LOCAL REQUEST", "LAST TX rate................ 26400 BPS", "HIGHEST TX rate............. 26400 BPS", "LAST RX rate................ 26400 BPS", "PROTOCOL.................... NONE", "COMPRESSION................. NONE"], "t": 1796850401.0}
+{"ev": "restore", "setup": "ec_off", "cmd": "ATZ", "result": "OK", "lines": [], "t": 1796850401.1}
+{"ev": "answer_at", "setup": "v32b", "cmd": "AT+MS=V32B", "result": "OK", "lines": [], "t": 1796850580.0}
+{"ev": "answered", "setup": "v32b", "connect": true, "t": 1796850596.0}
+{"ev": "stats", "setup": "v32b", "cmd": "AT&V1", "result": "OK", "lines": ["LAST TX rate................ 14400 BPS", "LAST RX rate................ 14400 BPS", "PROTOCOL.................... LAPM"], "t": 1796850662.0}
+{"ev": "answered", "setup": "v32b", "connect": true, "t": 1796850696.0}

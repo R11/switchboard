@@ -1,0 +1,24 @@
+1796850000.100000 dreampi python3[31778]: 2026-12-09 21:00:00,100 sbhelper INFO call 3 open from 127.0.0.1:47660
+1796850001.600000 dreampi python3[31778]: 2026-12-09 21:00:01,600 sbhelper INFO LOADING 32EDF8AD WINTER HEAT 4P
+1796850001.610000 dreampi python3[31778]: 2026-12-09 21:00:01,610 sbhelper INFO keep-line: LOADING; the call is kept up to 60 s for the disc to reattach
+1796850007.900000 dreampi python3[31778]: 2026-12-09 21:00:07,900 sbhelper INFO keep-line: reattached after 6.3 s (HELLO)
+1796850008.900000 dreampi python3[31778]: 2026-12-09 21:00:08,900 sbhelper INFO lockstep 4ACE252D: seat 2 of 2, delay 4, game 32EDF8AD, 2-byte pads; host d526a396; START waits for our Saturn's POLL
+1796850011.000000 dreampi python3[31778]: 2026-12-09 21:00:11,000 sbhelper INFO lockstep 4ACE252D: our Saturn said GO
+1796850020.000000 dreampi python3[31778]: 2026-12-09 21:00:20,000 sbhelper INFO lockstep 4ACE252D: input delay 4 -> 5 frames from frame 300 (fewest bundles held over 120 runs: 1)
+1796850030.000000 dreampi python3[31778]: 2026-12-09 21:00:30,000 sbhelper INFO lag probe: press 0 by seat 1 at run 400: run 409, R-F 9 (peer)
+1796850200.000000 dreampi python3[31778]: 2026-12-09 21:03:20,000 sbhelper INFO lag probe wh: R-F runs own none; peer n 3 median 11 p90 12 p99 12; no reaction 1 of 4; pauses/min 0.36
+1796850200.000000 dreampi python3[31778]: 2026-12-09 21:03:20,000 sbhelper INFO lag probe summary {"extra": {}, "game": "wh", "minutes": 2.8, "own": null, "pauses": 1, "pauses_per_min": 0.36, "peer": {"hist": {"11": 1, "12": 1, "9": 1}, "max": 12, "median": 11, "min": 9, "n": 3, "p90": 12, "p99": 12}, "presses": 4, "resolved": 4, "runs_per_s": 30.1, "settings": {}, "unmoved": 1}
+1796850300.000000 dreampi python3[31778]: 2026-12-09 21:05:00,000 sbhelper INFO lockstep 4ACE252D ended (the host ends the game): frame 5960, delay 5; our Saturn: run 5960, 9249 packets, 64735 B up, 24313 B down, lead 3.5, 2 runs began before their bundle was sent, 0 go-backs (0 bundles resent), 0 runs filled, 0 bad packets, round trip 182 ms, loop 40 ms, hook ok; its counts: stalls 1, drops 0, rx errors 0
+1796850300.100000 dreampi python3[31778]: 2026-12-09 21:05:00,100 sbhelper INFO keep-line: return (BYE_KEEP); the call is kept up to 60 s for the menu to reattach
+1796850304.200000 dreampi python3[31778]: 2026-12-09 21:05:04,200 sbhelper INFO keep-line: return: reattached after 4.1 s (HELLO)
+1796850400.000000 dreampi python3[31778]: 2026-12-09 21:06:40,000 sbhelper INFO call 3 closed (hung up): aborted 0 bad_crc 0 bad_len 0 escapes 0 frames 9 garbage 0
+1796850600.000000 dreampi python3[31778]: 2026-12-09 21:10:00,000 sbhelper INFO call 4 open from 127.0.0.1:47700
+1796850601.500000 dreampi python3[31778]: 2026-12-09 21:10:01,500 sbhelper INFO LOADING 20EB4DDD SATURN BOMBERMAN
+1796850601.510000 dreampi python3[31778]: 2026-12-09 21:10:01,510 sbhelper INFO keep-line: LOADING; the call is kept up to 60 s for the disc to reattach
+1796850661.510000 dreampi python3[31778]: 2026-12-09 21:11:01,510 sbhelper INFO keep-line: no reattach after 60.0 s: hanging up (last byte from the Saturn -0.0 s after LOADING)
+1796850661.520000 dreampi python3[31778]: 2026-12-09 21:11:01,520 sbhelper INFO call 4 closed (keep-line: no reattach): aborted 0 bad_crc 0 bad_len 0 escapes 0 frames 7 garbage 0
+1796850700.000000 dreampi python3[31778]: 2026-12-09 21:11:40,000 sbhelper INFO call 5 open from 127.0.0.1:47710
+1796850708.000000 dreampi python3[31778]: 2026-12-09 21:11:48,000 sbhelper INFO lockstep E3E23DE9: seat 2 of 2, delay 3, game 20EB4DDD, 1-byte pads; host d526a396; START waits for our Saturn's POLL
+1796850760.000000 dreampi python3[31778]: 2026-12-09 21:12:40,000 sbhelper INFO lag probe: our Saturn's hook sends no probe (not a PROBE=1 build): reactions unknown
+1796850900.000000 dreampi python3[31778]: 2026-12-09 21:15:00,000 sbhelper INFO lockstep E3E23DE9 ended (our Saturn hung up): frame 3000, delay 3; our Saturn: run 3000, 100 packets, round trip unknown, loop unknown, hook ok; its counts: stalls 0, drops 0, rx errors 0
+1796850901.000000 dreampi python3[31778]: 2026-12-09 21:15:01,000 sbhelper INFO keep-line: return: the call ended 0.9 s after the return, before a reattach (hung up)
