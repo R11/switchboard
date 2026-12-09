@@ -26,14 +26,15 @@ class Hook:
     """One host build of lsnet.h; run() feeds it commands (see lsnet_host.c)."""
     _exe = {}
 
-    def __init__(self, tmp, seats_max, width, drop=False, safe=False, read2=False):
-        key = (tmp, seats_max, width, int(drop), int(safe), int(read2))
+    def __init__(self, tmp, seats_max, width, drop=False, safe=False, read2=False, probe=False):
+        key = (tmp, seats_max, width, int(drop), int(safe), int(read2), int(probe))
         if key not in Hook._exe:
-            exe = os.path.join(tmp, "lsnet-%d-%d-%d-%d-%d" % key[1:])
+            exe = os.path.join(tmp, "lsnet-%d-%d-%d-%d-%d-%d" % key[1:])
             subprocess.check_call([shutil.which("cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
                                    "-DLS_SEATS=%d" % seats_max, "-DLS_PADW=%d" % width, "-o", exe] +
                                   ["-DLS_SENDS_SYNC"] * (width == 1) + ["-DLS_DROP_RESETS"] * drop +
                                   ["-DLS_PARTS", "-DLS_FREEZE"] * safe + ["-DLS_READ2"] * read2 +
+                                  ["-DLS_LAG_PROBE", "-DLS_EARLY_WAIT", "-DLS_PARTS"] * probe +
                                   [os.path.join(HERE, "lsnet_host.c")])
             Hook._exe[key] = exe
         self.exe, self.width = Hook._exe[key], width
@@ -370,6 +371,32 @@ class Safeguards(unittest.TestCase):
                 self.assertEqual([l for l in out if l.startswith("B ")], ["B 0 ffffffff", "B 1 12340000"])
                 self.assertEqual(next(l for l in out if l.startswith("E ")).split()[-1], "0")
 
+
+class LagProbe(unittest.TestCase):
+    """PROBE=1 with LS_EARLY_WAIT (Bomberman): the probe's age must go up even when every run waits in its pad read."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("cc"):
+            raise unittest.SkipTest("no host cc")
+        cls.tmp = tempfile.mkdtemp()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_every_run_waited_in_the_pad_read_still_reports_the_probe(self):
+        cmds, prev = ["v 1 1 0"], bytes(2)
+        for r in range(24):
+            row = bytes(2)
+            cmds += ["probe 1" if r == 3 else "probe 0" if r == 0 else "",
+                     "rx " + sb.ls_down(r, prev, row, 1).hex(), "wait", "pad 00"]
+            prev = row
+        _, sent, _ = Hook(self.tmp, 10, 1, probe=True).run(2, cmds)
+        got = [(fr8, info) for fr8, _, info, _ in sb.LsUpParser(1).feed(b"".join(sent))]
+        ages = [(fr8, info & 0x3F) for fr8, info in got if info & sb.LS_VALID and fr8 % 8 == 6]
+        self.assertTrue(any(info & sb.LS_CAP_PROBE for _, info in got))
+        self.assertEqual(ages, [(6, 3), (14, 11), (22, 19)])
 
 class TransportSlot(unittest.TestCase):
     """LS_PADW LS_TRANSPORT (WarCraft II's library): a 12-byte slot of the game's own bytes per seat, never a pad. The
