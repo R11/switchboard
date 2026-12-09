@@ -271,6 +271,7 @@ LS_BURST = 12               # an A5 hook: bytes earned per packet from the Satur
 LS_BURST_MAX = 24           # ... packets that arrive together have each let the Saturn read its FIFO
 LS_FIFO = 16                # an A6/A4 hook reads its 16-byte FIFO once a field and a 14400 modem hands it 24 bytes a
 LS_FIFO_WIN_S = 1.5 / 60    # field: never more than LS_FIFO bytes in any window this long (a field and send jitter)
+LS_FIFO_WIN2_S = 1.35 / 60  # ... read at both VBlank edges (LS_CAP_READ2): the longer gap, 0.85 field, and that jitter
 LS_LOAD_S = 0.1             # an A4 hook silent its gap (a run, or LS_UPK if rare) and this long after a packet that was
 LS_LOAD_FPS = 20.0          # no wait is loading (no FIFO read): no more than LS_FIFO bytes after that packet (#38); the
                             # gap is at the game's measured pace, or this one's before it is measured
@@ -318,7 +319,7 @@ LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle 
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
 LS_CAP_PARTS = 0x01         # info without LS_VALID (a wait's packets): the hook's check comes in parts (lsnet LS_PARTS)
-LS_CAP_READ2 = 0x02         # ... the hook reads its FIFO twice a field (lsnet LS_READ2): its window is half as long
+LS_CAP_READ2 = 0x02         # ... the hook reads its FIFO twice a field (lsnet LS_READ2): its window is LS_FIFO_WIN2_S
 LS_PARTS = ("state", "fpf", "fields", "cd")     # ... the check at run r is part (r >> 2) & 3
 LS_HINTS = ("cd",)          # parts that may differ in a game that has not split: counted apart, never a desync
 LS_SYNC = {1: 0xFF, 2: 0xFFFF, LS_TRANSPORT: (1 << 96) - 1}  # a pad no D-pad can press: the console waits at one of
@@ -3294,7 +3295,7 @@ class LsFeed:
         self.aux = dict((k, 0) for k in LS_AUX[1:])
         self.hashes = []                # (frame, hash) not yet passed on
         self.parts = False              # its hook's checks come in parts (LS_CAP_PARTS in a wait's packet)
-        self.read2 = False              # its hook reads its FIFO twice a field (LS_CAP_READ2): half the window
+        self.read2 = False              # its hook reads its FIFO twice a field (LS_CAP_READ2): LS_FIFO_WIN2_S
         self.digest = hashlib.sha1()
         self.digests = []               # (frames, hex) at each LS_DIGEST_EVERY
         self.hash_log = None            # a bench's file: "run hash" for each state hash our console sent
@@ -3578,8 +3579,8 @@ class LsFeed:
         return max(0.001, self.win[0][0] + self.win_s() - now) if self.win else LS_FIELD_S
 
     def win_s(self):
-        """No more than LS_FIFO bytes in any window this long: LS_FIFO_WIN_S, half that for a hook that reads twice."""
-        return LS_FIFO_WIN_S / 2 if self.read2 else LS_FIFO_WIN_S
+        """No more than LS_FIFO bytes in any window this long: LS_FIFO_WIN2_S for a hook that reads twice a field."""
+        return LS_FIFO_WIN2_S if self.read2 else LS_FIFO_WIN_S
 
     def out(self):
         """Bytes for the Saturn now: never more than its queue - 1 past its run, within a budget earned per packet it

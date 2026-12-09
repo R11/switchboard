@@ -577,7 +577,7 @@ class FeedV2(unittest.TestCase):
 
     def test_a_hook_that_reads_twice_a_field_gets_its_16_bytes_in_half_the_window(self):
         """#20 B1 point 5 (R11 15:13Z): a hook built with LS_READ2 says LS_CAP_READ2 in a wait's packet; from then on its
-        FIFO takes 16 bytes every half window. A hook that never says so keeps the whole window."""
+        FIFO takes 16 bytes every LS_FIFO_WIN2_S. A hook that never says so keeps the whole window."""
         for read2 in (False, True):
             clock = Clock()
             f = sb.LsFeed(0, 2, 2, clock)
@@ -587,13 +587,57 @@ class FeedV2(unittest.TestCase):
             self.assertEqual(f.read2, read2)
             clock.t += 10.0
             self.assertEqual(len(f.out()), 16)
-            clock.t += sb.LS_FIFO_WIN_S / 2 + 0.001
+            clock.t += sb.LS_FIFO_WIN2_S + 0.001
             self.assertEqual(len(f.out()), 16 if read2 else 0, read2)
         f.feed(sb.ls_up(1, 0, sb.LS_VALID | sb.LS_CAP_READ2, 1, True))
         self.assertTrue(f.read2)                        # a check's value never takes it away, nor says it
         g = sb.LsFeed(0, 2, 2, Clock())
         self.feed(g, 0, 0, sb.LS_VALID | sb.LS_CAP_READ2)
         self.assertFalse(g.read2)
+
+    def read2_lost(self, win_fields):
+        """Seven two-byte pads all changing, sent through a 14400 line (the other tests' 30 ms +-3 ms) into a hook that
+        reads at both VBlank edges (0.15 and 0.85 field apart), at every phase: the most bytes any phase loses."""
+        clock = Clock()
+        seats = 7
+        f = sb.LsFeed(0, seats, 6, clock, width=2)
+        f.read2 = True
+        f.win_s = lambda: win_fields * sb.LS_FIELD_S if win_fields else sb.LsFeed.win_s(f)
+        for fr in range(300):
+            f.add(fr, bytes((fr + s) & 0xFF for s in range(2 * seats)))
+        sends, t0 = [], clock.t
+        for run in range(300):
+            f.feed(sb.ls_up(run, 0, 0, 2, v2=True, lead=0x20))
+            for _ in range(17):
+                clock.t += 0.001
+                data = f.out()
+                if data:
+                    sends.append((clock.t, data))
+        arrive, nxt = [], 0.0
+        for i, (t, data) in enumerate(sends):
+            late = ((i * 7919) % 7 - 3) / 1000.0
+            for _ in data:
+                nxt = max(nxt, t + 0.03 + late) + 10 / 14400.0
+                arrive.append(nxt)
+        worst = 0
+        for phase in range(17):
+            k, lost, n = 0, 0, 0
+            while k < len(arrive):
+                for r in (n, n + 0.15):
+                    c = 0
+                    while k < len(arrive) and arrive[k] <= t0 + phase / 1000.0 + r * sb.LS_FIELD_S:
+                        c, k = c + 1, k + 1
+                    lost += max(0, c - sb.LS_FIFO)
+                n += 1
+            worst = max(worst, lost)
+        return worst
+
+    def test_a_hook_that_reads_at_both_vblank_edges_never_overruns_at_its_window(self):
+        """The longer gap between two VBlank-edge reads is 0.85 field: a window as long as the gap plus the jitter
+        allowance the once-a-field window has (0.5 field) never overruns; 0.75 and 0.9 field do."""
+        self.assertEqual(self.read2_lost(None), 0)
+        self.assertGreater(self.read2_lost(0.75), 0)
+        self.assertGreater(self.read2_lost(0.9), 0)
 
     def test_ten_busy_seats_never_overrun_a_fifo_read_once_a_field_at_14400(self):
         """The down stream through a 14400 modem (a byte every 10/14400 s, no flow control) into the hook's 16-byte FIFO,
