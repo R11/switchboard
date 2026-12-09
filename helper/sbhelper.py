@@ -121,6 +121,7 @@ D_LS_MAP, D_LS_SEAT = 19, 20    # the host's ports now; the room's host asks the
 D_LS_SAVE = 21              # the lockstep host's shared save, in pieces, beside each LS_START
 D_LT = 22                   # the link test: a Saturn's test packet, its reflection, or its offsets report
 D_LS_STOP = 23              # the lockstep host: every console leaves the game at this frame (a switch or restart)
+D_LS_EDGE = 25              # --sync edge: a seat's decided pads to every other helper (EdgeSession, #20)
 D_NOTE = 24                 # a short text from a player's page to its room or the lobby (older helpers ignore it)
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -128,6 +129,7 @@ L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reache
 L_LEFT = 0x80               # it left the lobby (offline, idle, Saturn off) but kept the link: shown nowhere, never invited
 ABSENT_NEVER = 0xFFFF       # INFO absent seconds: its Saturn has not been on the helper call since it started
 X_RETURNING = 0x01          # INFO's last byte: its Saturn left a game for the room (it also says L_LOADING)
+X_EDGE = 0x04               # ... it takes --sync edge (#20): a lockstep host may then start an edge session
 X_RECONNECTING = 0x02       # ... its Saturn's call dropped without a BYE while in a room: room and seat held LOAD_HOLD_S
 HELLO_REPLY, HELLO_FIRST, HELLO_LAN = 0x01, 0x02, 0x04    # LAN: a lobby member announcing itself on the LAN
 GO_REPLY = 0x01
@@ -799,6 +801,7 @@ class Links:
         self.idle_left = self.gone_left = False
         self.loading = False            # we sent a load_core; the next HELLO ends it
         self.returning = False          # our Saturn left its game for the room: held as loading, shown returning
+        self.sync = "host"              # --sync: "edge" starts a lockstep session edge-decided when every helper can
         self.returning_until = None
         self.reconnecting = False       # our Saturn went away unexpectedly while in a room (no BYE, LOADING or leave)
         self.saturn_bye = False         # our Saturn said BYE on this call: its going away is deliberate
@@ -977,7 +980,8 @@ class Links:
         # then our stamp, the echo of its last one and how long we held it (ms): its round trip to us. An
         # older helper stops reading at the members.
         hold = min(0xFFFF, int((now - p.echo_at) * 1000)) if p.echo else 0
-        xf = (X_RETURNING if self.returning else 0) | (X_RECONNECTING if self.away_said() else 0)
+        xf = (X_RETURNING if self.returning else 0) | (X_RECONNECTING if self.away_said() else 0) | \
+            (X_EDGE if self.sync == "edge" else 0)
         body += struct.pack(">IIH", self._ms(now), p.echo, hold) + bytes([xf])
         body += struct.pack(">H", self.ext[1] if self.ext else 0)     # HELLO's may predate our STUN answer
         self._send(D_INFO, body, p)
@@ -1565,7 +1569,8 @@ class Links:
             self._on_games_q(p, body)
         elif dtype == D_GAMES:
             self._on_games(p, body)
-        elif (D_LS_START <= dtype <= D_LS_END or dtype in (D_LS_HEALTH, D_LS_MAP, D_LS_SEAT, D_LS_SAVE, D_LS_STOP)) and self.ls:
+        elif (D_LS_START <= dtype <= D_LS_END or
+              dtype in (D_LS_HEALTH, D_LS_MAP, D_LS_SEAT, D_LS_SAVE, D_LS_STOP, D_LS_EDGE)) and self.ls:
             self.ls.on_datagram(dtype, p, body)
         elif dtype == D_LT and self.lt:
             self.lt.on_datagram(p, body)
@@ -3893,6 +3898,7 @@ class Lockstep:
 
     def _reset(self):
         self.sid = None
+        self.edge = None                # --sync edge: this session's EdgeSession (None: the host bundles, as ever)
         self.host = False
         self.src = None                 # our Saturn's source: its pad goes in whichever port plays it
         self.srcs = []                  # source -> helper id (a room's start) or name (a session file)
@@ -4094,7 +4100,7 @@ class Lockstep:
                 return p
         return None
 
-    def _begin(self, sid, game, seats, delay, src, host_hid, width=1, srcs=()):
+    def _begin(self, sid, game, seats, delay, src, host_hid, width=1, srcs=(), edge=False, host_seat=0):
         self._reset()
         self.sid, self.game, self.seats, self.delay, self.src, self.width = sid, game, seats, delay, src, width
         self.srcs, self.ports = list(srcs), list(range(seats))
@@ -4104,6 +4110,9 @@ class Lockstep:
             self.shared = self.L.my_save
         self.feed = LsFeed(src, seats, delay, self.L.clock, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
+        if edge and src < seats:
+            self.edge = EdgeSession(src, seats, delay, host=self.host, host_seat=host_seat, width=width)
+            log.info("lockstep %08X: --sync edge: every helper decides its own seat's pads; no host bundles", sid)
         self.game_seed = self._replay_seed(sid) or ls_session_seed(sid)
         if not self.rcfg and self.cfg:
             self._bench_inputs(sid, seats, width)
@@ -4393,7 +4402,11 @@ class Lockstep:
         self.on_release()
         if self.feed is None:
             return
-        if self.host:
+        if self.edge is not None:
+            for frame, pad in new:
+                self.edge.own(frame - self.delay, pad)
+            self._edge_tick(self.L.clock())
+        elif self.host:
             for frame, pad in new:
                 self.relay.put(self.src, frame, pad)
             self.relay.parts = self.relay.parts or f.parts     # every console runs the host's disc
@@ -4565,7 +4578,8 @@ class Lockstep:
         if len(body) < 11 or not (self.cfg or self.rcfg):
             return
         sid, game, seats, delay, seat = struct.unpack(">IIBBB", body[:11])
-        width = body[11] if len(body) > 11 else 1
+        width = body[11] & 0x7F if len(body) > 11 else 1
+        edge = len(body) > 11 and bool(body[11] & 0x80) and self.L.sync == "edge"
         srcs = ()
         if self.rcfg:
             c, mine = self.rcfg, self.my_seat()
@@ -4586,14 +4600,52 @@ class Lockstep:
                 return              # not ready for it: the host repeats it
             if self.sid is not None:
                 self.end("a new session", tell=False)
-            self._begin(sid, game, seats, delay, seat, p.hid, width, srcs or self.cfg["seats"])
+            hs = srcs.index(p.hid) if srcs and p.hid in srcs else 0
+            self._begin(sid, game, seats, delay, seat, p.hid, width, srcs or self.cfg["seats"], edge=edge,
+                        host_seat=hs)
             if len(body) >= 18:
                 total, crc = struct.unpack(">HI", body[12:18])
                 if total == 0:
                     self.shared = b""
                 elif total != LS_NO_SAVE and total <= SAVE_MAX:
                     self.save_buf, self.save_crc = bytearray(total), crc
-        self._send_in()
+        if self.edge is None:
+            self._send_in()
+
+    def _edge_peers(self):
+        """Every other player's helper in this session (--sync edge sends each one our decided pads)."""
+        hids = []
+        if self.host:
+            hids = list(self.recv)
+        elif self.rcfg:
+            hids = [h for h in self.rcfg["plays"] if h and h != self.L.hid]
+        elif self.cfg:
+            for i, nm in enumerate(self.cfg["seats"]):
+                p = self._peer(nm) if i != self.src else None
+                if p is not None:
+                    hids.append(p.hid)
+        return [p for p in (self.L.peers.get(h) for h in hids) if p is not None and p.sess]
+
+    def _edge_tick(self, now):
+        e = self.edge
+        body = e.send(now)
+        if body is not None:
+            for p in self._edge_peers():
+                self.L._send(D_LS_EDGE, struct.pack(">I", self.sid) + body, p)
+        for f, row in e.release():
+            self.feed.add(f, ls_row(list(row), self.width), f)
+        self.pump()
+
+    def _on_edge(self, p, body):
+        if self.edge is None or len(body) < 4 or struct.unpack(">I", body[:4])[0] != self.sid:
+            return
+        if self.host:
+            self.acked.add(p.hid)       # it took our START
+        try:
+            self.edge.receive(body[4:], self.L.clock())
+        except (struct.error, IndexError, ValueError):
+            return
+        self._edge_tick(self.L.clock())
 
     def on_datagram(self, dtype, p, body):
         if dtype == D_LS_START:
@@ -4610,6 +4662,8 @@ class Lockstep:
             self._on_seat(p, body)
         elif dtype == D_LS_SAVE:
             self._on_save(p, body)
+        elif dtype == D_LS_EDGE:
+            self._on_edge(p, body)
         elif dtype == D_LS_STOP and len(body) >= 12 and not self.host and p.hid == self.host_hid:
             sid, frame, game = struct.unpack(">III", body[:12])
             if sid == self.sid and self.stop is None:
@@ -4965,13 +5019,15 @@ class Lockstep:
         if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == cfg["game"]) or L.save_due:
             return
         peers = {}
+        edge = L.sync == "edge"
         for i, name in enumerate(cfg["seats"][1:], 1):
             p = self._peer(name)
             if p is None or p.where != W_SWITCHBOARD or p.game != cfg["game"]:
                 return
             peers[i] = p.hid
+            edge = edge and bool(p.xflags & X_EDGE)
         self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid,
-                    cfg["pad"], cfg["seats"])
+                    cfg["pad"], cfg["seats"], edge=edge)
         self.recv = {h: i for i, h in peers.items()}
         self._emit()
 
@@ -5008,8 +5064,12 @@ class Lockstep:
                 for hid, seat in self.recv.items():
                     p = self.L.peers.get(hid)
                     if hid not in self.acked and p and p.sess:
-                        self.L._send(D_LS_START, body + bytes([seat, self.width]) + self.save_start(), p)
+                        wb = self.width | (0x80 if self.edge is not None else 0)     # 0x80: --sync edge
+                        self.L._send(D_LS_START, body + bytes([seat, wb]) + self.save_start(), p)
                         self._send_save(p)
+            if self.edge is not None:
+                self._edge_tick(now)
+                return
             if now >= self.next_send:
                 self.next_send = now + LS_RESEND_S
                 for hid in self.recv:
@@ -5037,6 +5097,9 @@ class Lockstep:
                 self.L.drop_line("our Saturn was reset: its line is free for its next call")
                 return
         else:
+            if self.edge is not None:
+                self._edge_tick(now)
+                return
             f = self.feed
             if not self.solo and self._saturn_quiet(now):
                 log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); we leave the game", self.sid,
@@ -10606,6 +10669,9 @@ def build_parser():
     ap.add_argument("--mister-cmd", default=MISTER_CMD, help="MiSTer command FIFO; picking a disc loads it if present")
     ap.add_argument("--mgl-dir", default=MGL_DIR, help="where the MGL for a picked disc is written (as %s)" % MGL_NAME)
     ap.add_argument("--rbf", default=MISTER_RBF, help="core the MGL names")
+    ap.add_argument("--sync", choices=("host", "edge"), default=os.environ.get("SBHELPER_SYNC", "host"),
+                    help="lockstep: host (the lockstep host bundles every frame) or edge (#20: each helper decides "
+                         "its own seat's pads; only when every helper in the session takes it)")
     ap.add_argument("--session", default=os.environ.get("SBHELPER_SESSION"),
                     help="lockstep test session (JSON: game, seats, delay; default %s beside the state file, read "
                          "when present)" % LS_SESSION_FILE)
@@ -10691,6 +10757,7 @@ def main(argv=None):
                       state_file=state, lobby=a.lobby == "on")
         links.lan_ports = parse_ports(a.lan_ports)
         links.lan_addr = a.lan_addr
+        links.sync = a.sync
         links.ls = Lockstep(links, a.session or os.path.join(os.path.dirname(os.path.abspath(state)),
                                                              LS_SESSION_FILE))
         srv = Server(Helper(a.player_file, links, shelf, launcher, lobby_return=a.lobby_return == "on",

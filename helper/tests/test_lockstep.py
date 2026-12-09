@@ -2381,11 +2381,12 @@ def pad_of(seat):
 class SessionBase(test_e2e.LobbyE2E):
     distinct = False
 
-    def players(self, names, delay=3, pad=None):
+    def players(self, names, delay=3, pad=None, args=()):
         path = session_file(self.dir, names, delay, pad=pad)
         out = []
         for i, nm in enumerate(names):
-            h = test_e2e.HelperProc("p%d" % i, self.dir, self.mm, self.stun, nm, ["--session", path] + self.lan,
+            h = test_e2e.HelperProc("p%d" % i, self.dir, self.mm, self.stun, nm, ["--session", path] + self.lan +
+                                    list(args),
                                     udp=self.ports[i])
             self.helpers.append(h)
             s = LsSaturn(h)
@@ -2628,6 +2629,32 @@ class Session(SessionBase):
             time.sleep(0.1)
         self.assertIn("seat 2 (", out[0][0].log())
 
+
+
+class EdgeSession(SessionBase):
+    def test_with_sync_edge_every_seat_releases_the_same_bundles_with_no_host_in_between(self):
+        """#20 C2: every helper started with --sync edge decides its own seat's pads and sends them to every other
+        helper; each releases a frame once every seat's pad is in: the same bundles on every console."""
+        names = ["HOST", "SEAT2", "SEAT3"]
+        out = self.players(names, delay=3, args=["--sync", "edge"])
+        self.start_all(out)
+        self.play(out, 120)
+        ref = out[0][1].bundles[:120]
+        for _, s in out[1:]:
+            self.assertEqual(s.bundles[:120], ref)
+        for r in range(120):
+            want = bytes(sb.ls_pad(pad_of(i)(r - 3)) if r >= 3 else 0 for i in range(3))
+            self.assertEqual(ref[r], want, "frame %d" % r)
+        for h, _ in out:
+            self.assertIn("--sync edge", h.log())
+
+    def test_a_helper_without_sync_edge_keeps_the_session_on_the_host(self):
+        names = ["HOST", "SEAT2"]
+        out = self.players(names, delay=3)
+        self.start_all(out)
+        self.play(out, 60)
+        self.assertEqual(out[0][1].bundles[:60], out[1][1].bundles[:60])
+        self.assertNotIn("--sync edge", out[0][0].log())
 
 
 class SaveSaturn(LsSaturn):
