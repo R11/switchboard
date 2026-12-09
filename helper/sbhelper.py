@@ -38,6 +38,7 @@ import sys
 import threading
 import time
 import types
+import unicodedata
 import zlib
 
 VERSION = 7
@@ -6959,6 +6960,7 @@ class LinkTest:
         self.active = False
         self.seen = False               # a link test has run since the helper started (the page keeps its numbers)
         self.lab = None                 # lab mode hook (helper/lab_mode.py): None unless --lab
+        self.agent_notes = None
         self._reset()
 
     def _reset(self):
@@ -7261,6 +7263,8 @@ class LinkTest:
         now = self.clock()
         kind = body[0]
         if kind >= 0x10:  # lab mode hook (helper/lab_mode.py): lab helpers' datagrams (an older helper ignores them)
+            if self.agent_notes and self.agent_notes.on_datagram(p, body):
+                return
             if self.lab:
                 self.lab.on_datagram(p, body)
             return
@@ -7562,6 +7566,173 @@ class Notes:
         return {"notes": list(self.ring), "notes_dropped": self.dropped}
 
 
+LTD_LAB_SYNC = 0x10         # lab_mode.py's JSON kind of D_LT; a helper without --lab ignores D_LT kinds >= 0x10
+AGENT_NOTE_MAX = 1024       # bytes of UTF-8
+AGENT_NOTE_RESEND_S, AGENT_NOTE_TRIES = 1.0, 10
+AGENT_NOTE_WATCH_S = 1.0
+AGENT_NOTE_SEEN = 256
+AGENT_NOTE_BURST, AGENT_NOTE_RATE = 20, 2.0     # per sender; a note over it is not acked, so it comes again
+AGENT_NOTE_IN, AGENT_NOTE_OUT = "note.in", "note.out"
+
+
+def agent_note_text(s):
+    """s with control characters as spaces, or None: empty, not text, or over AGENT_NOTE_MAX bytes."""
+    if not isinstance(s, str):
+        return None
+    s = "".join(" " if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") else c for c in s).strip()
+    return s if s and len(s.encode("utf-8")) <= AGENT_NOTE_MAX else None
+
+
+class AgentNotes:
+    """Text between the agents driving two helpers: `ctl note TEXT` or a line appended to note.out goes to the lab
+    peer (else every linked peer) as an LTD_LAB_SYNC {"op": "note"}, resent until acked; one received is appended to
+    note.in and acked."""
+
+    def __init__(self, links, state_dir, lab=lambda: None):
+        self.L, self.lab, self.clock = links, lab, links.clock
+        self.in_path = os.path.join(state_dir, AGENT_NOTE_IN)
+        self.out_path = os.path.join(state_dir, AGENT_NOTE_OUT)
+        self.id = struct.unpack(">I", os.urandom(4))[0]     # a restarted helper's ids are not taken for copies
+        self.pending = collections.OrderedDict()            # id -> {"m", "to": {hid: tries}, "t": next send}
+        self.seen, self.buckets = {}, {}
+        self.watch_t = self.clock()
+        try:
+            st = os.stat(self.out_path)
+            self.out_pos, self.out_ino = st.st_size, st.st_ino     # what was there before we started is not sent
+        except OSError:
+            self.out_pos, self.out_ino = 0, None
+        self.out_tail = b""
+
+    def recipients(self):
+        lab = self.lab()
+        p = lab.peer() if lab is not None else None
+        if p is not None:
+            return [p]
+        return [p for p in self.L.peers.values() if p.state == "linked" and p.sess is not None]
+
+    def me(self):
+        lab = self.lab()
+        name = self.L.local.get("name") or self.L.hid.hex()[:8]
+        return name + ("/" + lab.label if lab is not None and getattr(lab, "label", None) else "")
+
+    def send(self, text):
+        """(True, what was sent) or (False, why not); it goes out from tick()."""
+        t = agent_note_text(text)
+        if t is None:
+            return False, "a note is 1-%d bytes of UTF-8 text" % AGENT_NOTE_MAX
+        to = self.recipients()
+        if not to:
+            return False, "no linked helper to send it to"
+        self.id = (self.id + 1) & 0xFFFFFFFF
+        m = {"op": "note", "id": self.id, "from": self.me(), "text": t}
+        self.pending[self.id] = {"m": m, "to": dict((p.hid, 0) for p in to), "t": self.clock()}
+        names = ", ".join(p.name or p.label() for p in to)
+        log.info("note %d to %s: %s", self.id, names, t)
+        return True, "note %d to %s" % (self.id, names)
+
+    def _send(self, p, m):
+        self.L._send(D_LT, bytes([LTD_LAB_SYNC]) + json.dumps(m, ensure_ascii=False).encode("utf-8"), p)
+
+    def tick(self):
+        now = self.clock()
+        if now >= self.watch_t + AGENT_NOTE_WATCH_S:
+            self.watch_t = now
+            self._watch()
+        for nid, n in list(self.pending.items()):
+            if now < n["t"]:
+                continue
+            n["t"] = now + AGENT_NOTE_RESEND_S
+            for hid, tries in list(n["to"].items()):
+                p = self.L.peers.get(hid)
+                if tries >= AGENT_NOTE_TRIES:
+                    log.warning("note %d: no ack from %s after %d tries", nid, p.label() if p else hid.hex(), tries)
+                    del n["to"][hid]
+                    continue
+                n["to"][hid] = tries + 1
+                if p is not None and p.state == "linked":
+                    self._send(p, n["m"])
+            if not n["to"]:
+                del self.pending[nid]
+
+    def next_due(self):
+        due = [self.watch_t + AGENT_NOTE_WATCH_S] + [n["t"] for n in self.pending.values()]
+        return max(0.0, min(due) - self.clock())
+
+    def _watch(self):
+        try:
+            st = os.stat(self.out_path)
+        except OSError:
+            self.out_pos, self.out_ino, self.out_tail = 0, None, b""
+            return
+        if st.st_ino != self.out_ino or st.st_size < self.out_pos:     # a new or truncated file: from its start
+            self.out_pos, self.out_ino, self.out_tail = 0, st.st_ino, b""
+        if st.st_size == self.out_pos:
+            return
+        try:
+            with open(self.out_path, "rb") as f:
+                f.seek(self.out_pos)
+                data = f.read(64 * AGENT_NOTE_MAX)
+        except OSError as e:
+            log.warning("note.out: %s", e)
+            return
+        self.out_pos += len(data)
+        lines = (self.out_tail + data).split(b"\n")
+        self.out_tail = lines.pop()[:4 * AGENT_NOTE_MAX]
+        for raw in lines:
+            text = raw.decode("utf-8", "replace")
+            if text.strip():
+                ok, what = self.send(text)
+                if not ok:
+                    log.warning("note.out: %s: %r not sent", what, text[:80])
+
+    def _allow(self, hid, now):
+        tokens, t = self.buckets.get(hid, (AGENT_NOTE_BURST, now))
+        tokens = min(AGENT_NOTE_BURST, tokens + (now - t) * AGENT_NOTE_RATE)
+        ok = tokens >= 1
+        self.buckets[hid] = (tokens - 1 if ok else tokens, now)
+        return ok
+
+    def on_datagram(self, p, body):
+        """True if body was a note or its ack (LinkTest's D_LT kinds >= 0x10, before the lab's)."""
+        if body[:1] != bytes([LTD_LAB_SYNC]) or b'"note' not in body:
+            return False
+        try:
+            m = json.loads(body[1:].decode("utf-8"))
+        except ValueError:
+            return False
+        if not isinstance(m, dict) or m.get("op") not in ("note", "note_ack"):
+            return False
+        nid = m.get("id")
+        if not isinstance(nid, int) or isinstance(nid, bool):
+            return True
+        if m["op"] == "note_ack":
+            n = self.pending.get(nid)
+            if n is not None and n["to"].pop(p.hid, None) is not None:
+                log.info("note %d acked by %s", nid, p.name or p.label())
+                if not n["to"]:
+                    del self.pending[nid]
+            return True
+        text = agent_note_text(m.get("text"))
+        if text is None:
+            return True
+        seen = self.seen.setdefault(p.hid, collections.deque(maxlen=AGENT_NOTE_SEEN))
+        if nid not in seen:
+            if not self._allow(p.hid, self.clock()):
+                return True
+            frm = re.sub(r"\s+", "_", agent_note_text(m.get("from")) or "") or p.name or p.hid.hex()[:8]
+            line = "%s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.L.wall())), frm, text)
+            try:
+                with open(self.in_path, "a", encoding="utf-8") as f:
+                    f.write(line)
+            except OSError as e:
+                log.warning("note from %s not kept: %s", frm, e)
+                return True             # not acked: it comes again
+            seen.append(nid)
+            log.info("note from %s: %s", frm, text)
+        self._send(p, {"op": "note_ack", "id": nid})
+        return True
+
+
 class Helper:
     """Control-mode answers; one instance outlives every local call."""
 
@@ -7600,6 +7771,7 @@ class Helper:
         self.lt = LinkTest(links, self.clock, lt_log)
         self.lab = None  # lab mode hook (helper/lab_mode.py): lab_mode.attach sets it
         self.debug_caps = 0             # --debug-remote: CAP_DEBUG in WELCOME
+        self.agent_notes = None         # attach_agent_notes: note.in / note.out beside the state file
         self.keep_line = False          # --keep-line: CAP_KEEP_LINE in WELCOME
         if links:
             links.lt = self.lt
@@ -7613,6 +7785,11 @@ class Helper:
             links.retry_boot = self._retry_boot
             links.games_source = self.games_source
             links.set_local(name=self.player.load())
+
+    def attach_agent_notes(self, state_dir):
+        if self.links:
+            self.agent_notes = self.lt.agent_notes = AgentNotes(self.links, state_dir, lambda: self.lab)
+        return self.agent_notes
 
     def set_presence(self, present):
         if present:
@@ -7806,6 +7983,8 @@ class Helper:
         lab = self.lab.next_due() if self.lab else None  # lab mode hook (helper/lab_mode.py)
         if lab is not None:
             due.append(self.clock() + lab)
+        if self.agent_notes:
+            due.append(self.clock() + self.agent_notes.next_due())
         return max(0.0, min(due) - self.clock()) if due else None
 
     def tick(self):
@@ -7813,6 +7992,8 @@ class Helper:
         self.lt.tick()
         if self.lab:  # lab mode hook (helper/lab_mode.py)
             self.lab.tick()
+        if self.agent_notes:
+            self.agent_notes.tick()
         if self.launch_at is not None and now >= self.launch_at:
             self._launch(now)
         if self.pick_until is not None and now >= self.pick_until:
@@ -9458,6 +9639,7 @@ CTL_SOCK = "sbhelper_ctl.sock"
 CTL_WAIT_S = 15.0           # a pad or load not delivered by then is answered as failed
 CTL_GAP_S = 0.1             # after a pad's hold (counted at 50 fields/s) before the next pad goes
 CTL_DISCS = {"SBLINK": LT_MATCH}    # disc names whose title is not their name
+CTL_LINE_MAX = 4096         # a ctl command line: a note's text and its UTF-8
 
 
 def pad_body(seq, pad, fields):
@@ -9567,16 +9749,20 @@ class DebugRemote:
             data = sock.recv(1024)
         except OSError:
             data = b""
-        if not data or len(buf) + len(data) > 1024:
+        if not data or len(buf) + len(data) > CTL_LINE_MAX:
             self._drop(sock)
             return
         buf += data
         if b"\n" not in buf:
             return
-        line = bytes(buf).split(b"\n", 1)[0].decode("ascii", "replace")
+        line = bytes(buf).split(b"\n", 1)[0].decode("utf-8", "replace")
         self.srv.sel.unregister(sock)
         del self.clients[sock]
-        out = self.command(line.split(), sock)
+        words = line.split()
+        if words and words[0].lower() == "note":
+            out = self.note(line.split(None, 1)[1] if len(words) > 1 else "")
+        else:
+            out = self.command(words, sock)
         if out is not None:
             log.info("ctl %s: %s", line.strip(), out.splitlines()[0])
             self._answer(sock, out)
@@ -9634,15 +9820,22 @@ class DebugRemote:
             return want, SHORT_TITLES.get(want, "")
         return None, None
 
+    def note(self, text):
+        notes = self.h.agent_notes
+        if notes is None:
+            return "error: this helper has no links: nobody to send a note to"
+        ok, what = notes.send(text)
+        return ("ok %s (resent until acked)" if ok else "error: %s") % what
+
     def command(self, words, sock=None):
         """The answer's text, or None: queued, answered when delivered (or not within CTL_WAIT_S)."""
         if not words:
-            return "error: no command (status, pad BUTTONS [FIELDS], load DISC, menu)"
+            return "error: no command (status, pad BUTTONS [FIELDS], load DISC, menu, note TEXT)"
         cmd, args, mode, h = words[0].lower(), words[1:], self._mode(), self.h
         if cmd == "status":
             return self.status()
         if cmd not in ("pad", "load", "menu"):
-            return "error: unknown command %r (status, pad BUTTONS [FIELDS], load DISC, menu)" % cmd
+            return "error: unknown command %r (status, pad BUTTONS [FIELDS], load DISC, menu, note TEXT)" % cmd
         if mode is None:
             return "error: no call: the Saturn is not on this helper's line"
         if mode in ("relay", "lockstep"):
@@ -9832,14 +10025,14 @@ def ctl_request(path, words, timeout=CTL_WAIT_S + 5):
         return 2, "error: no helper with --debug-remote answers on %s (%s)" % (path, e)
     finally:
         s.close()
-    text = out.decode("ascii", "replace").rstrip("\n")
+    text = out.decode("utf-8", "replace").rstrip("\n")
     return (0 if text.startswith("ok") else 1), text
 
 
 def ctl_main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(prog="sbhelper.py ctl", description="drive a helper started with --debug-remote: "
-                                 "status | pad BUTTONS [FIELDS] | load DISC | menu")
+                                 "status | pad BUTTONS [FIELDS] | load DISC | menu | note TEXT")
     ap.add_argument("--sock", default=os.environ.get("SBHELPER_CTL"), help="its socket (default: %s beside the state "
                     "file)" % CTL_SOCK)
     ap.add_argument("--player-file", default=os.environ.get("SBHELPER_PLAYER_FILE") or
@@ -9848,7 +10041,8 @@ def ctl_main(argv):
     ap.add_argument("words", nargs=argparse.REMAINDER)
     a = ap.parse_args(argv)
     state = a.state_file or os.path.join(os.path.dirname(os.path.abspath(a.player_file)), "sbhelper_state.json")
-    code, text = ctl_request(a.sock or ctl_path(state), a.words)
+    words = [re.sub(r"[\r\n]+", " ", w) for w in a.words]     # one command is one line
+    code, text = ctl_request(a.sock or ctl_path(state), words)
     print(text)
     return code
 
@@ -10458,6 +10652,7 @@ def main(argv=None):
     if srv.keep_line_s:
         log.info("keep-line: on, %.0f s: after LOADING the call waits for the disc to reattach, after a return to the "
                  "menu for the menu", srv.keep_line_s)
+    srv.helper.attach_agent_notes(os.path.dirname(os.path.abspath(state)))
     if a.lab:  # lab mode hook (helper/lab_mode.py)
         sys.path.insert(0, here)
         import lab_mode

@@ -810,6 +810,16 @@ MUTATIONS = [
     (PY, "notes: no length limit", "        if len(text) > NOTE_MAX:", "        if False:"),
     (PY, "notes: a room's note goes to the lobby", "        if r is not None:\n            return [L.peers[h]", "        if False:\n            return [L.peers[h]"),
     (PY, "notes: a type older helpers take for BYE", "D_NOTE = 24 ", "D_NOTE = 5  "),
+    (PY, "agent notes: copies kept", "        if nid not in seen:\n", "        if True:\n"),
+    (PY, "agent notes: never resent", "            n[\"t\"] = now + AGENT_NOTE_RESEND_S\n", "            n[\"t\"] = now + 1e9\n"),
+    (PY, "agent notes: resent forever", "                if tries >= AGENT_NOTE_TRIES:", "                if False:"),
+    (PY, "agent notes: never acked", "        self._send(p, {\"op\": \"note_ack\", \"id\": nid})\n", "        pass\n"),
+    (PY, "agent notes: no cap", "    return s if s and len(s.encode(\"utf-8\")) <= AGENT_NOTE_MAX else None",
+     "    return s if s else None"),
+    (PY, "agent notes: note.out not watched", "            self._watch()\n", "            pass\n"),
+    (PY, "agent notes: never received", "            if self.agent_notes and self.agent_notes.on_datagram(p, body):\n"
+     "                return\n", ""),
+    (PY, "agent notes: the lab peer not preferred", "        p = lab.peer() if lab is not None else None\n", "        p = None\n"),
     (PY, "manifest: Winter Heat seats", '("WINTER HEAT 4P", 4,', '("WINTER HEAT 4P", 5,'),
     (PY, "manifest: read_disc's blob cut short", "    return blob\n", "    return blob[:-4]\n"),
     (PY, "notes: the page skips X-Switchboard", "            if headers.get(\"x-switchboard\") != \"1\" or", "            if False and"),
@@ -943,6 +953,8 @@ def main():
                 mods = ["test_leave"]
             elif what.startswith("notes:"):
                 mods = ["test_notes"]
+            elif what.startswith("agent notes:"):
+                mods = ["test_agent_notes"]
             elif what.startswith("replay:"):
                 mods = ["test_replay"]
             elif what.startswith("nlc text:"):
