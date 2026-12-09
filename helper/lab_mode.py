@@ -281,6 +281,7 @@ class Lab:
     def on_lt_go(self, body):
         """LinkTest.begin: a link test call started (a new call, or our GO_ACK repeated)."""
         v = lw.parse_go(body)
+        self.ltgo_body = body       # --lab-loop starts the next session on this call from it (DebugRemote._lab)
         caps = getattr(self.helper, "saturn_caps", 0)
         self.log.write("events", ev="lt_go", ver=v["ver"], lab_ver=v["lab_ver"], caps=v["caps"], wire=v["wire"],
                        build=v["build"], connect=v["connect"], dial=v["dial"], hello_lab=bool(caps & lw.CAP_LAB))

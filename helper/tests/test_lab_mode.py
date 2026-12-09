@@ -202,6 +202,33 @@ class Session(LabCase):
         self.assertEqual(svc[:3], ["wrapper", "dreampi", "wrapper"])
 
 
+class Loop(LabCase):
+    def test_lab_loop_runs_the_next_session_on_the_same_call_when_sblink_has_no_remote_pad(self):
+        """#20 (2EC449B): an SBLINK with no remote pad cannot be sent back to its menu, and takes a new session's IDENT
+        on the call it is on: --lab-loop starts the next session there."""
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
+        b = self.bench(plan=plan)
+        b.srv.debug = sb.DebugRemote(b.srv, os.path.join(self.tmp, "ctl.sock"))
+        b.srv.debug.lab_attach, b.srv.debug.lab_loops = lab_mode.attach, 1
+        first = b.lab
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        self.assertTrue(self.run_until(lambda: b.srv.helper.lab is not first and b.srv.helper.lab.session is not None
+                                       and b.srv.helper.lab.session.ended, 120))
+        new = b.srv.helper.lab
+        self.assertNotEqual(new.sid, first.sid)
+        self.assertEqual([(r.step.name, r.outcome) for r in new.session.history],
+                         [("S0 IDENT", "done"), ("S8 END", "done")])
+        self.assertEqual(b.disc.calls, 1)                   # no hang-up, no menu: the same call
+        self.assertEqual(b.disc.session, new.sid)
+        heads = [struct.unpack(">BI", p)[1] for t, p in lw.records(b.disc.sd)[0] if t == lw.R_HEAD]
+        self.assertEqual(heads, [first.sid, new.sid])
+        first_recs = b.disc.sd[:b.disc.sd.index(lw.record(lw.R_HEAD, struct.pack(">BI", 1, new.sid)))]
+        self.assertIn(lw.R_END, [t for t, _ in lw.records(first_recs)[0]])    # the last session's record was written whole
+        new.log.close()
+        b.srv.debug.close()
+        b.srv.debug = None
+
+
 class Retries(LabCase):
     """End-of-session retries come before END; a LINE is retried with its DIAL; a DIAL that failed or fell back is
     never followed by a LINE labelled with its setup (review of #27, finding 3)."""

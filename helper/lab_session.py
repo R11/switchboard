@@ -43,6 +43,7 @@ RAW_CAP_S = 30.0            # waited for its fields at this rate, plus this (R11
                             # ~59 fields/s failed S5 at raw_s + 5 s, before its cross-check; NTSC is 59.94)
 SD_GRACE_S = 2.0
 SD_WINDOW_MS = 3000
+SD_QUIET_S = 4.0            # no SDREQ this long after the last window or SDREQ: nothing waits for the card (lab.c: 3 s)
 RESULT_GRACE_S = 10.0       # past a step's budget: the disc ends it itself (status 3), its RESULT may still be coming
 CALL_BACK_S = 120.0         # a console whose call dropped has this long (DreamPi recovery, redial) to come back
 REATTACHED = "our Saturn re-attached"   # sbhelper's LinkTest.end on a HELLO in the link test stream: the disc began again
@@ -157,6 +158,7 @@ class Session:
         self.hold_until = None
         self.hold_seq = None
         self.sdreq = None
+        self.sd_seen_t = None       # the last SDREQ or SDDONE
         self.last_tx = None
         self.ping_n = 0
         self.ping_t = {}            # PING n -> when it went (the last few): a drain's PONG must be to one after it began
@@ -192,6 +194,13 @@ class Session:
             self._after_window()
             return False
         return True
+
+    def sd_quiet(self):
+        """True once the console's record has nothing waiting for the card: no window open, none asked for since
+        SD_QUIET_S (a console with no Satiator never asks)."""
+        if self.holding() or self.sdreq is not None:
+            return False
+        return self.sd_seen_t is None or self.port.now() - self.sd_seen_t >= SD_QUIET_S
 
     def in_raw(self):
         return bool(self.run and self.run.state == "raw")
@@ -286,6 +295,7 @@ class Session:
             self._on_result(m)
         elif t == lw.T_SDREQ:
             self.sdreq = m["pending"]
+            self.sd_seen_t = self.port.now()
             self._log("sdreq", pending=m["pending"])
         elif t == lw.T_SDDONE:
             over = m["status"] != 0 or m["overruns"] > 0 or m["fields"] * FIELD_S * 1000 > self.sd_window_ms
@@ -295,6 +305,7 @@ class Session:
             rec = dict(seq=self.hold_seq, status=m["status"], bytes=m["bytes"], commands=m["commands"],
                        fields=m["fields"], slowest=m["slowest"], overruns=m["overruns"], overrun=over, inside=inside)
             self.sd_log.append(rec)
+            self.sd_seen_t = self.port.now()
             self._log("sddone", **rec)
             if self.run is not None:
                 self.run.helper.setdefault("sddone", []).append(rec)

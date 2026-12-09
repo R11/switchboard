@@ -319,6 +319,30 @@ class LabHooks(Ctl):
         self.assertEqual(len(made), 1)
         self.assertEqual((made[0].session, made[0].loop, self.srv.debug.lab_loops), (None, 1, 1))
 
+    def test_lab_loop_on_an_sblink_with_no_remote_pad_starts_the_next_session_on_the_call(self):
+        """#20 (2EC449B, B 07:37:28): the loop sent A+B+C+START to an SBLINK (fc0a2a25) with no remote pad; it stayed in
+        LINK TEST and the loop waited for its call to go down, for good. Without CAP_DEBUG in SBLINK's HELLO the next
+        session begins at once on the same call (the disc takes a new session's IDENT), with no combo."""
+        made = []
+
+        def attach(sbm, h, opts):
+            new = types.SimpleNamespace(opts=opts, gos=[])
+            new.on_lt_go = new.gos.append
+            made.append(new)
+            return new
+        self.srv.debug.lab_loops, self.srv.debug.lab_attach = 2, attach
+        s, d, _ = self.call(0x5F | CAP_LINKTEST, game=LT_MATCH, title=b"LINK TEST")
+        s.sendall(sb.encode(sb.T_LT_GO, 2, bytes([1, 0, 0])))
+        self.frames(s, d)
+        lab = self.lab(ended=True)
+        lab.ltgo_body = bytes([5, 0, 0])
+        self.srv.debug._lab(lab)
+        self.assertFalse(self.srv.debug.jobs)                 # no combo for a disc that cannot take it
+        self.assertEqual(len(made), 1)
+        self.assertEqual((made[0].opts.session, made[0].opts.loop, self.srv.debug.lab_loops), (None, 1, 1))
+        self.assertEqual(made[0].gos, [bytes([5, 0, 0])])     # its session starts on the open call
+        self.assertFalse(self.srv.debug.lab_looping)
+
     def test_no_loop_without_lab_loop(self):
         s, d, _ = self.call(0x5F | CAP_LINKTEST | CAP_DEBUG, game=LT_MATCH, title=b"LINK TEST")
         s.sendall(sb.encode(sb.T_LT_GO, 2, bytes([1, 0, 0])))

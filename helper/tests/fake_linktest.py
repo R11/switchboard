@@ -291,6 +291,8 @@ class FakeDisc:
         lw = self.lw
         t = m["type"]
         if t == lw.T_STEP and m["probe"] == lw.P_IDENT and m["session"] != self.session:
+            if self.session is not None:    # lab.c's new_session: the old session's state and its unwritten records go
+                self.steps, self.cur, self.results, self.records = {}, None, {}, []
             self.session = m["session"]
             self.records.append(lw.record(lw.R_HEAD, struct.pack(">BI", 1, self.session)))
         if self.session is None or m["session"] != self.session:

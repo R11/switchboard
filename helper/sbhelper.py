@@ -9762,20 +9762,23 @@ class DebugRemote:
         mode = self._mode()
         if self.lab_looping:
             if mode != "linktest":
-                self.lab_looping, self.lab_loops, self.lab_loop_n = False, self.lab_loops - 1, self.lab_loop_n + 1
-                old = lab.sid
-                lab.opts.session, lab.opts.loop = None, self.lab_loop_n
-                try:
-                    lab.log.close()
-                except (OSError, AttributeError):
-                    pass
-                self.lab_attach(lab.sb, self.h, lab.opts)
-                log.info("debug-remote lab: session %s over; loop %d begins when SBLINK is back (%d more after it)",
-                         "?" if old is None else "%07X" % old, self.lab_loop_n, self.lab_loops)
+                self.lab_looping = False
+                self._next_lab(lab, "when SBLINK is back")
             return
         over = s is not None and (s.ended or s.stopped)
         if over and s.ended and not s.stopped and self.lab_loops and self.lab_attach and mode == "linktest" and \
                 not self.jobs:
+            caps = self.h.saturn_caps if self.srv.conn["call"].get("hello") else 0
+            if not caps & CAP_DEBUG:
+                # no remote pad, so no way back to the menu: the disc takes the next session's IDENT on this call,
+                # which drops whatever of the last one's record is still in its RAM
+                if hasattr(s, "sd_quiet") and not s.sd_quiet():
+                    return
+                new = self._next_lab(lab, "now, on this call (SBLINK has no remote pad)")
+                body = getattr(lab, "ltgo_body", None)
+                if new is not None and body is not None and self.h.lt.active:
+                    new.on_lt_go(body)
+                return
             self.lab_looping = True
             self.jobs.append(dict(kind="pad", pad=PAD_ABCS, fields=PAD_COMBO_FIELDS, sock=None, t=self.clock(),
                                   what="lab loop: SBLINK back to the menu (A+B+C+START %d)" % PAD_COMBO_FIELDS))
@@ -9787,6 +9790,20 @@ class DebugRemote:
         self.lab_loaded = True
         self.jobs.append(dict(kind="load", game=game, why=LOAD_OWN, title=title, sock=None, t=self.clock(),
                               what="lab: load %08X %s" % (game, title)))
+
+    def _next_lab(self, lab, when):
+        """--lab-loop: the next session's Lab on this helper."""
+        self.lab_loops, self.lab_loop_n = self.lab_loops - 1, self.lab_loop_n + 1
+        old = lab.sid
+        lab.opts.session, lab.opts.loop = None, self.lab_loop_n
+        try:
+            lab.log.close()
+        except (OSError, AttributeError):
+            pass
+        new = self.lab_attach(lab.sb, self.h, lab.opts)
+        log.info("debug-remote lab: session %s over; loop %d begins %s (%d more after it)",
+                 "?" if old is None else "%07X" % old, self.lab_loop_n, when, self.lab_loops)
+        return new
 
     def next_due(self):
         if not self.jobs:
