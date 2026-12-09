@@ -4,7 +4,8 @@
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
  * LS_PARTS (it defines ls_part(p) too: the check word's parts 1-3, helper LS_PARTS), LS_FREEZE (its interrupt work
- * asks ls_waiting(); ls_hold() holds a step unmasked), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
+ * asks ls_waiting(); ls_hold() holds a step unmasked), LS_READ2 (its mid-field interrupt calls ls_read2(): the FIFO is
+ * read twice a field, and the helper's window halves), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
  * 6 bits go up every 4th run. S.local is active high, Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT:
  * a slot of the game's own bytes, not a pad; the hook defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue
  * for the FIFO (ls_tx). */
@@ -36,6 +37,7 @@
 #define LS_STALL    0x80            /* info: we wait for this run's bundle */
 #define LS_VALID    0x40            /* info: the low 6 bits are S.aux[run & 3], or the check at run & 3 == 0 */
 #define LS_CAP_PARTS 0x01           /* info without LS_VALID (a wait's packets): the check is in parts (helper LS_CAP_PARTS) */
+#define LS_CAP_READ2 0x02           /* ... the FIFO is read twice a field (helper LS_CAP_READ2: its window halves) */
 #define LS_UPK      5               /* an unchanged pad goes up every LS_UPK runs (helper LS_UPK) */
 #define LS_STALLS   1               /* S.aux indexes, as helper LS_AUX */
 #define LS_DROPS    2
@@ -86,6 +88,9 @@ static struct {
     unsigned long rxn, txn, ovr;            /* bytes read and written, overruns */
 #endif
     ls_pad q[LS_QN][LS_SEATS], last[LS_SEATS], cur[LS_SEATS];
+#ifdef LS_READ2
+    unsigned char rxing;            /* the main context is in ls_rx: ls_read2() leaves the FIFO to it */
+#endif
 } S;
 
 #if LS_PADW != LS_TRANSPORT
@@ -100,8 +105,14 @@ LS_FN unsigned long ls_fold(unsigned long v)
     return v ^ v >> 6;
 }
 
+#ifdef LS_READ2
+#define LS_CAP_R2 LS_CAP_READ2
+#define LS_RXING (*(volatile unsigned char *)&S.rxing)
+#else
+#define LS_CAP_R2 0
+#endif
 #ifdef LS_PARTS
-#define LS_CAPS LS_CAP_PARTS
+#define LS_CAPS (LS_CAP_PARTS | LS_CAP_R2)
 LS_FN unsigned long ls_part(int p);
 /* The check at run & 3 == 0 is part (run >> 2) & 3: 0 ls_hash(), 1 fields per frame, 2 a field count, 3 the CD status. */
 LS_FN unsigned long ls_check(void)
@@ -111,7 +122,7 @@ LS_FN unsigned long ls_check(void)
     return p ? ls_fold(ls_part(p)) : ls_hash();
 }
 #else
-#define LS_CAPS 0
+#define LS_CAPS LS_CAP_R2
 #define ls_check ls_hash
 #endif
 
@@ -351,6 +362,9 @@ LS_FN void ls_rx(void)
 {
     int n = 48;
 
+#ifdef LS_READ2
+    LS_RXING = 1;
+#endif
     while (n-- && (ls_lsr() & 1)) {
         ls_rx_byte(ls_rd(LS_RBR));
 #if LS_PADW == LS_TRANSPORT
@@ -360,7 +374,21 @@ LS_FN void ls_rx(void)
 #if LS_PADW == LS_TRANSPORT
     ls_tx();
 #endif
+#ifdef LS_READ2
+    LS_RXING = 0;
+#endif
 }
+
+#ifdef LS_READ2
+/* The second FIFO read of a field (#20, B1 point 5), from the hook's mid-field interrupt: it only fills the queue
+   sooner, so a bundle is never played at another run. An interrupt that lands inside the main context's ls_rx() reads
+   nothing (the parser is that read's); with no session (no seats), nothing either. */
+LS_FN void ls_read2(void)
+{
+    if (S.seats && !LS_RXING)
+        ls_rx();
+}
+#endif
 
 #if LS_PADW == LS_TRANSPORT
 /* A byte for the up queue (full: the FIFO drains and the down bytes are read meanwhile). */

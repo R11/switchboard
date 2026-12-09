@@ -575,6 +575,26 @@ class FeedV2(unittest.TestCase):
         self.assertEqual([fr for fr, _ in got.feed(first + second)], [0, 1, 2, 3, 4])
         self.assertEqual(got.bad, 0)
 
+    def test_a_hook_that_reads_twice_a_field_gets_its_16_bytes_in_half_the_window(self):
+        """#20 B1 point 5 (R11 15:13Z): a hook built with LS_READ2 says LS_CAP_READ2 in a wait's packet; from then on its
+        FIFO takes 16 bytes every half window. A hook that never says so keeps the whole window."""
+        for read2 in (False, True):
+            clock = Clock()
+            f = sb.LsFeed(0, 2, 2, clock)
+            for fr in range(40):
+                f.add(fr, bytes([fr, fr]))
+            self.feed(f, 0, 0, sb.LS_STALL | (sb.LS_CAP_READ2 if read2 else 0))
+            self.assertEqual(f.read2, read2)
+            clock.t += 10.0
+            self.assertEqual(len(f.out()), 16)
+            clock.t += sb.LS_FIFO_WIN_S / 2 + 0.001
+            self.assertEqual(len(f.out()), 16 if read2 else 0, read2)
+        f.feed(sb.ls_up(1, 0, sb.LS_VALID | sb.LS_CAP_READ2, 1, True))
+        self.assertTrue(f.read2)                        # a check's value never takes it away, nor says it
+        g = sb.LsFeed(0, 2, 2, Clock())
+        self.feed(g, 0, 0, sb.LS_VALID | sb.LS_CAP_READ2)
+        self.assertFalse(g.read2)
+
     def test_ten_busy_seats_never_overrun_a_fifo_read_once_a_field_at_14400(self):
         """The down stream through a 14400 modem (a byte every 10/14400 s, no flow control) into the hook's 16-byte FIFO,
         read once a field at any phase, the bytes up to 3 ms early or late on the way: no byte is lost, and every
