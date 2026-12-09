@@ -363,8 +363,13 @@ class E2E(unittest.TestCase):
     def tearDown(self):
         for s in self.saturns:
             s.close()
-        for h in self.helpers:
-            h.stop(signal.SIGKILL)
+        for h in self.helpers:          # every helper, even if one will not die (p.kill: SIGKILL, or on Windows,
+            try:                        # which has no SIGKILL, TerminateProcess)
+                if h.p.poll() is None:
+                    h.p.kill()
+                    h.p.wait(5)
+            except Exception:
+                pass
         self.mm.close()
         self.stun.close()
         if os.environ.get("KEEP_E2E"):
