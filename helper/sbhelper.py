@@ -3736,6 +3736,147 @@ class EdgeDelay:
         return to, run + EDGE_AHEAD
 
 
+def edge_pack(m, width):
+    """D_LS_EDGE's body (#20 B1 point 2): a seat's decided pads from frame `first`, what its helper holds of every
+    seat (the highest frame with every one before it: -1 none), the lockstep host's horizon (no frame at or past it is
+    released) and its last delay schedule entries (frame, delay, frames skipped)."""
+    pads = m["pads"][:255]
+    out = struct.pack(">BIB", m["seat"], m["first"], len(pads))
+    out += b"".join((p & ((1 << 8 * width) - 1)).to_bytes(width, "big") for p in pads)
+    out += b"".join(struct.pack(">i", h) for h in m["have"])
+    out += struct.pack(">IB", m["horizon"], len(m["sched"][-255:]))
+    out += b"".join(struct.pack(">IBB", f, d, k) for f, d, k in m["sched"][-255:])
+    return out
+
+
+def edge_unpack(data, seats, width):
+    seat, first, n = struct.unpack_from(">BIB", data, 0)
+    o = 6
+    pads = [int.from_bytes(data[o + i * width:o + (i + 1) * width], "big") for i in range(n)]
+    o += n * width
+    have = list(struct.unpack_from(">%di" % seats, data, o))
+    o += 4 * seats
+    horizon, k = struct.unpack_from(">IB", data, o)
+    o += 5
+    sched = [tuple(struct.unpack_from(">IBB", data, o + 6 * i)) for i in range(k)]
+    return dict(seat=seat, first=first, pads=pads, have=have, horizon=horizon, sched=sched)
+
+
+class EdgeSession:
+    """--sync edge's per-helper core (#20 B1 points 2-4, validated by R11 11:33Z), with no socket or clock of its own.
+    Each helper decides its own seat's pad for every frame: its console's pad sampled at sample(f), the run the delay
+    schedule gives frame f. It sends its decided pads to every other helper (D_LS_EDGE), resending from what each says
+    it holds (have) and every LS_RESEND_S, and releases frame f's bundle to its Saturn only once every seat's pad for f
+    is in and f is under the lockstep host's horizon. The host alone schedules delay changes, at or past its horizon
+    (its console's run + EDGE_AHEAD): a raise repeats the sample before it, a lowering skips samples, the same on
+    every helper because the schedule is."""
+
+    def __init__(self, seat, seats, delay, host=False, host_seat=0, width=1):
+        self.seat, self.seats, self.is_host, self.host_seat, self.width = seat, seats, host, host_seat, width
+        self.sched = [(0, delay, 0)]
+        self.pads = [{} for _ in range(seats)]      # seat -> frame -> decided pad
+        self.have = [-1] * seats                    # the highest frame held of each seat with every one before it
+        self.peer_have = {}                         # helper seat -> what it holds of ours
+        self.mine = {}                              # our console's pad per run
+        self.own_next = 0                           # the next run our console sends
+        self.last_own = 0
+        self.decided = -1                           # our seat's last decided frame
+        self.horizon = EDGE_AHEAD if host else 0
+        self.next_rel = 0
+        self.sent_upto, self.sent_t, self.sent_sched = -1, -1e9, 0
+
+    # -- the delay schedule
+    def delay_at(self, f):
+        d = self.sched[0][1]
+        for g, x, _ in self.sched:
+            if g > f:
+                break
+            d = x
+        return d
+
+    def sample(self, f):
+        """The run whose pad frame f plays: f - delay, never back (a raise repeats the run before it)."""
+        best = f - self.delay_at(f)
+        for i, (g, d, _) in enumerate(self.sched[1:], 1):
+            if g > f:
+                break
+            best = max(best, g - 1 - self.sched[i - 1][1])
+        return best
+
+    def schedule(self, frame, delay):
+        """The lockstep host: delay from frame on (moved to its horizon if it is under it)."""
+        frame = max(frame, self.horizon, self.sched[-1][0] + 1)
+        self.sched.append((frame, delay, max(0, self.delay_at(frame - 1) - delay)))
+
+    # -- our console
+    def own(self, run, pad):
+        self.mine[run] = pad
+        self.own_next = max(self.own_next, run + 1)
+        if self.is_host:
+            self.horizon = max(self.horizon, self.own_next + EDGE_AHEAD)
+        self._decide()
+
+    def _decide(self):
+        """Our seat's pad for every frame under the horizon whose sample our console has sent."""
+        while self.decided + 1 < self.horizon and self.sample(self.decided + 1) < self.own_next:
+            f = self.decided + 1
+            r = self.sample(f)
+            if r >= 0:
+                self.last_own = self.mine.get(r, self.last_own)     # a run its console skipped: the pad before
+                for k in [k for k in self.mine if k < r]:
+                    del self.mine[k]
+            self._put(self.seat, f, self.last_own if r >= 0 else 0)
+            self.decided = f
+
+    def _put(self, s, f, pad):
+        self.pads[s].setdefault(f, pad)
+        while self.have[s] + 1 in self.pads[s]:
+            self.have[s] += 1
+
+    # -- the internet leg
+    def send(self, now):
+        """D_LS_EDGE's body for every other helper, or None: our pads from the lowest frame one of them lacks."""
+        peers = [h for s, h in self.peer_have.items() if s != self.seat]
+        first = min(peers) + 1 if peers else 0
+        fresh = self.decided > self.sent_upto or len(self.sched) != self.sent_sched
+        if not fresh and now - self.sent_t < LS_RESEND_S:
+            return None
+        first = max(0, min(first, self.decided + 1))
+        pads = [self.pads[self.seat][f] for f in range(first, min(self.decided + 1, first + 255))]
+        self.sent_upto, self.sent_t, self.sent_sched = self.decided, now, len(self.sched)
+        return edge_pack(dict(seat=self.seat, first=first, pads=pads, have=self.have, horizon=self.horizon,
+                              sched=self.sched[-8:]), self.width)
+
+    def receive(self, data, now):
+        m = edge_unpack(data, self.seats, self.width)
+        s = m["seat"]
+        for i, p in enumerate(m["pads"]):
+            self._put(s, m["first"] + i, p)
+        self.peer_have[s] = max(self.peer_have.get(s, -1), m["have"][self.seat])
+        if s == self.host_seat and not self.is_host:
+            for e in m["sched"]:
+                if e[0] > self.sched[-1][0]:
+                    self.sched.append(tuple(e))
+            if m["horizon"] > self.horizon:
+                self.horizon = m["horizon"]
+                self._decide()
+
+    # -- our Saturn
+    def release(self):
+        """(frame, bundle) for each frame now complete, in order."""
+        out = []
+        while self.next_rel < self.horizon and all(self.next_rel in p for p in self.pads):
+            f = self.next_rel
+            out.append((f, tuple(p[f] for p in self.pads)))
+            self.next_rel += 1
+        # keep what a peer may still ask for (it says what it holds of ours) and LS_KEEP frames for the rest
+        low = min([self.next_rel] + [h + 1 for h in self.peer_have.values()]) - LS_KEEP
+        for p in self.pads:
+            for f in [f for f in p if f < low] if len(p) > 2 * LS_KEEP else ():
+                del p[f]
+        return out
+
+
 class Lockstep:
     """A test session from a seat list (sbhelper_session.json): the first seat's helper is the host, which starts it
     when every seat is in the switchboard on the game, gathers the pads and sends each frame's bundle to every seat."""

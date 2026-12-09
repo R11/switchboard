@@ -4,6 +4,7 @@
 
 import json
 import os
+import random
 import sys
 import unittest
 
@@ -82,6 +83,70 @@ class Delay(unittest.TestCase):
     def test_the_session_delay_is_the_median_seats(self):
         self.assertEqual(sb.EdgeDelay.session([0.2, 0.3, 0.25]), 0.25)
         self.assertEqual(sb.EdgeDelay.session([0.2, 0.3]), 0.25)
+
+
+class Wire(unittest.TestCase):
+    def test_an_edge_datagram_survives_its_codec(self):
+        m = dict(seat=1, first=70000, pads=[0, 3, 0xFF, 7], have=[69990, 70003], horizon=70060,
+                 sched=[(500, 15, 0), (1200, 14, 1)])
+        self.assertEqual(sb.edge_unpack(sb.edge_pack(m, 1), 2, 1), m)
+        m2 = dict(m, pads=[0x1234, 0xFFFF])
+        self.assertEqual(sb.edge_unpack(sb.edge_pack(m2, 2), 2, 2), m2)
+
+
+class Pair(unittest.TestCase):
+    """Two helpers (seats 0 and 1, 0 the lockstep host), each with its console's pads, over a lossy internet leg."""
+
+    def run_pair(self, frames=2000, loss=0.02, spike=(10.0, 0.3), seed=1):
+        rng = random.Random(seed)
+        T = sb.EDGE_FIELD_S
+        hs = [sb.EdgeSession(s, 2, delay=8, host=(s == 0)) for s in range(2)]
+        pads = [[0] * (frames + 400) for _ in range(2)]
+        for s in range(2):
+            p = 0
+            for r in range(len(pads[s])):
+                if rng.random() < 0.08:
+                    p = rng.randrange(256) & 0xF7
+                pads[s][r] = p
+        hs[0].schedule(500, 10)             # a raise and a lowering, decided by the host, applied by both
+        hs[0].schedule(1200, 9)
+        wire = []                           # (arrival, to, bytes)
+        released = [[], []]
+        t, step = 0.0, 0.005
+        while min(len(x) for x in released) < frames and t < frames * T * 3:
+            for s in range(2):
+                h = hs[s]
+                while h.own_next <= int(t / T):         # its console's pad for each run, a field apart
+                    h.own(h.own_next, pads[s][h.own_next])
+                for f, row in h.release():
+                    # no early release: every seat's pad decided, the schedule fixed for it
+                    self.assertTrue(f < h.horizon)
+                    released[s].append((f, row))
+                data = h.send(t)
+                if data is not None and rng.random() >= loss:
+                    a = t + 0.010
+                    if spike[0] <= t < spike[0] + spike[1]:
+                        a = spike[0] + spike[1] + 0.010
+                    wire.append((a, 1 - s, data))
+            for x in [w for w in wire if w[0] <= t]:
+                wire.remove(x)
+                hs[x[1]].receive(x[2], t)
+            t += step
+        return released, pads, hs
+
+    def test_two_helpers_release_the_same_bundles_through_loss_and_a_spike(self):
+        rel, pads, hs = self.run_pair()
+        n = min(len(rel[0]), len(rel[1]))
+        self.assertGreaterEqual(n, 2000)
+        self.assertEqual(rel[0][:n], rel[1][:n])                    # 0 desync
+        self.assertEqual([f for f, _ in rel[0][:n]], list(range(n)))
+        for f, row in rel[0][:n]:                                  # each seat's own pads, sampled by the schedule
+            for s in range(2):
+                self.assertEqual(row[s], pads[s][hs[0].sample(f)] if hs[0].sample(f) >= 0 else 0)
+        self.assertEqual(hs[0].sample(500), hs[0].sample(499))            # the raise repeats a sample
+        self.assertEqual(hs[0].sample(502), hs[0].sample(499) + 1)
+        self.assertEqual(hs[0].sample(1200), hs[0].sample(1199) + 2)      # the lowering skips one
+        self.assertEqual(hs[1].delay_at(1300), 9)
 
 
 if __name__ == "__main__":
