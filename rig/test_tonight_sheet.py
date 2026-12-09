@@ -24,7 +24,7 @@ class Sheet(unittest.TestCase):
         args = dict(helper=read("helper.journal"), switch=read("switch.journal"), wrapper=read("out.jsonl"),
                     mac=read("mac.log"), names={})
         args.update(kw)
-        return ts.sheet(**args).splitlines()
+        return ts.sheet(**args).split("\n\n")[0].splitlines()
 
     def test_one_row_per_session_and_per_launch_that_hung_up(self):
         rows = self.rows()
@@ -49,6 +49,22 @@ class Sheet(unittest.TestCase):
         rows = self.rows(wrapper=[])
         self.assertIn("ec_off [no wrapper answer]", rows[1])
         self.assertIn("v32b [no wrapper answer]", rows[4])
+
+    def test_each_answered_call_gets_a_line_with_what_it_trained(self):
+        ev = [dict(ev="answered", setup="v34", connect=True, t=100.0,
+                   lines=["+MCR: V32B", "+MRR: 14400", "CONNECT 14400"]),
+              dict(ev="stats", cmd="AT&V1", t=150.0, lines=["HIGHEST TX rate............. 14400 BPS",
+                                                             "HIGHEST RX rate............. 14400 BPS",
+                                                             "PROTOCOL.................... LAPM",
+                                                             "COMPRESSION................. V42Bis"]),
+              dict(ev="stats", cmd="AT+MS?", t=150.1, lines=["+MS: V34,1,300,33600,300,33600"]),
+              dict(ev="answered", setup="v34_only", connect=False, t=200.0, lines=["NO CARRIER"])]
+        c = ts.calls(ev)
+        self.assertEqual(len(c), 2)
+        self.assertRegex(c[0], r"v34 +CONNECT 14400 +V32B 14400 +LAPM/V42Bis 14400/14400 \+MS: V34,1,")
+        self.assertRegex(c[1], r"v34_only +no CONNECT +\(no \+MCR\) +\?/\? \?/\?")
+        self.assertEqual(ts.line_of(ev, 105.0), ("v34", True, "LAPM ?/? V32B 14400"))
+        self.assertIn("calls    setting", ts.sheet([], wrapper=[json.dumps(e) for e in ev]))
 
     def test_the_helpers_own_summary_line_is_read(self):
         import sbhelper

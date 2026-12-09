@@ -32,9 +32,19 @@ SETUPS = {
     "comp_off": ((0, 1, 0, 0), [], ["AT%C0"]),
     "ec_comp_off": ((1, 1, 0, 0), [], ["AT\\N0", "AT%C0"]),
     "v32b": ((0, 0, 3, 0), [], ["AT+MS=V32B"]),
+    # the 14400 question (every call in 0FF11EF trained V.32bis 14400): +MR=2 makes the answering modem name the
+    # modulation it trained (+MCR:/+MRR: before CONNECT); v34_only takes V.34 or nothing (automode off)
+    "report": ((0, 0, 0, 0), [], ["AT+MR=2"]),
+    "v34": ((0, 0, 4, 0), [], ["AT+MR=2", "AT+MS=V34"]),
+    "v34_ecoff": ((1, 0, 4, 0), [], ["AT+MR=2", "AT+MS=V34", "AT\\N0"]),
+    "v34_only": ((0, 0, 4, 0), [], ["AT+MR=2", "AT+MS=V34,0"]),
 }
 MATRIX = ("default", "ec_off", "comp_off", "ec_comp_off", "v32b")
 STATS_AT = ["AT&V", "AT&V1", "AT%L", "AT%Q"]       # L7: settings, line level, EQM
+ANSWER_STATS_AT = STATS_AT + ["AT+MS?", "AT#UD"]   # the answering modem only: its +MS as set, its call diagnostics
+# what the NetLink says it is (the modem plan's first DIAL, asked before it dials; never ATI2, its ROM test)
+NETLINK_IDENT_AT = ["ATI0", "ATI3", "ATI4", "ATI5", "ATI6", "AT+MS?", "ATS37?", "AT&V"]
+MODEM_PLAN = ("report", "v34", "v34_only", "v34_ecoff", "report")
 PROBE_CMDS = ["AT\\N0", "AT\\N1", "AT\\N2", "AT\\N3", "AT%C0", "AT%C1", "AT+MS=V32B", "AT+MS=V22B", "AT\\V1",
               "AT&V", "AT&V1", "AT%L", "AT%Q"]
 REPEATS = 2
@@ -83,7 +93,7 @@ def _dial(name, sstep, setup, label, service, probe_only=False, meta=None):
     else:
         cmds = [(DIAL_APPLY, c) for c in sat_cmds] + [(DIAL_QUERY, c) for c in STATS_AT]
     m = dict(setup=label, knob=setup, service=service, answer_at=[] if probe_only else ans_cmds,
-             stats_at=list(PROBE_CMDS) if probe_only else list(STATS_AT))
+             stats_at=list(PROBE_CMDS) if probe_only else list(ANSWER_STATS_AT))
     m.update(meta or {})
     return ls.Step(name, sstep, lw.P_DIAL, dict(setup=MATRIX.index(setup) if setup in MATRIX else 0, ec=knobs[0],
                                                  comp=knobs[1], mod=knobs[2], rep=knobs[3], cmds=cmds),
@@ -97,6 +107,8 @@ def plan(lab, which, session):
     if isinstance(which, (list, tuple)) and all(isinstance(s, ls.Step) for s in which):
         return list(which)              # tests and rehearsals: the Steps themselves
     scale = getattr(lab.opts, "scale", 1.0) if lab is not None else 1.0
+    if which == "modem":
+        return modem_plan(lambda fields: max(60, int(fields * scale)))
     short = which == "short"
 
     def f(fields):
@@ -162,6 +174,23 @@ def plan(lab, which, session):
               ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
     if which not in ("full", "short"):
         steps = load_plan(lab, which, steps, session, f(SEAT_FIELDS))
+    return steps
+
+
+def modem_plan(f):
+    """--lab-plan modem: the 14400 question on one console. IDENT; a DIAL whose queries ask the NetLink what it is
+    (before it dials, on the call IDENT came in on); then each MODEM_PLAN setup's dial and a 60 s LINE (its round
+    trips: the lag at that rate), the default with reporting first and last as the A/A pair; END."""
+    steps = [ls.Step("S0 IDENT", 0, lw.P_IDENT, budget=300)]
+    d = _dial("M netlink ident", 2, "report", "M-ident", "wrapper")
+    d.params["cmds"] = [(DIAL_QUERY, c) for c in NETLINK_IDENT_AT]
+    steps.append(d)
+    for k, setup in enumerate(MODEM_PLAN, 1):
+        label = "M-%s-%d" % (setup, k)
+        d = _dial("M dial %s #%d" % (setup, k), 2, setup, label, "wrapper")
+        steps += [d, _line("M line %s #%d" % (setup, k), 2, f(MATRIX_FIELDS), meta=dict(setup=label, knob=setup),
+                           lead=d)]
+    steps.append(ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False))
     return steps
 
 

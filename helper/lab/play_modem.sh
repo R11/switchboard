@@ -1,6 +1,6 @@
 #!/bin/sh
 # The answering modem's setting for normal play (as root), on the lab's wrapper unit (dreampi_lab.sh):
-#   sh play_modem.sh default|ec_off|v32b [max_seconds] | off | status
+#   sh play_modem.sh default|ec_off|v32b|report|v34|v34_ecoff|v34_only [max_seconds] | off | status
 # A setting while the wrapper runs is only a new control file (next call); starting or stopping the wrapper restarts
 # DreamPi and is refused with a call up unless SB_PLAY_FORCE=1. Every switch is logged to the journal as sb-play-modem.
 set -eu
@@ -41,7 +41,7 @@ off)
         say "modem setting off (DreamPi alone; the wrapper was not running)"
     fi ;;
 ""|-*)
-    echo "usage: $0 default|ec_off|v32b [max_seconds] | off | status" >&2; exit 2 ;;
+    echo "usage: $0 default|ec_off|v32b|report|v34|v34_ecoff|v34_only [max_seconds] | off | status" >&2; exit 2 ;;
 *)
     set_="$1" max="${2:-21600}"
     running=0

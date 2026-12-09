@@ -169,6 +169,23 @@ class Session(LabCase):
         dials = [r for r in b.events("recovery") if r.get("ev") == "dial"]
         self.assertTrue(all(r.get("derived") for r in dials if r["step"] != "S0 modem probe"), dials)
 
+    def test_the_modem_plan_runs_alone_and_writes_each_settings_answer_commands(self):
+        b = self.bench(plan="modem", scale=0.02)
+        seen = []
+
+        def watch():
+            if os.path.exists(b.ctl):
+                c = json.load(open(b.ctl))
+                if not seen or seen[-1]["setup"] != c["setup"]:
+                    seen.append(c)
+            return ended(b)()
+        self.assertTrue(self.run_until(watch, 900), b.outcomes())
+        self.assertEqual([x for x in b.outcomes() if x[2] != "done"], [])
+        self.assertEqual([c["setup"] for c in seen], ["M-ident"] + ["M-%s-%d" % (s, k) for k, s in
+                                                                    enumerate(lab_matrix.MODEM_PLAN, 1)])
+        self.assertEqual(seen[2]["answer_at"], ["AT+MR=2", "AT+MS=V34"])
+        self.assertEqual(b.lab._plan_spec(), "modem")
+
     def test_lab_messages_wait_for_ident_and_a_step_is_resent_until_its_ack(self):
         b = self.bench(cfg=disc_cfg(ack_delay_s=2.5))
         self.run_until(lambda: b.lab.session and b.lab.session.history, 60)
@@ -195,7 +212,7 @@ class Session(LabCase):
         self.assertIn("S2-ec_off-1", labels)
         ec = next(c for c in seen if c["setup"] == "S2-ec_off-1")
         self.assertEqual(ec["answer_at"], ["AT\\N0"])
-        self.assertEqual(ec["stats_at"], ["AT&V", "AT&V1", "AT%L", "AT%Q"])
+        self.assertEqual(ec["stats_at"], ["AT&V", "AT&V1", "AT%L", "AT%Q", "AT+MS?", "AT#UD"])
         self.assertGreater(ec["deadline"], time.time())         # epoch seconds, as the wrapper reads it
         self.assertNotIn("S1-default", labels)                  # S1 and S8: the untouched service, no file
         svc = [e["mode"] for e in b.events() if e.get("ev") == "service"]
@@ -2992,6 +3009,25 @@ class AdaptRules(unittest.TestCase):
 
 
 class Pieces(unittest.TestCase):
+    def test_the_modem_plan_asks_the_netlink_first_then_dials_each_setting_between_two_defaults(self):
+        steps = lab_matrix.plan(None, "modem", SES)
+        self.assertEqual((steps[0].probe, steps[-1].probe), (lw.P_IDENT, lw.P_END))
+        ident = steps[1]
+        self.assertEqual(ident.params["cmds"], [(2, c) for c in lab_matrix.NETLINK_IDENT_AT])
+        self.assertNotIn("ATI2", lab_matrix.NETLINK_IDENT_AT)               # the NetLink's ROM test
+        dials = [s for s in steps[2:] if s.probe == lw.P_DIAL]
+        self.assertEqual([d.meta["knob"] for d in dials], list(lab_matrix.MODEM_PLAN))
+        self.assertEqual((dials[0].meta["knob"], dials[-1].meta["knob"]), ("report", "report"))   # the A/A pair
+        for d in [ident] + dials:
+            self.assertIn("AT+MR=2", d.meta["answer_at"])
+            self.assertEqual(d.meta["stats_at"], lab_matrix.ANSWER_STATS_AT)
+            self.assertLessEqual(len(d.params["cmds"]), 16)
+            self.assertFalse(any(lw.dial_refused(c) for _, c in d.params["cmds"]))
+        v34 = next(d for d in dials if d.meta["knob"] == "v34")
+        self.assertEqual((v34.params["mod"], v34.params["ec"]), (4, 0))     # the disc's +MS=V34 (or +MS=11) too
+        lines = [s for s in steps if s.probe == lw.P_LINE]
+        self.assertEqual([s.lead for s in lines], dials)
+
     def test_the_full_plan_matches_the_agreed_session(self):
         steps = lab_matrix.plan(None, "full", SES)
         lines = [s for s in steps if s.probe == lw.P_LINE]

@@ -27,7 +27,17 @@ class Ctl(unittest.TestCase):
         self.assertEqual(play_modem.ctl("default", 1)["answer_at"], [])
         self.assertEqual(play_modem.ctl("ec_off", 1)["answer_at"], ["AT\\N0"])
         self.assertEqual(play_modem.ctl("v32b", 1)["answer_at"], ["AT+MS=V32B"])
-        self.assertEqual(play_modem.ctl("v32b", 1)["stats_at"], ["AT&V", "AT&V1", "AT%L", "AT%Q"])
+        self.assertEqual(play_modem.ctl("v32b", 1)["stats_at"], ["AT&V", "AT&V1", "AT%L", "AT%Q", "AT+MS?", "AT#UD"])
+        self.assertEqual(play_modem.ctl("report", 1)["answer_at"], ["AT+MR=2"])
+        self.assertEqual(play_modem.ctl("v34", 1)["answer_at"], ["AT+MR=2", "AT+MS=V34"])
+        self.assertEqual(play_modem.ctl("v34_ecoff", 1)["answer_at"], ["AT+MR=2", "AT+MS=V34", "AT\\N0"])
+        self.assertEqual(play_modem.ctl("v34_only", 1)["answer_at"], ["AT+MR=2", "AT+MS=V34,0"])
+
+    def test_every_setting_is_one_the_wrapper_takes(self):
+        now = time.time()
+        for name in play_modem.lab_matrix.SETUPS:
+            play_modem.write(self.path, play_modem.ctl(name, now + 60))
+            self.assertEqual(dreampi_lab.read_control(self.path, now, os.getuid())["setup"], name)
 
     def test_an_unknown_setting_is_refused(self):
         with self.assertRaises(ValueError):

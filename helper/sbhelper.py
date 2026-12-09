@@ -10758,7 +10758,8 @@ def build_parser():
                     help="where END copies the session's logs, and where recordings/ is (default: lab/ beside the "
                          "state file)")
     ap.add_argument("--lab-plan", default=os.environ.get("SBHELPER_LAB_PLAN", "full"),
-                    help="full, short, or a JSON list of step names to keep")
+                    help="full, short, modem (the 14400 question: the NetLink's own answers, then dials), or a JSON "
+                         "list of step names to keep")
     ap.add_argument("--lab-games-json", default=os.environ.get("SBHELPER_LAB_GAMES_JSON"),
                     help="the pinned games.json the S0 gate checks against (default: games.json beside this script, "
                          "else the checkout's at the repo root)")

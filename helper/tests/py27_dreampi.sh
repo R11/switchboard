@@ -89,6 +89,8 @@ ser = Ser("\r\nOK\r\n\r\nCONNECT\r\n", 0)
 r = call("7926", ser)
 print("python %d.%d: lab 7926 %s, sent %r" % (sys.version_info[0], sys.version_info[1], r, ser.tx))
 assert r[0] is True and ser.tx == "AT\\N0\r\nATA\r\n", (r, ser.tx)
-assert [json.loads(l)["result"] for l in open(out)] == ["OK"]
+ev = [json.loads(l) for l in open(out)]
+assert [e["result"] for e in ev if e["ev"] == "answer_at"] == ["OK"], ev
+assert [e["lines"] for e in ev if e["ev"] == "answered"] == [["CONNECT"]], ev
 print("OK")
 EOF

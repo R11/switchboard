@@ -22,6 +22,7 @@ FAILS = (b"NO CARRIER", b"ERROR", b"BUSY", b"NO ANSWER", b"NO DIALTONE", b"NO DI
 
 log = logging.getLogger("dreampi")
 now, pause = time.time, time.sleep
+LAST = []           # the last answer's result lines (+MCR:/+MRR: with +MR set, then CONNECT); the lab wrapper reads it
 
 
 def _text(line):
@@ -33,6 +34,7 @@ def answer(ser, limit=None):
     failure result, or after limit seconds (the answer is then cut short and the modem left to DreamPi's reset)."""
     limit = ANSWER_S if limit is None else limit
     clock, sleep = now, pause
+    del LAST[:]
     ser.write(b"ATA\r\n")
     log.info("ATA")
     start, line = clock(), b""
@@ -47,6 +49,7 @@ def answer(ser, limit=None):
         text, line = line.strip(), b""
         if not text:
             continue
+        LAST.append(_text(text))
         if b"CONNECT" in text:
             log.info(_text(text))
             return True

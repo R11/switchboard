@@ -19,8 +19,8 @@ def ctl(setting, deadline):
     really was."""
     if setting not in lab_matrix.SETUPS:
         raise ValueError("no setting %s (%s)" % (setting, ", ".join(sorted(lab_matrix.SETUPS))))
-    return dict(setup=setting, answer_at=list(lab_matrix.SETUPS[setting][2]), stats_at=list(lab_matrix.STATS_AT),
-                deadline=float(deadline))
+    return dict(setup=setting, answer_at=list(lab_matrix.SETUPS[setting][2]),
+                stats_at=list(lab_matrix.ANSWER_STATS_AT), deadline=float(deadline))
 
 
 def write(path, c):

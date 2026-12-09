@@ -43,7 +43,7 @@ class Port(object):
         self.tx.append(b)
         cmd = b.strip().decode("ascii")
         if cmd == "ATA":
-            self.rx += b"CONNECT 14400\r\n"
+            self.rx += (self.replies.get(cmd, "CONNECT 14400") + "\r\n").encode("ascii")
         else:
             self.rx += (self.replies.get(cmd, "OK") + "\r\n").encode("ascii")
 
@@ -132,7 +132,17 @@ class Core(unittest.TestCase):
         ev = [e for e in self.events() if e["ev"] in ("answer", "answered")]
         self.assertEqual([e["ev"] for e in ev], ["answer", "answered"])
         self.assertEqual((ev[1]["connect"], ev[0]["setup"]), (True, "ec_off"))
+        self.assertEqual(ev[1]["lines"], ["CONNECT 14400"])
         self.assertGreaterEqual(ev[1]["t"] - ev[0]["t"], 14.0)
+
+    def test_the_modulation_the_answer_reported_is_recorded(self):
+        self.write_ctl(setup="report", answer_at=["AT+MR=2"])
+        m = upstream()
+        self.wrap(m)
+        port = Port({"ATA": "+MCR: V32B\r\n+MRR: 14400\r\nCONNECT 14400"})
+        self.assertTrue(m.Netlink(port, "7926").modem_answer())
+        ans = [e for e in self.events() if e["ev"] == "answered"][0]
+        self.assertEqual(ans["lines"], ["+MCR: V32B", "+MRR: 14400", "CONNECT 14400"])
 
     def test_no_control_is_the_plain_answer(self):          # the A/A control's wrapper half
         m = upstream()

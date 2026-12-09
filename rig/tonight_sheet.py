@@ -135,28 +135,73 @@ def wrapper_events(lines):
     return out
 
 
+def v1_fields(lines):
+    """AT&V1's report ("PROTOCOL.......... LAPM") as a dict."""
+    kv = {}
+    for x in lines:
+        k, _, v = x.partition("..")
+        kv[k.strip()] = v.strip(". ")
+    return kv
+
+
+def trained(a):
+    """The modulation the answering modem reported in its answer (+MCR:/+MRR:, with +MR=2 set), or None."""
+    mcr = [x.split(":", 1)[1].strip() for x in a.get("lines", []) if x.startswith("+MCR:")]
+    mrr = [x.split(":", 1)[1].strip() for x in a.get("lines", []) if x.startswith("+MRR:")]
+    return " ".join(mcr[-1:] + mrr[-1:]) or None
+
+
+def after(events, a):
+    """The stats the wrapper read after answer a (up to the next answer): {cmd: lines}."""
+    out = {}
+    for e in events:
+        if e["t"] <= a["t"]:
+            continue
+        if e.get("ev") == "answered":
+            break
+        if e.get("ev") == "stats":
+            out.setdefault(e.get("cmd"), e.get("lines", []))
+    return out
+
+
 def line_of(events, t):
     """The wrapper's answer for the call that carries a session (the last `answered` up to 15 s before the call
-    opened on the helper) and the first AT&V1 after it: (setup, connect, "PROTOCOL rate") or None."""
+    opened on the helper) and the AT&V1 after it: (setup, connect, "PROTOCOL rate [modulation]") or None."""
     if t is None:
         return None
     ans = [e for e in events if e.get("ev") == "answered" and t - 15 <= e["t"] <= t + 5]
     if not ans:
         return None
     a = ans[-1]
-    link = None
-    for e in events:
-        if e["t"] > a["t"] and e.get("ev") == "stats" and e.get("cmd") == "AT&V1":
-            kv = {}
-            for x in e.get("lines", []):
-                k, _, v = x.partition("..")
-                kv[k.strip()] = v.strip(". ")
-            link = "%s %s/%s" % (kv.get("PROTOCOL", "?"), kv.get("LAST TX rate", "?").split()[0],
-                                 kv.get("LAST RX rate", "?").split()[0])
-            break
-        if e["t"] > a["t"] and e.get("ev") == "answered":
-            break
+    link, v1 = None, after(events, a).get("AT&V1")
+    if v1 is not None:
+        kv = v1_fields(v1)
+        link = "%s %s/%s" % (kv.get("PROTOCOL", "?"), kv.get("LAST TX rate", "?").split()[0],
+                             kv.get("LAST RX rate", "?").split()[0])
+    mod = trained(a)
+    if mod:
+        link = "%s %s" % (link, mod) if link else mod
     return a.get("setup"), a.get("connect"), link
+
+
+def calls(events):
+    """One line per call the wrapper answered: the setting, what the answer said (+MCR:/+MRR:, CONNECT), and after
+    it AT&V1's protocol, compression and highest rates and the modem's +MS as it was set."""
+    out = []
+    for a in (e for e in events if e.get("ev") == "answered"):
+        st = after(events, a)
+        kv = v1_fields(st.get("AT&V1", []))
+        ms = [x for x in st.get("AT+MS?", []) if x.startswith("+MS")]
+        connect = [x for x in a.get("lines", []) if "CONNECT" in x]
+
+        def rate(k):
+            return kv[k].split()[0] if kv.get(k) else "?"
+        out.append("%s %-14s %-15s %-14s %s/%s %s/%s %s" % (
+            time.strftime("%H:%M:%S", time.localtime(a["t"])), a.get("setup") or "?",
+            connect[-1] if connect else ("CONNECT" if a.get("connect") else "no CONNECT"),
+            trained(a) or "(no +MCR)", kv.get("PROTOCOL", "?"), kv.get("COMPRESSION", "?"),
+            rate("HIGHEST TX rate"), rate("HIGHEST RX rate"), ms[-1] if ms else ""))
+    return out
 
 
 def setting_of(sw, t):
@@ -212,6 +257,10 @@ def sheet(helper, switch=(), wrapper=(), mac=(), names=None):
             out.append("  mac %s: delay %d, %s" % (r["sid"], m["delay"], probe_text(m["probe"], m["noprobe"])))
     if len(out) == 1:
         out.append("(no lockstep sessions in the helper log)")
+    c = calls(ev)
+    if c:
+        out += ["", "calls    setting        answer          trained        protocol/comp highest tx/rx  "
+                "+MS as set"] + c
     return "\n".join(out)
 
 
