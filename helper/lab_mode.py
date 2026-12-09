@@ -14,8 +14,10 @@ summary.json. Python 3.7+ (a DreamPi's python3). sbhelper hands itself in (attac
 helper loaded under another name (the tests' spec loader) is the one every part uses.
 """
 
+import gzip
 import hashlib
 import json
+import logging
 import os
 import random
 import shutil
@@ -45,6 +47,9 @@ PEER_MINE_S = 15.0          # our measurements' compact copy goes to the lab pee
 LOG_FLUSH_S = 10.0          # the lab log is written this often outside raw windows, and at every step's end
 LOG_FLUSH_BYTES = 4 << 20   # ... or once this much waits (rehearsal 3: a line-buffered write per record, on a
                             # sync-mounted SD card, stalled B's helper)
+MIN_FREE_BYTES = 1536 << 20 # no session starts with less free under --lab-dir or --lab-keep
+GZIP_STREAMS = ("probes",)  # H1 at 60 Hz, by far the largest stream: written gzipped
+STREAM_MAX_BYTES = {"probes": 128 << 20}
 
 
 class LabLog:
@@ -57,6 +62,7 @@ class LabLog:
         self.pending = []
         self.counts = {}
         self.files = {}             # stream -> an open file, written at a flush only
+        self.capped = set()         # streams past STREAM_MAX_BYTES: their records are counted, not written
         self.buf = {}               # stream -> lines waiting for the next flush
         self.buffered = 0
         self.flushed_t = None
@@ -95,11 +101,22 @@ class LabLog:
             return
         buf, self.buf, self.buffered = self.buf, {}, 0
         for stream, lines in buf.items():
+            data = "".join(lines).encode()
+            gz = stream in GZIP_STREAMS
+            if gz:
+                data = gzip.compress(data, 1)       # one member a flush: gzip readers read them all as one
             try:
                 f = self.files.get(stream)
                 if f is None:
-                    f = self.files[stream] = open(os.path.join(self.dir, stream + ".jsonl"), "a")
-                f.write("".join(lines))
+                    f = self.files[stream] = open(os.path.join(self.dir, stream + (".jsonl.gz" if gz else ".jsonl")),
+                                                  "ab")
+                cap = STREAM_MAX_BYTES.get(stream)
+                if cap is not None and f.tell() + len(data) > cap:
+                    if stream not in self.capped:
+                        self.capped.add(stream)
+                        self.write("events", ev="stream_capped", which=stream, at_bytes=f.tell(), cap=cap)
+                    continue
+                f.write(data)
                 f.flush()
             except OSError:
                 pass
@@ -111,8 +128,9 @@ class LabLog:
         return now - self.flushed_t >= LOG_FLUSH_S
 
     def keep(self, to):
-        """END: everything written, then the session's folder copied to `to` (the fast --lab-dir is temporary)."""
-        self.flush()
+        """END: everything written, then the session's folder moved to `to` (the fast --lab-dir is temporary); one
+        copy stays, and later records land in it."""
+        self.close()
         if not (self.dir and to) or os.path.abspath(os.path.dirname(self.dir)) == os.path.abspath(to):
             return None
         dest = os.path.join(to, os.path.basename(self.dir))
@@ -120,9 +138,14 @@ class LabLog:
             os.makedirs(to, exist_ok=True)
             if os.path.isdir(dest):
                 shutil.rmtree(dest)
-            shutil.copytree(self.dir, dest)
+            try:
+                os.rename(self.dir, dest)
+            except OSError:
+                shutil.copytree(self.dir, dest)
+                shutil.rmtree(self.dir, ignore_errors=True)
         except (OSError, shutil.Error):
             return None
+        self.dir = dest
         return dest
 
     def close(self):
@@ -153,6 +176,26 @@ def _default(v):
     return str(v)
 
 
+def disk_free(path):
+    """Free bytes on the file system that holds path (its nearest existing folder), or None."""
+    path = os.path.abspath(path)
+    while not os.path.exists(path) and os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def low_disk(opts):
+    """Why no session may start (free space under --lab-dir or --lab-keep below MIN_FREE_BYTES), or None."""
+    for path in (opts.dir, opts.keep):
+        free = opts.disk_free(path) if path and opts.disk_free else None
+        if free is not None and free < MIN_FREE_BYTES:
+            return "%.2f GB free under %s, below %.1f GB" % (free / 1e9, path, MIN_FREE_BYTES / float(1 << 30))
+    return None
+
+
 class Options:
     """What --lab and its options set (main() fills it from argparse; tests set it directly)."""
 
@@ -175,7 +218,8 @@ class Options:
         self.capture = kw.get("capture")                # callable(dir) -> stop callable, or None (tcpdump)
         self.session = kw.get("session")                # a fixed session id (tests)
         self.recordings = kw.get("recordings")          # S6/S7's lsrec files, <id>.lsrec
-        self.keep = kw.get("keep")                      # END copies the session's folder here (dir is a fast temp)
+        self.keep = kw.get("keep")                      # END moves the session's folder here (dir is a fast temp)
+        self.disk_free = kw.get("disk_free", disk_free)  # callable(path) -> free bytes, or None
 
 
 class Port:
@@ -265,6 +309,9 @@ class Lab:
 
     # ---- facts ----
 
+    def low_disk(self):
+        return low_disk(self.opts)
+
     def commit(self):
         """The switchboard commit this helper is pinned to: --lab-commit, else the pinned games.json's."""
         if self.opts.commit:
@@ -300,6 +347,13 @@ class Lab:
             self.session.call_open(v)
 
     def _start_session(self):
+        low = low_disk(self.opts)
+        if low:
+            if not self.stopped:
+                logging.getLogger("sbhelper").warning("lab: no lab session: %s (free space, then restart the helper)",
+                                                      low)
+            self._stop("console %s: disk: %s" % (self.label, low))
+            return
         if self.sid is None:
             hello = self.peer_state.get("hello")
             if not hello or hello.get("role") != "A":

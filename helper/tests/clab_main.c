@@ -25,7 +25,7 @@
  *                             labwire.c's pure functions, one answer line each
  * The interrupt counts a field at its edge; the polled count (g_frames) at the next tick_quiet, as on the Saturn.
  * stdout: "TX hex" (every control head sent), "PKT hex" (lt_queue), "UP hex" (UART writes since the last command),
- * "F field frt", "EXIT", "REDIAL", "SAY colour text", "PARSER 1" (the stream parser set to lab mode, a packet in
+ * "F field frt", "EXIT", "REDIAL" (the dial's ATZ), "AT cmd" (a DIAL command sent), "SAY colour text", "PARSER 1" (the stream parser set to lab mode, a packet in
  * progress dropped). */
 #include <stdarg.h>
 #include <stdio.h>
@@ -230,6 +230,7 @@ void scr_row(int row, int col, int colour, const char* s)
 nlc_result_t nlc_cmd_text(const char* cmd, char* info, int info_max, char* text, int text_max)
 {
     (void)info; (void)info_max;
+    printf("AT %s\n", cmd);
     snprintf(text, (size_t)text_max, "%s\nOK\n", cmd);
     return NLC_OK;
 }

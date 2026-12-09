@@ -5,6 +5,7 @@ console, an SD window that overruns, two helpers (B7, H1, S5's real seats), and 
 the plan, SB_LAB_CTL, the traces, the NTP readers and the bundle.
 python3 -m unittest -v test_lab_mode"""
 
+import gzip
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -94,9 +96,13 @@ class Bench:
     def events(self, stream="events"):
         self.lab.log.flush()
         d = self.lab.log.dir
-        if not d or not os.path.exists(os.path.join(d, stream + ".jsonl")):
+        path = os.path.join(d, stream + ".jsonl") if d else None
+        if path and os.path.exists(path + ".gz"):
+            with gzip.open(path + ".gz", "rt") as f:
+                return [json.loads(line) for line in f]
+        if not path or not os.path.exists(path):
             return [r for s, r in self.lab.log.pending if s == stream]
-        with open(os.path.join(d, stream + ".jsonl")) as f:
+        with open(path) as f:
             return [json.loads(line) for line in f]
 
     def outcomes(self):
@@ -309,6 +315,100 @@ class Loop(LabCase):
         new.log.close()
         b.srv.debug.close()
         b.srv.debug = None
+
+
+class Disk(LabCase):
+    """#20 (likeagfeld, DreamPi SD): a full lab session is 300-600 MB, /tmp/sblab-out is on the SD's root fs and
+    --lab-keep held a second copy of each, so an unattended --lab-loop could fill the card in 5-8 sessions."""
+
+    def stop_of(self, cfg, secs=60, **opt):
+        b = self.bench(cfg=cfg, **opt)
+        self.run_until(lambda: b.lab.stopped, secs)
+        return b, b.lab.stopped
+
+    def test_a_session_does_not_start_below_the_free_space_floor(self):
+        seen = []
+
+        def free(path):
+            seen.append(path)
+            return lab_mode.MIN_FREE_BYTES - 1
+        with self.assertLogs("sbhelper", "WARNING") as logs:
+            b, why = self.stop_of(disc_cfg(), disk_free=free)
+        self.assertIn("free", why)
+        self.assertIsNone(b.lab.session)
+        self.assertEqual(b.disc.steps, {})
+        self.assertIn(os.path.join(b.dir, "lab"), seen)
+        self.assertTrue(any("no lab session" in m for m in logs.output), logs.output)
+
+    def test_a_loop_stops_below_the_free_space_floor(self):
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
+        free = [10 << 30]
+        b = self.bench(plan=plan, disk_free=lambda path: free[0])
+        b.srv.debug = sb.DebugRemote(b.srv, os.path.join(self.tmp, "ctl.sock"))
+        b.srv.debug.lab_attach, b.srv.debug.lab_loops = lab_mode.attach, 3
+        first = b.lab
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        free[0] = lab_mode.MIN_FREE_BYTES - 1
+        with self.assertLogs("sbhelper", "WARNING") as logs:
+            self.run_until(lambda: False, 30)
+        self.assertIs(b.srv.helper.lab, first)
+        self.assertEqual(b.srv.debug.lab_loops, 0)
+        self.assertTrue(any("--lab-loop stops" in m for m in logs.output), logs.output)
+        b.srv.debug.close()
+        b.srv.debug = None
+
+    def test_keep_moves_the_session_so_one_copy_stays(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            log = lab_mode.LabLog(os.path.join(tmp, "fast"), time.monotonic, time.monotonic_ns, time.time_ns)
+            log.open(0x123)
+            live = log.dir
+            log.write("events", ev="x")
+            kept = log.keep(os.path.join(tmp, "keep"))
+            self.assertEqual(kept, os.path.join(tmp, "keep", "S0000123"))
+            self.assertFalse(os.path.exists(live))
+            log.write("events", ev="after")             # a record after END lands in the one copy
+            log.close()
+            with open(os.path.join(kept, "events.jsonl")) as f:
+                self.assertEqual([json.loads(x)["ev"] for x in f], ["x", "after"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class ProbesLog(unittest.TestCase):
+    """#20: probes.jsonl (H1 at 60 Hz, two records a probe) reached 257 MB in 0FF11EF, ~100 MB an hour."""
+
+    def test_probes_are_gzipped_whole_and_capped(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            log = lab_mode.LabLog(os.path.join(tmp, "fast"), time.monotonic, time.monotonic_ns, time.time_ns)
+            log.open(0x123)
+            for k in range(3):
+                for i in range(2000):
+                    log.write("probes", ev="echo", seq=k * 2000 + i, h1=3874421532944611 + i * 16666666)
+                log.write("events", ev="x", k=k)
+                log.flush()
+            path = os.path.join(log.dir, "probes.jsonl")
+            self.assertFalse(os.path.exists(path))
+            with gzip.open(path + ".gz", "rt") as f:              # one gzip member a flush: read whole
+                self.assertEqual([json.loads(x)["seq"] for x in f], list(range(6000)))
+            raw = sum(len(json.dumps(dict(ev="echo", seq=i, h1=1, h=1, w=1))) for i in range(6000))
+            self.assertLess(os.path.getsize(path + ".gz"), raw / 3)
+            with open(os.path.join(log.dir, "events.jsonl")) as f:
+                self.assertEqual(len(f.readlines()), 3)          # the other streams stay plain
+            cap = os.path.getsize(path + ".gz") + 100
+            with mock.patch.dict(lab_mode.STREAM_MAX_BYTES, {"probes": cap}):
+                for i in range(4000):
+                    log.write("probes", ev="echo", seq=6000 + i, h1=i)
+                log.flush()
+                log.flush()
+            self.assertLessEqual(os.path.getsize(path + ".gz"), cap)
+            log.close()
+            with open(os.path.join(log.dir, "events.jsonl")) as f:
+                capped = [json.loads(x) for x in f if "stream_capped" in x]
+            self.assertEqual([c["which"] for c in capped], ["probes"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Retries(LabCase):
@@ -2348,6 +2448,27 @@ class Grant(unittest.TestCase):
         t[0] += 1.0
         s.on_msg(msg)                                   # sent again: our GRANT crossed it
         self.assertEqual(grants(), 1)
+
+
+class DialBody(unittest.TestCase):
+    def test_a_dial_that_lost_its_call_keeps_its_commands(self):
+        """#20 (0FF11EF, B): the disc sent S0's probe answers with status 8, and the helper recorded result {}."""
+        p = _Port()
+        step = ls.Step("S0 modem probe", 0, lw.P_DIAL, dict(setup=0, ec=0, comp=0, mod=0, rep=0,
+                                                            cmds=[(0, "AT%L")]), budget=90, expect_drop=True)
+        s = ls.Session(p, SES, [step])
+        s.call_open()
+        s.idented = True
+        s.tick()
+        seq = s.run.seq
+        s.on_msg(lw.parse(lw.T_ACK, lw.ack_body(SES, seq, lw.P_DIAL, 0, (0, 0))))
+        text = b"AT%L\n043\nOK\n"
+        body = bytes([0, 1, 0, 1, len(text)]) + text + b"\x02OK" + struct.pack(">HBh", 1812, 0, 1812)
+        com = lw.common_block((1, 0), (2, 0), 1812, 59660, 40, 1200)
+        pkts = lw.result_packets(SES, seq, 0, lw.P_DIAL, 0, 8, com, body)
+        s.on_msg(lw.parse(lw.T_RESULT, sb.LtParser(lw.LAB_MIN).feed(pkts[0])[0][1][1:]))
+        self.assertEqual([c["text"] for c in s.run.result["commands"]], ["AT%L\n043\nOK\n"])
+        self.assertEqual((s.run.result["connect"], s.run.result["atd_fields"]), ("OK", 1812))
 
 
 class _Port:

@@ -464,7 +464,7 @@ static void dial_cmd(int i)
 static void dial_hook(void)
 {
     for (int i = 0; i < D.n; i++)
-        if (D.flags[i] != 2) dial_cmd(i);
+        if (D.flags[i] == 1) dial_cmd(i);
 }
 
 static int dial_run(const uint8_t* p, int* len)
@@ -475,9 +475,10 @@ static int dial_run(const uint8_t* p, int* len)
     int32_t m0 = (int32_t)(lab_fields - g_frames);      /* the dial's blocking modem I/O stops the polled count */
     for (int i = 0; i < D.n; i++) { D.res[i] = 0; dial_text(i)[0] = '\0'; }
     lt_hang_up();
+    /* 00 and 02 before the dial's own ATZ, so a probe never changes the call it dials (R15) */
     if (lt_modem_open())
         for (int i = 0; i < D.n; i++)
-            if (D.flags[i] == 2) dial_cmd(i);
+            if (D.flags[i] != 1) dial_cmd(i);
     s_last_dial.ec = p[1]; s_last_dial.comp = p[2]; s_last_dial.mod = p[3]; s_last_dial.rep = p[4];
     s_last_dial.have = 1;
     lab_dial_hook = dial_hook;

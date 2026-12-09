@@ -5,10 +5,10 @@ sha256s (data plan item 9). Read-only on everything it collects; it writes only 
   python3 lab_bundle.py --session HEX|latest [--lab-dir DIR ...] [--out FILE.tar.gz]
 
 --session is required: "latest" is the newest session that ended (it has summary.json). --lab-dir may be given more
-than once (the live folder, then --lab-keep's); the first that has the session is used.
+than once (the live folder, then --lab-keep's, where END moves a session); the first that has the session is used.
 
 What goes in (each missing piece is skipped with a note in MANIFEST.json, never a failure):
-  session/    lab mode's logs: events, results, stamps (per hop), probes (H1), check (R1), recovery (L8), ntp (R2),
+  session/    lab mode's logs: events, results, stamps (per hop), probes (H1, gzipped), check (R1), recovery (L8), ntp (R2),
               cpu (R3), seats (W), gate.json (R5), summary.json, and the packet capture (capture.pcap) or its note
   helper/     the helper's journal since the session began (or --helper-log), and its link test CSV
   netlink/    DreamPi's netlink log, copied read-only (--netlink-log; the usual places are tried)
@@ -49,10 +49,9 @@ def _run(cmd, timeout=20):
         return None, str(e).encode()
 
 
-def default_lab_dir():
-    """Where lab mode writes by default (sbhelper-lab in the temp folder), else the copy END keeps (lab/ here)."""
-    fast = os.path.join(tempfile.gettempdir(), "sbhelper-lab")
-    return fast if os.path.isdir(fast) else os.path.join(HERE, "lab")
+def default_lab_dirs():
+    """Where lab mode writes by default (sbhelper-lab in the temp folder), then where END moves a session (lab/ here)."""
+    return [os.path.join(tempfile.gettempdir(), "sbhelper-lab"), os.path.join(HERE, "lab")]
 
 
 def sessions(lab_dirs):
@@ -193,7 +192,8 @@ def main(argv=None):
     ap.add_argument("--dreampi-dir", default="/home/pi/dreampi", help="DreamPi's folder (its dreampi.py, netlink.py)")
     ap.add_argument("--no-system", action="store_true", help="skip load, uptime and the NTP reading now")
     a = ap.parse_args(argv)
-    dirs = a.lab_dir or [os.environ.get("SBHELPER_LAB_DIR") or default_lab_dir()]
+    env = os.environ.get("SBHELPER_LAB_DIR")
+    dirs = a.lab_dir or ([env] if env else default_lab_dirs())
 
     ses = find_session(dirs, a.session) if a.session else None
     if ses is None:

@@ -53,6 +53,7 @@ SESSION_MAX = 0x0FFFFFFF    # R1: the record's name carries the session's low 7 
 ST_BUSY, ST_BLOB, ST_UNSUPPORTED = 6, 7, 4
 ABORT_STEP, ABORT_STOPPED = 1, 2   # LAB_ABORT's reason: this step; the session stopped (the disc says so)
 IDENT_BODY_STATUS = (0, 10, 11, 12, 13)     # an IDENT RESULT with these still carries its body (section 9)
+DIAL_BODY_STATUS = 8                        # call lost: a DIAL's body still has every command's answer (R15)
 
 DONE, FAILED, INCOMPLETE, SKIPPED, STOPPED = "done", "failed", "incomplete", "skipped", "stopped"
 
@@ -423,7 +424,8 @@ class Session:
                 runner.raw_end(r, self, self.port.now())
         r.state = "result"
         status = whole["status"]
-        body_ok = status == 0 or (r.step.probe == lw.P_IDENT and status in IDENT_BODY_STATUS)
+        body_ok = status == 0 or (r.step.probe == lw.P_IDENT and status in IDENT_BODY_STATUS) or \
+            (r.step.probe == lw.P_DIAL and status == DIAL_BODY_STATUS)
         r.result = (whole.get("result") or {}) if body_ok else {}
         if whole.get("error"):
             r.why = "result body: %s" % whole["error"]

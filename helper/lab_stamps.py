@@ -6,7 +6,7 @@ Each helper logs its own hops in stamps.jsonl with (H, W) for every record, and 
   {"ev": "up", seq, tx: [field16, frt], rx: [src, seq, field16, frt], h2, w2}  ours, hops 1-2 (and 6 of an earlier one)
   {"ev": "fwd", seq, h3, w3}                                                     ours, hop 3
   {"ev": "peer_in", from, seq, tx_field, tx_frt, h2, w2, w3, h4, w4, h5, w5}    the peer's packet, hops 4-5 here
-H1 (helper <-> helper, 60 Hz, four stamps on each side's H and W) goes to probes.jsonl with its round trip; at the end
+H1 (helper <-> helper, 60 Hz, four stamps on each side's H and W) goes to probes.jsonl.gz with its round trip; at the end
 h1_analysis gives the round trip and each direction's variation (one-way less its own minimum, a linear drift
 removed), which hold with any constant offset between the Pis, and R2's validity check: the drift rate between the
 Pis, fitted from H1 over the run, under 50 ppm, else the run is flagged (#20, 19:43Z). No absolute one-way delay is
@@ -493,7 +493,7 @@ class Recovery:
 
     def on_result(self, run, session):
         last = getattr(self, "last", None)
-        r = run.result or {}
+        r = (run.result or {}) if (run.whole or {}).get("status") == 0 else {}     # a lost call's ATD is no timing
         rec = dict(step=run.step.name, setup=run.step.meta.get("setup"), atd_fields=r.get("atd_fields"),
                    connect=r.get("connect"), fallback=r.get("fallback"))
         if last and "line_down" in last and "accepted" in last and r.get("atd_fields") is not None:

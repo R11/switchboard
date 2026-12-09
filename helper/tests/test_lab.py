@@ -668,6 +668,19 @@ class Steps(unittest.TestCase):
                          [(2, "OK", "AT&V1\nOK\n"), (1, "OK", "AT%C0\nOK\n"), (0, "OK", "ATI3\nOK\n")])
         self.assertEqual((r["connect"], r["atd_fields"], r["fallback"]), ("CONNECT 14400/LAPM", 600, False))
 
+    def test_a_probe_only_command_never_changes_the_dial(self):
+        """#20 (0FF11EF, B): S0's probe-only commands went out after the dial's ATZ, right before ATD, so the dial ran
+        with the probe's settings (\\V1) and every attempt timed out. 00 and 02 run before the dial's ATZ, 01 after."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.ctrl(step(2, lw.P_DIAL, lw.dial_params(0, 0, 0, 0, 0, [(0, "AT\\V1"), (2, "AT&V"), (1, "AT%C0"),
+                                                                    (0, "AT+MS=V22B")])))
+        d.do("poll 3")
+        d.run()
+        seq = [v if k == "AT" else k for k, v in d.lines if k in ("AT", "REDIAL")]
+        self.assertEqual(seq, ["AT\\V1", "AT&V", "AT+MS=V22B", "REDIAL", "AT%C0"])
+
     def test_dial_reports_the_fields_its_modem_io_kept_from_the_polled_count(self):
         """Rehearsal 1, N1: the polled count stops inside saturn-io's blocking dial (its UART writes wait on THRE at
         14,400 bps) while the interrupt counts on, so every DIAL read as "fields missed". The disc says how many of

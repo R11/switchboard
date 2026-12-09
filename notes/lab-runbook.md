@@ -100,7 +100,7 @@ use now (`grep helper` on your sbemu.ini before this block shows them). `$LAB` m
 
 ## 4. Helper B, lab mode on (Mac, copying to the MiSTer)
 
-The MiSTer mounts its SD card `sync`: B writes its lab files on `/tmp` (tmpfs) as it runs, and END copies them to the
+The MiSTer mounts its SD card `sync`: B writes its lab files on `/tmp` (tmpfs) as it runs, and END moves them to the
 SD card (`--lab-keep`). The NetLink daemon splits `[helper] args` with Python's `str.split()`, not like a shell: no
 quotes, and no spaces in any path. A `netlink.ini` with no `args` (or `path`) line under `[helper]` gets one.
 
@@ -170,7 +170,7 @@ tail -f "$LAB"/A/S*/events.jsonl | grep --line-buffered -E '"ev": "(step_over|se
 
 | What | A (Mac) | B (MiSTer) |
 |---|---|---|
-| lab logs (events, results, check, seats, stamps, probes, gate.json, summary.json) | `$LAB/A/S<session>/` | `/tmp/sblab/out/S<session>/` while it runs; END copies it to `/media/fat/Scripts/.netlink/lab/out/S<session>/` |
+| lab logs (events, results, check, seats, stamps, probes.jsonl.gz, gate.json, summary.json) | `$LAB/A/S<session>/` | `/tmp/sblab/out/S<session>/` while it runs; END (or a stop) moves it to `/media/fat/Scripts/.netlink/lab/out/S<session>/` |
 | the disc's SD record | `$SD/aether/LAB/S<session>.LAB` | none (no Satiator: the helper's logs are the record) |
 | helper log | `$(cat "$SBEMU_DATA/current.txt")/mac/sbhelper.log` | `/media/fat/Scripts/.netlink/sbhelper.log` (the daemon's own is `netlink.log` beside it) |
 | S5 line traces | `$LAB/traces/` | `/tmp/sblab/traces/` |
@@ -187,8 +187,10 @@ cp "$SD"/aether/LAB/S*.LAB "$LAB/"
 ls -l "$LAB"/lab-*.tar.gz "$LAB"/S*.LAB "$LAB/fakemm.log"
 ```
 
-If the MiSTer rebooted since the run, `/tmp` is gone: bundle the copy END made instead
-(`--lab-dir /media/fat/Scripts/.netlink/lab/out`).
+An ended session is only in the `--lab-keep` folder (END moves it); the command above searches both.
+
+A session does not start, and `--lab-loop` stops, when either `--lab-dir` or `--lab-keep` has less than 1.5 GB free
+(the helper log says `no lab session` / `--lab-loop stops` with the figure).
 
 Post on #20, unchanged: `lab-A.tar.gz`, `lab-B.tar.gz`, the `S*.LAB` file(s), `fakemm.log`, and the commit from
 block 1 (drag the files into a comment). We analyse from there.

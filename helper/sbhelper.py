@@ -10156,7 +10156,12 @@ class DebugRemote:
                               what="lab: load %08X %s" % (game, title)))
 
     def _next_lab(self, lab, when):
-        """--lab-loop: the next session's Lab on this helper."""
+        """--lab-loop: the next session's Lab on this helper (None: the loop stopped, the disk is too full)."""
+        low = lab.low_disk() if hasattr(lab, "low_disk") else None
+        if low:
+            log.warning("debug-remote lab: --lab-loop stops: %s (%d sessions not run)", low, self.lab_loops)
+            self.lab_loops = 0
+            return None
         self.lab_loops, self.lab_loop_n = self.lab_loops - 1, self.lab_loop_n + 1
         old = lab.sid
         lab.opts.session, lab.opts.loop = None, self.lab_loop_n
