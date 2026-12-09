@@ -103,7 +103,7 @@ $(BUILDDIR)/linktest/lab%.o: linktest/lab%.c $(LT_HDRS) | $(BUILDDIR)
 	    -DLT_COMMIT='"$(LT_COMMIT)"' -c $< -o $@
 $(BUILDDIR)/linktest/%.o: linktest/%.c $(LT_HDRS) | $(BUILDDIR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -DLT_COMMIT='"$(LT_COMMIT)"' -c $< -o $@
+	$(CC) $(CFLAGS) $(LT_CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -DLT_COMMIT='"$(LT_COMMIT)"' -c $< -o $@
 $(BUILDDIR)/vdp1/%.o: $(VDP1_ROOT)/core/%.c | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
