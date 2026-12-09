@@ -99,7 +99,7 @@ LT_HDRS = $(wildcard linktest/*.h) sbc.h sbframe.h nlc.h smpcpad.h satret.h satc
 # Lab mode at the hooks' own flags (patches/common/hook.mk): labseat.c times lsnet.h as they build it.
 $(BUILDDIR)/linktest/lab%.o: linktest/lab%.c $(LT_HDRS) | $(BUILDDIR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -Os -fno-tree-loop-distribute-patterns -DLOBBY_VERSION='"$(LOBBY_VERSION)"' \
+	$(CC) $(CFLAGS) $(LT_CFLAGS) -Os -fno-tree-loop-distribute-patterns -DLOBBY_VERSION='"$(LOBBY_VERSION)"' \
 	    -DLT_COMMIT='"$(LT_COMMIT)"' -c $< -o $@
 $(BUILDDIR)/linktest/%.o: linktest/%.c $(LT_HDRS) | $(BUILDDIR)
 	@mkdir -p $(dir $@)

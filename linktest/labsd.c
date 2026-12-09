@@ -9,7 +9,11 @@
 #include "nlc.h"
 #include "satcmd.h"
 
-#define REC_MAX      (248u * 1024u)    /* 255 KB until #20 step 2 took 7 KB for the stress log and its code */
+#ifdef LT_FAST_DTE
+#define REC_MAX      (247u * 1024u)    /* the SBLINKF test build's divisor code must fit under 0x06070000 too */
+#else
+#define REC_MAX      (248u * 1024u)
+#endif
 #define FILE_MAX     (4u * 1024u * 1024u)
 #define WRITES       8               /* 2 KB writes in one window */
 #define CHUNK        2048u
