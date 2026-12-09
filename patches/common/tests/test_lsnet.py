@@ -340,6 +340,14 @@ class Safeguards(unittest.TestCase):
         self.assertEqual(self.waits(True), [sb.LS_STALL | sb.LS_CAP_PARTS] * 2 + [sb.LS_CAP_PARTS])
         self.assertEqual(self.waits(False), [sb.LS_STALL] * 2 + [0])
 
+    def test_a_waits_packets_say_read2_only_once_a_second_read_has_run(self):
+        """LS_READ2 with its interrupt never run (a vector the game left masked) keeps the helper's full window."""
+        h = Hook(self.tmp, 2, 2, read2=True)
+        b0, b1 = sb.ls_down(0, bytes(4), bytes(4), 2), sb.ls_down(1, bytes(4), bytes(4), 2)
+        _, sent, _ = h.run(2, ["v 1 1 0", "rx " + b0.hex(), "wait", "take", "r2 " + b1.hex(), "wait"])
+        infos = [info for _, _, info, _ in sb.LsUpParser(2).feed(b"".join(sent))]
+        self.assertEqual(infos, [sb.LS_STALL, 0, sb.LS_STALL | sb.LS_CAP_READ2, sb.LS_CAP_READ2])
+
     def test_ls_waiting_holds_inside_the_wait_only(self):
         h = Hook(self.tmp, 2, 2, safe=True)
         _, _, end = h.run(2, ["v 1 1 0", "dcd 0", "wait"])

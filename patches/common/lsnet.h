@@ -90,6 +90,7 @@ static struct {
     ls_pad q[LS_QN][LS_SEATS], last[LS_SEATS], cur[LS_SEATS];
 #ifdef LS_READ2
     unsigned char rxing;            /* the main context is in ls_rx: ls_read2() leaves the FIFO to it */
+    unsigned char r2;               /* a second read has run (or the hook reads more often): LS_CAP_READ2 */
 #endif
 } S;
 
@@ -106,7 +107,7 @@ LS_FN unsigned long ls_fold(unsigned long v)
 }
 
 #ifdef LS_READ2
-#define LS_CAP_R2 LS_CAP_READ2
+#define LS_CAP_R2 (*(volatile unsigned char *)&S.r2 ? LS_CAP_READ2 : 0)
 #define LS_RXING (*(volatile unsigned char *)&S.rxing)
 #else
 #define LS_CAP_R2 0
@@ -382,10 +383,14 @@ LS_FN void ls_rx(void)
 #ifdef LS_READ2
 /* The second FIFO read of a field (#20, B1 point 5), from the hook's mid-field interrupt: it only fills the queue
    sooner, so a bundle is never played at another run. An interrupt that lands inside the main context's ls_rx() reads
-   nothing (the parser is that read's); with no session (no seats), nothing either. */
+   nothing (the parser is that read's); with no session (no seats), nothing either. The cap goes up only once one has
+   run, so a hook whose interrupt never fires keeps the helper's full window. */
 LS_FN void ls_read2(void)
 {
-    if (S.seats && !LS_RXING)
+    if (!S.seats)
+        return;
+    S.r2 = 1;
+    if (!LS_RXING)
         ls_rx();
 }
 #endif

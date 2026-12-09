@@ -26,7 +26,18 @@
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in IP code nothing runs after boot */
 #define LS_PADLOG
 #endif
+#define LS_READ2
 #include "lsnet.h"
+#include "ls_vbl.h"
+
+static volatile unsigned char in_step;  /* the main context is in step(): the vblank-in leaves the UART alone */
+
+/* The vblank-in, before the game's: the second read (the step reads just after the vblank-out). */
+void ls_vbl_core(void)
+{
+    if (S.armed && !in_step)
+        ls_vbl_read2();
+}
 
 /* Code a session changes (row 0) and restores (row 1). */
 #define NPATCH 4
@@ -143,8 +154,12 @@ void hook_wait(void)
     L(FIELDS) = 0;
     if (S.seats && !S.armed && L(HEAP))
         arm();
-    if (S.armed)
+    if (S.armed) {
+        ls_vbl_chain(LS_VEC_VBLANK_IN);
+        in_step = 1;
         step();
+        in_step = 0;
+    }
 }
 
 /* In place of the vblank-out's call of the pad read: in a session the vblank-out only reads this console's pad. */

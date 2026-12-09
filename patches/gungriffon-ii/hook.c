@@ -18,7 +18,9 @@ typedef unsigned int   u32;
 #ifdef HARNESS
 #error "no rig mailbox build for this hook"
 #endif
+#define LS_READ2
 #include "lsnet.h"
+#include "ls_vbl.h"
 
 /* The switchboard's mailbox (mkdisc.py --mailbox 06005FFC), read before the stub's IP copy wipes it. */
 #define MAILBOX     ((volatile u32 *)0x06005FF8UL)     /* [0] the session seed, [1] START's seed */
@@ -94,6 +96,7 @@ static const u32 *__attribute__((noinline)) step(u32 word, u32 hash)
 
     t_hash = hash;
     S.local = (ls_pad)word;
+    ls_vbl_chain(LS_VEC_VBLANK_OUT);
     ls_poll();
     ls_offer();
     if (!ls_have()) {
@@ -304,6 +307,13 @@ void g5_pump(void)
     sr = ls_mask_irq();
     ls_rx();
     ls_unmask_irq(sr);
+}
+
+/* V-Blank-OUT, before the game's: the field's second read (g5_vbl reads at the V-Blank-IN). */
+void ls_vbl_core(void)
+{
+    if (g5.active && !t_in_wait)
+        ls_vbl_read2();
 }
 
 /* Every field once connected (G5's VBL chain, 0x002EF000 -> 0x002EE380). */
