@@ -342,6 +342,15 @@ class LagProbe(unittest.TestCase):
         f.feed(sb.ls_up(134, 0, sb.LS_VALID | 4, 2, True))
         self.assertEqual(list(f.probe_runs), [4, 130])
 
+    def test_a_slot_runs_report_after_its_wait_is_taken(self):
+        f = self.feed()
+        for r in range(1, 6):
+            f.feed(sb.ls_up(r, 0, 0, 2, True))
+        f.feed(sb.ls_up(6, 0, sb.LS_STALL | sb.LS_CAP_PROBE, 2, True))     # a wait in the pad read sends run 6 first
+        f.feed(sb.ls_up(6, 0, sb.LS_CAP_PROBE, 2, True))
+        f.feed(sb.ls_up(6, 0, sb.LS_VALID | 2, 2, True))                    # then the step its report
+        self.assertEqual(list(f.probe_runs), [4])
+
     def test_without_the_probe_cap_the_slot_is_drops(self):
         f = sb.LsFeed(0, 2, 3, Clock(), 2)
         f.feed(sb.ls_up(0, 0, sb.LS_STALL, 2, True))

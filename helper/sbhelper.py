@@ -3381,6 +3381,8 @@ class LsFeed:
             if info & LS_STALL and r >= self.run and self.waiting is None:
                 self.waiting = r
             if r <= self.run:
+                if r == self.run and info & LS_VALID and self.probe and r % 8 == 6:
+                    self._probe_age(r, info & 0x3F)     # a probe hook's step after a wait in its pad read
                 if r == self.waiting and not info & LS_STALL:     # an A6 hook says its wait ended
                     self._waited(now)
                 # a modem line holds bundles longer than LS_NAK_S: go back on a lost one, not a late one
@@ -3415,16 +3417,19 @@ class LsFeed:
                     if self.hash_log:
                         self.hash_log.write("%d %02x\n" % (r, v))
                 elif self.probe and r % 8 == 6:
-                    at = r - v                      # v: runs since the change (63: too old to place)
-                    if v < 63 and at != self.probe_last:
-                        self.probe_last = at
-                        self.probe_runs.append(at)
+                    self._probe_age(r, v)
                 else:
                     k = LS_AUX[kind]
                     if k in self.aux_raw:
                         self.aux[k] += (v - self.aux_raw[k]) & 0x3F
                     self.aux_raw[k] = v
         return out
+
+    def _probe_age(self, r, v):
+        """v: runs since the probe's value changed, at run r (63: too old to place)."""
+        if v < 63 and r - v != self.probe_last:
+            self.probe_last = r - v
+            self.probe_runs.append(r - v)
 
     def _pad_in(self, pf, now):
         self.pad_t.setdefault(pf, now)
