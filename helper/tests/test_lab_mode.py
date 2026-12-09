@@ -2350,6 +2350,27 @@ class Grant(unittest.TestCase):
         self.assertEqual(grants(), 1)
 
 
+class DialBody(unittest.TestCase):
+    def test_a_dial_that_lost_its_call_keeps_its_commands(self):
+        """#20 (0FF11EF, B): the disc sent S0's probe answers with status 8, and the helper recorded result {}."""
+        p = _Port()
+        step = ls.Step("S0 modem probe", 0, lw.P_DIAL, dict(setup=0, ec=0, comp=0, mod=0, rep=0,
+                                                            cmds=[(0, "AT%L")]), budget=90, expect_drop=True)
+        s = ls.Session(p, SES, [step])
+        s.call_open()
+        s.idented = True
+        s.tick()
+        seq = s.run.seq
+        s.on_msg(lw.parse(lw.T_ACK, lw.ack_body(SES, seq, lw.P_DIAL, 0, (0, 0))))
+        text = b"AT%L\n043\nOK\n"
+        body = bytes([0, 1, 0, 1, len(text)]) + text + b"\x02OK" + struct.pack(">HBh", 1812, 0, 1812)
+        com = lw.common_block((1, 0), (2, 0), 1812, 59660, 40, 1200)
+        pkts = lw.result_packets(SES, seq, 0, lw.P_DIAL, 0, 8, com, body)
+        s.on_msg(lw.parse(lw.T_RESULT, sb.LtParser(lw.LAB_MIN).feed(pkts[0])[0][1][1:]))
+        self.assertEqual([c["text"] for c in s.run.result["commands"]], ["AT%L\n043\nOK\n"])
+        self.assertEqual((s.run.result["connect"], s.run.result["atd_fields"]), ("OK", 1812))
+
+
 class _Port:
     """A Session's port with nothing behind it: what it sends, on a clock the test moves."""
 

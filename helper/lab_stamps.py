@@ -493,7 +493,7 @@ class Recovery:
 
     def on_result(self, run, session):
         last = getattr(self, "last", None)
-        r = run.result or {}
+        r = (run.result or {}) if (run.whole or {}).get("status") == 0 else {}     # a lost call's ATD is no timing
         rec = dict(step=run.step.name, setup=run.step.meta.get("setup"), atd_fields=r.get("atd_fields"),
                    connect=r.get("connect"), fallback=r.get("fallback"))
         if last and "line_down" in last and "accepted" in last and r.get("atd_fields") is not None:
