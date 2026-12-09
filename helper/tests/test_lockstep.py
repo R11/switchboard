@@ -319,6 +319,73 @@ class CheckParts(unittest.TestCase):
         self.assertTrue(ls.relay.parts)
 
 
+class LagProbe(unittest.TestCase):
+    """--lag-probe: the hook's probe run in the drops slot (run % 8 == 6), the scenario's presses in our seat's pad,
+    and R-F per press."""
+
+    def feed(self):
+        f = sb.LsFeed(0, 2, 3, Clock(), 2)
+        f.feed(sb.ls_up(0, 0, sb.LS_STALL | sb.LS_CAP_PROBE, 2, True))
+        return f
+
+    def test_a_probe_hook_says_so_and_its_run_is_taken_from_the_drops_slot(self):
+        f = self.feed()
+        self.assertTrue(f.probe)
+        f.feed(sb.ls_up(2, 0, sb.LS_VALID | 5, 2, True))           # drops, as ever
+        f.feed(sb.ls_up(6, 0, sb.LS_VALID | 2, 2, True))           # the probe: changed 2 runs ago, at run 4
+        f.feed(sb.ls_up(10, 0, sb.LS_VALID | 7, 2, True))          # drops again
+        f.feed(sb.ls_up(14, 0, sb.LS_VALID | 10, 2, True))         # still run 4: not taken twice
+        self.assertEqual(list(f.probe_runs), [4])
+        self.assertEqual(f.aux["drops"], 2)
+        for r in range(22, 134, 8):
+            f.feed(sb.ls_up(r, 0, sb.LS_VALID | min(63, r - 4), 2, True))    # old: never a later change
+        f.feed(sb.ls_up(134, 0, sb.LS_VALID | 4, 2, True))
+        self.assertEqual(list(f.probe_runs), [4, 130])
+
+    def test_without_the_probe_cap_the_slot_is_drops(self):
+        f = sb.LsFeed(0, 2, 3, Clock(), 2)
+        f.feed(sb.ls_up(0, 0, sb.LS_STALL, 2, True))
+        f.feed(sb.ls_up(2, 0, sb.LS_VALID | 5, 2, True))
+        f.feed(sb.ls_up(6, 0, sb.LS_VALID | 9, 2, True))
+        self.assertEqual(list(f.probe_runs), [])
+        self.assertEqual(f.aux["drops"], 4)
+
+    def test_presses_by_seat_and_R_minus_F(self):
+        p = sb.LagProbe("wh,start=10,first=100,n=4,gap=50,seats=12", 2)
+        self.assertEqual([x[:2] for x in p.presses], [(100, 0), (150, 1), (207, 0), (271, 1)])
+        self.assertEqual(p.bits(11, 0), 0x0800)
+        self.assertEqual(p.bits(11, 1), 0)
+        self.assertEqual(p.bits(102, 0), 0x2000)
+        self.assertEqual(p.bits(103, 0), 0)
+        self.assertEqual(p.bits(151, 1), 0x1000)
+        f = self.feed()
+        f.probe_runs.extend([60, 100, 104, 106, 154, 212, 280])    # 60, 100: not after a press; 106: a second change
+        f.run, f.aux["stalls"] = 100, 3
+        p.update(f, 0, 0.0)
+        f.run, f.aux["stalls"] = 500, 9
+        self.assertTrue(p.update(f, 0, 60.0))
+        d = p.summary(0)
+        self.assertEqual(p.R, [104, 154, 212, 280])
+        self.assertEqual(d["own"]["hist"], {"4": 1, "5": 1})
+        self.assertEqual(d["peer"]["hist"], {"4": 1, "9": 1})
+        self.assertEqual(d["extra"], {"6": 1})
+        self.assertEqual(d["pauses_per_min"], 6.0)
+
+    def test_a_press_goes_in_our_seats_pads_only(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.feed = self.feed()
+        ls.width, ls.src, ls.ports, ls.relay = 2, 1, [0, 1], None
+        ls.L = types.SimpleNamespace(clock=Clock())
+        ls.probe = sb.LagProbe("wh,start=,first=10,n=2,gap=50,seats=12", 2)
+        new = [(r + 3, 0x0004) for r in range(8, 64)] + [(64 + 3, 0xFFFF)]
+        got = dict(ls._probe(new))
+        self.assertEqual(got[10 + 3], 0x0004)                   # seat 1's press: not ours
+        self.assertEqual(got[60 + 3], 0x1004)                   # seat 2's, held 3 runs
+        self.assertEqual(got[62 + 3], 0x1004)
+        self.assertEqual(got[63 + 3], 0x0004)
+        self.assertEqual(got[64 + 3], 0xFFFF)                   # a sync pad stays one
+
+
 class LiveSeats(unittest.TestCase):
     """A port plays whichever console the host says, from the next frame it bundles; bundles already made never change."""
 

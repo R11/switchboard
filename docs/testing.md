@@ -89,6 +89,14 @@ reads the record back (OUT/report.json).
 twice (notes/design.md, *Recorded inputs*), comparing bundle and state-hash digests, a screenshot and work RAM at the
 same held run (OUT/report.json).
 
+The lag benchmark (#20): `rig/lagbench.py` measures press-to-reaction offline in one Beetle (stock, idle hook, a
+one-seat session). Online, a `PROBE=1 patches/<game>/build.sh` hook (`mkonline.py --probe` makes its disc; never a
+release disc) reports when its game's watched value changed, and every helper in the session runs
+`sbhelper.py --lag-probe wh` (or `bomb`): the same presses at the same runs, each put in its seat's pad by that seat's
+helper, and per press R-F in runs on its own console ("own" if its seat pressed, else "peer"), with median, p90, p99 and
+pauses per minute logged as `lag probe summary` when the scenario ends. `rig/lagonline.py run OUT` runs it on the Mac
+(a Beetle console and an `rig/lsbots.py` seat, the delay pinned by the session file's `"pin": true`).
+
 Rooms (a host, a game picked in the room, seats, invites, watchers; notes/design.md, *Rooms*) live in the helper and
 show in the panel when the helper has cap 0x200. `rig/roombots.py` runs headless room players (they join, watch, and
 play a lockstep start like `rig/lsbots.py`); `rig/roombench.py` steps the MiSTer and Mac panels by screenshot.
