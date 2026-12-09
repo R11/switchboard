@@ -178,9 +178,10 @@ tail -f "$LAB"/A/S*/events.jsonl | grep --line-buffered -E '"ev": "(step_over|se
 ## 7. Bundle and post (Mac, after the summary screen)
 
 ```sh
+SID=...                                                    # the session id, from the summary screen
 cd "$LAB/switchboard/helper"
-python3 lab_bundle.py --lab-dir "$LAB/A" --no-journal --helper-log "$(cat "$SBEMU_DATA/current.txt")/mac/sbhelper.log" --out "$LAB/lab-A.tar.gz"
-ssh root@$MISTER "cd /media/fat/Scripts/.netlink/lab/helper && python3 lab_bundle.py --lab-dir /tmp/sblab/out --no-journal --helper-log /media/fat/Scripts/.netlink/sbhelper.log --netlink-log /media/fat/Scripts/.netlink/netlink.log --out /tmp/sblab/lab-B.tar.gz && cp /tmp/sblab/lab-B.tar.gz /media/fat/Scripts/.netlink/lab/"
+python3 lab_bundle.py --session $SID --lab-dir "$LAB/A" --no-journal --helper-log "$(cat "$SBEMU_DATA/current.txt")/mac/sbhelper.log" --out "$LAB/lab-A.tar.gz"
+ssh root@$MISTER "cd /media/fat/Scripts/.netlink/lab/helper && python3 lab_bundle.py --session $SID --lab-dir /tmp/sblab/out --lab-dir /media/fat/Scripts/.netlink/lab/out --no-journal --helper-log /media/fat/Scripts/.netlink/sbhelper.log --netlink-log /media/fat/Scripts/.netlink/netlink.log --out /tmp/sblab/lab-B.tar.gz && cp /tmp/sblab/lab-B.tar.gz /media/fat/Scripts/.netlink/lab/"
 scp root@$MISTER:/media/fat/Scripts/.netlink/lab/lab-B.tar.gz "$LAB/"
 cp "$SD"/aether/LAB/S*.LAB "$LAB/"
 ls -l "$LAB"/lab-*.tar.gz "$LAB"/S*.LAB "$LAB/fakemm.log"
@@ -357,8 +358,9 @@ In Aether on each Beetle: Online, then **SBLINK**. Whichever console comes first
 Leave both until the summary screen. Then:
 
 ```sh
+SID=...                                                    # the session id, from the summary screen
 cd "$LAB/switchboard/helper"                               # A (Windows): py -3.10 for python3
-python3 lab_bundle.py --lab-dir "$LAB/A" --no-journal --helper-log "$(cat "$SBEMU_DATA/current.txt")/mac/sbhelper.log" --out "$LAB/lab-A.tar.gz"   # B: $LAB/B, lab-B.tar.gz
+python3 lab_bundle.py --session $SID --lab-dir "$LAB/A" --no-journal --helper-log "$(cat "$SBEMU_DATA/current.txt")/mac/sbhelper.log" --out "$LAB/lab-A.tar.gz"   # B: $LAB/B, lab-B.tar.gz
 ```
 
 Post on #20 unchanged: `lab-A.tar.gz`, `lab-B.tar.gz` and each card's `aether/LAB/S*.LAB`.
@@ -453,7 +455,8 @@ when a loop is left, and `python3 ~/sblab/helper/sbhelper.py ctl status|pad|load
 On each Saturn: the Satiator menu (or Aether), Online, **SBLINK**. After the summary screen, on each DreamPi:
 
 ```sh
-ssh $PI 'cd ~/sblab/helper && python3 lab_bundle.py --lab-dir /home/pi/sblab/out --out /home/pi/sblab/lab-$(hostname).tar.gz && ls -l /home/pi/sblab/lab-*.tar.gz'
+SID=...                 # the session id, from the summary screen (or the helper's journal: "session XXXXXXX")
+ssh $PI "cd ~/sblab/helper && python3 lab_bundle.py --session $SID --lab-dir /tmp/sblab-out --lab-dir /home/pi/sblab/out --out /home/pi/sblab/lab-\$(hostname)-S$SID.tar.gz && ls -l /home/pi/sblab/lab-*.tar.gz"
 scp "$PI:sblab/lab-*.tar.gz" "$LAB/"
 ```
 

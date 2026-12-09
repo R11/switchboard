@@ -3264,8 +3264,8 @@ class Bundle(unittest.TestCase):
                 return 0, ("journal of %s\n" % cmd[cmd.index("-u") + 1]).encode()
             out = os.path.join(d, "b.tar.gz")
             with mock.patch.object(lab_bundle.shutil, "which", lambda n: "/bin/" + n),                     mock.patch.object(lab_bundle, "_run", run):
-                self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(d, "lab"), "--out", out,
-                                                  "--dreampi-dir", dp, "--no-system"]), 0)
+                self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(d, "lab"), "--session", "0123ABC",
+                                                  "--out", out, "--dreampi-dir", dp, "--no-system"]), 0)
             with tarfile.open(out) as t:
                 names = {n.split("/", 1)[1]: n for n in t.getnames() if "/" in n}
                 md5 = json.load(t.extractfile(names["system/dreampi_md5.json"]))
@@ -3276,11 +3276,46 @@ class Bundle(unittest.TestCase):
             self.assertEqual(md5["netlink.py"], hashlib.md5(b"# netlink.py\n").hexdigest())
             self.assertTrue(any("short-iso" in c for c in calls))
             out2 = os.path.join(d, "c.tar.gz")                      # not a DreamPi: noted, and the bundle is made
-            self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(d, "lab"), "--out", out2, "--dreampi-dir",
+            self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(d, "lab"), "--session", "0123ABC",
+                                              "--out", out2, "--dreampi-dir",
                                               os.path.join(d, "none"), "--no-journal", "--no-system"]), 0)
             with tarfile.open(out2) as t:
                 man = json.load(t.extractfile([n for n in t.getnames() if n.endswith("MANIFEST.json")][0]))
             self.assertIn("not a DreamPi", " ".join(man["notes"]))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_the_bundle_names_its_session_and_never_takes_an_aborted_one(self):
+        """#20 (0FF11EF): `lab_bundle.py --lab-dir /home/pi/sblab/out` took "latest" = S49DB1E2, an aborted start,
+        because 0FF11EF lived only in the live --lab-dir. A session is named (or "latest" asked for, which skips one
+        with no summary.json), and --lab-dir may be given for the live folder and the kept one."""
+        import time as _t
+        d = tempfile.mkdtemp()
+        try:
+            keep, live = os.path.join(d, "keep"), os.path.join(d, "live")
+            for root, sid, done in ((keep, "0AAAAAA", True), (keep, "0BBBBBB", False), (live, "0CCCCCC", True)):
+                ses = os.path.join(root, "S" + sid)
+                os.makedirs(ses)
+                with open(os.path.join(ses, "events.jsonl"), "w") as f:
+                    f.write('{"x": 1}\n')
+                if done:
+                    with open(os.path.join(ses, "summary.json"), "w") as f:
+                        f.write("{}")
+            old = _t.time() - 3600
+            os.utime(os.path.join(keep, "S0AAAAAA"), (old, old))
+            args = ["--no-journal", "--no-system", "--dreampi-dir", os.path.join(d, "none")]
+            self.assertEqual(lab_bundle.main(["--lab-dir", keep, "--out", os.path.join(d, "x.tar.gz")] + args), 2)
+            self.assertFalse(os.path.exists(os.path.join(d, "x.tar.gz")))
+            out = os.path.join(d, "l.tar.gz")
+            self.assertEqual(lab_bundle.main(["--lab-dir", keep, "--session", "latest", "--out", out] + args), 0)
+            with tarfile.open(out) as t:
+                self.assertTrue(t.getnames()[0].split("/")[0].startswith("lab-"))
+                self.assertIn("-S0AAAAAA-", t.getnames()[0])
+            out = os.path.join(d, "c.tar.gz")
+            self.assertEqual(lab_bundle.main(["--lab-dir", keep, "--lab-dir", live, "--session", "0CCCCCC",
+                                              "--out", out] + args), 0)
+            with tarfile.open(out) as t:
+                self.assertIn("-S0CCCCCC-", t.getnames()[0])
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -3321,7 +3356,7 @@ class Bundle(unittest.TestCase):
                 with open(t["path"], "rb") as f:
                     self.assertEqual(t["sha256"], hashlib.sha256(f.read()).hexdigest())
             out = os.path.join(tmp, "bundle.tar.gz")
-            self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(b.dir, "lab"), "--session", "latest",
+            self.assertEqual(lab_bundle.main(["--lab-dir", os.path.join(b.dir, "lab"), "--session", "%07X" % SES,
                                               "--out", out, "--no-journal", "--no-system"]), 0)
             with tarfile.open(out) as t:
                 names = t.getnames()

@@ -2,7 +2,10 @@
 """One command per DreamPi: everything the #20 session left on this machine in one archive, with a file list and
 sha256s (data plan item 9). Read-only on everything it collects; it writes only the archive.
 
-  python3 lab_bundle.py [--lab-dir DIR] [--session HEX|latest] [--out FILE.tar.gz]
+  python3 lab_bundle.py --session HEX|latest [--lab-dir DIR ...] [--out FILE.tar.gz]
+
+--session is required: "latest" is the newest session that ended (it has summary.json). --lab-dir may be given more
+than once (the live folder, then --lab-keep's); the first that has the session is used.
 
 What goes in (each missing piece is skipped with a note in MANIFEST.json, never a failure):
   session/    lab mode's logs: events, results, stamps (per hop), probes (H1), check (R1), recovery (L8), ntp (R2),
@@ -52,16 +55,32 @@ def default_lab_dir():
     return fast if os.path.isdir(fast) else os.path.join(HERE, "lab")
 
 
-def find_session(lab_dir, which):
+def sessions(lab_dirs):
+    """Every session folder under lab_dirs: (path, ended), ended = it has summary.json."""
+    out = []
+    for lab_dir in lab_dirs:
+        try:
+            names = sorted(os.listdir(lab_dir))
+        except OSError:
+            continue
+        for n in names:
+            d = os.path.join(lab_dir, n)
+            if n.startswith("S") and os.path.isdir(d):
+                out.append((d, os.path.exists(os.path.join(d, "summary.json"))))
+    return out
+
+
+def find_session(lab_dirs, which):
+    if isinstance(lab_dirs, str):
+        lab_dirs = [lab_dirs]
     if which and which != "latest":
-        d = os.path.join(lab_dir, "S" + which.upper().lstrip("S"))
-        return d if os.path.isdir(d) else None
-    try:
-        dirs = [os.path.join(lab_dir, n) for n in os.listdir(lab_dir) if n.startswith("S")]
-    except OSError:
+        for lab_dir in lab_dirs:
+            d = os.path.join(lab_dir, "S" + which.upper().lstrip("S"))
+            if os.path.isdir(d):
+                return d
         return None
-    dirs = [d for d in dirs if os.path.isdir(d)]
-    return max(dirs, key=os.path.getmtime) if dirs else None
+    done = [d for d, ended in sessions(lab_dirs) if ended]
+    return max(done, key=os.path.getmtime) if done else None
 
 
 def session_start(ses):
@@ -162,8 +181,8 @@ def dreampi(b, a, since):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--lab-dir", default=os.environ.get("SBHELPER_LAB_DIR") or default_lab_dir())
-    ap.add_argument("--session", default="latest", help="the session id in hex, or latest")
+    ap.add_argument("--lab-dir", action="append", help="a folder of sessions (repeatable; default: lab mode's)")
+    ap.add_argument("--session", help="the session id in hex, or latest (the newest that ended)")
     ap.add_argument("--out", help="the archive (default: lab-<host>-S<session>-<utc>.tar.gz in the lab folder)")
     ap.add_argument("--helper-log", help="the helper's log file, if it does not log to the journal")
     ap.add_argument("--linktest-csv", default=os.path.join(HERE, "sbhelper_linktest.csv"))
@@ -174,10 +193,14 @@ def main(argv=None):
     ap.add_argument("--dreampi-dir", default="/home/pi/dreampi", help="DreamPi's folder (its dreampi.py, netlink.py)")
     ap.add_argument("--no-system", action="store_true", help="skip load, uptime and the NTP reading now")
     a = ap.parse_args(argv)
+    dirs = a.lab_dir or [os.environ.get("SBHELPER_LAB_DIR") or default_lab_dir()]
 
-    ses = find_session(a.lab_dir, a.session)
+    ses = find_session(dirs, a.session) if a.session else None
     if ses is None:
-        sys.stderr.write("lab_bundle: no session %s under %s\n" % (a.session, a.lab_dir))
+        found = ", ".join("%s (%s)" % (d, "ended" if e else "no summary.json") for d, e in sessions(dirs)) or "none"
+        sys.stderr.write("lab_bundle: %s under %s; sessions: %s\n" % (
+            "name one with --session HEX (or latest)" if not a.session else "no session %s" % a.session,
+            ", ".join(dirs), found))
         return 2
     name = os.path.basename(ses)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -244,7 +267,7 @@ def main(argv=None):
             jitter_ms=None if got is None or got[3] is None else got[3] * 1e3,
             source=None if got is None else got[2], w=time.time())) + "\n").encode())
 
-    out = a.out or os.path.join(a.lab_dir, b.prefix + ".tar.gz")
+    out = a.out or os.path.join(os.path.dirname(ses), b.prefix + ".tar.gz")
     man = b.write(out)
     print("%s: %d files%s" % (out, len(man["files"]), "; notes: " + "; ".join(man["notes"]) if man["notes"] else ""))
     return 0
