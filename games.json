@@ -2,7 +2,7 @@
   "schema": 2,
   "switchboard": {
     "version": "261204",
-    "commit": "5d4c0ba"
+    "commit": "8d6a1c2"
   },
   "discs": [
     {
@@ -18,8 +18,8 @@
         "image": "Virtual-On for SegaNet (Japan)",
         "track01_md5": "9a7754533f9ff9fe8715b0e57655a04e"
       },
-      "track01_md5": "5f7e384ddc2416c0d7ec3f0fdf820434",
-      "track01_md5_aether": "025a4adab5ab0f93be52bd91d82c548d"
+      "track01_md5": "71824b2b7c46d79b5f2633a7e035c55b",
+      "track01_md5_aether": "6f94e357d59fda9b538bbdf372cd6e63"
     },
     {
       "disc": "SBDAY",
@@ -34,8 +34,8 @@
         "image": "Daytona USA Circuit Edition (Japan)",
         "track01_md5": "e6809cf3f2feb49d7ca59a2a5ee651e4"
       },
-      "track01_md5": "75adda8619710ea48515d62e9d928f4b",
-      "track01_md5_aether": "2d033dd22e58843530568ff547fc86a2"
+      "track01_md5": "9ea1c1e1ae66fb367ea599084c783f0d",
+      "track01_md5_aether": "ecca1a2f53179da5ce82c45d95fb13e9"
     },
     {
       "disc": "SBPB3",
@@ -50,8 +50,8 @@
         "image": "Puzzle Bobble 3 for SegaNet (Japan)",
         "track01_md5": "bcb5eaa2fa33c83582e711bb05f67b14"
       },
-      "track01_md5": "f6c512ca6b268985001bb1ae0512c6c6",
-      "track01_md5_aether": "87c12750997a1d2493de65d096c09bb2"
+      "track01_md5": "99ee80aabf2e1c985cd40a084466a9c4",
+      "track01_md5_aether": "d25b7472737ccae5babfe12508628cda"
     },
     {
       "disc": "SBWWS",
@@ -66,8 +66,8 @@
         "image": "Sega Worldwide Soccer 98 (Japan)",
         "track01_md5": "764ac185df0074cf9e38235f1a0d7505"
       },
-      "track01_md5": "bd01b159e9a78c58cdf5c01e0f81e9b5",
-      "track01_md5_aether": "c177c5e963dfc5e5dc0bf0282e030974"
+      "track01_md5": "5055959ab1f699d402591024fef16040",
+      "track01_md5_aether": "87a27822707f829c1d3898e96362831d"
     },
     {
       "disc": "SBTUSK",
@@ -82,8 +82,8 @@
         "image": "Shadows of the Tusk (Japan)",
         "track01_md5": "f474b0c3418a7516a77ad05ab7ee6ba2"
       },
-      "track01_md5": "cda0c99c3c2aeefab4a244ac50d3bb38",
-      "track01_md5_aether": "ace0f131126addd1f152879fbf41ccb6"
+      "track01_md5": "04dc214890821e7cea294a152eab69b0",
+      "track01_md5_aether": "f59f2b0295a1ffae8fee8146b10768d5"
     },
     {
       "disc": "SBRALJ",
@@ -98,8 +98,8 @@
         "image": "Sega Rally Championship Plus (Japan)",
         "track01_md5": "18ef32c494da9957aea796ce04e2abf5"
       },
-      "track01_md5": "05b68092989863302863b87ba39ed011",
-      "track01_md5_aether": "683216b9b1c0d0668a5551d75bd590c8"
+      "track01_md5": "0f7eafd64bdc7901887958d181cfd7a0",
+      "track01_md5_aether": "b38832a87d57d1800f975a0598a9534b"
     },
     {
       "disc": "SBVFR",
@@ -114,8 +114,8 @@
         "image": "Virtua Fighter Remix for SegaNet (Japan)",
         "track01_md5": "f205e50169703a8a00adc8d54717f73c"
       },
-      "track01_md5": "c82db0004db50ffe0000499326980864",
-      "track01_md5_aether": "5b4ebfab259ced8f8cdccd2127379ba4"
+      "track01_md5": "b2f5aa10cab2d0e16a04347c9b3db700",
+      "track01_md5_aether": "cc2208a3bf7a87a8c71fe33e713ec952"
     },
     {
       "disc": "SBDEC",
@@ -130,8 +130,8 @@
         "image": "Decathlete for SegaNet (Japan)",
         "track01_md5": "1a0b6e9a5e8214b6b3b390fda106e06a"
       },
-      "track01_md5": "1f8f702188e4f20d453852f356f2a58e",
-      "track01_md5_aether": "3fb4576472cc4ce1b37688595b6074c7"
+      "track01_md5": "c6fad0ad7f6bdab0c679b00a783f6fef",
+      "track01_md5_aether": "c7afdac03f878d75c0aa7d082e58c22b"
     },
     {
       "disc": "SBPUYO",
@@ -146,8 +146,8 @@
         "image": "Puyo Puyo Sun for SegaNet (Japan)",
         "track01_md5": "9e6bf1712a802ead8d2d1d87cbe37a5d"
       },
-      "track01_md5": "4c1b632ed776305b5fc1b5023bf4c4e3",
-      "track01_md5_aether": "6e67b92a33c28c85664e83ac31f98da9"
+      "track01_md5": "a4276a52630b087c2b162908153e198f",
+      "track01_md5_aether": "251d4d2d125d8460704d091bbdab7feb"
     },
     {
       "disc": "SBBOMB",
@@ -162,8 +162,8 @@
         "image": "Saturn Bomberman (USA) (1S), Redump",
         "track01_md5": "b0911243c1b96bdab6ecb5a641e81b4b"
       },
-      "track01_md5": "66707e1d1d8abdf3af8ae37ccdfa1ed3",
-      "track01_md5_aether": "e7bb415d01d6aed4b93424cfb51030e4"
+      "track01_md5": "f7238a991575631d01b7f422808bbbe2",
+      "track01_md5_aether": "83b6fb8e29efe651c0d182ae866542f7"
     },
     {
       "disc": "SBGH",
@@ -178,8 +178,8 @@
         "image": "Guardian Heroes (USA), Redump",
         "track01_md5": "bfd0671f56d4580627f3a607cf1044a8"
       },
-      "track01_md5": "0db3fe9b2d4212b7bc7a32af03f19624",
-      "track01_md5_aether": "a9a483d02f54cb6abb4b8cb1120d877d"
+      "track01_md5": "d765bfe442398044dfdddbdc5d3a2c9d",
+      "track01_md5_aether": "b1b8dba3cc9e77db9ba59cb58452a8c7"
     },
     {
       "disc": "SBMEGA",
@@ -194,12 +194,12 @@
         "image": "Fighters Megamix (USA) (RE), Redump",
         "track01_md5": "ce4bfcd83a6efdba045d0ced146b9fa4"
       },
-      "track01_md5": "ac279b97f03c5bfcbaea4f2034d3c97d",
-      "track01_md5_aether": "6bf042f1cb3bbd286c2215da76d6aca4"
+      "track01_md5": "058c87f73b15052056d7551f20a90925",
+      "track01_md5_aether": "1c5489c9fc6e9e3e6faf00139ec2b84d"
     },
     {
       "disc": "SBDHL",
-      "match_id": "AC673CD7",
+      "match_id": "FE60B651",
       "name": "Die Hard Arcade 2P (USA)",
       "disc_title": "DIE HARD ARCADE 2P",
       "method": "lockstep",
@@ -210,12 +210,12 @@
         "image": "Die Hard Arcade (USA), retail",
         "track01_md5": "cf92e7e4283e4b00a74855d5ec98a35f"
       },
-      "track01_md5": "4ba5756164abb5ec76b5134e475f79e9",
-      "track01_md5_aether": "ab42f98501f67351d09cd8b17352f906"
+      "track01_md5": "119bed2c6fc100542e0d2c0bca651b67",
+      "track01_md5_aether": "351436ec1aa3fea2ead4f828d339e453"
     },
     {
       "disc": "SBTANK",
-      "match_id": "543DEA01",
+      "match_id": "F3088D4F",
       "name": "Death Tank Zwei (USA)",
       "disc_title": "DEATH TANK ZWEI",
       "method": "lockstep",
@@ -226,12 +226,12 @@
         "image": "Duke Nukem 3D (USA) (Death Tank Zwei)",
         "track01_md5": "653f4d65c053e2f5b44ab1bd09ceb69a"
       },
-      "track01_md5": "e23ea958fe3d5cb65d20bcc00dbabed3",
-      "track01_md5_aether": "b546a3d7da425b7f795a4e4bebece5fb"
+      "track01_md5": "8ce338bdc8efeca1aee51f040357e1a7",
+      "track01_md5_aether": "2ad0acf55fcb4cb3298e3e57603ca46b"
     },
     {
       "disc": "SBWH4",
-      "match_id": "32EDF8AD",
+      "match_id": "5AD43FB7",
       "name": "Winter Heat 4P (USA)",
       "disc_title": "WINTER HEAT 4P",
       "method": "lockstep",
@@ -243,8 +243,8 @@
         "image": "Winter Heat (USA), retail",
         "track01_md5": "3a10f37b8fec880a0981868242809b28"
       },
-      "track01_md5": "b5ced7392a8b96ebf12dbfbe439d81cc",
-      "track01_md5_aether": "0c444afe8177222d69b711b4d9d778d0"
+      "track01_md5": "99aa8fc32557c01b7820d597572c31bf",
+      "track01_md5_aether": "c1cdec9fd39a741a97cffe687e6d0927"
     },
     {
       "disc": "SBLOBBY",
@@ -256,8 +256,8 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "cddf852f079d5676d8ebb7a1602f5211",
-      "track01_md5_aether": "cddf852f079d5676d8ebb7a1602f5211"
+      "track01_md5": "e55b66ffcfb2f12d10a21be69b93fc9a",
+      "track01_md5_aether": "e55b66ffcfb2f12d10a21be69b93fc9a"
     },
     {
       "disc": "SBLINK",
@@ -269,8 +269,8 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "a5afd3f96bbb9fb48f1455aad931d96d",
-      "track01_md5_aether": "a5afd3f96bbb9fb48f1455aad931d96d"
+      "track01_md5": "7d025042067dc59123f73b4c8d49e5d1",
+      "track01_md5_aether": "7d025042067dc59123f73b4c8d49e5d1"
     }
   ]
 }
