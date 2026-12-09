@@ -49,7 +49,7 @@ All lab bodies are big-endian (as `put16` and the helper's `struct ">"`). Every 
 | 29 | LAB_RESULT | seq u16, sstep u8, probe u8, attempt u8, status u8, part u8, parts u8, common block, probe body |
 | 2A | LAB_PONG | n u16, S-stamp at receipt, S-stamp at send, state u8 (0 idle, 1 step, 2 raw window, 3 SD window), current seq u16 |
 | 2B | LAB_SDREQ | bytes pending u32 |
-| 2C | LAB_SDDONE | status u8, bytes u32, commands u16, fields during u16, slowest command (fields u16, frt u16), overruns during u16 |
+| 2C | LAB_SDDONE | status u8, bytes u32, commands u16, fields during u16, slowest command (fields u16, frt u16), overruns during u16, bytes still waiting u32 (from LT_COMMIT of 261204; absent before) |
 | 2D | LAB_DATA | off u32, bytes: LAB_GET's answer |
 
 **Status codes (ACK and RESULT):** 0 ok, 1 aborted (helper), 2 aborted (button B on the console), 3 budget spent, 4 unsupported probe, 5 bad params, 6 busy, 7 blob missing or bad CRC (arg: the first missing offset), 8 call lost, 9 helper silent, 10 SD error, 11 no Satiator, 12 manifest absent, 13 manifest too big (over 4,096 B: a writer bug).

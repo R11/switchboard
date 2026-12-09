@@ -43,6 +43,7 @@ RAW_CAP_S = 30.0            # waited for its fields at this rate, plus this (R11
                             # ~59 fields/s failed S5 at raw_s + 5 s, before its cross-check; NTSC is 59.94)
 SD_GRACE_S = 2.0
 SD_WINDOW_MS = 3000
+SD_DRAIN_BELOW = 64 * 1024   # a step starts only once the console's record has at most this waiting for the card
 SD_QUIET_S = 4.0            # no SDREQ this long after the last window or SDREQ: nothing waits for the card (lab.c: 3 s)
 RESULT_GRACE_S = 10.0       # past a step's budget: the disc ends it itself (status 3), its RESULT may still be coming
 CALL_BACK_S = 120.0         # a console whose call dropped has this long (DreamPi recovery, redial) to come back
@@ -159,6 +160,7 @@ class Session:
         self.hold_seq = None
         self.sdreq = None
         self.sd_seen_t = None       # the last SDREQ or SDDONE
+        self.sd_backlog = None      # bytes the last SDDONE said still wait (None: a disc that does not say)
         self.last_tx = None
         self.ping_n = 0
         self.ping_t = {}            # PING n -> when it went (the last few): a drain's PONG must be to one after it began
@@ -198,7 +200,7 @@ class Session:
     def sd_quiet(self):
         """True once the console's record has nothing waiting for the card: no window open, none asked for since
         SD_QUIET_S (a console with no Satiator never asks)."""
-        if self.holding() or self.sdreq is not None:
+        if self.holding() or self.sdreq is not None or self.sd_backlog:
             return False
         return self.sd_seen_t is None or self.port.now() - self.sd_seen_t >= SD_QUIET_S
 
@@ -303,9 +305,12 @@ class Session:
             # common block; a RESULT's window comes after the block was frozen
             inside = bool(self.run is not None and self.run.state == "sdfirst")
             rec = dict(seq=self.hold_seq, status=m["status"], bytes=m["bytes"], commands=m["commands"],
-                       fields=m["fields"], slowest=m["slowest"], overruns=m["overruns"], overrun=over, inside=inside)
+                       fields=m["fields"], slowest=m["slowest"], overruns=m["overruns"], overrun=over, inside=inside,
+                       pending=m.get("pending"))
             self.sd_log.append(rec)
             self.sd_seen_t = self.port.now()
+            # a window that wrote nothing ends the drain: the next would not either
+            self.sd_backlog = m.get("pending") if m["status"] == 0 and m["bytes"] else None
             self._log("sddone", **rec)
             if self.run is not None:
                 self.run.helper.setdefault("sddone", []).append(rec)
@@ -461,6 +466,12 @@ class Session:
             return
         if self.sdreq is not None and self.satiator and self.idented:
             self.sdreq = None               # a stopped session's too: its record is the stop's evidence (N7)
+            self._grant(0, self.sd_window_ms)
+            return
+        if self.sd_backlog is not None and self.sd_backlog > SD_DRAIN_BELOW and self.satiator and self.idented:
+            # the backlog drains between steps, not into the next one's buffer (0FF11EF: 151 KB carried into S5)
+            self._log("sd_drain", pending=self.sd_backlog)
+            self.sd_backlog = None
             self._grant(0, self.sd_window_ms)
             return
         if self.stopped:

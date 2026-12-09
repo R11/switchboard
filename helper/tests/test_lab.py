@@ -817,6 +817,62 @@ class Steps(unittest.TestCase):
             self.assertEqual(w["common"]["missed"], 0, line)
             self.assertLessEqual(int(gaps[1]), 1, line)        # one a run before (a stall each): "poll 1"'s own field
 
+    def test_a_full_record_buffer_costs_a_seat_window_no_field(self):
+        """#20 (0FF11EF, A, S5 10 seats fixed 12 #0): 151 KB of records carried into the window; once the 248 KB buffer
+        was full, every log_flush (each 120 runs) ran drop_bulk's memmove over ~240 KB, ~100 ms on a real SH-2: 6
+        field edges missed at runs 10201, 10321, 10441, ... (clab's lab_host_move: that cost a byte)."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.do("recfill 253000 1200")                         # the buffer full of the earlier steps' run logs
+        d.ctrl(step(2, lw.P_SEAT, lw.seat_params(2, 400, period=8, silence=60)))
+        d.do("line 14", "vblank 550")
+        prev = bytes(20)
+        for f in range(420):
+            d.do("sendat %d %s" % (f + 1, sb.ls_pad_reset(sb.ls_down(f, prev, bytes(20), 2)).hex()))
+        d.do("poll 1")
+        d.ctrl(lw.grant(SES, 2, 0))
+        d.do("poll 2", "recstat")
+        d.run()
+        fill = [v for k, v in d.lines if k == "RECFILL"][0].split()
+        self.assertGreater(int(fill[1]), 240000, fill)
+        w = [w for w in d.results() if w["probe"] == lw.P_SEAT][0]
+        self.assertGreaterEqual(w["result"]["runs"], 360, (w["result"]["ended_by"], w["common"]["missed"]))
+        self.assertEqual(w["common"]["missed"], 0, w["result"].get("missed_at"))
+
+    def test_the_record_buffer_wraps_and_drops_its_oldest_run_logs_in_order(self):
+        """The record buffer is a ring: full, it drops the oldest BULK and keeps every other record; what reaches the
+        card is whole records, in the order they were added."""
+        d = Disc(self.card)
+        self.ident(d)
+        d.ctrl(lw.grant(SES, 1, 0))
+        d.do("recfill 200000 1000")
+        for i in range(12):                                 # windows drain the front; more BULKs wrap past the end
+            d.ctrl(lw.grant(SES, 0, 3000))
+            d.do("poll 2", "recfill %d 1000" % (200000 + 6000 * (i + 1)))
+        d.ctrl(step(2, lw.P_XOR, lw.xor_params(2, 4, 5)))
+        d.do("poll 3")
+        d.ctrl(lw.grant(SES, 2, 3000))
+        d.do("poll 2")
+        for _ in range(40):
+            d.ctrl(lw.grant(SES, 0, 3000))
+            d.do("poll 2")
+        d.do("recstat")
+        d.run()
+        self.assertLess(int([v for k, v in d.lines if k == "REC"][-1].split()[0]), 64)    # the last window's own SDW
+        recs, end = lw.records(self.record())
+        self.assertEqual(end, len(self.record()))           # every record whole
+        kinds = [t for t, _ in recs]
+        self.assertEqual(kinds[0], lw.R_HEAD)
+        self.assertIn(lw.R_RESULT, kinds)
+        self.assertIn(lw.R_NOTE, kinds)                     # LAB_NOTE_DROPPED
+        bulks = [int.from_bytes(p[:2], "big") for t, p in recs if t == lw.R_BULK]
+        added = int([v for k, v in d.lines if k == "RECFILL"][-1].split()[0])
+        dropped = [p for t, p in recs if t == lw.R_NOTE and p[0] == 6]           # LAB_NOTE_DROPPED
+        self.assertGreater(len(dropped), 20)
+        self.assertEqual(bulks, sorted(set(bulks)))                              # in the order they were added
+        self.assertEqual(len(bulks) + len(dropped), added)                      # each one written or noted dropped
+
     def test_a_missed_field_is_reported_where_it_was(self):
         """Step 4 (#20, user's request): a step's "fields missed" was a count only, so where a window lost its edges
         (B: 3-520 a SEAT window, A: 0-1) could not be told without the card's file. The disc lists the first ones:

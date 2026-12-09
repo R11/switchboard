@@ -202,12 +202,38 @@ class Session(LabCase):
         self.assertEqual(svc[:3], ["wrapper", "dreampi", "wrapper"])
 
 
+class Drain(LabCase):
+    def test_the_sd_backlog_is_drained_below_64_kb_before_the_next_step(self):
+        """#20 (0FF11EF, A): `sdreq pending 151128` at the start of S5 10 seats fixed 12: 151 KB of records left over
+        from earlier steps, as each step's end granted one window (~16 KB). The window then filled the 248 KB buffer
+        and every log_flush dropped a BULK. Before a step starts the helper grants windows while more than 64 KB
+        waits."""
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S4 XOR", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8,
+                                                                                         groups=20), budget=60),
+                ls.Step("S4 XOR again", 4, lw.P_XOR, dict(k=4, bytes_per_frame=8, groups=20), budget=60),
+                ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
+        b = self.bench(plan=plan, cfg=disc_cfg(backlog=150000, sd_window_bytes=16384))
+        self.assertTrue(self.run_until(ended(b), 400), b.outcomes())
+        self.assertEqual([o for _, _, o in b.outcomes()], ["done"] * 4, b.outcomes())
+        pending, before, most = None, {}, 0
+        for e in b.events():
+            if e.get("ev") in ("sdreq", "sddone") and e.get("pending") is not None:
+                pending = e["pending"]
+                most = max(most, pending)
+            elif e.get("ev") == "step":
+                before[e["step"]] = pending
+        self.assertGreater(most, 100000)
+        for name in ("S4 XOR", "S4 XOR again", "S8 END"):
+            self.assertLessEqual(before[name], ls.SD_DRAIN_BELOW, (name, before))
+
+
 class Loop(LabCase):
     def test_lab_loop_runs_the_next_session_on_the_same_call_when_sblink_has_no_remote_pad(self):
         """#20 (2EC449B): an SBLINK with no remote pad cannot be sent back to its menu, and takes a new session's IDENT
         on the call it is on: --lab-loop starts the next session there."""
         plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
-        b = self.bench(plan=plan)
+        # the first session's record still waits in RAM at its END (windows of 16 KB): it is written first
+        b = self.bench(plan=plan, cfg=disc_cfg(backlog=100000, sd_window_bytes=16384))
         b.srv.debug = sb.DebugRemote(b.srv, os.path.join(self.tmp, "ctl.sock"))
         b.srv.debug.lab_attach, b.srv.debug.lab_loops = lab_mode.attach, 1
         first = b.lab

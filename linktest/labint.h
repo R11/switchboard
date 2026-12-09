@@ -33,8 +33,10 @@ int  lab_raw_service(void);
 const uint8_t* lab_blob(uint8_t id, uint32_t crc, int* len, uint16_t* missing);
 #ifdef LAB_HOST_TEST
 void lab_host_work(uint32_t bytes);     /* the host test's clock: a blob's CRC takes the Saturn's time */
+void lab_host_move(uint32_t bytes);     /* ... and a memmove of the record buffer */
 #else
 #define lab_host_work(bytes) ((void)0)
+#define lab_host_move(bytes) ((void)0)
 #endif
 /* Where a probe's code is (lab_where) and its run (lab_run): a missed field is listed with them (step_finish). */
 enum { LAB_AT_NONE, LAB_AT_LOOP, LAB_AT_STALL, LAB_AT_UART, LAB_AT_TAIL };

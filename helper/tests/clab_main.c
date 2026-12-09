@@ -168,6 +168,8 @@ void labclk_next_field(void)
 }
 /* labprobe.c's blob CRC: ~0.225 phi/128 ticks a byte on the Saturn (2,931 B in 659 ticks, Beetle, #20 step 2) */
 void lab_host_work(uint32_t bytes) { advance(bytes * 9u / 40u); }
+/* a memmove in work RAM on a real SH-2: ~240 KB in ~100 ms (6 field edges, #20 0FF11EF), 1/11 tick a byte */
+void lab_host_move(uint32_t bytes) { advance(bytes / 11u); }
 void tick(void) { tick_quiet(); }
 bool before(uint32_t d) { return (int32_t)(g_frames - d) < 0; }
 
@@ -394,6 +396,19 @@ int main(void)
         else if (!strncmp(line, "txbyte ", 7)) s_txbyte = (uint32_t)atoi(a);
         else if (!strncmp(line, "quietcost ", 10)) s_quiet_cost = (uint32_t)atoi(a);
         else if (!strncmp(line, "dropedge ", 9)) s_drop = lab_fields + (uint32_t)atoi(a);
+        else if (!strncmp(line, "recfill ", 8)) {      /* recfill N SIZE: numbered BULK records until N wait */
+            unsigned want = 0, size = 0;
+            static unsigned k;
+            sscanf(a, "%u %u", &want, &size);
+            static uint8_t r[1 << 16];
+            while (labsd_pending() < want) {
+                memset(r, (int)(k & 0xFF), size);
+                r[0] = (uint8_t)(k >> 8); r[1] = (uint8_t)k;
+                if (labsd_add(LAB_R_BULK, r, (int)size)) break;
+                k++;
+            }
+            printf("RECFILL %u %u\n", k, (unsigned)labsd_pending());
+        } else if (!strncmp(line, "recstat", 7)) printf("REC %u %u\n", (unsigned)labsd_pending(), (unsigned)labsd_written());
         else if (!strncmp(line, "gaps", 4)) {
             printf("GAPS %llu %llu\n", (unsigned long long)s_gap_max, (unsigned long long)s_gap_over);
             s_gap_max = s_gap_over = 0;

@@ -84,6 +84,9 @@ class FakeDisc:
         dial_atd=1500,              # a DIAL's ATD -> CONNECT fields (None: not measured)
         dial_missed=0,              # the fields a DIAL's blocking modem I/O kept from the polled count
         end_window_short=0,         # END's window writes this many bytes less than were waiting (O3)
+        sd_window_bytes=None,       # a window writes at most this many bytes of whole records (labsd.c: 8 x 2 KB)
+        backlog=0,                  # bytes of BULK records waiting from the start of the session (earlier steps' logs)
+        sdreq_after_window_s=0.2,   # after a window, the next SDREQ (records still waiting) comes this much later
         fps=60.0,                   # the console's fields a second (an emulator under load runs slower): its field
                                     # count, a LINE's length and a step's budget (budget x 60 fields) go by it
     )
@@ -295,6 +298,8 @@ class FakeDisc:
                 self.steps, self.cur, self.results, self.records = {}, None, {}, []
             self.session = m["session"]
             self.records.append(lw.record(lw.R_HEAD, struct.pack(">BI", 1, self.session)))
+            for _ in range(self.cfg["backlog"] // 1207):
+                self.records.append(lw.record(lw.R_BULK, bytes(1200)))
         if self.session is None or m["session"] != self.session:
             return
         if t == lw.T_PING:
@@ -512,8 +517,15 @@ class FakeDisc:
     def _sd_done(self):
         w, self.sd_busy = self.sd_busy, None
         lw = self.lw
-        data = b"".join(self.records) if self.cfg["satiator"] else b""
-        self.records = [] if self.cfg["satiator"] else self.records
+        cap, n = self.cfg["sd_window_bytes"], 0
+        if self.cfg["satiator"]:
+            while n < len(self.records) and (cap is None or not n or
+                                             sum(len(r) for r in self.records[:n + 1]) <= cap):
+                n += 1
+        data = b"".join(self.records[:n])
+        self.records = self.records[n:]
+        # lab.c: a window clears its SDREQ; the next goes at a later lab_poll, behind the SDDONE on the line
+        self.sdreq_t = self.clock() - 3.0 + self.cfg["sdreq_after_window_s"]
         st = self.steps.get(w["seq"])
         if st is not None and st.get("end_window") and self.cfg["end_window_short"]:
             data = data[:-self.cfg["end_window_short"]]
@@ -529,9 +541,9 @@ class FakeDisc:
         self.windows.append((w["seq"], len(data), self.clock()))
         self.last_rx = self.clock()
         done = lw.sddone_body(self.session, 0, len(data), 2 + 2 * max(1, len(data) // 2048), fields, (fields, 100),
-                              1 if self.cfg["sd_overrun"] else 0)
+                              1 if self.cfg["sd_overrun"] else 0, pending=sum(len(r) for r in self.records))
         self._lab(lw.T_SDDONE, done)
-        self.records.append(lw.record(lw.R_SDW, done[4:]))      # as the disc: the window's SDDONE, in the next one
+        self.records.append(lw.record(lw.R_SDW, done[4:19]))    # as the disc: the window's SDDONE, in the next one
         if st is not None and st.get("wait_sd"):
             st["wait_sd"] = False
             self._complete(w["seq"])

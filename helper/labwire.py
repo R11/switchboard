@@ -296,7 +296,8 @@ def parse(typ, body):
         d.update(pending=struct.unpack_from(">I", body, 4)[0])
     elif typ == T_SDDONE and len(body) >= 19:
         st, nb, cmds, fields, sf, st_, ovr = struct.unpack_from(">BIHHHHH", body, 4)
-        d.update(status=st, bytes=nb, commands=cmds, fields=fields, slowest=(sf, st_), overruns=ovr)
+        d.update(status=st, bytes=nb, commands=cmds, fields=fields, slowest=(sf, st_), overruns=ovr,
+                 pending=struct.unpack_from(">I", body, 19)[0] if len(body) >= 23 else None)
     elif typ == T_DATA and len(body) >= 8:
         d.update(off=struct.unpack_from(">I", body, 4)[0], data=bytes(body[8:]))
     else:
@@ -618,8 +619,9 @@ def sdreq_body(session, pending):
     return struct.pack(">II", session, pending)
 
 
-def sddone_body(session, status, nbytes, commands, fields, slowest=(0, 0), overruns=0):
-    return struct.pack(">IBIHHHHH", session, status, nbytes, commands, fields, slowest[0], slowest[1], overruns)
+def sddone_body(session, status, nbytes, commands, fields, slowest=(0, 0), overruns=0, pending=None):
+    b = struct.pack(">IBIHHHHH", session, status, nbytes, commands, fields, slowest[0], slowest[1], overruns)
+    return b + (struct.pack(">I", pending) if pending is not None else b"")
 
 
 def data_body(session, off, data):

@@ -19,8 +19,10 @@
 #define AM_DIR       0x10
 
 lab_card_t lab_card;
+/* A ring of whole records: [s_head, s_wrap) then [0, s_tail) once wrapped (s_wrap != 0), else [s_head, s_tail). A
+ * record never straddles the end, so the card and the checks read each one in place. */
 static uint8_t s_rec[REC_MAX];
-static uint32_t s_n, s_written;
+static uint32_t s_head, s_tail, s_wrap, s_n, s_written;
 static uint8_t s_dropping, s_due;
 static char s_path[sizeof("/aether/LAB/S0000000.LAB")];
 
@@ -32,7 +34,7 @@ static const char hexd[] = "0123456789ABCDEF";
 
 void labsd_new_session(void)
 {
-    s_n = s_written = 0;
+    s_head = s_tail = s_wrap = s_n = s_written = 0;
     s_path[0] = '\0';
     memset(&lab_card, 0, sizeof(lab_card));
     lab_card.man_status = LAB_NO_MANIFEST;
@@ -44,20 +46,47 @@ uint32_t labsd_written(void) { return s_written; }
 const char* labsd_path(void) { return s_path; }
 int labsd_enabled(void) { return lab_card.sat == 1 && s_path[0]; }
 
-/* The oldest BULK goes first when the buffer is full; a NOTE says so. */
+static uint32_t rec_len(uint32_t at) { return LW_REC_OVER + lw_get16(s_rec + at + 3); }
+static uint32_t seg_end(void) { return s_wrap ? s_wrap : s_tail; }
+
+/* The front's len bytes are gone (written, or dropped). */
+static void pop_front(uint32_t len)
+{
+    s_head += len;
+    s_n -= len;
+    if (s_wrap && s_head == s_wrap) { s_head = 0; s_wrap = 0; }
+    if (!s_n) s_head = s_tail = s_wrap = 0;
+}
+
+/* Where a record of len bytes goes, or -1 with no room for it in one piece. */
+static int32_t reserve(uint32_t len)
+{
+    if (!s_wrap) {
+        if (s_tail + len <= REC_MAX) return (int32_t)s_tail;
+        if (len > s_head) return -1;
+        s_wrap = s_tail;
+        s_tail = 0;
+        return 0;
+    }
+    return s_tail + len <= s_head ? (int32_t)s_tail : -1;
+}
+
+/* The oldest BULK goes when the buffer is full; a NOTE says so. Only the records in front of it move (a few small
+ * ones), never the buffer: a memmove of it held a real SH-2 ~100 ms. */
 static int drop_bulk(void)
 {
-    for (uint32_t at = 0; at + LW_REC_OVER <= s_n; ) {
-        uint32_t len = LW_REC_OVER + lw_get16(s_rec + at + 3);
-        if (s_rec[at + 2] == LAB_R_BULK) {
-            memmove(s_rec + at, s_rec + at + len, s_n - at - len);
-            s_n -= len;
-            s_dropping = 1;
-            labsd_note(LAB_NOTE_DROPPED, len);
-            s_dropping = 0;
-            return 1;
+    for (uint32_t at = s_head; at < seg_end(); at += rec_len(at)) {
+        if (s_rec[at + 2] != LAB_R_BULK) continue;
+        uint32_t len = rec_len(at);
+        if (at > s_head) {
+            memmove(s_rec + s_head + len, s_rec + s_head, at - s_head);
+            lab_host_move(at - s_head);
         }
-        at += len;
+        pop_front(len);
+        s_dropping = 1;
+        labsd_note(LAB_NOTE_DROPPED, len);
+        s_dropping = 0;
+        return 1;
     }
     return 0;
 }
@@ -66,11 +95,15 @@ int labsd_add2(uint8_t type, const uint8_t* a, int an, const uint8_t* b, int bn)
 {
     int n = an + bn;
     if (n > 0xFFFF) return -1;
-    while (s_n + (uint32_t)n + LW_REC_OVER > REC_MAX)
+    uint32_t len = (uint32_t)n + LW_REC_OVER;
+    int32_t at;
+    while ((at = reserve(len)) < 0)
         if (s_dropping || !drop_bulk()) return -1;
-    memcpy(s_rec + s_n + 5, a, (size_t)an);
-    if (bn) memcpy(s_rec + s_n + 5 + an, b, (size_t)bn);
-    s_n += (uint32_t)lw_rec_seal(s_rec + s_n, type, n);
+    memcpy(s_rec + at + 5, a, (size_t)an);
+    if (bn) memcpy(s_rec + at + 5 + an, b, (size_t)bn);
+    (void)lw_rec_seal(s_rec + at, type, n);
+    s_tail = (uint32_t)at + len;
+    s_n += len;
     if (type != LAB_R_SDW) s_due = 1;
     return 0;
 }
@@ -213,30 +246,36 @@ static void s_truncate_at(int fd, uint32_t size)
     if (!s_seek(fd, size)) (void)CALL(satc_call(0xA5, (uint8_t)fd, 0, 0, 0));
 }
 
-/* Whole records only and at most WRITES chunks, started only while 3/4 of the window is left; a failed write is cut
- * back off the file, so a record never spans windows. */
+/* Whole records from the front, at most WRITES chunks in all, started only while 3/4 of the window is left; a failed
+ * write is cut back off the file, so a record never spans windows. */
 static int flush(uint32_t until)
 {
-    uint32_t size = 0, end = 0;
+    uint32_t size = 0, budget = (uint32_t)WRITES * CHUNK;
     if (!s_n || (int32_t)(lab_fields - until) >= 0) return LAB_OK;
     int fd = s_open(s_path, FA_WRITE | FA_OPEN_ALWAYS);
     if (fd < 0) return LAB_SD_ERROR;
     int st = s_end(fd, &size) ? LAB_SD_ERROR : LAB_OK;
-    while (st == LAB_OK && end + LW_REC_OVER <= s_n) {
-        uint32_t len = LW_REC_OVER + lw_get16(s_rec + end + 3);
-        if (end && end + len > (uint32_t)WRITES * CHUNK) break;
-        end += len;
-    }
-    if (st == LAB_OK && size + end > FILE_MAX) st = LAB_SD_ERROR;
-    for (uint32_t at = 0; st == LAB_OK && at < end; ) {
-        uint32_t n = end - at < CHUNK ? end - at : CHUNK;
-        if (s_write(fd, s_rec + at, n)) { st = LAB_SD_ERROR; s_truncate_at(fd, size); }
-        else at += n;
-        if (at == end) {
-            memmove(s_rec, s_rec + end, s_n - end);
-            s_n -= end;
-            s_written += end;
+    /* the front's run up to the end of the buffer, then (wrapped) the rest from its start; the first record always
+     * goes, as one bigger than the budget would otherwise wait for good */
+    for (int seg = 0; seg < 2 && st == LAB_OK && s_n && budget; seg++) {
+        uint32_t from = s_head, end = s_head, stop = seg_end();
+        while (end < stop) {
+            uint32_t len = rec_len(end);
+            if ((end > from || seg) && end - from + len > budget) break;
+            end += len;
         }
+        if (end == from) break;
+        if (size + end - from > FILE_MAX) { st = LAB_SD_ERROR; break; }
+        for (uint32_t at = from; st == LAB_OK && at < end; ) {
+            uint32_t n = end - at < CHUNK ? end - at : CHUNK;
+            if (s_write(fd, s_rec + at, n)) { st = LAB_SD_ERROR; s_truncate_at(fd, size); }
+            else at += n;
+        }
+        if (st != LAB_OK) break;
+        size += end - from;
+        s_written += end - from;
+        budget = end - from >= budget ? 0 : budget - (end - from);
+        pop_front(end - from);
     }
     s_close(fd);
     return st;

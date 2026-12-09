@@ -771,7 +771,9 @@ static void grant(void)
         int st = labsd_window(ms, ident, R.get_off, R.get ? R.get_len : 0, data, &dn, done + o);
         TOT.windows++;
         TOT.sd_errors += st != LAB_OK;
-        lt_ctl(LAB_T_SDDONE, done, o + 15);
+        int k = o + 15;
+        lw_put32(done, &k, labsd_pending());        /* what still waits: the helper drains it before a step */
+        lt_ctl(LAB_T_SDDONE, done, k);
         if (ident) memcpy(T.common, done + 4, 15);          /* recorded behind HEAD; common is made later */
         else labsd_add(LAB_R_SDW, done + 4, 15);
         if (R.get) {
