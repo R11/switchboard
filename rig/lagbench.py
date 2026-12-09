@@ -6,10 +6,12 @@ between them.
 
   RIG=<kit> $RIG/.venv/bin/python rig/lagbench.py wh stock|idle CUE OUT [--scene menu|event] [--presses 60]
   RIG=<kit> $RIG/.venv/bin/python rig/lagbench.py wh session LSH.cue OUT [--delay 1] [--inject pad|relay] [--bdir B]
+  RIG=<kit> $RIG/.venv/bin/python rig/lagbench.py bomb stock|idle|session STOCK.cue OUT [--delay 1]
 
 stock: the retail disc. idle: mkwh.py --plain with build/hook.bin (no START seed: the hook plays as the stock game).
 session: mkwh.py --plain with build-harness/hook.bin, one seat through rig/lsharness.py's relay; --inject relay puts
-the press in seat 1's pad as the helper relays it, not through the console's pad.
+the press in seat 1's pad as the helper relays it, not through the console's pad. bomb: the stock disc in every mode,
+patches/bomberman/harness.py putting the hook in RAM (idle: without its START seed), a bot in seat 2.
 menu: presses alternate down/up on the main menu, one run; R is the cursor's first change.
 event: speed skiing's run (1P FLYING), a saved state; each press is a trial from it after k % 40 idle frames, paired
 with a no-press trial of the same frames; R is the first frame the game's objects (logic) differ from that control,
@@ -31,15 +33,23 @@ SWB = HERE.parent
 sys.path.insert(0, str(SWB / "patches" / "bomberman"))
 sys.path.insert(0, str(HERE))
 
-PAD_BIT = {"down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400}
+WH_BITS = {"down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400}
 GAMES = {
     # logic: the game's objects; the render staging above 0x060C0000 differs by where the frame was cut, not by a press
-    "wh": dict(sgl=0x0600FCA8, per_ptr=0x0600FA6C, hook_per=0x06002B40, fpf=0x060FFC12,
+    "wh": dict(bits=WH_BITS, sgl=0x0600FCA8, per_ptr=0x0600FA6C, hook_per=0x06002B40, fpf=0x060FFC12,
                cursor=(0x06061E37, 1), hist=(0x0606D4B4, 2),
                logic=((0x00200000, 0x00300000), (0x060A0000, 0x060C0000)),
                fields=(0x06061DC4, 4), clock=(0x06061DC8, 4), save_vars=("fields", "clock"),
-               start=1800, first=2400, press=("down", "up"), event_a=39,
+               start=(1800,), first=2400, press=("down", "up"), event_a=39,
                rtc=((0x0600FA94, 0x0600FAB4), (0x06060200, 0x06061500))),     # SGL's RTC copy; dated records
+    # Bomberman (patches/bomberman/harness.py: the hook put in RAM on the stock disc). F: SBL's port-1 record (active
+    # low); G: the input task's logical set; cursor: BOMBER STADIUM's Which Mode? (Match 1, Series 2, Quit 3). Stock:
+    # START skips the movie, START at the title, GAME MODE, BATTLE GAME; a session's title goes straight to it.
+    "bomb": dict(bits={"down": 0x20, "up": 0x10, "start": 0x08, "a": 0x04}, F=(0x060BBF2E, 0xFF), G=(0x06006070, 0),
+                 cursor=(0x060C122C, 1), press=("down", "up"), rtc=(),
+                 script=dict(stock=((3400, "start"), (4400, "start"), (5760, "a"), (5884, "down"), (5948, "a")),
+                             session=((3400, "start"),)),
+                 first=dict(stock=6600, session=4000)),
 }
 
 
@@ -54,9 +64,11 @@ def menu_schedule(g, n, hold):
 
 def prelude(g, f):
     """START at the title, then A every 60 frames from the menu on (event: into speed skiing's run)."""
-    if g["start"] <= f < g["start"] + 4:
+    if "script" in g:
+        return next(([b] for s, b in g["script"] if s <= f < s + 4), [])
+    if any(s <= f < s + 4 for s in g["start"]):
         return ["start"]
-    if g["first"] <= f < g["first"] + 60 * g["event_a"] and (f - g["first"]) % 60 < 4:
+    if g["first"] <= f < g["first"] + 60 * g.get("event_a", 0) and (f - g["first"]) % 60 < 4:
         return ["a"]
     return []
 
@@ -84,12 +96,22 @@ for _h in (hashlib.sha1(), hashlib.blake2b()):         # the helper's digests: a
 class Rig:
     def __init__(self, a, g):
         self.a, self.g, self.h, self.inj = a, g, None, []
-        if a.mode == "session":
+        if a.game == "bomb" and a.mode != "stock":
+            import harness as BH
+            self.h = BH.Harness(a.cue, a.out, 2, a.delay, hook=a.bdir and Path(a.bdir) / "hook.bin")
+            self.s = self.h.s
+            if a.mode == "idle":        # the hook in RAM with no START seed: it passes SBL's per-get through
+                arm = self.h.arm
+                self.h.arm = lambda: (arm(), self.s.poke(BH.SEED, bytes(4)) if self.h.armed else None)
+        elif a.game == "bomb":
+            from beetle import Saturn
+            self.s = Saturn(a.cue, a.out, multitap=(True, True), pads=1)
+        elif a.mode == "session":
             import lsharness as L
             self.h = L.Harness(a.game, a.cue, a.out, a.delay, seats=1, bdir=a.bdir)
             self.s = self.h.s
             if a.inject == "relay":     # read by the helper's relay as it takes seat 1's pad, before the frame runs
-                self.h.local = lambda run: sum(PAD_BIT[b] for b in self.inj)
+                self.h.local = lambda run: sum(g["bits"][b] for b in self.inj)
         else:
             from beetle import Saturn
             self.s = Saturn(a.cue, a.out, pads=1)
@@ -107,6 +129,10 @@ class Rig:
 
     def sample(self, f, pad, watch):
         g = self.g
+        if "F" in g:
+            return dict(f=f, pad=pad, sgl=self.s.peek(g["F"][0], 1)[0] ^ g["F"][1],
+                        game=self.s.peek(g["G"][0], 1)[0] ^ g["G"][1], fpf=None,
+                        w=[self.s.peek(*g[k]).hex() for k in watch], run=self.h.state()["run"] if self.h else None)
         per = self.s.peek(g["hook_per"], 4) if self.a.mode != "stock" else b"\0\0\0\0"
         per = int.from_bytes(per, "big") or int.from_bytes(self.s.peek(g["per_ptr"], 4), "big")
         if not 0x06000000 <= per < 0x060FFFF0:
@@ -160,7 +186,7 @@ def menu(rig, a, g):
     res = []
     starts = [t for t, _ in presses] + [end]
     for i, (t, b) in enumerate(presses):
-        bit, win, before = PAD_BIT[b], log[t:starts[i + 1]], log[t - 1]["w"]
+        bit, win, before = g["bits"][b], log[t:starts[i + 1]], log[t - 1]["w"]
         res.append(dict(i=i, btn=b, P=t, F=first(win, lambda r: r["sgl"] & bit),
                         G=first(win, lambda r: r["game"] & bit), R=first(win, lambda r: r["w"] != before),
                         fpf=log[t]["fpf"], changes=sum(1 for x, y in zip(win, win[1:]) if x["w"] != y["w"])))
@@ -236,7 +262,10 @@ def main():
     ap.add_argument("--unhook", action="store_true", help="event, idle: the stock literals at the saved state")
     ap.add_argument("--quiet", action="store_true", help="menu: no per-frame peeks, only the end state's hash")
     a = ap.parse_args()
-    g = GAMES[a.game]
+    g = dict(GAMES[a.game])
+    if "script" in g:                   # idle plays as the stock disc
+        g["script"] = g["script"]["session" if a.mode == "session" else "stock"]
+        g["first"] = g["first"]["session" if a.mode == "session" else "stock"]
     rig = Rig(a, g)
     res, extra = (menu if a.scene == "menu" else event)(rig, a, g)
     out = dict(ram=end_hash(rig.s, g.get("rtc", ())), scene=a.scene, mode=a.mode + ("-unhooked" if a.unhook else ""), delay=a.delay if rig.h else None,
