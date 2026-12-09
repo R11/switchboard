@@ -3,6 +3,7 @@
   python3 -m unittest -v sim.tests.test_models      (about half a minute)"""
 
 import dataclasses
+import os
 import unittest
 
 import numpy as np
@@ -180,6 +181,35 @@ class Models(unittest.TestCase):
                          {0})                                   # one the host does not wait on is still faster
         self.assertEqual(HostPaceModel._lower_k([deque((r, 9) for r in range(400)), None], [True, True], 0, 14, 10),
                          4)                                     # the floor bounds a lowering; None: not judged
+
+    def test_a_lowering_on_a_steady_line_is_never_put_back(self):
+        """R11's LowerRule reference (switchboard claude/adapt-putback a97497e: the real LsRelay, _adapt_delay and LsFeed):
+        a 250 ms line from 19 frames goes 19 -> 18 -> 17 and is never put back. A lowering drops pad frames that have
+        arrived and equal the bundle before, so the consoles lose exactly the k bundles held, and no wait follows."""
+        import tempfile
+        from sim import lines as L
+        from sim.session import Session
+        from sim.host_model import HostPaceModel
+        tmp = tempfile.mkdtemp()
+        secs = 200.0
+        t = [i / 60.0 for i in range(int(secs * 60))]
+
+        def trace(name, ms, leg):
+            p = os.path.join(tmp, name)
+            L.write_trace(p, L.Trace(t, [ms / 1000.0] * len(t), {"leg": leg}))
+            return p
+        files = {("up", 0): trace("u0", 100, "modem"), ("down", 0): trace("d0", 150, "modem"),
+                 ("up", 1): trace("u1", 5, "modem"), ("down", 1): trace("d1", 5, "modem"),
+                 ("net", 0, 1): trace("n01", 3.5, "internet"), ("net", 1, 0): trace("n10", 3.5, "internet")}
+        sc = scenarios.Scenario("steady250", "a steady 250 ms line", scenarios.by_name("mac-mister").modems,
+                                scenarios.by_name("mac-mister").access, files=files)
+        cfg = util.small(seats=2, watchers=0, minutes=2.0, host_delay0=19, round_s=(1e6, 1e6))   # no sync points
+        m = HostPaceModel(Session(cfg, sc, 1))
+        r = m.run()
+        steps = [d for _, d in m.metrics.delay_steps]
+        self.assertEqual(r["W6_desyncs"], 0)
+        self.assertTrue(steps and all(b <= a for a, b in zip(steps, steps[1:])), m.metrics.delay_steps)
+        self.assertLess(steps[-1], 19)
 
     def test_the_mac_mister_pair_runs_every_host_variant(self):
         cfg = util.small(seats=2, watchers=0, minutes=2.0)

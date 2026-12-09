@@ -59,7 +59,7 @@ class HostModel:
         sess, cfg = self.sess, self.sess.cfg
         N, n, w = cfg.seats, sess.n, cfg.width
         up, down, net = sess.lines()
-        m = Metrics(sess, self.name)
+        m = self.metrics = Metrics(sess, self.name)
         T = sess.period
         SY = SYNC[w]
         host, d0 = 0, cfg.host_delay0

@@ -131,6 +131,7 @@ class Metrics:
         self.sync_hold_s = 0.0
         self.delay_sum = self.delay_n = 0
         self.delay_hist = collections.Counter()     # delay -> bundles made at it
+        self.delay_steps = []                       # (bundle, delay) at each change, in order
         self.stalls_at = collections.Counter()      # delay -> players' stall episodes that began at it
         self.delay_min, self.delay_max = 10 ** 9, 0
         self.delay_changes = 0
@@ -230,6 +231,7 @@ class Metrics:
     def delay(self, d):
         if self.delay_n and d != self._last_delay:
             self.delay_changes += 1
+            self.delay_steps.append((self.delay_n, d))
         self._last_delay = d
         self.delay_sum += d
         self.delay_n += 1
