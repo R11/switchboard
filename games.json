@@ -2,7 +2,7 @@
   "schema": 2,
   "switchboard": {
     "version": "261204",
-    "commit": "8d6a1c2"
+    "commit": "c7c0f2a"
   },
   "discs": [
     {
@@ -269,8 +269,8 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "7d025042067dc59123f73b4c8d49e5d1",
-      "track01_md5_aether": "7d025042067dc59123f73b4c8d49e5d1"
+      "track01_md5": "b961dba4551a1339081ff1ab93deb582",
+      "track01_md5_aether": "b961dba4551a1339081ff1ab93deb582"
     }
   ]
 }
