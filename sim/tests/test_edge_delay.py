@@ -75,6 +75,33 @@ class EdgeDelay(unittest.TestCase):
                 self.assertLessEqual(e["pauses_per_10h"], h["pauses_per_10h"], (seed, reads))   # 0 = 0 is no worse
             self.assertEqual(e["W6_desyncs"], 0)
 
+    def test_the_delay_rule_raises_at_once_and_lowers_one_frame_after_300_quiet_runs(self):
+        """R11 (11:33Z), B1 point 1: re-evaluated every 60 s over the last 60 s; a raise to the new value lands at the
+        next horizon, a lowering only 300 runs after the last raise, one frame at a time."""
+        nd = EdgeModel.next_delay
+        self.assertEqual(nd(15, 18, 1000, 900), 18)
+        self.assertEqual(nd(15, 12, 1000, 900), 15)        # 100 runs after a raise: held
+        self.assertEqual(nd(15, 12, 1200, 900), 14)        # 300 runs on: one frame down
+        self.assertEqual(nd(15, 15, 5000, 0), 15)
+
+    def test_re_evaluating_the_delay_adds_no_pauses_to_the_fixed_one(self):
+        """The design as it ships (B1: loss-driven repair with two reads), over the seeds together. Read once with 2
+        repeats, every pause in these sessions is a go-back after an overrun burst past the repeats, and a delay change
+        moves every later step's timing, so which seed it lands on is chance: over seeds 1-12 at 4 players, 8 pauses
+        fixed and 7 re-evaluated (#20 aether-sim, R11 11:33Z)."""
+        for n in (2, 4, 10):
+            kw = dict(edge_repair="loss", reads_per_field=2)
+            sc = calib.scenario(n)
+            fixed = live = 0.0
+            for seed in TUNING + HELD_OUT:
+                cfg = dataclasses.replace(_cfg(n), **kw)
+                fixed += run.run_one(sc, dataclasses.replace(cfg, edge_reeval_s=0.0), seed, "edge")["pauses_per_10h"]
+                r = run.run_one(sc, dataclasses.replace(cfg, edge_reeval_s=60.0), seed, "edge")
+                live += r["pauses_per_10h"]
+                self.assertEqual(r["W6_desyncs"], 0)
+                self.assertEqual(r["presses_lost"], 0)
+            self.assertLessEqual(live, fixed, n)
+
     def test_edge_holds_no_more_delay_than_the_host_with_no_more_pauses(self):
         for n in (2, 4):
             sc = calib.scenario(n)

@@ -142,7 +142,7 @@ class Models(unittest.TestCase):
         self.assertEqual(r["W4_watcher_raised_delay_frames"], 0)
 
     def test_edge_fixed_delay_and_override(self):
-        cfg = util.small()
+        cfg = util.small(edge_reeval_s=0.0)         # the delay from the calibration window only
         e = run.run_one(scenarios.by_name("all-good"), cfg, 1, "edge")
         self.assertGreaterEqual(e["delay_frames"]["fixed"], cfg.edge_k + 2)
         self.assertEqual(e["delay_frames"]["changes"], 0)

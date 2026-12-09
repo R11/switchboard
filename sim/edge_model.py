@@ -41,6 +41,8 @@ from .pads import SYNC
 from .session import FIELD_HZ, T0
 
 INF = math.inf
+AHEAD = 60                      # runs past the decision a delay change lands (lab DELAY_AHEAD: every helper hears it)
+LOWER_QUIET = 300               # runs after a raise before a lowering (helper LS_LOWER_RUNS)
 
 
 class _Tally:
@@ -62,14 +64,15 @@ class EdgeModel:
         self.players_trace = None
         self.debug = None
 
-    def budgets(self, up, down, net):
-        """(U, inet budget, down budgets per console, per-console latest-arrival arrays, their seat)."""
+    def budgets(self, up, down, net, t0=0.0, t1=None):
+        """(U, inet budget, down budgets per console, per-console latest-arrival arrays, their seat), over [t0, t1)
+        (default: the calibration window)."""
         sess, cfg = self.sess, self.sess.cfg
         N, n = cfg.seats, sess.n
-        cal = min(cfg.calib_s, sess.seconds)
+        cal = min(cfg.calib_s, sess.seconds) if t1 is None else t1
         q = cfg.edge_q
         upser = K.up_ser(cfg.width)
-        up_q = [up[s].eff_quantile(q, 0.0, cal) + upser for s in range(N)]
+        up_q = [up[s].eff_quantile(q, t0, cal) + upser for s in range(N)]
         U = max(up_q) if cfg.modem_budget == "max" else float(np.median(up_q))
         mx, arg = [], []
         for c in range(n):
@@ -82,17 +85,27 @@ class EdgeModel:
             else:
                 mx.append(array("f", np.zeros(sess.slots, dtype=np.float32).tobytes()))
                 arg.append([])
-        k = int(cal * Lmod.GRID_HZ)
+        k0, k = int(t0 * Lmod.GRID_HZ), int(cal * Lmod.GRID_HZ)
         inet = 0.0
         for c in range(N):
-            a = np.frombuffer(mx[c], dtype=np.float32)[:k]
+            a = np.frombuffer(mx[c], dtype=np.float32)[k0:k]
             a = a[np.isfinite(a)]
             if len(a):
                 inet = max(inet, float(np.quantile(a, q)))
         # down: the line, a full FIFO window's wait (16 bytes a 1.5 fields), the packet's own bytes, and the read
-        dn = [down[c].quantile(q, 0.0, cal) + (wire.WINDOW_FIELDS * T0 + T0) / cfg.reads_per_field +
+        dn = [down[c].quantile(q, t0, cal) + (wire.WINDOW_FIELDS * T0 + T0) / cfg.reads_per_field +
               wire.FIFO / Lmod.MODEM_RATE for c in range(n)]
         return U, inet, dn, mx, arg, up_q
+
+    @staticmethod
+    def next_delay(d, want, f, last_raise):
+        """The delay rule's step (B1 point 1, R11 11:33Z): a raise to what the last window asks for at once, a lowering
+        one frame at a time and only LOWER_QUIET runs after the last raise."""
+        if want > d:
+            return want
+        if want < d and f - last_raise >= LOWER_QUIET:
+            return d - 1
+        return d
 
     @staticmethod
     def repeats(cfg):
@@ -102,14 +115,14 @@ class EdgeModel:
             return 0
         return max(0, cfg.edge_k)
 
-    def fifo_waits(self):
+    def fifo_waits(self, seconds=None):
         """Each frame's wait in the sender's FIFO window over the calibration window, its bytes included: this
         session's decided rows (its players' pads, one frame a field) sent as run() sends them, through the
         sender's own window (Downlink: wire.FIFO bytes in any wire.WINDOW_FIELDS) on an otherwise ideal modem leg.
         The budget's FIFO term (R11 05:17Z: measured, not the window's worst case)."""
         sess, cfg = self.sess, self.sess.cfg
         N, w = cfg.seats, cfg.width
-        frames = int(min(cfg.calib_s, sess.seconds) * FIELD_HZ)
+        frames = int(min(cfg.calib_s, sess.seconds) * FIELD_HZ) if seconds is None else int(seconds * FIELD_HZ)
         syncs = K.Syncs(sess.rounds)
         kk = self.repeats(cfg)
         ideal = Lmod.Line([0.0] * 8, rate=Lmod.MODEM_RATE, fifo=True)
@@ -136,7 +149,7 @@ class EdgeModel:
             prev = row
         return out
 
-    def path_budget(self, up, down, net):
+    def path_budget(self, up, down, net, t0=0.0, t1=None, fw=None):
         """The edge_path_q quantile of a press's whole path, as it happens: its up leg sent at t, the internet leg from
         when it reaches its helper, the down leg from when it reaches the receiver's helper (#20 S0FF11EF, A1: the sum
         of each leg's own quantile stacked three independent tails, 55-110 ms over the tail of the sum). Each seat's
@@ -146,15 +159,17 @@ class EdgeModel:
         sess, cfg = self.sess, self.sess.cfg
         N = cfg.seats
         hz = Lmod.GRID_HZ
-        k = int(min(cfg.calib_s, sess.seconds) * hz)
-        ix = np.arange(k)
+        k0 = int(t0 * hz)
+        k1 = int((min(cfg.calib_s, sess.seconds) if t1 is None else t1) * hz)
+        ix = np.arange(k0, k1)
         fixed = K.up_ser(cfg.width)
-        fw = self.fifo_waits()
-        read = np.random.default_rng([sess.seed, 9]).uniform(0.0, T0 / cfg.reads_per_field, k)
+        if fw is None:
+            fw = self.fifo_waits(None if t1 is None else t1)
+        read = np.random.default_rng([sess.seed, 9, k0]).uniform(0.0, T0 / cfg.reads_per_field, len(ix))
         per_seat = []
         for s in range(N):
             u = np.frombuffer(up[s].e, dtype=np.float32).astype(np.float64)
-            uk = u[:k]
+            uk = u[k0:k1]
             ok_u = np.isfinite(uk)
             t1 = ix + np.where(ok_u, np.rint(uk * hz), 0).astype(np.int64)
             worst = 0.0
@@ -200,6 +215,10 @@ class EdgeModel:
         m.notes["edge_budgets_ms"] = {"up": round(U * 1000, 1), "internet": round(inet_q * 1000, 1),
                                       "down": round(dn_b * 1000, 1), "H": round(H * 1000, 1)}
         pp = cfg.edge_per_player and not cfg.edge_delay
+        live = cfg.edge_reeval_s > 0 and not cfg.edge_delay and not pp
+        fw_all = self.fifo_waits(sess.seconds) if live else None
+        next_eval = min(cfg.calib_s, sess.seconds) + cfg.edge_reeval_s
+        sched, last_raise, want_d = [], -LOWER_QUIET, d     # sched: (frame it lands at, delay, deadline lead)
         if pp:
             # per-player delay (delays.py): each seat's own d_s, each console's own offset o_c, each seat's own
             # deadline lead h_s, from every seat's and pair's budgets over the same calibration window
@@ -282,6 +301,27 @@ class EdgeModel:
         for f in range(frames + LAG):
             if f < frames:
                 Sf = S0 + f * T0 + hold
+                if live and Sf - Href >= next_eval:
+                    # every helper's last edge_reeval_s seconds of its own legs: the delay it asks for now
+                    t1 = Sf - Href
+                    t0 = max(0.0, t1 - cfg.edge_reeval_s)
+                    P = self.path_budget(up, down, net, t0, t1, fw_all)
+                    want = max(LAG + 1, int(math.ceil((P + theta) / T0)))
+                    to = self.next_delay(want_d, want, f, last_raise)
+                    if to != want_d:
+                        if to > want_d:
+                            last_raise = f
+                        Uw, Iw, DNw, _, _, _ = self.budgets(up, down, net, t0, t1)
+                        Hw = Iw + (max(DNw[:N]) if cfg.modem_budget == "max" else float(np.median(DNw[:N])))
+                        sched.append((f + AHEAD, to, Hw * max(0.0, to * T0 - theta) / (Uw + Hw)))
+                        want_d = to
+                    next_eval += cfg.edge_reeval_s
+                if sched and f >= sched[0][0]:
+                    _, d, Hn = sched.pop(0)
+                    dS, hS = [d] * N, [Hn] * N
+                    Href = Hn
+                    dmax = max(dmax, d)
+                    m.fixed_delay = None
                 mrow = f - LAG - 1
                 # -- the schedule: a sync point's load (free), then drift and stalls (one frame a second)
                 k = syncs.open_k()
@@ -306,6 +346,8 @@ class EdgeModel:
                                 self.debug.append((round(Dl, 2), c, mrow, round((R[c][mrow] - Sarr[mrow] - oC[c]) / T0, 2)))
                             break
                 Dl = Sf - Href
+                if Dls and Dl < Dls[-1]:        # a raise's longer lead never moves a deadline back
+                    Dl = Dls[-1]
                 Sarr.append(Sf)
                 Dls.append(Dl)
                 # -- every seat's helper decides frame f
