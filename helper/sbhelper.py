@@ -314,6 +314,12 @@ LS_START_S = 0.5
 LS_KEEP = 256               # bundles kept for go-back and late seats
 LS_REPORT_S = 10.0
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
+EDGE_Q = 0.995              # --sync edge (#20): the delay is this quantile of a press's whole path (R11, A2)
+EDGE_FIELD_S = 1 / 59.825   # ... in the Saturn's measured fields (S0FF11EF: ~1,916 ppm slow of the nominal 59.94 Hz)
+EDGE_WINDOW_S = 60.0        # ... over the last this many seconds, re-evaluated this often
+EDGE_AHEAD = 60             # ... a change lands this many runs past the run it was decided at (every helper hears it)
+EDGE_LOWER_QUIET = 300      # ... a lowering, one field at a time, only this many runs after the last raise
+EDGE_BIN_S = 0.001          # ... the path's legs are summed as histograms this fine
 LS_STALL, LS_VALID = 0x80, 0x40     # up-packet info bits; aux in the low 6 bits, by run % 4
 LS_AUX = ("hash", "stalls", "drops", "rx_bad")
 LS_CAP_PARTS = 0x01         # info without LS_VALID (a wait's packets): the hook's check comes in parts (lsnet LS_PARTS)
@@ -3629,6 +3635,105 @@ class LsFeed:
                 break
         self.down_bytes += len(data)
         return data
+
+
+class EdgeDelay:
+    """--sync edge's delay rule (#20, B1 point 1, validated by R11 11:33Z; aether-sim edge_model's path_budget and
+    next_delay). Each helper keeps its own console's legs over the last EDGE_WINDOW_S: the modem round trips (up and
+    down), the helper-to-helper round trips (half each way) and the waits its bundles had in the FIFO window. Its seat's
+    budget is the EDGE_Q quantile of the whole path, up packet + modem + internet + FIFO wait + the read (its phase,
+    uniform over a read's interval), the legs taken as independent: summing each leg's own tail stacked three tails that
+    seldom coincide (S0FF11EF: 55-110 ms too much). The session's delay is the median seat's budget in fields, re-
+    evaluated every EDGE_WINDOW_S: a raise at once, a lowering one field at a time and only EDGE_LOWER_QUIET runs after
+    the last raise; either lands EDGE_AHEAD runs on. Pure: no clock or socket of its own."""
+
+    def __init__(self, reads=1, width=1, delay=0, q=EDGE_Q, field_s=EDGE_FIELD_S):
+        self.reads, self.q, self.field_s = reads, q, field_s
+        self.up_s = (6 if width == 1 else 7) / 1440.0       # an A4 packet on a 14400 line (8N1: 1,440 bytes a second)
+        self.delay = delay
+        self.legs = {"modem": collections.deque(), "internet": collections.deque(), "fifo": collections.deque()}
+        self.next_t = EDGE_WINDOW_S
+        self.last_raise = -EDGE_LOWER_QUIET
+
+    def _add(self, leg, t, x):
+        d = self.legs[leg]
+        d.append((t, x))
+        while d and d[0][0] < t - 2 * EDGE_WINDOW_S:
+            d.popleft()
+
+    def modem(self, t, rtt):
+        self._add("modem", t, rtt)
+
+    def internet(self, t, rtt):
+        self._add("internet", t, rtt)
+
+    def fifo(self, t, wait):
+        self._add("fifo", t, wait)
+
+    def _hist(self, leg, t0, t1, scale=1.0):
+        h = collections.Counter(int(round(x * scale / EDGE_BIN_S)) for t, x in self.legs[leg] if t0 <= t <= t1)
+        n = float(sum(h.values()))
+        return {k: v / n for k, v in h.items()} if n else {0: 1.0}
+
+    @staticmethod
+    def _conv(a, b):
+        out = collections.defaultdict(float)
+        for i, p in a.items():
+            for j, r in b.items():
+                out[i + j] += p * r
+        return out
+
+    def budget(self, now):
+        """This seat's path budget (s) over [now - EDGE_WINDOW_S, now]."""
+        t0 = now - EDGE_WINDOW_S
+        h = self._hist("modem", t0, now)
+        h = self._conv(h, self._hist("internet", t0, now, 0.5))
+        h = self._conv(h, self._hist("fifo", t0, now))
+        n = max(1, int(round(self.field_s / self.reads / EDGE_BIN_S)))
+        h = self._conv(h, {k: 1.0 / n for k in range(n)})
+        acc = 0.0
+        for k in sorted(h):
+            acc += h[k]
+            if acc >= self.q - 1e-12:
+                return k * EDGE_BIN_S + self.up_s
+        return max(h) * EDGE_BIN_S + self.up_s
+
+    def fields(self, budget):
+        """The delay a budget asks for: the path plus half a field, in whole fields (at least LS_DELAY_MIN)."""
+        return max(LS_DELAY_MIN, int(math.ceil((budget + 0.5 * self.field_s) / self.field_s - 1e-9)))
+
+    @staticmethod
+    def session(budgets):
+        """The session's budget: the median seat's (a worse line moves only its own player's presses)."""
+        v = sorted(budgets)
+        k = len(v) // 2
+        return v[k] if len(v) % 2 else (v[k - 1] + v[k]) / 2.0
+
+    @staticmethod
+    def next_delay(d, want, run, last_raise):
+        if want > d:
+            return want
+        if want < d and run - last_raise >= EDGE_LOWER_QUIET:
+            return d - 1
+        return d
+
+    def evaluate(self, now, run, budgets=None):
+        """Every EDGE_WINDOW_S: (the new delay, the run it lands at), or None. budgets: every seat's latest budget
+        (the lockstep host's), else this seat's alone."""
+        if now < self.next_t:
+            return None
+        self.next_t = now + EDGE_WINDOW_S
+        want = self.fields(self.session(budgets) if budgets else self.budget(now))
+        if not self.delay:
+            self.delay = want
+            return None
+        to = self.next_delay(self.delay, want, run, self.last_raise)
+        if to == self.delay:
+            return None
+        if to > self.delay:
+            self.last_raise = run
+        self.delay = to
+        return to, run + EDGE_AHEAD
 
 
 class Lockstep:
