@@ -156,7 +156,7 @@ class Bot:
         if not a.real_lan:
             env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
         args = ["--session", a.session] + (["--matchmaker", a.matchmaker] if a.matchmaker else []) + \
-            (["--stun", a.stun] if a.stun else [])
+            (["--stun", a.stun] if a.stun else []) + (["--lag-probe", a.lag_probe] if a.lag_probe else [])
         self.log_path = os.path.join(self.dir, "sbhelper.log")
         self.p = subprocess.Popen([sys.executable, test_e2e.SUT] + args, env=env, stdout=open(self.log_path, "a"),
                                   stderr=subprocess.STDOUT)
@@ -167,6 +167,7 @@ class Bot:
         self.state = "starting"
         self.taps_seen = {}
         self.slow = a.slow / 1000.0
+        self.idle = a.idle
 
     def log(self):
         with open(self.log_path) as f:
@@ -194,7 +195,7 @@ class Bot:
         have = collections.deque()
         while True:
             r = self.runs
-            pad = self.script.pad(self, self.seat, r) if width == 2 else bot_pad(self.seat, r)
+            pad = self.script.pad(self, self.seat, r) if width == 2 else 0 if self.idle else bot_pad(self.seat, r)
             s.s.sendall(sb.ls_up(r, pad, 0, width))
             next_ask, waited = time.monotonic() + 0.033, False
             while not have:
@@ -232,6 +233,9 @@ def main():
     ap.add_argument("--stun")
     ap.add_argument("--real-lan", action="store_true")
     ap.add_argument("--control", type=int, default=7790, help="command port for 16-bit bots (pad 2 sessions)")
+    ap.add_argument("--lag-probe", metavar="SPEC", help="sbhelper.py --lag-probe for every bot's helper (the session's "
+                    "other helpers give the same): the scenario's presses for a bot's seat go in its pad")
+    ap.add_argument("--idle", action="store_true", help="1-byte pads idle too (the lag probe's menus)")
     ap.add_argument("--slow", type=float, default=0, help="ms each bot sleeps per run: a slow seat that stalls the rest")
     a = ap.parse_args()
     if not a.real_lan and not (a.matchmaker and a.stun):

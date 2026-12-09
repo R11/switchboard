@@ -8,7 +8,8 @@
  * read twice a field, and the helper's window shortens), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
  * 6 bits go up every 4th run. S.local is active high, Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT:
  * a slot of the game's own bytes, not a pad; the hook defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue
- * for the FIFO (ls_tx). */
+ * for the FIFO (ls_tx). LS_LAG_PROBE (PROBE=1 builds only) with the hook's LS_PROBE, a watched game value: the
+ * runs since it last changed (63: 63 or more) go up in the drops slot every other rotation (helper LS_CAP_PROBE). */
 
 #ifndef LS_QN
 #define LS_QN 32
@@ -38,6 +39,7 @@
 #define LS_VALID    0x40            /* info: the low 6 bits are S.aux[run & 3], or the check at run & 3 == 0 */
 #define LS_CAP_PARTS 0x01           /* info without LS_VALID (a wait's packets): the check is in parts (helper LS_CAP_PARTS) */
 #define LS_CAP_READ2 0x02           /* ... the FIFO is read twice a field (helper LS_CAP_READ2: a shorter window) */
+#define LS_CAP_PROBE 0x04           /* ... and run & 7 == 6 carries the probe's age, not drops (helper LS_CAP_PROBE) */
 #define LS_UPK      5               /* an unchanged pad goes up every LS_UPK runs (helper LS_UPK) */
 #define LS_STALLS   1               /* S.aux indexes, as helper LS_AUX */
 #define LS_DROPS    2
@@ -83,6 +85,9 @@ static struct {
 #ifdef LS_KEEPALIVE
     unsigned char quiet;            /* fields since our last packet */
 #endif
+#if defined(LS_LAG_PROBE) && defined(LS_PROBE)
+    unsigned long probe_v, probe_run;
+#endif
 #if LS_PADW == LS_TRANSPORT
     unsigned char pb, txh, txt, txq[32];    /* the slot byte being read; the up queue (an up packet is 17 bytes) */
     unsigned long rxn, txn, ovr;            /* bytes read and written, overruns */
@@ -112,8 +117,22 @@ LS_FN unsigned long ls_fold(unsigned long v)
 #else
 #define LS_CAP_R2 0
 #endif
+#if defined(LS_LAG_PROBE) && defined(LS_PROBE)
+#define LS_PROBE_CAP LS_CAP_PROBE
+#define LS_AUX_OF(r) (((r) & 7) == 6 ? ls_probe_age() : S.aux[(r) & 3])
+/* Saturated, not wrapped: a change the helper never saw reads as old, never as a later one. */
+LS_FN unsigned long ls_probe_age(void)
+{
+    unsigned long a = S.run - S.probe_run;
+
+    return a < 63 ? a : 63;
+}
+#else
+#define LS_PROBE_CAP 0
+#define LS_AUX_OF(r) S.aux[(r) & 3]
+#endif
 #ifdef LS_PARTS
-#define LS_CAPS (LS_CAP_PARTS | LS_CAP_R2)
+#define LS_CAPS (LS_CAP_PARTS | LS_CAP_R2 | LS_PROBE_CAP)
 LS_FN unsigned long ls_part(int p);
 /* The check at run & 3 == 0 is part (run >> 2) & 3: 0 ls_hash(), 1 fields per frame, 2 a field count, 3 the CD status. */
 LS_FN unsigned long ls_check(void)
@@ -123,7 +142,7 @@ LS_FN unsigned long ls_check(void)
     return p ? ls_fold(ls_part(p)) : ls_hash();
 }
 #else
-#define LS_CAPS LS_CAP_R2
+#define LS_CAPS (LS_CAP_R2 | LS_PROBE_CAP)
 #define ls_check ls_hash
 #endif
 
@@ -492,10 +511,10 @@ LS_FN void ls_send_up(unsigned char info)
     }
     if (!info) {
 #if LS_PADW == LS_TRANSPORT
-        v = S.aux[S.run & 3];               /* no hash: each console runs its own side of a transport game */
+        v = LS_AUX_OF(S.run);               /* no hash: each console runs its own side of a transport game */
         info = S.run & 3 ? LS_VALID | (v & 0x3F) : 0;
 #else
-        v = S.run & 3 ? S.aux[S.run & 3] : ls_check();
+        v = S.run & 3 ? LS_AUX_OF(S.run) : ls_check();
         info = LS_VALID | (v & 0x3F);
 #endif
     }
@@ -551,6 +570,14 @@ LS_FN void ls_poll(void)
    one; else the helper plays the pad of the run before). */
 LS_FN void ls_offer(void)
 {
+#if defined(LS_LAG_PROBE) && defined(LS_PROBE)
+    unsigned long pv = (unsigned long)(LS_PROBE);
+
+    if (pv != S.probe_v) {
+        S.probe_v = pv;
+        S.probe_run = S.run;
+    }
+#endif
 #ifdef LS_PADLOG
     ((volatile unsigned short *)(LS_MBP + 0xD0))[S.run & 63] = S.local;
 #endif

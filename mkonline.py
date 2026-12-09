@@ -37,7 +37,12 @@ REF_IMAGES = {"switchboard": "281cba7c1f5ab89228aaf2fced65f100", "bomb": "7df04c
 SB = ["--dial", "#199#", "--wait", "#099#"]
 
 
+PROBE = False               # --probe: the lag probe hooks (PROBE=1, patches/*/build-probe/), never a release disc
+
+
 def hook(patch, short):
+    if PROBE:
+        return HERE / "patches" / patch / "build-probe" / "hook.bin"
     return HERE / ("bin/hook-%s.bin" % short if KIT else "patches/%s/build/hook.bin" % patch)
 
 
@@ -153,7 +158,8 @@ def make(name, cue, out, force=False):
     if patch:
         script, short, extra = patch
         h = hook(script.split("/")[0], short)
-        ref &= need(h, "run patches/%s/build.sh" % script.split("/")[0]) == REF_IMAGES.get(short)
+        ref &= need(h, "run %spatches/%s/build.sh" % ("PROBE=1 " if PROBE else "", script.split("/")[0])) == \
+            REF_IMAGES.get(short)
         for f in H2H_FILES if any("{lib}" in e for e in extra) else ():   # an XBAND build carries its own
             need(H2H_LIB / f, "Sega's XBAND files go in %s (or --lib DIR); see docs/patch-your-own.md" % H2H_LIB)
     t1 = first_file(cue)
@@ -196,8 +202,11 @@ def main():
     ap.add_argument("outdir", nargs="?")
     ap.add_argument("--force", action="store_true", help="build even if Track 01 is not the tested image")
     ap.add_argument("--lib", help="folder holding Sega's XBAND files (default: lib/ here, or $SB_XBAND_LIB)")
+    ap.add_argument("--probe", action="store_true", help="the lag probe hooks (PROBE=1 patches/*/build.sh): a bench "
+                    "disc for sbhelper.py --lag-probe, not for games.json")
     a = ap.parse_args()
-    global H2H_LIB
+    global H2H_LIB, PROBE
+    PROBE = a.probe
     if a.lib:
         H2H_LIB = Path(a.lib)
     g = a.game.upper()

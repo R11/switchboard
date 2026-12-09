@@ -71,6 +71,7 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LS_DROP_RESETS              /* the call lost in a wait: SMPC SYSRES, not a game nobody else plays */
 #define LS_FREEZE                   /* hook_getper counts no tick while hook_step holds (ls_hold) */
 #define LS_PARTS                    /* the RNG alone cannot see a console out of step: the clocks are parts 1-2 */
+#define LS_PROBE (*(volatile unsigned char *)0x260C122C)    /* Which Mode?'s cursor (rig/lagbench.py); PROBE=1 only */
 #ifdef HARNESS
 volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
