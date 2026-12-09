@@ -34,6 +34,8 @@ class Config:
     # edge-decided
     edge_q: float = 0.999               # budgets are this quantile of each leg over the calibration window
     edge_path_q: float = 0.995          # the delay is this quantile of a press's whole path (#20 S0FF11EF, R11 05:17Z)
+    edge_seat_delay: bool = False       # each seat its own delay from its own path, each console its own offset
+    edge_seat_cap: int = 0              # ... at most this many frames over the median seat's (0: no cap)
     edge_path_down: str = "receiver"    # a seat's path budget ends on its worst receiver's down leg, or "own" (its own)
     edge_reeval_s: float = 60.0         # the delay is re-evaluated this often over the last this many seconds (0: fixed)
     calib_s: float = 60.0               # ... the session's first calib_s seconds (no oracle over the whole run)

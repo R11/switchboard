@@ -2,6 +2,7 @@
 (host+loop+pace), with no more pauses, on the tuning seeds and a held-out one."""
 
 import dataclasses
+import math
 import unittest
 
 import numpy as np
@@ -101,6 +102,22 @@ class EdgeDelay(unittest.TestCase):
                 self.assertEqual(r["W6_desyncs"], 0)
                 self.assertEqual(r["presses_lost"], 0)
             self.assertLessEqual(live, fixed, n)
+
+    def test_a_slow_seat_takes_the_extra_frames_and_its_console_the_offset(self):
+        """R11 (13:32Z): per-seat delay. Seat 2's line is 100 ms slower: its d rises, every other seat keeps its own,
+        and every press reaches every console in time ((P_s + P_c) / 2 + theta, half each path)."""
+        P = [0.200, 0.205, 0.300, 0.198]
+        th = T0 / 2
+        d, o, h = EdgeModel.seat_delays(P, T0, th, 0.4, 3)
+        self.assertEqual(d, [int(math.ceil((x + th) / T0 - 1e-9)) for x in P])
+        self.assertEqual(max(d), d[2])
+        self.assertEqual(o.index(max(o)), 2)
+        for s in range(4):
+            for c in range(4):
+                if s != c:
+                    self.assertGreaterEqual(d[s] * T0 + o[c] - o[s], (P[s] + P[c]) / 2 + th - 1e-9)
+        d2, _, _ = EdgeModel.seat_delays(P, T0, th, 0.4, 3, cap=2)
+        self.assertEqual(d2[2], sorted(d2)[2] + 2)
 
     @unittest.expectedFailure
     def test_press_to_reaction_against_the_host_reading_twice(self):

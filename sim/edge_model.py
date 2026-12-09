@@ -149,7 +149,7 @@ class EdgeModel:
             prev = row
         return out
 
-    def path_budget(self, up, down, net, t0=0.0, t1=None, fw=None):
+    def path_budget(self, up, down, net, t0=0.0, t1=None, fw=None, per_seat=False):
         """The edge_path_q quantile of a press's whole path, as it happens: its up leg sent at t, the internet leg from
         when it reaches its helper, the down leg from when it reaches the receiver's helper (#20 S0FF11EF, A1: the sum
         of each leg's own quantile stacked three independent tails, 55-110 ms over the tail of the sum). Each seat's
@@ -166,7 +166,7 @@ class EdgeModel:
         if fw is None:
             fw = self.fifo_waits(None if t1 is None else t1)
         read = np.random.default_rng([sess.seed, 9, k0]).uniform(0.0, T0 / cfg.reads_per_field, len(ix))
-        per_seat = []
+        seats_p = []
         for s in range(N):
             u = np.frombuffer(up[s].e, dtype=np.float32).astype(np.float64)
             uk = u[k0:k1]
@@ -190,8 +190,39 @@ class EdgeModel:
                 ok &= dk >= 0
                 if ok.any():
                     worst = max(worst, float(np.quantile((uk + ik + fk + dk + read)[ok], cfg.edge_path_q)))
-            per_seat.append(worst + fixed)
-        return max(per_seat) if cfg.modem_budget == "max" else float(np.median(per_seat))
+            seats_p.append(worst + fixed)
+        if per_seat:
+            return seats_p
+        return max(seats_p) if cfg.modem_budget == "max" else float(np.median(seats_p))
+
+    @staticmethod
+    def seat_delays(P, T, theta, up_share, dmin, cap=0):
+        """Per-seat delay (R11 13:32Z): seat s's own path budget P_s (its up, the internet, its own down) gives it
+        d_s = ceil((P_s + theta) / T), so a seat whose lines are slow takes the extra frames and every other seat keeps
+        its own. Each console c plays offset o_c behind the shared schedule, the least with o_c - o_s >= (P_s + P_c) / 2
+        + theta - d_s T for every pair (seat s's press up its line, across, and down c's: half each path, as round
+        trips give), so a slow receiver's own console is the one that waits, not the others (longest paths, as
+        delays.solve_offsets). Seat s's deadline lead h_s leaves up_share of P_s for its up leg."""
+        N = len(P)
+        d = [max(dmin, int(math.ceil((P[s] + theta) / T - 1e-9))) for s in range(N)]
+        if cap:                         # no seat more than `cap` frames over the median seat's: past that its own
+            top = sorted(d)[N // 2] + cap   # console waits out its line's spikes instead
+            d = [min(x, top) for x in d]
+            P = [min(P[s], d[s] * T - theta) for s in range(N)]
+        o = [0.0] * N
+        for _ in range(N + 1):
+            moved = False
+            for a in range(N):
+                for c in range(N):
+                    if a != c and o[a] + (P[a] + P[c]) / 2 + theta - d[a] * T > o[c] + 1e-12:
+                        o[c] = o[a] + (P[a] + P[c]) / 2 + theta - d[a] * T
+                        moved = True
+            if not moved:
+                break
+        lo = min(o)
+        o = [x - lo for x in o]
+        h = [max(0.0, d[a] * T - theta - o[a] - up_share * P[a]) for a in range(N)]
+        return d, o, h
 
     def run(self):
         sess, cfg = self.sess, self.sess.cfg
@@ -208,6 +239,7 @@ class EdgeModel:
         U, inet_q, dn_q, mx, mx_src, up_q = self.budgets(up, down, net)
         dn_b = max(dn_q[:N]) if cfg.modem_budget == "max" else float(np.median(dn_q[:N]))
         H = inet_q + dn_b
+        H0 = H
         theta = 0.5 * T0
         if cfg.edge_delay:              # a delay given (e.g. today's model's)
             d = max(LAG + 1, int(cfg.edge_delay))
@@ -218,7 +250,9 @@ class EdgeModel:
         m.notes["edge_budgets_ms"] = {"up": round(U * 1000, 1), "internet": round(inet_q * 1000, 1),
                                       "down": round(dn_b * 1000, 1), "H": round(H * 1000, 1)}
         pp = cfg.edge_per_player and not cfg.edge_delay
-        live = cfg.edge_reeval_s > 0 and not cfg.edge_delay and not pp
+        ps = cfg.edge_seat_delay and not cfg.edge_delay and not pp
+        live = cfg.edge_reeval_s > 0 and not cfg.edge_delay and not pp and not ps
+        pps = pp or ps                  # every seat its own delay and every console its own offset
         fw_all = self.fifo_waits(sess.seconds) if live else None
         next_eval = min(cfg.calib_s, sess.seconds) + cfg.edge_reeval_s
         sched, last_raise, want_d = [], -LOWER_QUIET, d     # sched: (frame it lands at, delay, deadline lead)
@@ -241,6 +275,15 @@ class EdgeModel:
                 "rtt_ms": [[round(x * 1000, 1) for x in r] for r in sol["rtt"]],
                 "up_ms": [round(x * 1000, 1) for x in Us], "down_ms": [round(x * 1000, 1) for x in DNs],
                 "modem": cfg.edge_pp_modem}
+            Href = max(hS)
+        elif ps:
+            Pd = self.path_budget(up, down, net, per_seat=True)
+            dS, oS, hS = self.seat_delays(Pd, T0, theta, U / (U + H0), LAG + 1, cfg.edge_seat_cap)
+            oC = oS + [max(oS)] * (n - N)
+            m.fixed_delay = None
+            m.notes["edge_seat_delay"] = {"d": dS, "path_ms": [round(x * 1000, 1) for x in Pd],
+                                          "offset_ms": [round(x * 1000, 1) for x in oS],
+                                          "lead_ms": [round(x * 1000, 1) for x in hS]}
             Href = max(hS)
         else:
             dS, oC, hS = [d] * N, [0.0] * n, [H] * N
@@ -393,7 +436,7 @@ class EdgeModel:
                 rowb.append(K.row_bytes(row, w))
                 ch = wire.toggles(prev, row)
                 changes.append(ch)
-                if pp:
+                if pps:
                     for s in range(N):
                         m.delay(dS[s])
                 else:
@@ -405,7 +448,7 @@ class EdgeModel:
                     m.syncs += 1
                 # -- every console's helper: the latest seat's value in, then down its modem
                 slot = int(Dl * hz) % slots
-                if pp:
+                if pps:
                     DsA = [Sf - hS[s] for s in range(N)]
                     slA = [int(x * hz) % slots for x in DsA]
                 for c in range(n):
@@ -414,7 +457,7 @@ class EdgeModel:
                         sent[c].append(INF)
                         rdyA[c].append(INF)
                         continue
-                    if pp:
+                    if pps:
                         rdy = DsA[c] if c < N else -INF
                         for s in range(N):
                             if s != c:
@@ -526,7 +569,7 @@ class EdgeModel:
                 self._next(c, g, rt, T[c], T, sync_i, syncs, sess, step_start)
         t_end = max(R[c][-1] for c in range(n) if len(R[c]))
         m.finish(sess, t_end, frames - dmax)
-        if pp:
+        if pps:
             m.delay_changes = 0
         if self.keep_players:
             self.players_trace = ([bytes(R[c]) for c in range(N)], rowb[:])
