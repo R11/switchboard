@@ -520,6 +520,16 @@ class CCodec(unittest.TestCase):
             c = bytes.fromhex(self.clt("pack", "%02x" % sync, head.hex(), str(total)).strip())
             self.assertEqual(c, sb.lt_pack(sync, head, total))
 
+    def test_offline_it_calls_again_with_a_bounded_backoff_and_never_gives_up(self):
+        """#20 B7 (2026-12-09 12:03): a launched SBLINK whose call went away sat at "No helper answered" and never
+        dialled again. Each failure waits longer, up to a cap, and the calls never stop; a call that works resets."""
+        start = 0xFFFFF000              # the field count wraps inside the run
+        waits = [int(x) for x in self.clt("retry", "60", "300", str(start)).split()]
+        self.assertEqual(len(waits), 300)
+        self.assertEqual(waits[:6], [5 * 60, 10 * 60, 20 * 60, 40 * 60, 80 * 60, 80 * 60])
+        self.assertEqual(set(waits[4:]), {80 * 60})
+        self.assertEqual([int(x) for x in self.clt("retry", "50", "2", "0", "ok").split()], [5 * 50, 5 * 50])
+
     def test_the_c_parser_reads_python_packets_and_counts_a_bad_one(self):
         bad = bytearray(sb.lt_pack(sb.LT_ECHO, b"\x09\x00\x01", 16))
         bad[6] ^= 1

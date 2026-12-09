@@ -39,4 +39,14 @@ void lt_ring_add(lt_ring_t* r, int v);
 /* The count; *mn, *med, *p90 are untouched when it is 0. */
 int  lt_ring_stats(const lt_ring_t* r, int* mn, int* med, int* p90);
 
+/* Offline, the next call: 5 s after a failure, doubling to 80 s, never giving up; a call that works resets it. */
+typedef struct {
+    uint32_t at;
+    uint8_t  n, armed;
+} lt_retry_t;
+
+void lt_retry_ok(lt_retry_t* r);
+void lt_retry_failed(lt_retry_t* r, uint32_t now, uint32_t fps);
+int  lt_retry_due(const lt_retry_t* r, uint32_t now);
+
 #endif

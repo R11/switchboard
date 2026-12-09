@@ -901,6 +901,7 @@ static void send_report(void)
 /* ---- knobs in ---- */
 
 static bool s_want_redial, s_want_exit;
+static lt_retry_t s_retry;
 
 static void apply_cfg(const uint8_t* b, int n, bool modem)
 {
@@ -1278,6 +1279,18 @@ static void field(void)
     if (in) input(in);
     if (s_want_redial) { s_want_redial = false; redial(); s_dirty = true; return; }
     if (s_want_exit) { s_want_exit = false; exit_to_menu(); s_dirty = true; return; }
+    if (s_state != ST_OFF || lab_on) lt_retry_ok(&s_retry);     /* lab mode redials on its own schedule */
+    else if (!s_retry.armed) lt_retry_failed(&s_retry, g_frames, g_fps);
+    else if (lt_retry_due(&s_retry, g_frames)) {
+        say(C_YELLOW, "Calling again...");
+        draw();
+        if (!call_helper() && s_state == ST_OFF) {
+            lt_retry_failed(&s_retry, g_frames, g_fps);
+            if (s_msg_col != C_RED) say(C_RED, "No helper answered on " SB_HELPER_CODE);
+        }
+        s_dirty = true;
+        return;
+    }
     if (s_state == ST_TEST) {
         uint8_t msr = saturn_uart_reg_read(U, SATURN_UART_MSR);
         if (!(msr & SATURN_UART_MSR_DCD)) { call_lost(); s_dirty = true; return; }

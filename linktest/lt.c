@@ -85,3 +85,14 @@ int lt_ring_stats(const lt_ring_t* r, int* mn, int* med, int* p90)
     *p90 = s[(n * 9) / 10 < n ? (n * 9) / 10 : n - 1];
     return n;
 }
+
+void lt_retry_ok(lt_retry_t* r) { r->at = 0; r->n = 0; r->armed = 0; }
+
+void lt_retry_failed(lt_retry_t* r, uint32_t now, uint32_t fps)
+{
+    r->at = now + ((uint32_t)5u << r->n) * fps;
+    if (r->n < 4) r->n++;
+    r->armed = 1;
+}
+
+int lt_retry_due(const lt_retry_t* r, uint32_t now) { return r->armed && (int32_t)(now - r->at) >= 0; }

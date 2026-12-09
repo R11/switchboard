@@ -1,6 +1,8 @@
 /* clt_main.c - linktest/lt.c on the host for test_linktest.CCodec.
  *   clt_main pack SYNC HEADHEX TOTAL     the packet as hex
- *   clt_main feed < HEX                  each packet's sync, total and head as hex, one a line; then "bad N" */
+ *   clt_main feed < HEX                  each packet's sync, total and head as hex, one a line; then "bad N"
+ *   clt_main retry FPS N START [ok]      N failed calls from field START: the fields each wait took (ok: a call
+ *                                        that worked between each two) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +37,21 @@ int main(int argc, char** argv)
             }
         }
         printf("bad %u\n", (unsigned)p.bad);
+        return 0;
+    }
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "retry")) {
+        uint32_t fps = (uint32_t)atoi(argv[2]), now = (uint32_t)strtoul(argv[4], 0, 0);
+        int n = atoi(argv[3]);
+        lt_retry_t r;
+        lt_retry_ok(&r);
+        for (int i = 0; i < n; i++) {
+            lt_retry_failed(&r, now, fps);
+            uint32_t from = now;
+            while (!lt_retry_due(&r, now)) now++;
+            printf("%u ", (unsigned)(now - from));
+            if (argc == 6) lt_retry_ok(&r);
+        }
+        printf("\n");
         return 0;
     }
     return 2;
