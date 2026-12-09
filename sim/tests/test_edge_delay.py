@@ -55,6 +55,26 @@ class EdgeDelay(unittest.TestCase):
         r = run.run_one(calib.scenario(10), _cfg(10), 1, "host+loop+pace")
         self.assertIn(r["W1_down_bytes_per_field"]["p99"], (13, 14, 15, 16))
 
+    def test_loss_driven_repair_sends_no_fixed_repeats(self):
+        """R11 (05:57Z), 10 players (a): repeat only what the hook's report shows missing (internet loss ~0.007%,
+        modem 0), so no packet carries the last frames' changes; with them, 10 seats overfill the FIFO window."""
+        m = EdgeModel(Session(dataclasses.replace(_cfg(10), edge_repair="loss"), calib.scenario(10), 1))
+        k2 = EdgeModel(Session(_cfg(10), calib.scenario(10), 1))
+        self.assertLess(float(np.quantile(m.fifo_waits(), 0.995)), float(np.quantile(k2.fifo_waits(), 0.995)) / 2)
+
+    def test_at_10_players_loss_repair_and_two_reads_hold_no_more_delay_than_the_host(self):
+        """R11 (05:57Z): edge with loss-driven repair (a) and the FIFO read twice a field (b) against the host's helper
+        as it is, and against the host reading twice too (fair), on the 10-player calibrated lines; the measured FIFO
+        term stays in the budget."""
+        sc = calib.scenario(10)
+        for seed in TUNING + HELD_OUT:
+            e = run.run_one(sc, dataclasses.replace(_cfg(10), edge_repair="loss", reads_per_field=2), seed, "edge")
+            for reads in (1, 2):
+                h = run.run_one(sc, dataclasses.replace(_cfg(10), reads_per_field=reads), seed, "host+loop+pace")
+                self.assertLessEqual(e["delay_frames"]["mean"], h["delay_frames"]["mean"], (seed, reads))
+                self.assertLessEqual(e["pauses_per_10h"], h["pauses_per_10h"], (seed, reads))   # 0 = 0 is no worse
+            self.assertEqual(e["W6_desyncs"], 0)
+
     def test_edge_holds_no_more_delay_than_the_host_with_no_more_pauses(self):
         for n in (2, 4):
             sc = calib.scenario(n)

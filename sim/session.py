@@ -37,6 +37,8 @@ class Config:
     calib_s: float = 60.0               # ... the session's first calib_s seconds (no oracle over the whole run)
     modem_budget: str = "median"        # the modem legs' budgets: the median seat's, or "max" (the worst seat's)
     edge_k: int = 2                     # frames each down packet repeats (repair without a go-back)
+    edge_repair: str = "repeat"         # "repeat": edge_k fixed repeats; "loss": none, a lost or overrun packet is
+                                        # resent when the hook's report shows it missing (R11 05:57Z)
     edge_wire: str = "change"           # "change" (the #20 coding) or "ls1" (today's bundles)
     edge_up_repeat: bool = True         # up packets repeat a change until the console sees it in a bundle
     edge_delay: int = 0                 # 0: from the budgets; else this fixed delay (the deadline's H is kept)

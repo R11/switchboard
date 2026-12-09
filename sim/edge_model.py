@@ -25,7 +25,7 @@ Choices #20 leaves open, modelled one way and named in README.md's open question
   own console instead of raising everyone's delay. The internet budget is the worst pair's, since every console
   waits on it.
 - A down packet repeats the last edge_k frames' changes; a longer burst is repaired by going back on the Saturn's
-  stall report."""
+  stall report. Loss-driven repair (edge_repair "loss", R11 05:57Z) sends no fixed repeats: every loss goes back."""
 
 import math
 from array import array
@@ -94,6 +94,14 @@ class EdgeModel:
               wire.FIFO / Lmod.MODEM_RATE for c in range(n)]
         return U, inet, dn, mx, arg, up_q
 
+    @staticmethod
+    def repeats(cfg):
+        """Frames of changes each down packet repeats: edge_k (fixed repair), none with loss-driven repair (a lost or
+        overrun packet goes back on the hook's report, _goback) or on today's bundles."""
+        if cfg.edge_wire != "change" or cfg.edge_repair == "loss":
+            return 0
+        return max(0, cfg.edge_k)
+
     def fifo_waits(self):
         """Each frame's wait in the sender's FIFO window over the calibration window, its bytes included: this
         session's decided rows (its players' pads, one frame a field) sent as run() sends them, through the
@@ -103,7 +111,7 @@ class EdgeModel:
         N, w = cfg.seats, cfg.width
         frames = int(min(cfg.calib_s, sess.seconds) * FIELD_HZ)
         syncs = K.Syncs(sess.rounds)
-        kk = max(0, cfg.edge_k) if cfg.edge_wire == "change" else 0
+        kk = self.repeats(cfg)
         ideal = Lmod.Line([0.0] * 8, rate=Lmod.MODEM_RATE, fifo=True)
         dl = Downlink(ideal, 0, _Tally(), cfg.reads_per_field, 0.0, T0)
         prev, changes, last = tuple([0] * N), [], None
@@ -177,7 +185,7 @@ class EdgeModel:
         upser = K.up_ser(w)
         syncs = K.Syncs(sess.rounds)
         dl = [Downlink(down[c], c, m, cfg.reads_per_field, sess.boot[c], T[c]) for c in range(n)]
-        kk = max(0, cfg.edge_k) if cfg.edge_wire == "change" else 0
+        kk = self.repeats(cfg)
         LAG = kk + 1
         U, inet_q, dn_q, mx, mx_src, up_q = self.budgets(up, down, net)
         dn_b = max(dn_q[:N]) if cfg.modem_budget == "max" else float(np.median(dn_q[:N]))

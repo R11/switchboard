@@ -12,7 +12,7 @@ from .session import Config
 
 def _cfg(a):
     kw = dict(seats=a.seats, watchers=a.watchers, minutes=a.minutes, width=a.width, reads_per_field=a.reads,
-              edge_q=a.edge_q, edge_k=a.edge_k, edge_wire=a.edge_wire, pause_ms=a.pause_ms, hold_every_s=a.hold_every,
+              edge_q=a.edge_q, edge_k=a.edge_k, edge_repair=a.edge_repair, edge_wire=a.edge_wire, pause_ms=a.pause_ms, hold_every_s=a.hold_every,
               host_delay_cap=a.delay_cap)
     if a.pads:
         kw["pads_file"] = a.pads
@@ -27,6 +27,8 @@ def _common(p):
     p.add_argument("--reads", type=int, default=1, choices=(1, 2), help="FIFO reads a field")
     p.add_argument("--edge-q", type=float, default=Config.edge_q, help="edge budgets' quantile")
     p.add_argument("--edge-k", type=int, default=Config.edge_k, help="frames each down packet repeats")
+    p.add_argument("--edge-repair", choices=("repeat", "loss"), default=Config.edge_repair,
+                   help="fixed edge_k repeats, or resend only what the hook reports missing")
     p.add_argument("--edge-wire", default=Config.edge_wire, choices=("change", "ls1"),
                    help="edge down stream: the change coding, or today's bundles")
     p.add_argument("--hold-every", type=float, default=Config.hold_every_s, help="pacing: at most a hold this often")
