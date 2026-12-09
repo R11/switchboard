@@ -16,6 +16,7 @@ helper loaded under another name (the tests' spec loader) is the one every part 
 
 import hashlib
 import json
+import logging
 import os
 import random
 import shutil
@@ -43,6 +44,7 @@ PEER_BEHIND_MAX_S = 1800.0  # in an earlier step (a slower console falls behind 
 PEER_MINE_S = 15.0          # our measurements' compact copy goes to the lab peer this often (outside raw windows) and
                             # at every step's end, so each END screen has both consoles' numbers (#20 step 2)
 LOG_FLUSH_S = 10.0          # the lab log is written this often outside raw windows, and at every step's end
+MIN_FREE_BYTES = 1536 << 20 # a full session is 300-600 MB: none starts with less free under --lab-dir/--lab-keep
 LOG_FLUSH_BYTES = 4 << 20   # ... or once this much waits (rehearsal 3: a line-buffered write per record, on a
                             # sync-mounted SD card, stalled B's helper)
 
@@ -111,8 +113,9 @@ class LabLog:
         return now - self.flushed_t >= LOG_FLUSH_S
 
     def keep(self, to):
-        """END: everything written, then the session's folder copied to `to` (the fast --lab-dir is temporary)."""
-        self.flush()
+        """END: everything written, then the session's folder moved to `to` (the fast --lab-dir is temporary); one
+        copy stays, and later records land in it."""
+        self.close()
         if not (self.dir and to) or os.path.abspath(os.path.dirname(self.dir)) == os.path.abspath(to):
             return None
         dest = os.path.join(to, os.path.basename(self.dir))
@@ -120,9 +123,14 @@ class LabLog:
             os.makedirs(to, exist_ok=True)
             if os.path.isdir(dest):
                 shutil.rmtree(dest)
-            shutil.copytree(self.dir, dest)
+            try:
+                os.rename(self.dir, dest)
+            except OSError:
+                shutil.copytree(self.dir, dest)
+                shutil.rmtree(self.dir, ignore_errors=True)
         except (OSError, shutil.Error):
             return None
+        self.dir = dest
         return dest
 
     def close(self):
@@ -153,6 +161,26 @@ def _default(v):
     return str(v)
 
 
+def disk_free(path):
+    """Free bytes on the file system that holds path (its nearest existing folder), or None."""
+    path = os.path.abspath(path)
+    while not os.path.exists(path) and os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def low_disk(opts):
+    """Why no session may start (free space under --lab-dir or --lab-keep below MIN_FREE_BYTES), or None."""
+    for path in (opts.dir, opts.keep):
+        free = opts.disk_free(path) if path and opts.disk_free else None
+        if free is not None and free < MIN_FREE_BYTES:
+            return "%.2f GB free under %s, below %.1f GB" % (free / 1e9, path, MIN_FREE_BYTES / float(1 << 30))
+    return None
+
+
 class Options:
     """What --lab and its options set (main() fills it from argparse; tests set it directly)."""
 
@@ -175,7 +203,8 @@ class Options:
         self.capture = kw.get("capture")                # callable(dir) -> stop callable, or None (tcpdump)
         self.session = kw.get("session")                # a fixed session id (tests)
         self.recordings = kw.get("recordings")          # S6/S7's lsrec files, <id>.lsrec
-        self.keep = kw.get("keep")                      # END copies the session's folder here (dir is a fast temp)
+        self.keep = kw.get("keep")                      # END moves the session's folder here (dir is a fast temp)
+        self.disk_free = kw.get("disk_free", disk_free)  # callable(path) -> free bytes, or None
 
 
 class Port:
@@ -265,6 +294,9 @@ class Lab:
 
     # ---- facts ----
 
+    def low_disk(self):
+        return low_disk(self.opts)
+
     def commit(self):
         """The switchboard commit this helper is pinned to: --lab-commit, else the pinned games.json's."""
         if self.opts.commit:
@@ -300,6 +332,13 @@ class Lab:
             self.session.call_open(v)
 
     def _start_session(self):
+        low = low_disk(self.opts)
+        if low:
+            if not self.stopped:
+                logging.getLogger("sbhelper").warning("lab: no lab session: %s (free space, then restart the helper)",
+                                                      low)
+            self._stop("console %s: disk: %s" % (self.label, low))
+            return
         if self.sid is None:
             hello = self.peer_state.get("hello")
             if not hello or hello.get("role") != "A":

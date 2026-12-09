@@ -311,6 +311,64 @@ class Loop(LabCase):
         b.srv.debug = None
 
 
+class Disk(LabCase):
+    """#20 (likeagfeld, DreamPi SD): a full lab session is 300-600 MB, /tmp/sblab-out is on the SD's root fs and
+    --lab-keep held a second copy of each, so an unattended --lab-loop could fill the card in 5-8 sessions."""
+
+    def stop_of(self, cfg, secs=60, **opt):
+        b = self.bench(cfg=cfg, **opt)
+        self.run_until(lambda: b.lab.stopped, secs)
+        return b, b.lab.stopped
+
+    def test_a_session_does_not_start_below_the_free_space_floor(self):
+        seen = []
+
+        def free(path):
+            seen.append(path)
+            return lab_mode.MIN_FREE_BYTES - 1
+        with self.assertLogs("sbhelper", "WARNING") as logs:
+            b, why = self.stop_of(disc_cfg(), disk_free=free)
+        self.assertIn("free", why)
+        self.assertIsNone(b.lab.session)
+        self.assertEqual(b.disc.steps, {})
+        self.assertIn(os.path.join(b.dir, "lab"), seen)
+        self.assertTrue(any("no lab session" in m for m in logs.output), logs.output)
+
+    def test_a_loop_stops_below_the_free_space_floor(self):
+        plan = [ls.Step("S0 IDENT", 0, lw.P_IDENT), ls.Step("S8 END", 8, lw.P_END, budget=60, retry=False)]
+        free = [10 << 30]
+        b = self.bench(plan=plan, disk_free=lambda path: free[0])
+        b.srv.debug = sb.DebugRemote(b.srv, os.path.join(self.tmp, "ctl.sock"))
+        b.srv.debug.lab_attach, b.srv.debug.lab_loops = lab_mode.attach, 3
+        first = b.lab
+        self.assertTrue(self.run_until(ended(b), 120), b.outcomes())
+        free[0] = lab_mode.MIN_FREE_BYTES - 1
+        with self.assertLogs("sbhelper", "WARNING") as logs:
+            self.run_until(lambda: False, 30)
+        self.assertIs(b.srv.helper.lab, first)
+        self.assertEqual(b.srv.debug.lab_loops, 0)
+        self.assertTrue(any("--lab-loop stops" in m for m in logs.output), logs.output)
+        b.srv.debug.close()
+        b.srv.debug = None
+
+    def test_keep_moves_the_session_so_one_copy_stays(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            log = lab_mode.LabLog(os.path.join(tmp, "fast"), time.monotonic, time.monotonic_ns, time.time_ns)
+            log.open(0x123)
+            live = log.dir
+            log.write("events", ev="x")
+            kept = log.keep(os.path.join(tmp, "keep"))
+            self.assertEqual(kept, os.path.join(tmp, "keep", "S0000123"))
+            self.assertFalse(os.path.exists(live))
+            log.write("events", ev="after")             # a record after END lands in the one copy
+            log.close()
+            with open(os.path.join(kept, "events.jsonl")) as f:
+                self.assertEqual([json.loads(x)["ev"] for x in f], ["x", "after"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Retries(LabCase):
     """End-of-session retries come before END; a LINE is retried with its DIAL; a DIAL that failed or fell back is
     never followed by a LINE labelled with its setup (review of #27, finding 3)."""
