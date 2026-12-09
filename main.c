@@ -715,10 +715,13 @@ static bool helper_call_again(int tries)
 }
 
 /* Back to the Satiator menu; returns only if there is none, false: no Satiator answered. The helper ends the call on
- * BYE, so the menu's own call finds the line free. */
+ * BYE, so the menu's own call finds the line free; on SB_BYE_KEEP it keeps it for the menu's re-attach. */
 static bool to_satiator(void)
 {
-    if (g_helper) helper_leave();
+    if (g_helper && (sbc_helper_caps & SB_CAP_KEEP_LINE)) {
+        g_helper = false;
+        sbc_bye(SB_BYE_KEEP);
+    } else if (g_helper) helper_leave();
     else if (g_open && saturn_io_modem_dcd() == 1) helper_hang_up();
     link_close();
     /* A+B+C+Start held through the reset boots the BIOS CD player: wait for its release, at most 8 s. */

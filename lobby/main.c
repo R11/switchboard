@@ -214,7 +214,8 @@ int main(void)
         if (g_combo) { g_combo = false; ev = PANEL_EV_EXIT; }
         if (ev == PANEL_EV_CALL) { g_retries = 0; connect(); }
         if (ev == PANEL_EV_EXIT) {             /* the helper ends the call on BYE: the menu's own call finds the line free */
-            if (g_on) { sbc_bye(0); hang_up(); }
+            if (g_on && (sbc_helper_caps & SB_CAP_KEEP_LINE)) sbc_bye(SB_BYE_KEEP);
+            else if (g_on) { sbc_bye(0); hang_up(); }
             link_close();
             g_on = false;
             /* A+B+C+Start held through the reset boots the BIOS CD player: wait for its release, at most 8 s. */

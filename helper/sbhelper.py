@@ -62,6 +62,7 @@ CAP_LINKTEST = 0x1000       # LT_GO: the link test disc's stream (notes/design.m
 CAP_MENU_RETURN = 0x2000    # HELLO only: a game disc's switchboard that takes LOAD of LOBBY_PICK (back to its menu)
 CAP_PINGS = 0x4000          # HELLO only: STATE and ROOM add each row's ping, ROOM the Ready mask and the start's ms
 CAP_DEBUG = 0x10000         # WELCOME: --debug-remote, PAD may come; HELLO: the client ORs PAD into its pad
+CAP_KEEP_LINE = 0x20000     # WELCOME only: --keep-line, BYE_KEEP keeps the call for the menu's re-attach
 CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE | CAP_LINKTEST
 
 SYNC = 0xA5
@@ -131,6 +132,7 @@ X_RECONNECTING = 0x02       # ... its Saturn's call dropped without a BYE while 
 HELLO_REPLY, HELLO_FIRST, HELLO_LAN = 0x01, 0x02, 0x04    # LAN: a lobby member announcing itself on the LAN
 GO_REPLY = 0x01
 BYE_HANGUP, BYE_STOPPING = 0, 1     # stopping: the helper means to come back, so keep it as a recent peer
+BYE_KEEP = 2                # T_BYE from our Saturn: back to its menu on this call (CAP_KEEP_LINE); not a D_BYE reason
 NO_HID = bytes(8)
 NO_NONCE = bytes(8)
 TOKEN_LEN = 32
@@ -7444,6 +7446,7 @@ class Helper:
         self.list_gens = Generations()
         self.lt = LinkTest(links, self.clock, lt_log)
         self.debug_caps = 0             # --debug-remote: CAP_DEBUG in WELCOME
+        self.keep_line = False          # --keep-line: CAP_KEEP_LINE in WELCOME
         if links:
             links.lt = self.lt
             links.on_want = self._partner_pick
@@ -7993,6 +7996,8 @@ class Helper:
             if self.lobby_disc_here():
                 caps_out |= CAP_LOBBY_DISC
             caps_out |= self.debug_caps
+            if self.keep_line:
+                caps_out |= CAP_KEEP_LINE
             body_out = bytes([VERSION]) + struct.pack(">I", caps_out) + bytes([len(nb)]) + nb + struct.pack(">I", was)
             pend = self._pending()
             if ver >= LOBBY_SATURN_VERSION and pend:
@@ -8066,6 +8071,7 @@ class Helper:
                 self.links.saturn_bye = True
             call["close"] = "BYE: the Saturn hangs up"
             call["linger"] = True
+            call["keep"] = body[:1] == bytes([BYE_KEEP])
             return self._ok(seq)
         if ftype == T_GAMES_Q:
             busy = self._games_busy()
@@ -9651,11 +9657,20 @@ class Server:
         self.lingering = {}             # socket -> when it closes anyway
         self.ncall = 0
         self.status_file, self.status = None, None     # STATUS_FILE's path (main), what it says
-        self.keep_line_s = 0.0          # --keep-line: after LOADING keep the call this long for a reattach (0: off)
+        self._keep_line_s = 0.0         # --keep-line: after LOADING or a return keep the call this long (0: off)
         self.debug = None               # --debug-remote: a DebugRemote
         self.web = None
         if web is not None and self.links:      # (host, port, udp host)
             self.web = Web(Companion(helper), self.sel, web[0], web[1], self.clock, web[2])
+
+    @property
+    def keep_line_s(self):
+        return self._keep_line_s
+
+    @keep_line_s.setter
+    def keep_line_s(self, secs):
+        self._keep_line_s = secs
+        self.helper.keep_line = bool(secs)
 
     def _close(self, why, linger=False):
         """linger: the Saturn said BYE and hangs up next; its bytes are read and dropped until the far end closes."""
@@ -9664,8 +9679,9 @@ class Server:
             return
         sock, dec = c["sock"], c["dec"]
         if "keep_t" in c:
-            log.info("keep-line: the call ended %.1f s after LOADING, before a reattach (%s)", self.clock() - c["keep_t"],
-                     why)
+            log.info("keep-line: %sthe call ended %.1f s after %s, before a reattach (%s)",
+                     "return: " if c.get("keep_return") else "", self.clock() - c["keep_t"],
+                     "the return" if c.get("keep_return") else "LOADING", why)
         self.sel.unregister(sock)
         if linger:
             self.sel.register(sock, selectors.EVENT_READ, ("linger",))
@@ -9700,9 +9716,10 @@ class Server:
     def _keep_line_frame(self, c, ftype):
         now = self.clock()
         if ftype == T_HELLO and "keep_t" in c:
-            log.info("keep-line: reattached after %.1f s (HELLO)", now - c.pop("keep_t"))
+            log.info("keep-line: %sreattached after %.1f s (HELLO)", "return: " if c.get("keep_return") else "",
+                     now - c.pop("keep_t"))
             c["call"]["loading"] = False
-            for k in ("keep_wait", "keep_rx"):
+            for k in ("keep_wait", "keep_rx", "keep_return"):
                 c.pop(k, None)
         elif c["call"].get("loading") and "keep_t" not in c:
             c["keep_t"] = now
@@ -9721,6 +9738,23 @@ class Server:
                      now - t, c["last_rx"] - t)
             del c["keep_t"]
             self._close("keep-line: no reattach")
+
+    def _keep_return(self, c, why):
+        """--keep-line: our Saturn goes back to its menu (BYE_KEEP, or a reset): its call ends for the helper as on a
+        hang-up, but the line stays up keep_line_s for the menu's HELLO on it."""
+        log.info("keep-line: return (%s); the call is kept up to %.0f s for the menu to reattach", why, self.keep_line_s)
+        self.helper.call_ended(c["call"])
+        now = self.clock()
+        c.update(call=self.helper.new_call(), mode="control", dec=Decoder(), hold=None, last_rx=now, keep_t=now,
+                 keep_return=True)
+
+    def _keep_return_check(self, c):
+        now = self.clock()
+        if now - c["keep_t"] >= self.keep_line_s:
+            log.info("keep-line: return: no reattach after %.1f s: hanging up (last byte from the Saturn %.1f s after "
+                     "the return)", now - c["keep_t"], c["last_rx"] - c["keep_t"])
+            del c["keep_t"]
+            self._close("keep-line: no reattach after the return")
 
     def _keep_line_due(self, c):
         now, t = self.clock(), c.get("keep_t", self.clock())
@@ -9744,6 +9778,9 @@ class Server:
             return
         if not self.drop_due(c, self.clock()):
             log.info("call %d: the line is dropped once the RESET we sent has had %.1f s", c["n"], LS_QUIET_S)
+            return
+        if getattr(self, "keep_line_s", 0):
+            self._keep_return(c, why)
             return
         self._close(why)
 
@@ -9856,6 +9893,9 @@ class Server:
                 if reply and not self._send(c, reply):
                     return
                 why = c["call"].pop("close", None)
+                if why and c["call"].pop("keep", False) and self.keep_line_s:
+                    self._keep_return(c, why)
+                    continue
                 if why:
                     self._close(why, linger=c["call"].pop("linger", False))
                     return
@@ -9961,6 +10001,9 @@ class Server:
         if c and c["mode"] == "control" and c["call"].get("loading"):
             due = self._keep_line_due(c) if self.keep_line_s else max(0.0, c["last_rx"] + LOADING_DROP_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
+        if c and c.get("keep_return") and "keep_t" in c:
+            due = max(0.0, c["keep_t"] + self.keep_line_s - self.clock())
+            timeout = due if timeout is None else min(timeout, due)
         if self._after_game(c):
             due = max(0.0, self.quiet_from(c) + LS_QUIET_S - self.clock())
             timeout = due if timeout is None else min(timeout, due)
@@ -9995,6 +10038,9 @@ class Server:
         c = self.conn
         if c and c["hold"] is not None and self.clock() >= c["hold_until"]:
             self._release(c)
+        c = self.conn
+        if c and c.get("keep_return") and "keep_t" in c:
+            self._keep_return_check(c)
         c = self.conn
         if c and c["mode"] == "control" and c["call"].get("loading") and self.keep_line_s:
             self._keep_line(c)
@@ -10096,7 +10142,8 @@ def build_parser():
                          "like this Saturn's menu, e.g. AETHER: aether.json, when there is one; else switchboard's)")
     ap.add_argument("--keep-line", type=float, metavar="SECS", default=float(os.environ.get("SBHELPER_KEEP_LINE", "0")),
                     help="hardware probe: after LOADING keep the call up to SECS for the booted disc to reattach, "
-                         "instead of hanging up after %.0f s of silence (default 0: off)" % LOADING_DROP_S)
+                         "instead of hanging up after %.0f s of silence; likewise for the menu after a disc's return "
+                         "or a game's reset (default 0: off)" % LOADING_DROP_S)
     ap.add_argument("--debug-remote", action="store_true", default=os.environ.get("SBHELPER_DEBUG_REMOTE") == "1",
                     help="unattended testing: `sbhelper.py ctl status|pad|load|menu` on %s beside the state file "
                          "drives the Saturn (pads to switchboard discs, loads to its menu)" % CTL_SOCK)
@@ -10139,7 +10186,8 @@ def main(argv=None):
     srv.status_file = os.path.join(os.path.dirname(os.path.abspath(state)), STATUS_FILE)
     srv.keep_line_s = max(0.0, a.keep_line)
     if srv.keep_line_s:
-        log.info("keep-line: on, %.0f s: after LOADING the call waits for the disc to reattach", srv.keep_line_s)
+        log.info("keep-line: on, %.0f s: after LOADING the call waits for the disc to reattach, after a return to the "
+                 "menu for the menu", srv.keep_line_s)
     if a.debug_remote:
         try:
             srv.debug = DebugRemote(srv, ctl_path(state))

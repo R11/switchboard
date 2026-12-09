@@ -141,6 +141,9 @@ The fake Satiator is written from libsatiator. It cannot show:
    menu booting a room's disc, and the helper now ends it within ~1.5 s (b2ff189). The same is
    expected here, but the mechanism that drops it is unknown. Probe: run the helper with
    `--keep-line 60` and read its `keep-line:` log lines (reattached, or no reattach and why).
+   2026-12-09, real Saturn + DreamPi: the call survived 6/6 menu-to-disc launches. The way back
+   (BYE reason 2, or a game's reset) logs `keep-line: return ...`; whether SYSRES and the menu's
+   boot keep the carrier is not yet measured.
 6. **An alternative route the rig cannot test**: `s_emulate(target)`, then an SMPC system reset
    (SYSRES). If the Satiator keeps the image across a reset (item 4), the BIOS would do a clean
    power-on-style boot of the target, with no `jhloader` BIOS-flag dependency. But it would get no

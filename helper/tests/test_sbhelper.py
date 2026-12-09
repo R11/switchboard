@@ -401,6 +401,103 @@ class KeepLine(unittest.TestCase):
         s.close()
 
 
+class KeepReturn(unittest.TestCase):
+    """--keep-line: a disc's way back to its menu (BYE_KEEP) and a game's reset keep the call for the menu's HELLO."""
+    setUp, tearDown, step, frame, advance = KeepLine.setUp, KeepLine.tearDown, KeepLine.step, KeepLine.frame, \
+        KeepLine.advance
+
+    def hello(self, s, d, seq=1):
+        s.sendall(b"\xA5" * 8 + sb.encode(0x01, seq, hello_body(ver=5)))
+        f = self.frame(s, d)
+        self.assertEqual(f[0], sb.T_WELCOME)
+        return struct.unpack(">I", f[2][1:5])[0]
+
+    def bye(self, keep=True):
+        s = socket.create_connection(self.srv.addr, timeout=2)
+        d = sb.Decoder()
+        self.assertTrue(self.hello(s, d) & sb.CAP_KEEP_LINE)
+        s.sendall(sb.encode(sb.T_BYE, 2, bytes([sb.BYE_KEEP if keep else 0])))
+        self.assertEqual(self.frame(s, d)[:2], (sb.T_OK, 2))
+        return s, d
+
+    def reset(self):
+        """A lockstep call whose game reset our Saturn (the RESET went out LS_QUIET_S ago): the server's drop."""
+        s = socket.create_connection(self.srv.addr, timeout=2)
+        d = sb.Decoder()
+        self.hello(s, d)
+        c = self.srv.conn
+        c.update(mode="lockstep", ls_dec=sb.Decoder(), reset_t=self.t)
+        self.t += sb.LS_QUIET_S + 0.1
+        self.srv._drop_line("our Saturn was reset: its line is free for its next call")
+        return s, d
+
+    def test_the_menu_reattaches_after_bye_keep(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            self.advance(6)
+            self.assertIsNotNone(self.srv.conn, "hung up on BYE_KEEP")
+            self.hello(s, d, 3)
+        text = "\n".join(logs.output)
+        self.assertIn("keep-line: return (BYE: the Saturn hangs up)", text)
+        self.assertIn("keep-line: return: reattached after 6.0 s (HELLO)", text)
+        self.advance(120)
+        self.assertIsNotNone(self.srv.conn)
+        s.close()
+
+    def test_no_menu_after_bye_keep_hangs_up_at_the_bound(self):
+        s, d = self.bye()
+        with self.assertLogs(sb.log, "INFO") as logs:
+            self.advance(55)
+            self.assertIsNotNone(self.srv.conn)
+            self.advance(10)
+            self.assertIsNone(self.srv.conn)
+        self.assertIn("keep-line: return: no reattach after 65.0 s: hanging up", "\n".join(logs.output))
+        s.settimeout(2)
+        self.assertEqual(s.recv(10), b"")
+        s.close()
+
+    def test_the_menu_reattaches_after_a_games_reset(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.reset()
+            self.advance(5)
+            self.assertEqual(self.srv.conn["mode"], "control")
+            self.hello(s, d, 3)
+        text = "\n".join(logs.output)
+        self.assertIn("keep-line: return (our Saturn was reset", text)
+        self.assertIn("keep-line: return: reattached after 5.", text)
+        s.close()
+
+    def test_no_menu_after_a_games_reset_hangs_up_at_the_bound(self):
+        s, d = self.reset()
+        self.advance(55)
+        self.assertIsNotNone(self.srv.conn)
+        self.advance(10)
+        self.assertIsNone(self.srv.conn)
+        s.close()
+
+    def test_off_by_default(self):
+        self.srv.keep_line_s = 0.0
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s = socket.create_connection(self.srv.addr, timeout=2)
+            d = sb.Decoder()
+            self.assertFalse(self.hello(s, d) & sb.CAP_KEEP_LINE)
+            s.sendall(sb.encode(sb.T_BYE, 2, bytes([sb.BYE_KEEP])))       # a disc that sent it anyway: the call ends
+            self.assertEqual(self.frame(s, d)[:2], (sb.T_OK, 2))
+            self.step()
+            self.assertIsNone(self.srv.conn)
+            s.close()
+            s, d = self.reset()
+            self.assertIsNone(self.srv.conn)
+            s.close()
+        self.assertNotIn("keep-line", "\n".join(logs.output))
+
+    def test_plain_bye_still_hangs_up(self):
+        s, d = self.bye(keep=False)
+        self.step()
+        self.assertIsNone(self.srv.conn)
+        s.close()
+
+
 class Process(unittest.TestCase):
     def test_launch_contract_env(self):
         d = tempfile.mkdtemp()
