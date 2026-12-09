@@ -14,6 +14,7 @@ summary.json. Python 3.7+ (a DreamPi's python3). sbhelper hands itself in (attac
 helper loaded under another name (the tests' spec loader) is the one every part uses.
 """
 
+import gzip
 import hashlib
 import json
 import logging
@@ -44,9 +45,11 @@ PEER_BEHIND_MAX_S = 1800.0  # in an earlier step (a slower console falls behind 
 PEER_MINE_S = 15.0          # our measurements' compact copy goes to the lab peer this often (outside raw windows) and
                             # at every step's end, so each END screen has both consoles' numbers (#20 step 2)
 LOG_FLUSH_S = 10.0          # the lab log is written this often outside raw windows, and at every step's end
-MIN_FREE_BYTES = 1536 << 20 # a full session is 300-600 MB: none starts with less free under --lab-dir/--lab-keep
 LOG_FLUSH_BYTES = 4 << 20   # ... or once this much waits (rehearsal 3: a line-buffered write per record, on a
                             # sync-mounted SD card, stalled B's helper)
+MIN_FREE_BYTES = 1536 << 20 # no session starts with less free under --lab-dir or --lab-keep
+GZIP_STREAMS = ("probes",)  # H1 at 60 Hz, by far the largest stream: written gzipped
+STREAM_MAX_BYTES = {"probes": 128 << 20}
 
 
 class LabLog:
@@ -59,6 +62,7 @@ class LabLog:
         self.pending = []
         self.counts = {}
         self.files = {}             # stream -> an open file, written at a flush only
+        self.capped = set()         # streams past STREAM_MAX_BYTES: their records are counted, not written
         self.buf = {}               # stream -> lines waiting for the next flush
         self.buffered = 0
         self.flushed_t = None
@@ -97,11 +101,22 @@ class LabLog:
             return
         buf, self.buf, self.buffered = self.buf, {}, 0
         for stream, lines in buf.items():
+            data = "".join(lines).encode()
+            gz = stream in GZIP_STREAMS
+            if gz:
+                data = gzip.compress(data, 1)       # one member a flush: gzip readers read them all as one
             try:
                 f = self.files.get(stream)
                 if f is None:
-                    f = self.files[stream] = open(os.path.join(self.dir, stream + ".jsonl"), "a")
-                f.write("".join(lines))
+                    f = self.files[stream] = open(os.path.join(self.dir, stream + (".jsonl.gz" if gz else ".jsonl")),
+                                                  "ab")
+                cap = STREAM_MAX_BYTES.get(stream)
+                if cap is not None and f.tell() + len(data) > cap:
+                    if stream not in self.capped:
+                        self.capped.add(stream)
+                        self.write("events", ev="stream_capped", which=stream, at_bytes=f.tell(), cap=cap)
+                    continue
+                f.write(data)
                 f.flush()
             except OSError:
                 pass

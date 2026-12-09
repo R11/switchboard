@@ -8,7 +8,7 @@ sha256s (data plan item 9). Read-only on everything it collects; it writes only 
 than once (the live folder, then --lab-keep's, where END moves a session); the first that has the session is used.
 
 What goes in (each missing piece is skipped with a note in MANIFEST.json, never a failure):
-  session/    lab mode's logs: events, results, stamps (per hop), probes (H1), check (R1), recovery (L8), ntp (R2),
+  session/    lab mode's logs: events, results, stamps (per hop), probes (H1, gzipped), check (R1), recovery (L8), ntp (R2),
               cpu (R3), seats (W), gate.json (R5), summary.json, and the packet capture (capture.pcap) or its note
   helper/     the helper's journal since the session began (or --helper-log), and its link test CSV
   netlink/    DreamPi's netlink log, copied read-only (--netlink-log; the usual places are tried)

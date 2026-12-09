@@ -170,7 +170,7 @@ tail -f "$LAB"/A/S*/events.jsonl | grep --line-buffered -E '"ev": "(step_over|se
 
 | What | A (Mac) | B (MiSTer) |
 |---|---|---|
-| lab logs (events, results, check, seats, stamps, probes, gate.json, summary.json) | `$LAB/A/S<session>/` | `/tmp/sblab/out/S<session>/` while it runs; END (or a stop) moves it to `/media/fat/Scripts/.netlink/lab/out/S<session>/` |
+| lab logs (events, results, check, seats, stamps, probes.jsonl.gz, gate.json, summary.json) | `$LAB/A/S<session>/` | `/tmp/sblab/out/S<session>/` while it runs; END (or a stop) moves it to `/media/fat/Scripts/.netlink/lab/out/S<session>/` |
 | the disc's SD record | `$SD/aether/LAB/S<session>.LAB` | none (no Satiator: the helper's logs are the record) |
 | helper log | `$(cat "$SBEMU_DATA/current.txt")/mac/sbhelper.log` | `/media/fat/Scripts/.netlink/sbhelper.log` (the daemon's own is `netlink.log` beside it) |
 | S5 line traces | `$LAB/traces/` | `/tmp/sblab/traces/` |

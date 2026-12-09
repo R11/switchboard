@@ -5,6 +5,7 @@ console, an SD window that overruns, two helpers (B7, H1, S5's real seats), and 
 the plan, SB_LAB_CTL, the traces, the NTP readers and the bundle.
 python3 -m unittest -v test_lab_mode"""
 
+import gzip
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -94,9 +96,13 @@ class Bench:
     def events(self, stream="events"):
         self.lab.log.flush()
         d = self.lab.log.dir
-        if not d or not os.path.exists(os.path.join(d, stream + ".jsonl")):
+        path = os.path.join(d, stream + ".jsonl") if d else None
+        if path and os.path.exists(path + ".gz"):
+            with gzip.open(path + ".gz", "rt") as f:
+                return [json.loads(line) for line in f]
+        if not path or not os.path.exists(path):
             return [r for s, r in self.lab.log.pending if s == stream]
-        with open(os.path.join(d, stream + ".jsonl")) as f:
+        with open(path) as f:
             return [json.loads(line) for line in f]
 
     def outcomes(self):
@@ -365,6 +371,42 @@ class Disk(LabCase):
             log.close()
             with open(os.path.join(kept, "events.jsonl")) as f:
                 self.assertEqual([json.loads(x)["ev"] for x in f], ["x", "after"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class ProbesLog(unittest.TestCase):
+    """#20: probes.jsonl (H1 at 60 Hz, two records a probe) reached 257 MB in 0FF11EF, ~100 MB an hour."""
+
+    def test_probes_are_gzipped_whole_and_capped(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            log = lab_mode.LabLog(os.path.join(tmp, "fast"), time.monotonic, time.monotonic_ns, time.time_ns)
+            log.open(0x123)
+            for k in range(3):
+                for i in range(2000):
+                    log.write("probes", ev="echo", seq=k * 2000 + i, h1=3874421532944611 + i * 16666666)
+                log.write("events", ev="x", k=k)
+                log.flush()
+            path = os.path.join(log.dir, "probes.jsonl")
+            self.assertFalse(os.path.exists(path))
+            with gzip.open(path + ".gz", "rt") as f:              # one gzip member a flush: read whole
+                self.assertEqual([json.loads(x)["seq"] for x in f], list(range(6000)))
+            raw = sum(len(json.dumps(dict(ev="echo", seq=i, h1=1, h=1, w=1))) for i in range(6000))
+            self.assertLess(os.path.getsize(path + ".gz"), raw / 3)
+            with open(os.path.join(log.dir, "events.jsonl")) as f:
+                self.assertEqual(len(f.readlines()), 3)          # the other streams stay plain
+            cap = os.path.getsize(path + ".gz") + 100
+            with mock.patch.dict(lab_mode.STREAM_MAX_BYTES, {"probes": cap}):
+                for i in range(4000):
+                    log.write("probes", ev="echo", seq=6000 + i, h1=i)
+                log.flush()
+                log.flush()
+            self.assertLessEqual(os.path.getsize(path + ".gz"), cap)
+            log.close()
+            with open(os.path.join(log.dir, "events.jsonl")) as f:
+                capped = [json.loads(x) for x in f if "stream_capped" in x]
+            self.assertEqual([c["which"] for c in capped], ["probes"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
