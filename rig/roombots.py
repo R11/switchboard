@@ -4,6 +4,10 @@ that shows rooms (HELLO caps 25F, game 0). When a room it is in starts a game it
 that disc's switchboard) and, for a lockstep game, plays like rig/lsbots.py (watchers send pads that are never played).
 
   /usr/bin/python3 rig/roombots.py DIR --names BOT3,BOT4 --port 20014 [--real-lan | --matchmaker URL --stun H:P] [--web PORT]
+                                    [--room 97] [--lan 127.0.0.1:21003] [--helper PATH] [--lag-probe SPEC] [--idle]
+
+--lan: announce only to that helper (a console on this Mac); --helper: that sbhelper.py; --lag-probe: given to each
+bot's helper (the scenario's presses for its seat); --idle: the bots' pads idle in a game (the lag probe's menus).
 
 Commands are lines in DIR/cmd (read once a second, then removed), each for one bot or for all:
   NAME|all join HOST    join the room HOST hosts       NAME|all watch HOST   join it to watch
@@ -68,9 +72,14 @@ class Bot:
                    PYTHONDONTWRITEBYTECODE="1", SBHELPER_WEB_PORT=str(a.web + index - 2 if a.web else 0))
         if not a.real_lan:
             env.update(SBHELPER_UDP_HOST="127.0.0.1", SBHELPER_LAN_ADDR="127.0.0.1")
-        args = (["--matchmaker", a.matchmaker] if a.matchmaker else []) + (["--stun", a.stun] if a.stun else [])
+        if a.lan:
+            lan_host, _, lan_port = a.lan.rpartition(":")
+            env.update(SBHELPER_LAN_ADDR=lan_host, SBHELPER_LAN_PORTS=lan_port)
+        args = (["--matchmaker", a.matchmaker] if a.matchmaker else []) + (["--stun", a.stun] if a.stun else []) + \
+            (["--room", a.room] if a.room else []) + (["--lag-probe", a.lag_probe] if a.lag_probe else [])
+        self.idle = a.idle
         self.log_path = os.path.join(self.dir, "sbhelper.log")
-        self.p = test_e2e.subprocess.Popen([sys.executable, test_e2e.SUT] + args, env=env,
+        self.p = test_e2e.subprocess.Popen([sys.executable, a.helper or test_e2e.SUT] + args, env=env,
                                            stdout=open(self.log_path, "a"), stderr=test_e2e.subprocess.STDOUT)
         self.port = port
         self.cmds, self.lock = [], threading.Lock()
@@ -164,7 +173,7 @@ class Bot:
         have = []
         while True:
             r = self.runs
-            pad = bot_pad(self.index, r)
+            pad = 0 if self.idle else bot_pad(self.index, r)
             s.s.sendall(sb.ls_up(r, pad, 0, width))
             next_ask, waited = time.monotonic() + 0.033, False
             while not have:
@@ -197,8 +206,13 @@ def main():
     ap.add_argument("--stun")
     ap.add_argument("--real-lan", action="store_true")
     ap.add_argument("--web", type=int, metavar="PORT", help="a companion page for each bot, from PORT up (notes, joins)")
+    ap.add_argument("--room", help="the helpers' matchmaker room (sbhelper.py --room)")
+    ap.add_argument("--lan", metavar="HOST:PORT", help="LAN announces go only there")
+    ap.add_argument("--helper", help="the sbhelper.py to run (default this checkout's)")
+    ap.add_argument("--lag-probe", metavar="SPEC")
+    ap.add_argument("--idle", action="store_true")
     a = ap.parse_args()
-    if not a.real_lan and not (a.matchmaker and a.stun):
+    if not a.real_lan and not a.lan and not (a.matchmaker and a.stun):
         ap.error("off the real LAN the helpers need --matchmaker and --stun (rig/fakemm.py); or give --real-lan")
     os.makedirs(a.dir, exist_ok=True)
     bots = [Bot(a, n.strip().upper(), a.port + i, i + 2) for i, n in enumerate(a.names.split(","))]
