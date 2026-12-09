@@ -3815,6 +3815,8 @@ class EdgeSession:
 
     # -- our console
     def own(self, run, pad):
+        if self.seat >= self.seats:     # a watcher: its pad is never played
+            return
         self.mine[run] = pad
         self.own_next = max(self.own_next, run + 1)
         if self.is_host:
@@ -3847,7 +3849,10 @@ class EdgeSession:
         if not fresh and now - self.sent_t < LS_RESEND_S:
             return None
         first = max(0, min(first, self.decided + 1))
-        pads = [self.pads[self.seat][f] for f in range(first, min(self.decided + 1, first + 255))]
+        if self.seat >= self.seats:     # a watcher: what it holds, so every seat resends what it lacks
+            pads = []
+        else:
+            pads = [self.pads[self.seat][f] for f in range(first, min(self.decided + 1, first + 255))]
         self.sent_upto, self.sent_t, self.sent_sched = self.decided, now, len(self.sched)
         return edge_pack(dict(seat=self.seat, first=first, pads=pads, have=self.have, horizon=self.horizon,
                               sched=self.sched[-8:]), self.width)
@@ -3855,9 +3860,10 @@ class EdgeSession:
     def receive(self, data, now):
         m = edge_unpack(data, self.seats, self.width)
         s = m["seat"]
-        for i, p in enumerate(m["pads"]):
+        for i, p in enumerate(m["pads"] if s < self.seats else ()):
             self._put(s, m["first"] + i, p)
-        self.peer_have[s] = max(self.peer_have.get(s, -1), m["have"][self.seat])
+        if self.seat < self.seats:      # what it holds of ours (a watcher has no pads of its own)
+            self.peer_have[s] = max(self.peer_have.get(s, -1), m["have"][self.seat])
         if s == self.host_seat and not self.is_host:
             for e in m["sched"]:
                 if e[0] > self.sched[-1][0]:
@@ -4112,7 +4118,7 @@ class Lockstep:
             self.shared = self.L.my_save
         self.feed = LsFeed(src, seats, delay, self.L.clock, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
-        if edge and src < seats:
+        if edge:
             self.edge = EdgeSession(src, seats, delay, host=self.host, host_seat=host_seat, width=width)
             log.info("lockstep %08X: --sync edge: every helper decides its own seat's pads; no host bundles", sid)
         self.game_seed = self._replay_seed(sid) or ls_session_seed(sid)
@@ -4620,7 +4626,7 @@ class Lockstep:
         if self.host:
             hids = list(self.recv)
         elif self.rcfg:
-            hids = [h for h in self.rcfg["plays"] if h and h != self.L.hid]
+            hids = [h for h in self.rcfg["plays"] + list(self.rcfg["watchers"]) if h and h != self.L.hid]
         elif self.cfg:
             for i, nm in enumerate(self.cfg["seats"]):
                 p = self._peer(nm) if i != self.src else None
@@ -4998,7 +5004,12 @@ class Lockstep:
                      ", ".join(L.rooms.name_of(h) for h in waiting))
         r = L.rooms.room()
         fixed = game_fixed_delay(r.title if r is not None and r.game == c["game"] else "", c["game"])
-        self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_src(), L.hid, c["pad"], srcs)
+        # --sync edge: only when every console's helper takes it and every seat is there (an empty seat never
+        # decides a pad); else the host bundles, as ever
+        edge = L.sync == "edge" and not waiting and all(h is not None for h in c["plays"]) and \
+            all(bool(L.peers[h].xflags & X_EDGE) for h in ready)
+        self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_src(), L.hid, c["pad"], srcs,
+                    edge=edge, host_seat=self.my_src())
         self.recv = ready
         if fixed is not None:
             self.game_fixed = fixed

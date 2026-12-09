@@ -668,6 +668,53 @@ class Start(Rooms):
         self.assertEqual((a.want, d.want), (0, 0))              # the start is used up
         self.assertTrue(a.rooms.room().playing)
 
+    def test_with_sync_edge_a_lockstep_room_plays_edge_decided_and_its_watcher_gets_every_frame(self):
+        """#20 C2: every member's helper takes --sync edge, so the room's lockstep host starts it edge-decided: each
+        player's helper decides its own seat's pads and sends them to every other helper, the watcher's included;
+        every console gets the same frames and none waits for the watcher."""
+        a, b, c, d = self.group("A", "B", "C", "D")
+        out = {}
+        for l in (a, b, c, d):
+            l.sync = "edge"
+            l._info_all()
+            l.ls = sb.Lockstep(l)
+            out[l.name] = bytearray()
+            l.ls.deliver = (lambda buf: lambda data: buf.extend(data) or True)(out[l.name])
+        self.advance(2.0)
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        for l in (b, c, d):
+            l.rooms.join(self.room_of(l, a).rid)
+            self.advance(0.5)
+        self.until(lambda: len(a.rooms.room().members) == 4, 5, "joined")
+        d.rooms.seat(d.hid, None)                               # D watches
+        self.until(lambda: self.watching(a) == ["D"], 5, "D watches")
+        self.assertEqual(a.rooms.start(), (0, 3))
+        self.advance(1.0)
+        for l in (a, b, c, d):
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        for l in (a, b, c, d):
+            self.assertTrue(l.ls.go(BM), l.name)
+            self.assertIsNotNone(l.ls.edge, l.name)
+        for run in range(80):                                   # A, B and C play; D only watches
+            for l, seat in ((a, 0), (b, 1), (c, 2)):
+                l.ls.from_saturn(sb.ls_up(run, pad_of(seat)(run)))
+            d.ls.from_saturn(sb.ls_up(run, 0x84))
+            self.advance(0.05, dt=0.05)
+        frames = {}
+        for name in "ABCD":
+            p = sb.LsDownParser(3)
+            frames[name] = [r for _, r in p.feed(bytes(out[name]))]
+        self.assertGreaterEqual(min(len(v) for v in frames.values()), 60)
+        n = min(len(v) for v in frames.values())
+        for name in "BCD":
+            self.assertEqual(frames[name][:n], frames["A"][:n], name)
+        for f in range(BM_DELAY, n):
+            want = [sb.ls_pad(pad_of(s)(f - BM_DELAY)) for s in range(3)]
+            self.assertEqual(list(frames["A"][f]), want, "frame %d" % f)
+
     def test_a_second_start_press_is_harmless_and_seats_wait_for_the_game(self):
         a, b = self.group("A", "B")
         a.rooms.create()
