@@ -3886,6 +3886,8 @@ class Lockstep:
     """A test session from a seat list (sbhelper_session.json): the first seat's helper is the host, which starts it
     when every seat is in the switchboard on the game, gathers the pads and sends each frame's bundle to every seat."""
 
+    edge = None                         # --sync edge's EdgeSession (_reset sets it per session)
+
     def __init__(self, links, path=None):
         self.L = links
         self.path = path
