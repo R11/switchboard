@@ -33,6 +33,7 @@ class Config:
     boot_s: float = 0.05                # consoles boot within this much of each other
     # edge-decided
     edge_q: float = 0.999               # budgets are this quantile of each leg over the calibration window
+    edge_path_q: float = 0.995          # the delay is this quantile of a press's whole path (#20 S0FF11EF, R11 05:17Z)
     calib_s: float = 60.0               # ... the session's first calib_s seconds (no oracle over the whole run)
     modem_budget: str = "median"        # the modem legs' budgets: the median seat's, or "max" (the worst seat's)
     edge_k: int = 2                     # frames each down packet repeats (repair without a go-back)

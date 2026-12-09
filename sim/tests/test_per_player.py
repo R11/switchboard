@@ -61,13 +61,13 @@ class Solver(unittest.TestCase):
 class Model(unittest.TestCase):
     def test_off_is_the_shared_delay_model(self):
         # pinned from the edge model before per-player delay (aether-sim 5aaab7a), same session; re-pinned at the
-        # Saturn's measured field rate (59.825 Hz, S0FF11EF)
+        # Saturn's measured field rate (59.825 Hz, S0FF11EF), and again for the path budget with the measured FIFO wait
         r = run.run_one(scenarios.by_name("pathological"), util.small(minutes=1.5), 1, "edge")
         got = (r["delay_frames"]["fixed"], r["pauses_per_10h"], r["W2_stalls_per_h"], r["W3_presses"],
                r["W3_moved1_per_1000"], r["W3_moved_more_per_1000"], r["overruns"], r["gobacks"], r["repairs"],
                r["W5_pacing_holds_per_session_h"])
-        want = (16, 842.828689563625, 108.36368865818034, 815, 14.723926380368098, 229.4478527607362, 22, 3, 26,
-                2780.6681471004113)
+        want = (21, 723.2737027609155, 96.43649370145542, 814, 22.11302211302211, 163.39066339066338, 22, 4, 25,
+                2340.4386943851714)
         self.assertEqual(got[0], want[0])
         for g, w in zip(got[1:], want[1:]):
             self.assertAlmostEqual(g, w, places=6)

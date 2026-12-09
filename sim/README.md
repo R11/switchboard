@@ -76,10 +76,12 @@ Choices the thread leaves open, modelled one way (see the questions on the PR):
   `S(f) - H`;
 - at a sync point the schedule waits for the slowest **player's** load (those holds are free, since every player is
   on a load or wait screen); a late watcher skips the wait frames to catch up (`LS_FREEZE` proof pending);
-- the fixed delay is `ceil((U + H + half a field) / field)` from the first `calib_s` (60) seconds: U the modem-up
-  budget, H the internet budget plus the modem-down budget, each the `--edge-q` (0.999) quantile; the modem budgets
-  are the median seat's, the internet budget the worst pair's (every console waits on it). With a delay forced
-  (`edge@host`), U and H share it in the same proportion;
+- the fixed delay is `ceil((P + half a field) / field)` from the first `calib_s` (60) seconds: P the `edge_path_q`
+  (0.995) quantile of a press's whole path as it happens (up leg, internet leg to its worst receiver, the sender's
+  measured FIFO window wait and bytes, down leg, the read), the median seat's. Not each leg's tail summed: that
+  stacked three independent tails (#20 S0FF11EF). The deadline's lead H takes its share of the delay as U (the
+  modem-up budget) and H (the internet budget plus the modem-down budget, each the `--edge-q` (0.999) quantile)
+  share their sum. With a delay forced (`edge@host`), U and H share it in the same proportion;
 - the up leg repeats a change until the console sees it in a bundle (`edge_up_repeat`; off, a lost up packet's run
   is never seen, as today);
 - the down stream is change-coded (`wire.change_size`, an assumption until lsnet.h's wire 2 exists): a 4-byte

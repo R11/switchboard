@@ -17,8 +17,10 @@ Choices #20 leaves open, modelled one way and named in README.md's open question
 - At a sync point (a round end and its load) the schedule waits for the slowest player's load: those holds are
   free, since every player is on a load or wait screen. Watchers never move it; a late watcher skips the wait frames
   (LS_FREEZE proof pending) to catch up.
-- The fixed delay comes from a calibration window (the first calib_s seconds): d = ceil((U + H + 1/2 field) / field),
-  U the modem-up budget, H the internet budget plus the modem-down budget, each the edge_q quantile. The modem
+- The fixed delay comes from a calibration window (the first calib_s seconds): d = ceil((P + 1/2 field) / field),
+  P the edge_path_q quantile of a press's whole path (up, internet, down as they happen together; not each leg's
+  tail summed, #20 S0FF11EF). The deadline's lead takes H's share of it, U the modem-up budget, H the internet
+  budget plus the modem-down budget, each the edge_q quantile. The modem
   budgets are the median seat's (modem_budget "median"): a worse line moves its own player's presses or stalls its
   own console instead of raising everyone's delay. The internet budget is the worst pair's, since every console
   waits on it.
@@ -36,9 +38,19 @@ from . import lines as Lmod
 from . import wire
 from .metrics import Downlink, Metrics, ceil_fields
 from .pads import SYNC
-from .session import T0
+from .session import FIELD_HZ, T0
 
 INF = math.inf
+
+
+class _Tally:
+    """A Downlink's counters for a replay that measures nothing else."""
+
+    def __init__(self):
+        self.overruns, self.lost_pkts = [0], [0]
+
+    def down(self, c, t, nbytes):
+        pass
 
 
 class EdgeModel:
@@ -82,6 +94,79 @@ class EdgeModel:
               wire.FIFO / Lmod.MODEM_RATE for c in range(n)]
         return U, inet, dn, mx, arg, up_q
 
+    def fifo_waits(self):
+        """Each frame's wait in the sender's FIFO window over the calibration window, its bytes included: this
+        session's decided rows (its players' pads, one frame a field) sent as run() sends them, through the
+        sender's own window (Downlink: wire.FIFO bytes in any wire.WINDOW_FIELDS) on an otherwise ideal modem leg.
+        The budget's FIFO term (R11 05:17Z: measured, not the window's worst case)."""
+        sess, cfg = self.sess, self.sess.cfg
+        N, w = cfg.seats, cfg.width
+        frames = int(min(cfg.calib_s, sess.seconds) * FIELD_HZ)
+        syncs = K.Syncs(sess.rounds)
+        kk = max(0, cfg.edge_k) if cfg.edge_wire == "change" else 0
+        ideal = Lmod.Line([0.0] * 8, rate=Lmod.MODEM_RATE, fifo=True)
+        dl = Downlink(ideal, 0, _Tally(), cfg.reads_per_field, 0.0, T0)
+        prev, changes, last = tuple([0] * N), [], None
+        out = np.zeros(frames)
+        for f in range(frames):
+            if syncs.open_k() is not None and f > syncs.F[syncs.open_k()] + 1:
+                syncs.release(f)
+            row = tuple(K.sent_pad(sess, syncs, s, f) for s in range(N))
+            ch = wire.toggles(prev, row)
+            changes.append(ch)
+            t0 = f * T0
+            if ch == 0 and last and t0 <= last[0] and last[2] < wire.SPAN_MAX:
+                last = (last[0], last[1], last[2] + 1)
+            else:
+                if cfg.edge_wire == "change":
+                    size = wire.change_size(ch, tuple(changes[-1 - j] for j in range(1, kk + 1) if len(changes) > j))
+                else:
+                    size = wire.SPAN if ch == 0 else wire.ls_down_size(prev, row, w)
+                ts, arr = dl.send(t0, size)
+                last = (ts, arr if arr is not None else ts + size / Lmod.MODEM_RATE, 1)
+            out[f] = last[1] - t0
+            prev = row
+        return out
+
+    def path_budget(self, up, down, net):
+        """The edge_path_q quantile of a press's whole path, as it happens: its up leg sent at t, the internet leg from
+        when it reaches its helper, the down leg from when it reaches the receiver's helper (#20 S0FF11EF, A1: the sum
+        of each leg's own quantile stacked three independent tails, 55-110 ms over the tail of the sum). Each seat's
+        worst receiver (players only: a watcher never moves the delay, #28), the median seat's (modem_budget), plus
+        the up packet's bytes. The down leg adds the sender's measured FIFO window wait and bytes (fifo_waits) before
+        the line, and the console's read after it (a field's phase, uniform: reads_per_field a field)."""
+        sess, cfg = self.sess, self.sess.cfg
+        N = cfg.seats
+        hz = Lmod.GRID_HZ
+        k = int(min(cfg.calib_s, sess.seconds) * hz)
+        ix = np.arange(k)
+        fixed = K.up_ser(cfg.width)
+        fw = self.fifo_waits()
+        read = np.random.default_rng([sess.seed, 9]).uniform(0.0, T0 / cfg.reads_per_field, k)
+        per_seat = []
+        for s in range(N):
+            u = np.frombuffer(up[s].e, dtype=np.float32).astype(np.float64)
+            uk = u[:k]
+            ok_u = np.isfinite(uk)
+            t1 = ix + np.where(ok_u, np.rint(uk * hz), 0).astype(np.int64)
+            worst = 0.0
+            for c in range(N):
+                if c == s:
+                    continue
+                i = np.frombuffer(net[s][c].e, dtype=np.float32).astype(np.float64)
+                d = np.frombuffer(down[c].d, dtype=np.float32).astype(np.float64)
+                ik = i[t1 % len(i)]
+                ok = ok_u & np.isfinite(ik)
+                t2 = t1 + np.where(ok, np.rint(ik * hz), 0).astype(np.int64)
+                fk = fw[np.minimum(len(fw) - 1, (t2 / hz * FIELD_HZ).astype(np.int64))]
+                t3 = t2 + np.rint(fk * hz).astype(np.int64)
+                dk = d[t3 % len(d)]
+                ok &= dk >= 0
+                if ok.any():
+                    worst = max(worst, float(np.quantile((uk + ik + fk + dk + read)[ok], cfg.edge_path_q)))
+            per_seat.append(worst + fixed)
+        return max(per_seat) if cfg.modem_budget == "max" else float(np.median(per_seat))
+
     def run(self):
         sess, cfg = self.sess, self.sess.cfg
         N, n, w = cfg.seats, sess.n, cfg.width
@@ -98,10 +183,12 @@ class EdgeModel:
         dn_b = max(dn_q[:N]) if cfg.modem_budget == "max" else float(np.median(dn_q[:N]))
         H = inet_q + dn_b
         theta = 0.5 * T0
-        d = max(LAG + 1, int(math.ceil((U + H + theta) / T0)))
-        if cfg.edge_delay:              # a delay given (e.g. today's model's): the up budget and the deadline's
-            d = max(LAG + 1, int(cfg.edge_delay))      # lead share it in the proportion they asked for
-            H = H * max(0.0, d * T0 - theta) / (U + H)
+        if cfg.edge_delay:              # a delay given (e.g. today's model's)
+            d = max(LAG + 1, int(cfg.edge_delay))
+        else:
+            d = max(LAG + 1, int(math.ceil((self.path_budget(up, down, net) + theta) / T0)))
+        H = H * max(0.0, d * T0 - theta) / (U + H)      # the up budget and the deadline's lead share the delay in
+                                                        # the proportion they ask for
         m.notes["edge_budgets_ms"] = {"up": round(U * 1000, 1), "internet": round(inet_q * 1000, 1),
                                       "down": round(dn_b * 1000, 1), "H": round(H * 1000, 1)}
         pp = cfg.edge_per_player and not cfg.edge_delay

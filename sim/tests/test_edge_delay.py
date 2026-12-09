@@ -1,0 +1,70 @@
+"""Edge's own delay rule on the S0FF11EF calibrated lines (#20 plan A2): no more delay than the host's helper as it is
+(host+loop+pace), with no more pauses, on the tuning seeds and a held-out one."""
+
+import dataclasses
+import unittest
+
+import numpy as np
+
+from sim import calib, run
+from sim.edge_model import EdgeModel
+from sim.session import FIELD_HZ, Config, Session, T0
+
+TUNING, HELD_OUT = (1, 2, 3), (7,)
+
+
+def _cfg(n):
+    return dataclasses.replace(Config(), seats=n, watchers=0, minutes=5.0)
+
+
+class EdgeDelay(unittest.TestCase):
+    def test_the_budget_is_the_tail_of_the_whole_path_not_each_legs_tail_summed(self):
+        """#20 S0FF11EF (A1, R11 agreed 05:17Z): summing the up, internet and down legs' 0.999 quantiles stacked three
+        independent tails, 55-110 ms over the tail of their sum; the budget is a quantile of the path's sum."""
+        for n in (2, 4):
+            m = EdgeModel(Session(_cfg(n), calib.scenario(n), 1))
+            up, down, net = m.sess.lines()
+            U, inet, dn, _, _, _ = m.budgets(up, down, net)
+            stacked = U + inet + sorted(dn[:n])[len(dn[:n]) // 2]
+            self.assertLess(m.path_budget(up, down, net), stacked - 2 * T0, n)
+
+    def test_the_senders_window_and_the_budgets_fifo_term_change_alone(self):
+        """R11 (05:17Z): the sender's FIFO window (wire, helper LS_FIFO_WIN_S) and the delay budget's FIFO term were one
+        constant. The budget's term is now a measured wait, the sender's window as it sends this session's packets:
+        its quantile setting never moves the sender, and the sender's window moves the budget only through what it
+        measures (no window that binds: no wait)."""
+        from unittest import mock
+        from sim import wire
+        from sim.metrics import Downlink
+        m = EdgeModel(Session(_cfg(10), calib.scenario(10), 1))
+        line = m.sess.lines()[1][0]
+        a = Downlink(line, 0, None)
+        with mock.patch.object(m.sess.cfg, "edge_path_q", 0.5):
+            b = Downlink(line, 0, None)
+        self.assertEqual((a.cap, a.win_s), (b.cap, b.win_s))
+        w = m.fifo_waits()
+        self.assertEqual(len(w), int(m.sess.cfg.calib_s * FIELD_HZ))
+        with mock.patch.object(wire, "FIFO", 1000):
+            self.assertLess(float(np.quantile(m.fifo_waits(), 0.995)), float(np.quantile(w, 0.995)))
+        two = EdgeModel(Session(_cfg(2), calib.scenario(2), 1)).fifo_waits()
+        old = (wire.WINDOW_FIELDS * T0 + T0) + wire.FIFO / 1440.0          # the window's worst case, as it was
+        self.assertLess(float(np.quantile(two, 0.995)), old / 2)
+
+    def test_the_host_sends_what_the_hardware_measured(self):
+        """S0FF11EF, 10 seats: p99 14-15 bytes a field, at most 16 a read."""
+        r = run.run_one(calib.scenario(10), _cfg(10), 1, "host+loop+pace")
+        self.assertIn(r["W1_down_bytes_per_field"]["p99"], (13, 14, 15, 16))
+
+    def test_edge_holds_no_more_delay_than_the_host_with_no_more_pauses(self):
+        for n in (2, 4):
+            sc = calib.scenario(n)
+            for seed in TUNING + HELD_OUT:
+                e = run.run_one(sc, _cfg(n), seed, "edge")
+                h = run.run_one(sc, _cfg(n), seed, "host+loop+pace")
+                self.assertLessEqual(e["delay_frames"]["mean"], h["delay_frames"]["mean"], (n, seed))
+                self.assertLessEqual(e["pauses_per_10h"], h["pauses_per_10h"], (n, seed))
+                self.assertEqual(e["W6_desyncs"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
