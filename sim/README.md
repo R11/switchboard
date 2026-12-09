@@ -31,7 +31,7 @@ The numbers compare the two models under the same conditions; they do not predic
 A packet that repeats a frame until it is acknowledged (helper to helper in both models, and the edge model's up
 leg) gets through in the first grid slot whose packet is not lost.
 
-**Consoles.** 59.94 Hz, each off by up to `--ppm` (50). A run's pad goes up when its step starts; the step then
+**Consoles.** 59.825 Hz (the Saturn's measured field rate, S0FF11EF), each off by up to `--ppm` (50). A run's pad goes up when its step starts; the step then
 waits for its bundle, in whole fields. At a sync point (a round end, every 90-150 s) every console loads for its own
 time, then sends the sync pad until every port shows it.
 
@@ -72,7 +72,7 @@ watcher), so the two on the same seeds isolate it: `--variants host+loop,host+lo
 - watchers are receive-only, 1.5 s behind, and never a wait-point.
 
 Choices the thread leaves open, modelled one way (see the questions on the PR):
-- the deadline is anchored to a schedule every helper shares (NTP-synced): `S(f) = S0 + f/59.94 + holds`, deadline
+- the deadline is anchored to a schedule every helper shares (NTP-synced): `S(f) = S0 + f/FIELD_HZ + holds`, deadline
   `S(f) - H`;
 - at a sync point the schedule waits for the slowest **player's** load (those holds are free, since every player is
   on a load or wait screen); a late watcher skips the wait frames to catch up (`LS_FREEZE` proof pending);

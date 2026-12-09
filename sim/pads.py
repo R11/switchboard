@@ -69,7 +69,7 @@ def _intervals(rng, n, per_s, hold_med, sigma, min_hold, hz):
         t = s + h + 1
 
 
-def synth_pads(seats, runs, seed, width=1, stats=None, hz=59.94):
+def synth_pads(seats, runs, seed, width=1, stats=None, hz=59.825):
     """Synthetic human-like pads: d-pad and face-button presses as Poisson starts with log-normal holds."""
     st = dict(DEFAULT_STATS)
     st.update(stats or {})

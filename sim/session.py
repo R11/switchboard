@@ -9,7 +9,8 @@ import numpy as np
 from . import lines as L
 from . import pads as P
 
-FIELD_HZ = 59.94
+FIELD_HZ = 59.825                   # the Saturn's measured field rate (#20 S0FF11EF: ~1,916 ppm slow of the nominal
+                                    # 59.94 Hz on both consoles; sim/calib/0ff11ef.json console.field_hz)
 MAX_CONSOLES = 64
 T0 = 1.0 / FIELD_HZ
 

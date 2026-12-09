@@ -12,7 +12,7 @@
   decision, the schedule or a player's bundle.
 
 Choices #20 leaves open, modelled one way and named in README.md's open questions:
-- The deadline is anchored to a schedule every helper shares (NTP-synced), S(f) = S0 + f/59.94 + holds; deadline
+- The deadline is anchored to a schedule every helper shares (NTP-synced), S(f) = S0 + f/FIELD_HZ + holds; deadline
   D(f) = S(f) - H. Anchoring it to the deciding console's own runs would let its slow modem stall everyone again.
 - At a sync point (a round end and its load) the schedule waits for the slowest player's load: those holds are
   free, since every player is on a load or wait screen. Watchers never move it; a late watcher skips the wait frames

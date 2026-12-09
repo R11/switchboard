@@ -12,7 +12,7 @@ from sim.tests import util
 from sim import run, scenarios
 from sim.edge_model import EdgeModel
 from sim.host_model import HostModel
-from sim.session import Session, T0
+from sim.session import FIELD_HZ, Session, T0
 
 
 def scenario(name="custom", modem="good", access="cable", drops=None, slow_watchers=(), watcher_modem=None,
@@ -56,7 +56,7 @@ class SameConditions(unittest.TestCase):
     def test_console_clocks(self):
         s = Session(util.small(seats=10, watchers=2), scenarios.by_name("all-good"), 1)
         for p in s.period:
-            self.assertLessEqual(abs(p * 59.94 - 1.0), 50e-6 + 1e-12)
+            self.assertLessEqual(abs(p * FIELD_HZ - 1.0), 50e-6 + 1e-12)
         self.assertGreater(len(set(round(p, 12) for p in s.period)), 5)
 
 

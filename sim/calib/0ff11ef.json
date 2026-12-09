@@ -10,7 +10,8 @@
    "first-attempt connect times right after a dreampi_lab service switch",
    "S5 adaptive rows and pace-stall counts (the lab model is flawed)",
    "S2 EC-off lines (error control off): a different line mode, not the play default",
-   "internet probe gaps of 50+ and round trips of 1 s or more: helper-side pauses, not the network"
+   "internet probe gaps of 50+ and round trips of 1 s or more: helper-side pauses, not the network",
+   "B's S5 4 seats fixed 15 attempt 1 (289 missed, partly drop_bulk; R11 05:17Z)"
   ]
  },
  "modem": {
@@ -96,9 +97,27 @@
   "drift_ppm": -1.22
  },
  "console": {
-  "fps": {
+  "field_hz": {
+   "value": 59.825,
+   "ppm_slow": 1916.0,
+   "per_line_ppm": {
+    "A": [
+     1890.4,
+     1901.7,
+     1905.1
+    ],
+    "B": [
+     1937.1,
+     1914.1,
+     1947.5
+    ]
+   },
+   "source": "lab_stamps.h1_analysis drift per S1/S3/S8 A/A line on each console's B5 stamps (the Saturn's field counter against the helper's clock): every line ~1,890-1,950 ppm slow of the nominal 59.94 Hz; R11 (05:17Z): the real hardware's rate. A-B differ by ~34 ppm here (R11's console-to-console check: 24 ppm), so cfg.ppm (50) stays the spread"
+  },
+  "helper_window_fps": {
    "A": 59.77,
-   "B": 59.4
+   "B": 59.4,
+   "note": "fields over each S5 window's wall seconds (window slop included): not the field rate"
   },
   "bytes_per_field": {
    "peak": 16,
@@ -214,5 +233,50 @@
    "bc": 20.0,
    "note": "ab: half of A-B's 21.2 ms internet median less both accesses; ac/bc SYNTHETIC"
   }
- }
+ },
+ "s5_fixed_15_B": [
+  {
+   "seats": 10,
+   "attempt": 0,
+   "paired": true,
+   "stalls_net": 0,
+   "stalls_pace": 3,
+   "pace_holds": 0
+  },
+  {
+   "seats": 10,
+   "attempt": 1,
+   "paired": true,
+   "stalls_net": 2,
+   "stalls_pace": 2,
+   "pace_holds": 2
+  },
+  {
+   "seats": 10,
+   "attempt": 2,
+   "paired": false,
+   "stalls_net": 0,
+   "stalls_pace": 82,
+   "pace_holds": 0,
+   "note": "B alone (no peer)"
+  },
+  {
+   "seats": 4,
+   "attempt": 0,
+   "paired": true,
+   "stalls_net": 974,
+   "stalls_pace": 3,
+   "pace_holds": 182,
+   "note": "stalls_net counts runs the hook flagged LS_STALL (977 waits); the console's own timeline (lab slips, a field or more) slipped 1.9 s over runs 0-16821, A's 2.5 s over the window, ~17 ms every ~350 runs on both: B lost no more time than A. A's same attempt: 0 net, 0 pace holds; internet probes clean over the window (p50 21.2, p99 34.4, max 182 ms)"
+  },
+  {
+   "seats": 4,
+   "attempt": 2,
+   "paired": false,
+   "stalls_net": 0,
+   "stalls_pace": 61,
+   "pace_holds": 0,
+   "note": "B alone (no peer): no host, no asymmetry"
+  }
+ ]
 }
