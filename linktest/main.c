@@ -171,6 +171,12 @@ static const char* const k_mod[] = { "unchanged", "V.22bis 2400", "V.32 9600", "
 static const char* const k_mod_cmd[][2] = { { 0, 0 }, { "AT+MS=V22B", "AT+MS=2" }, { "AT+MS=V32", "AT+MS=9" },
                                             { "AT+MS=V32B", "AT+MS=10" }, { "AT+MS=V34", "AT+MS=11" } };
 static const char* const k_rep[] = { "W2 (default)", "\\V1 one line" };
+#ifdef LT_FAST_DTE
+/* Test build only (SBLINKF): the UART divisor in the Report row; 0 keeps saturn-io's retail divisor 8 (14400). */
+static const char* const k_dte[] = { "14400 (div 8)", "28800 (div 4)", "38400 (div 3)", "57600 (div 2)" };
+static const uint16_t k_dte_div[] = { 0, 4, 3, 2 };
+static uint8_t s_dte, s_dte_dialled;
+#endif
 
 typedef struct {
     uint8_t run, size, rate, dir, mode;         /* size: index into k_sizes; mode 0 free, k: k_windows[k - 1] */
@@ -249,6 +255,9 @@ static bool link_init(saturn_io_mode_t mode, const char* number, const char* ini
     cfg.dial_timeout_secs = 30;
     cfg.advanced.use_irq = false;
     cfg.advanced.init_string = init;
+#ifdef LT_FAST_DTE
+    cfg.advanced.fixed_baud_divisor = k_dte_div[s_dte];
+#endif
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
     s_open = true;
     return true;
@@ -318,6 +327,9 @@ static bool dial(void)
     }
     if (!saturn_io_last_modem_response(s_connect, sizeof(s_connect))) fmt(s_connect, sizeof(s_connect), "unknown");
     s_dialled = K;
+#ifdef LT_FAST_DTE
+    s_dte_dialled = s_dte;
+#endif
     s_modem_dirty = s_modem_dirty || !plain;
     return true;
 }
@@ -989,7 +1001,11 @@ static void draw(void)
     item(10, I_EC, "Error corr", k_ec[K.ec], K.ec != s_dialled.ec);
     item(11, I_COMP, "Compress", k_comp[K.comp], K.comp != s_dialled.comp);
     item(12, I_MOD, "Modulation", k_mod[K.mod], K.mod != s_dialled.mod);
+#ifdef LT_FAST_DTE
+    item(13, I_REP, "Serial", k_dte[s_dte], s_dte != s_dte_dialled);
+#else
     item(13, I_REP, "Report", k_rep[K.rep], K.rep != s_dialled.rep);
+#endif
     item(14, I_REDIAL, "Redial now", "", false);
     item(15, I_EXIT, "Exit", "to the Satiator menu", false);
 peers:
@@ -1210,7 +1226,11 @@ static void change(int dir)
     case I_EC: K.ec = (uint8_t)((K.ec + 3 + dir) % 3); return;
     case I_COMP: K.comp = (uint8_t)((K.comp + 2 + dir) % 2); return;
     case I_MOD: K.mod = (uint8_t)((K.mod + 5 + dir) % 5); return;
+#ifdef LT_FAST_DTE
+    case I_REP: s_dte = (uint8_t)((s_dte + 4 + dir) % 4); return;
+#else
     case I_REP: K.rep = (uint8_t)((K.rep + 2 + dir) % 2); return;
+#endif
     case I_RUN: K.run = !K.run; break;
     default: return;
     }
