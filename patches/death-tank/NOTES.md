@@ -47,6 +47,8 @@ lockstep launch sets to TANK/. TANKIP.BIN is Duke's own IP (DUKEIP.BIN, 0xE2C by
   count 0x0603E988), so a seat is the same pad index on every console.
 - The vblank-out (0x06004340) calls the pad read every field (literal 0x06004368): in a session it only reads this
   console's port 1 (`hook_vbo`), so the game's pad table changes at a step only.
+- The FIFO is read twice a field (`LS_READ2`): at the step, just after the vblank-in, and in `hook_vbo` at the
+  vblank-out unless the step is running.
 - The title takes START only once the CD drive has once reported PAUSE (its call of 0x060175F8, literal 0x060191B4):
   CD time. In a session the hook answers PAUSE from the first step.
 - The shared save: the game's backup RAM calls go through the BIOS's table (*0x06000354) after BUP_Init (*0x06000358).

@@ -319,6 +319,82 @@ class CheckParts(unittest.TestCase):
         self.assertTrue(ls.relay.parts)
 
 
+class LagProbe(unittest.TestCase):
+    """--lag-probe: the hook's probe run in the drops slot (run % 8 == 6), the scenario's presses in our seat's pad,
+    and R-F per press."""
+
+    def feed(self):
+        f = sb.LsFeed(0, 2, 3, Clock(), 2)
+        f.feed(sb.ls_up(0, 0, sb.LS_STALL | sb.LS_CAP_PROBE, 2, True))
+        return f
+
+    def test_a_probe_hook_says_so_and_its_run_is_taken_from_the_drops_slot(self):
+        f = self.feed()
+        self.assertTrue(f.probe)
+        f.feed(sb.ls_up(2, 0, sb.LS_VALID | 5, 2, True))           # drops, as ever
+        f.feed(sb.ls_up(6, 0, sb.LS_VALID | 2, 2, True))           # the probe: changed 2 runs ago, at run 4
+        f.feed(sb.ls_up(10, 0, sb.LS_VALID | 7, 2, True))          # drops again
+        f.feed(sb.ls_up(14, 0, sb.LS_VALID | 10, 2, True))         # still run 4: not taken twice
+        self.assertEqual(list(f.probe_runs), [4])
+        self.assertEqual(f.aux["drops"], 2)
+        for r in range(22, 134, 8):
+            f.feed(sb.ls_up(r, 0, sb.LS_VALID | min(63, r - 4), 2, True))    # old: never a later change
+        f.feed(sb.ls_up(134, 0, sb.LS_VALID | 4, 2, True))
+        self.assertEqual(list(f.probe_runs), [4, 130])
+
+    def test_a_slot_runs_report_after_its_wait_is_taken(self):
+        f = self.feed()
+        for r in range(1, 6):
+            f.feed(sb.ls_up(r, 0, 0, 2, True))
+        f.feed(sb.ls_up(6, 0, sb.LS_STALL | sb.LS_CAP_PROBE, 2, True))     # a wait in the pad read sends run 6 first
+        f.feed(sb.ls_up(6, 0, sb.LS_CAP_PROBE, 2, True))
+        f.feed(sb.ls_up(6, 0, sb.LS_VALID | 2, 2, True))                    # then the step its report
+        self.assertEqual(list(f.probe_runs), [4])
+
+    def test_without_the_probe_cap_the_slot_is_drops(self):
+        f = sb.LsFeed(0, 2, 3, Clock(), 2)
+        f.feed(sb.ls_up(0, 0, sb.LS_STALL, 2, True))
+        f.feed(sb.ls_up(2, 0, sb.LS_VALID | 5, 2, True))
+        f.feed(sb.ls_up(6, 0, sb.LS_VALID | 9, 2, True))
+        self.assertEqual(list(f.probe_runs), [])
+        self.assertEqual(f.aux["drops"], 4)
+
+    def test_presses_by_seat_and_R_minus_F(self):
+        p = sb.LagProbe("wh,start=10,first=100,n=4,gap=50,seats=12", 2)
+        self.assertEqual([x[:2] for x in p.presses], [(100, 0), (150, 1), (207, 0), (271, 1)])
+        self.assertEqual(p.bits(11, 0), 0x0800)
+        self.assertEqual(p.bits(11, 1), 0)
+        self.assertEqual(p.bits(102, 0), 0x2000)
+        self.assertEqual(p.bits(103, 0), 0)
+        self.assertEqual(p.bits(151, 1), 0x1000)
+        f = self.feed()
+        f.probe_runs.extend([60, 100, 104, 106, 154, 212, 280])    # 60, 100: not after a press; 106: a second change
+        f.run, f.aux["stalls"] = 100, 3
+        p.update(f, 0, 0.0)
+        f.run, f.aux["stalls"] = 500, 9
+        self.assertTrue(p.update(f, 0, 60.0))
+        d = p.summary(0)
+        self.assertEqual(p.R, [104, 154, 212, 280])
+        self.assertEqual(d["own"]["hist"], {"4": 1, "5": 1})
+        self.assertEqual(d["peer"]["hist"], {"4": 1, "9": 1})
+        self.assertEqual(d["extra"], {"6": 1})
+        self.assertEqual(d["pauses_per_min"], 6.0)
+
+    def test_a_press_goes_in_our_seats_pads_only(self):
+        ls = sb.Lockstep.__new__(sb.Lockstep)
+        ls.feed = self.feed()
+        ls.width, ls.src, ls.ports, ls.relay = 2, 1, [0, 1], None
+        ls.L = types.SimpleNamespace(clock=Clock())
+        ls.probe = sb.LagProbe("wh,start=,first=10,n=2,gap=50,seats=12", 2)
+        new = [(r + 3, 0x0004) for r in range(8, 64)] + [(64 + 3, 0xFFFF)]
+        got = dict(ls._probe(new))
+        self.assertEqual(got[10 + 3], 0x0004)                   # seat 1's press: not ours
+        self.assertEqual(got[60 + 3], 0x1004)                   # seat 2's, held 3 runs
+        self.assertEqual(got[62 + 3], 0x1004)
+        self.assertEqual(got[63 + 3], 0x0004)
+        self.assertEqual(got[64 + 3], 0xFFFF)                   # a sync pad stays one
+
+
 class LiveSeats(unittest.TestCase):
     """A port plays whichever console the host says, from the next frame it bundles; bundles already made never change."""
 
@@ -507,8 +583,8 @@ class Feed(unittest.TestCase):
 
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
         self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 10))   # starts at its fixed delay
-        self.assertEqual(sb.game_seats("", 0x32EDF8AD), (4, sb.K_LOCKSTEP, 2, 10))
-        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x32EDF8AD)), (10, 10))
+        self.assertEqual(sb.game_seats("", 0x5AD43FB7), (4, sb.K_LOCKSTEP, 2, 10))
+        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x5AD43FB7)), (10, 10))
         self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
         self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
@@ -574,6 +650,70 @@ class FeedV2(unittest.TestCase):
         got = sb.LsDownParser(2)
         self.assertEqual([fr for fr, _ in got.feed(first + second)], [0, 1, 2, 3, 4])
         self.assertEqual(got.bad, 0)
+
+    def test_a_hook_that_reads_twice_a_field_gets_its_16_bytes_in_half_the_window(self):
+        """#20 B1 point 5 (R11 15:13Z): a hook built with LS_READ2 says LS_CAP_READ2 in a wait's packet; from then on its
+        FIFO takes 16 bytes every LS_FIFO_WIN2_S. A hook that never says so keeps the whole window."""
+        for read2 in (False, True):
+            clock = Clock()
+            f = sb.LsFeed(0, 2, 2, clock)
+            for fr in range(40):
+                f.add(fr, bytes([fr, fr]))
+            self.feed(f, 0, 0, sb.LS_STALL | (sb.LS_CAP_READ2 if read2 else 0))
+            self.assertEqual(f.read2, read2)
+            clock.t += 10.0
+            self.assertEqual(len(f.out()), 16)
+            clock.t += sb.LS_FIFO_WIN2_S + 0.001
+            self.assertEqual(len(f.out()), 16 if read2 else 0, read2)
+        f.feed(sb.ls_up(1, 0, sb.LS_VALID | sb.LS_CAP_READ2, 1, True))
+        self.assertTrue(f.read2)                        # a check's value never takes it away, nor says it
+        g = sb.LsFeed(0, 2, 2, Clock())
+        self.feed(g, 0, 0, sb.LS_VALID | sb.LS_CAP_READ2)
+        self.assertFalse(g.read2)
+
+    def read2_lost(self, win_fields):
+        """Seven two-byte pads all changing, sent through a 14400 line (the other tests' 30 ms +-3 ms) into a hook that
+        reads at both VBlank edges (0.15 and 0.85 field apart), at every phase: the most bytes any phase loses."""
+        clock = Clock()
+        seats = 7
+        f = sb.LsFeed(0, seats, 6, clock, width=2)
+        f.read2 = True
+        f.win_s = lambda: win_fields * sb.LS_FIELD_S if win_fields else sb.LsFeed.win_s(f)
+        for fr in range(300):
+            f.add(fr, bytes((fr + s) & 0xFF for s in range(2 * seats)))
+        sends, t0 = [], clock.t
+        for run in range(300):
+            f.feed(sb.ls_up(run, 0, 0, 2, v2=True, lead=0x20))
+            for _ in range(17):
+                clock.t += 0.001
+                data = f.out()
+                if data:
+                    sends.append((clock.t, data))
+        arrive, nxt = [], 0.0
+        for i, (t, data) in enumerate(sends):
+            late = ((i * 7919) % 7 - 3) / 1000.0
+            for _ in data:
+                nxt = max(nxt, t + 0.03 + late) + 10 / 14400.0
+                arrive.append(nxt)
+        worst = 0
+        for phase in range(17):
+            k, lost, n = 0, 0, 0
+            while k < len(arrive):
+                for r in (n, n + 0.15):
+                    c = 0
+                    while k < len(arrive) and arrive[k] <= t0 + phase / 1000.0 + r * sb.LS_FIELD_S:
+                        c, k = c + 1, k + 1
+                    lost += max(0, c - sb.LS_FIFO)
+                n += 1
+            worst = max(worst, lost)
+        return worst
+
+    def test_a_hook_that_reads_at_both_vblank_edges_never_overruns_at_its_window(self):
+        """The longer gap between two VBlank-edge reads is 0.85 field: a window as long as the gap plus the jitter
+        allowance the once-a-field window has (0.5 field) never overruns; 0.75 and 0.9 field do."""
+        self.assertEqual(self.read2_lost(None), 0)
+        self.assertGreater(self.read2_lost(0.75), 0)
+        self.assertGreater(self.read2_lost(0.9), 0)
 
     def test_ten_busy_seats_never_overrun_a_fifo_read_once_a_field_at_14400(self):
         """The down stream through a 14400 modem (a byte every 10/14400 s, no flow control) into the hook's 16-byte FIFO,

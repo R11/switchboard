@@ -18,6 +18,8 @@ with a no-press trial of the same frames; R is the first frame the game's object
 Rh the first frame the per-field pad history does. --unhook (idle): the stock literals and slSynch back at the saved
 state, so the same state runs without the hook.
 Prints one JSON line per press, then a summary (with the end state's hash for --quiet's A/B).
+session, menu, with a PROBE=1 hook (--bdir build-harness-probe): L is the run the hook's lag probe latched (from the
+helper's feed), Rrun the run the hook was at after frame R; L - Rrun is the probe against the peeks.
 """
 
 import argparse
@@ -96,6 +98,12 @@ for _h in (hashlib.sha1(), hashlib.blake2b()):         # the helper's digests: a
 class Rig:
     def __init__(self, a, g):
         self.a, self.g, self.h, self.inj = a, g, None, []
+        if "hook_per" in g and a.mode != "stock":     # it moves with the hook's bss: read it from the build in use
+            bdir = Path(a.bdir) if a.bdir else SWB / "patches" / "winter-heat" / (
+                "build-harness" if a.mode == "session" else "build")
+            sym = dict(l.split()[::-2] for l in (bdir / "hook.sym").read_text().splitlines() if len(l.split()) == 3)
+            self.g = g = dict(g, hook_per=int(sym["_hook_per"], 16))
+        self.probe = []                 # runs the hook's lag probe latched, as the helper's feed took them
         if a.game == "bomb" and a.mode != "stock":
             import harness as BH
             self.h = BH.Harness(a.cue, a.out, 2, a.delay, hook=a.bdir and Path(a.bdir) / "hook.bin")
@@ -120,6 +128,8 @@ class Rig:
         if self.h:
             self.inj = pad
             self.h.field({0: [] if self.a.inject == "relay" else pad})
+            while self.h.feed.probe_runs:
+                self.probe.append(self.h.feed.probe_runs.popleft())
         else:
             self.s.run(1, {0: pad})
 
@@ -190,6 +200,11 @@ def menu(rig, a, g):
         res.append(dict(i=i, btn=b, P=t, F=first(win, lambda r: r["sgl"] & bit),
                         G=first(win, lambda r: r["game"] & bit), R=first(win, lambda r: r["w"] != before),
                         fpf=log[t]["fpf"], changes=sum(1 for x, y in zip(win, win[1:]) if x["w"] != y["w"])))
+        if rig.h and rig.probe:
+            r = res[-1]
+            lo, hi = log[t - 1]["run"], log[starts[i + 1] - 1]["run"]
+            r["L"] = next((x for x in rig.probe if lo < x <= hi), None)
+            r["Rrun"] = None if r["R"] is None else log[r["R"]]["run"]
     idle = sum(x["w"] != y["w"] for x, y in zip(log[g["first"] - 300:g["first"]], log[g["first"] - 299:g["first"]]))
     return res, dict(idle_changes_300=idle, multi=sum(r["changes"] > 1 for r in res))
 
@@ -272,11 +287,11 @@ def main():
                inject=a.inject if rig.h else None, presses=len(res), unmoved=sum(r["R"] is None for r in res))
     for r in res:
         for k, top, ref in (("RP", "R", "P"), ("RF", "R", "F"), ("RG", "R", "G"), ("FP", "F", "P"),
-                            ("RhF", "Rh", "F")):
+                            ("RhF", "Rh", "F"), ("LRrun", "L", "Rrun")):
             r[k] = None if r.get(top) is None or r.get(ref) is None else r[top] - r[ref]
         print(json.dumps(r))
     out.update(extra)
-    out.update((k, summ(res, k)) for k in ("RP", "RF", "RG", "FP", "RhF"))
+    out.update((k, summ(res, k)) for k in ("RP", "RF", "RG", "FP", "RhF", "LRrun"))
     print(json.dumps(out))
 
 

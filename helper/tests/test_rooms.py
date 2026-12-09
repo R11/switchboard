@@ -19,8 +19,8 @@ sb = test_lobby.sb
 DH = 0xA007FED9
 BM = 0xAEE297A9
 LB = 0x299ABC16
-DHL = 0xAC673CD7     # the 2P lockstep disc
-WH4 = 0x32EDF8AD     # Winter Heat 4P, which plays at its own fixed delay
+DHL = 0xFE60B651     # the 2P lockstep disc
+WH4 = 0x5AD43FB7     # Winter Heat 4P, which plays at its own fixed delay
 BM_DELAY = sb.game_seats("SATURN BOMBERMAN")[3]
 
 

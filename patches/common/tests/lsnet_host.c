@@ -13,6 +13,11 @@
  *   leave N        (-DLS_PADW=12) LS_LEAVE_OF from now on: 1 our player leaves, 0 not
  *   tx             ls_tx(): the up queue's next FIFO window (-DLS_PADW=12; a pad or slot is HEX of its bytes)
  *   part P HEX     (-DLS_PARTS) ls_part(P) from now on
+ *   r2 HEX         (-DLS_READ2) those bytes in the FIFO, then ls_read2(): the second read in a field
+ *   busy HEX       (-DLS_READ2) those bytes in the FIFO, then ls_read2() as if it interrupted the main context's ls_rx
+ *   read           ls_rx() with nothing new in the FIFO
+ *   mark N         prints "M N" (where a field ends, among the bundles)
+ *   probe HEX      (-DLS_LAG_PROBE) the hook's watched value from now on
  *   hold N         (-DLS_FREEZE) ls_hold() until its N-th ask; prints "H asks waiting io run rx_next" (waiting: the
  *                  asks ls_waiting() said yes to; io: UART reads and writes meanwhile)
  * stdout: "B run pads" per bundle consumed, "T bytes" per command that sent, then
@@ -62,6 +67,10 @@ static void ls_wr(unsigned char v)
 static void ls_sysres(void);
 static int leave;
 #define LS_LEAVE_OF(pad) leave
+#ifdef LS_LAG_PROBE
+static unsigned long probe_val;
+#define LS_PROBE probe_val
+#endif
 
 #include "../lsnet.h"
 
@@ -182,6 +191,20 @@ int main(void)
         } else if (sscanf(line, "rx %8191s", arg) == 1) {
             hex_in(arg);
             ls_rx();
+#ifdef LS_READ2
+        } else if (sscanf(line, "r2 %8191s", arg) == 1) {
+            hex_in(arg);
+            ls_read2();
+        } else if (sscanf(line, "busy %8191s", arg) == 1) {
+            hex_in(arg);
+            LS_RXING = 1;
+            ls_read2();
+            LS_RXING = 0;
+#endif
+        } else if (!strncmp(line, "read", 4)) {
+            ls_rx();
+        } else if (sscanf(line, "mark %u", &a) == 1) {
+            printf("M %u\n", a);
         } else if (!strncmp(line, "take", 4)) {
             consume(S.rx_next);
         } else if (sscanf(line, "v %u %u %u", &a, &b, &c) == 3) {
@@ -199,6 +222,10 @@ int main(void)
 #ifdef LS_PARTS
         } else if (sscanf(line, "part %u %x", &a, &b) == 2) {
             parts[a & 3] = b;
+#endif
+#ifdef LS_LAG_PROBE
+        } else if (sscanf(line, "probe %x", &a) == 1) {
+            probe_val = a;
 #endif
         } else if (sscanf(line, "leave %u", &a) == 1) {
             leave = (int)a;

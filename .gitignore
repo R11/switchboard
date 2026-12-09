@@ -5,4 +5,6 @@ build/
 evidence/
 out/
 build-harness/
+build-probe/
+build-harness-probe/
 /lib/

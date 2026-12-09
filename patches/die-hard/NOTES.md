@@ -46,6 +46,8 @@ XBAND/: a Satiator boot of the image stopped at the SEGA license screen with 0x0
   (arg 0, edges, credits, P2's join), with its SBL per-get (bsrf literal 0x0601597C) answered with both bundle pads
   as two digital ports. The stock vblank-out (0x06029F36) calls the pad read every field; in a session it only reads
   port 1 (bsrf literal 0x0602A028 -> hook_vbo_pad), so the game's pad blocks change at a step only.
+- The FIFO is read twice a field (`LS_READ2`): at the step, just after the vblank-out, and at the vblank-in through a
+  handler chained in front of vector 0x40 (`ls_vbl.h`) unless the step is running.
 - The game picks a region table by the SMPC area code it read at boot (*0x0609FD3C + 1, table 0x06059808); a session
   pins it to 4 (US) every step.
 - Pads: SGL-style digital bits active high, `R L D U St A C B | R X Y Z L 0 0 0`; the low 3 bits are never set, so a

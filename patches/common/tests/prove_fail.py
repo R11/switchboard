@@ -42,7 +42,7 @@ MUTATIONS = [
     ("parts: the check never in parts", "    return p ? ls_fold(ls_part(p)) : ls_hash();", "    return ls_hash();"),
     ("parts: the part by the wrong runs", "    int p = (int)(S.run >> 2) & 3;", "    int p = (int)S.run & 3;"),
     ("parts: a part not folded", "    return p ? ls_fold(ls_part(p)) : ls_hash();", "    return p ? ls_part(p) : ls_hash();"),
-    ("parts: a wait's packets do not say so", "#define LS_CAPS LS_CAP_PARTS", "#define LS_CAPS 0"),
+    ("parts: a wait's packets do not say so", "#define LS_CAPS (LS_CAP_PARTS | LS_CAP_R2 | LS_PROBE_CAP)", "#define LS_CAPS (LS_CAP_R2 | LS_PROBE_CAP)"),
     ("parts: the wait's end does not say so", "                ls_send(S.up_pad, LS_CAPS);", "                ls_send(S.up_pad, 0);"),
     ("freeze: waiting never said", "#define LS_WAIT_IN() (LS_WAITED = 2)", "#define LS_WAIT_IN() (LS_WAITED = 1)"),
     ("freeze: waiting never ends", "#define LS_WAIT_OUT() (LS_WAITED = 1)", "#define LS_WAIT_OUT() (LS_WAITED = 2)"),
@@ -52,6 +52,7 @@ MUTATIONS = [
     ("hold: reads the UART", "    while (!done())\n        ;", "    while (!done())\n        ls_rx();"),
     ("hold: plays the run", "        ;\n    LS_WAITED = 1;\n}", "        ;\n    LS_WAITED = 1;\n    S.run++;\n}"),
     ("an overrun's FIFO kept", "        while (ls_rd(LS_LSR) & 1)\n            (void)ls_rd(LS_RBR);\n        s &= ~1;", "        ;"),
+    ("the probe never reported after a wait in the pad read", " && !LS_PROBE_SLOT(S.run)", ""),
 ]
 
 

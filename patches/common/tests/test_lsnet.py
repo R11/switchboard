@@ -26,14 +26,16 @@ class Hook:
     """One host build of lsnet.h; run() feeds it commands (see lsnet_host.c)."""
     _exe = {}
 
-    def __init__(self, tmp, seats_max, width, drop=False, safe=False):
-        key = (tmp, seats_max, width, int(drop), int(safe))
+    def __init__(self, tmp, seats_max, width, drop=False, safe=False, read2=False, probe=False):
+        key = (tmp, seats_max, width, int(drop), int(safe), int(read2), int(probe))
         if key not in Hook._exe:
-            exe = os.path.join(tmp, "lsnet-%d-%d-%d-%d" % key[1:])
+            exe = os.path.join(tmp, "lsnet-%d-%d-%d-%d-%d-%d" % key[1:])
             subprocess.check_call([shutil.which("cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
                                    "-DLS_SEATS=%d" % seats_max, "-DLS_PADW=%d" % width, "-o", exe] +
                                   ["-DLS_SENDS_SYNC"] * (width == 1) + ["-DLS_DROP_RESETS"] * drop +
-                                  ["-DLS_PARTS", "-DLS_FREEZE"] * safe + [os.path.join(HERE, "lsnet_host.c")])
+                                  ["-DLS_PARTS", "-DLS_FREEZE"] * safe + ["-DLS_READ2"] * read2 +
+                                  ["-DLS_LAG_PROBE", "-DLS_EARLY_WAIT", "-DLS_PARTS"] * probe +
+                                  [os.path.join(HERE, "lsnet_host.c")])
             Hook._exe[key] = exe
         self.exe, self.width = Hook._exe[key], width
 
@@ -41,6 +43,8 @@ class Hook:
         out = subprocess.run([self.exe], input="seats %d\n%s\n" % (seats, "\n".join(cmds)), stdout=subprocess.PIPE,
                              universal_newlines=True, check=True).stdout.split("\n")
         rows = [(int(l.split()[1]), bytes.fromhex(l.split()[2])) for l in out if l.startswith("B ")]
+        self.marks = [(int(l.split()[1]), sum(1 for x in out[:i] if x.startswith("B "))) for i, l in enumerate(out)
+                      if l.startswith("M ")]
         sent = [bytes.fromhex(l.split()[1]) for l in out if l.startswith("T ")]
         end = [int(x) for x in next(l for l in out if l.startswith("E ")).split()[1:]]
         return rows, sent, dict(zip(("rx_bad", "resets", "v2", "v3", "every", "seats", "in_wait", "after"), end))
@@ -148,6 +152,58 @@ class Transport(unittest.TestCase):
                 data = skipped + sb.ls_down(0, bytes(seats * width), row, width)
                 got, _, st = self.hook(seats_max, width).run(seats, rx(data))
                 self.assertEqual((got, st["resets"]), ([(0, row)], 0))
+
+    def fields(self, data, per_field, reads, fifo=16):
+        """The commands for a 14400 line handing the hook per_field bytes a field, read `reads` times a field (the
+        second, -DLS_READ2's ls_read2(), half a field before the step's): more than `fifo` bytes since the last read
+        overrun the FIFO (the rest of them are lost), and the step plays every run whose bundle is in."""
+        cmds, i, f = [], 0, 0
+        while i < len(data):
+            for k in range(reads):
+                n = per_field // reads
+                got, i = data[i:i + n], i + n
+                kind = "r2" if k < reads - 1 else "rx"
+                cmds.append(("ov " + got[:fifo].hex()) if len(got) > fifo else ("%s %s" % (kind, got.hex())))
+            cmds += ["take", "mark %d" % f]
+            f += 1
+        return cmds
+
+    def test_with_two_reads_every_runs_bundle_is_played_at_the_same_run_as_with_one(self):
+        """#20 B1 point 5 (R11 15:13Z): the second read only fills the queue sooner; a run's bundle is played at the
+        same step either way, so it adds no frame of lag."""
+        rng = random.Random(7)
+        for seats_max, width in BUILDS:
+            with self.subTest(build=(seats_max, width)):
+                rows = random_rows(rng, seats_max, width, 300)
+                data = stream(rows, width)
+                one = Hook(self.tmp, seats_max, width)
+                two = Hook(self.tmp, seats_max, width, read2=True)
+                got1, _, st1 = one.run(seats_max, self.fields(data, 16, 1))
+                got2, _, st2 = two.run(seats_max, self.fields(data, 16, 2))
+                self.assertEqual(got2, got1)
+                self.assertEqual(got1, list(enumerate(rows)))
+                self.assertEqual(two.marks, one.marks)      # each run in the same field
+                self.assertEqual((st1["rx_bad"], st2["rx_bad"]), (0, 0))
+
+    def test_24_bytes_a_field_overrun_one_read_and_not_two(self):
+        """A 14400 line hands the hook 24 bytes a field: read once, the 16-byte FIFO overruns (the helper's window
+        holds it to 16 in 1.5 fields); read twice, 12 at a time, never."""
+        rng = random.Random(8)
+        rows = random_rows(rng, 10, 1, 400)
+        data = stream(rows, 1)
+        got1, _, st1 = Hook(self.tmp, 10, 1).run(10, self.fields(data, 24, 1))
+        got2, _, st2 = Hook(self.tmp, 10, 1, read2=True).run(10, self.fields(data, 24, 2))
+        self.assertGreater(st1["rx_bad"] + len(rows) - len(got1), 0)
+        self.assertEqual((got2, st2["rx_bad"]), (list(enumerate(rows)), 0))
+
+    def test_the_second_read_never_runs_inside_the_main_contexts_read(self):
+        """ls_read2() from an interrupt that lands inside ls_rx() reads nothing (the parser is the main context's
+        then); the next read takes the bytes."""
+        data = sb.ls_down(0, bytes(2), b"", 1)
+        h = Hook(self.tmp, 2, 1, read2=True)
+        got, _, st = h.run(2, ["busy " + data.hex(), "take", "mark 0", "read", "take", "mark 1"])
+        self.assertEqual(got, [(0, b"")])
+        self.assertEqual(h.marks, [(0, 0), (1, 1)])         # nothing read in the busy call; the next read takes it
 
     def test_a_bundle_over_16_bytes_across_two_reads_at_every_split(self):
         prev, row = bytes(14), bytes(range(1, 15))     # seven changed two-byte pads: 19 bytes
@@ -285,6 +341,14 @@ class Safeguards(unittest.TestCase):
         self.assertEqual(self.waits(True), [sb.LS_STALL | sb.LS_CAP_PARTS] * 2 + [sb.LS_CAP_PARTS])
         self.assertEqual(self.waits(False), [sb.LS_STALL] * 2 + [0])
 
+    def test_a_waits_packets_say_read2_only_once_a_second_read_has_run(self):
+        """LS_READ2 with its interrupt never run (a vector the game left masked) keeps the helper's full window."""
+        h = Hook(self.tmp, 2, 2, read2=True)
+        b0, b1 = sb.ls_down(0, bytes(4), bytes(4), 2), sb.ls_down(1, bytes(4), bytes(4), 2)
+        _, sent, _ = h.run(2, ["v 1 1 0", "rx " + b0.hex(), "wait", "take", "r2 " + b1.hex(), "wait"])
+        infos = [info for _, _, info, _ in sb.LsUpParser(2).feed(b"".join(sent))]
+        self.assertEqual(infos, [sb.LS_STALL, 0, sb.LS_STALL | sb.LS_CAP_READ2, sb.LS_CAP_READ2])
+
     def test_ls_waiting_holds_inside_the_wait_only(self):
         h = Hook(self.tmp, 2, 2, safe=True)
         _, _, end = h.run(2, ["v 1 1 0", "dcd 0", "wait"])
@@ -307,6 +371,32 @@ class Safeguards(unittest.TestCase):
                 self.assertEqual([l for l in out if l.startswith("B ")], ["B 0 ffffffff", "B 1 12340000"])
                 self.assertEqual(next(l for l in out if l.startswith("E ")).split()[-1], "0")
 
+
+class LagProbe(unittest.TestCase):
+    """PROBE=1 with LS_EARLY_WAIT (Bomberman): the probe's age must go up even when every run waits in its pad read."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("cc"):
+            raise unittest.SkipTest("no host cc")
+        cls.tmp = tempfile.mkdtemp()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_every_run_waited_in_the_pad_read_still_reports_the_probe(self):
+        cmds, prev = ["v 1 1 0"], bytes(2)
+        for r in range(24):
+            row = bytes(2)
+            cmds += ["probe 1" if r == 3 else "probe 0" if r == 0 else "",
+                     "rx " + sb.ls_down(r, prev, row, 1).hex(), "wait", "pad 00"]
+            prev = row
+        _, sent, _ = Hook(self.tmp, 10, 1, probe=True).run(2, cmds)
+        got = [(fr8, info) for fr8, _, info, _ in sb.LsUpParser(1).feed(b"".join(sent))]
+        ages = [(fr8, info & 0x3F) for fr8, info in got if info & sb.LS_VALID and fr8 % 8 == 6]
+        self.assertTrue(any(info & sb.LS_CAP_PROBE for _, info in got))
+        self.assertEqual(ages, [(6, 3), (14, 11), (22, 19)])
 
 class TransportSlot(unittest.TestCase):
     """LS_PADW LS_TRANSPORT (WarCraft II's library): a 12-byte slot of the game's own bytes per seat, never a pad. The

@@ -11,7 +11,9 @@
 #define LS_TX_MASKED                /* the VBL drains the UART and sends keepalives */
 #define LS_KEEPALIVE                /* info 0: an LS_STALL one can open a wait in the helper */
 #define LS_DROP_RESETS
+#define LS_READ2
 #include "lsnet.h"
+#include "ls_vbl.h"
 
 /* The switchboard leaves START's seed at 0x060F3BFC and the session seed before it (the stub keeps 0x060F3BF0-FF). */
 #define MAILBOX     ((volatile u32 *)0x060F3BF8UL)
@@ -112,6 +114,13 @@ u32 ker_vbl_core(void)
     return 0;
 }
 
+/* V-Blank-OUT, before the game's: the field's second read. */
+void ls_vbl_core(void)
+{
+    if (k4_active && !k4_in_wait)
+        ls_vbl_read2();
+}
+
 /* VECTOR-mode V-Blank-IN ISR: the saved registers sit under two reserved words that become a [handler][SR] frame, so
  * RTE enters the game's own handler with its [PC][SR] frame intact. */
 __asm__(".text\n"
@@ -161,6 +170,7 @@ static void vbl_install(void)
         *(volatile u32 *)XB_CT(slot) = (u32)ker_vbl_isr;
     }
     ls_unmask_irq(sr);
+    ls_vbl_chain(LS_VEC_VBLANK_OUT);
 }
 
 /* ------------------------------------------------------- patch engine -- */

@@ -126,12 +126,13 @@ _LSNET = {}
 
 
 def lsnet_host():
-    """patches/common/tests/lsnet_host.c built as this hook builds lsnet.h (2 seats, 2-byte pads, LS_DROP_RESETS)."""
+    """patches/common/tests/lsnet_host.c built as this hook builds lsnet.h (2 seats, 2-byte pads, LS_DROP_RESETS,
+    LS_READ2)."""
     if "exe" not in _LSNET:
         tmp = tempfile.mkdtemp(prefix="g5-lsnet-")
         exe = os.path.join(tmp, "lsnet")
-        subprocess.check_call([shutil.which("cc"), "-std=c99", "-DLS_SEATS=2", "-DLS_PADW=2", "-DLS_DROP_RESETS", "-o",
-                               exe, str(HERE.parent / "common" / "tests" / "lsnet_host.c")])
+        subprocess.check_call([shutil.which("cc"), "-std=c99", "-DLS_SEATS=2", "-DLS_PADW=2", "-DLS_DROP_RESETS",
+                               "-DLS_READ2", "-o", exe, str(HERE.parent / "common" / "tests" / "lsnet_host.c")])
         _LSNET["exe"] = exe
     return _LSNET["exe"]
 

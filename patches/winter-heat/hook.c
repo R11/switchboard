@@ -38,6 +38,8 @@
 #define LS_RX_ATTR T2 __attribute__((noinline))
 #define LS_PARTS
 #define LS_FREEZE
+#define LS_READ2                    /* says LS_CAP_READ2: hook_idle reads the FIFO through each field (no ls_read2 call) */
+#define LS_PROBE   B(0x26061E37)    /* the main menu's cursor (rig/lagbench.py); used by PROBE=1 builds only */
 #ifdef HARNESS
 #define LS_MB      0x26003E00       /* rig/lsharness.py's mailbox, past the hook in the IP tail */
 #define LS_PADLOG
@@ -248,6 +250,7 @@ T2 static void arm(void)
     L(SGL_IDLE) = (unsigned long)hook_idle;
     patch(1);
     ls_arm();
+    S.r2 = 1;
 }
 
 /* In place of the title's first call once its 30-frame fade-in is done: lockstep starts at the next slSynch. */

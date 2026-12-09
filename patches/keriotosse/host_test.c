@@ -10,6 +10,7 @@
 #define LS_PADW  2
 #define LS_KEEPALIVE
 #define LS_DROP_RESETS
+#define LS_READ2
 static unsigned char fifo[4096], tx[64];
 static int fifo_head, fifo_tail, ntx;
 

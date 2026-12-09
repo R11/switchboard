@@ -10,10 +10,14 @@ static volatile u8 t_leave;        /* our player leaves: every packet says LEAD 
 #define LS_PADW  12                 /* LS_TRANSPORT */
 #define LS_DROP_RESETS
 #define LS_LEAVE_OF(pad) t_leave
+#define LS_READ2
+#define LS_VBL_NO_MAC               /* test_wc2: nothing here touches MACH/MACL */
 #include "lsnet.h"
+#include "ls_vbl.h"
 #include "run.h"
 
 #define REG16(a) (*(volatile u16 *)(a))
+#define TVSTAT   0x25F80004UL          /* VDP2: bit 3 VBLANK */
 
 /* The front end leaves the session seed at MAILBOX[0] and START's seed at MAILBOX[1] (mkdisc.py --mailbox 002E5DBC),
  * above the glue's _end in RC2's LWRAM free tail; mkwc2.py cuts them out of the stub's zero pass. */
@@ -183,12 +187,24 @@ static u32 x_errcb(u32 cb)
     return 0;
 }
 
+/* The other V-Blank edge, before the game's handler: the field's second read. */
+void ls_vbl_core(void)
+{
+    if (t_active && !t_busy)
+        ls_vbl_read2();
+}
+
 /* XBVBLTask, every field: the FIFO is read and the up queue drains (the helper's pacing assumes a read a field),
  * unless the main context is inside lsnet. No keepalive: the helper's quiet rules arm only after a hook's first. */
 static u32 x_vbl(void)
 {
+    static u32 vec;
+
     t_fields++;
     if (t_active && !t_busy) {
+        if (!vec)                               /* the glue may call this at either edge: chain the other, once */
+            vec = REG16(TVSTAT) & 8 ? LS_VEC_VBLANK_OUT : LS_VEC_VBLANK_IN;
+        ls_vbl_chain(vec);
         ls_rx();
         lib_fixed.widx = lib_fixed.ridx = (u8)S.rxn;
     }

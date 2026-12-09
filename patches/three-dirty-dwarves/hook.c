@@ -7,7 +7,9 @@
 #define LS_TX_MASKED
 #define LS_KEEPALIVE
 #define LS_DROP_RESETS
+#define LS_READ2
 #include "lsnet.h"
+#include "ls_vbl.h"
 
 typedef unsigned char  u8;
 typedef unsigned short u16;
@@ -215,6 +217,13 @@ static void vbl_core(void)
         return;
     ls_rx();                        /* the 16-byte FIFO, once a field */
     ls_keepalive();                 /* alive while it loads or plays a video: an old run's STALL */
+}
+
+/* V-Blank-OUT, before the game's: the field's second read. */
+void ls_vbl_core(void)
+{
+    if (t_active && !t_in_wait)
+        ls_vbl_read2();
 }
 
 void tdd_vbl_c(void)
@@ -463,6 +472,7 @@ void tdd_frame_c(void)
     }
     if (t_active) {
         REG32(TDD_BUSY_POOL) = (u32)&tdd_busy0;   /* cdgate: online the state-3 busy test reads 0 */
+        ls_vbl_chain(LS_VEC_VBLANK_OUT);
         ls_step();
     }
 }

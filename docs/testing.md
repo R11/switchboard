@@ -6,7 +6,7 @@
 panel/tests/run.sh                                   # the panel's host tests
 python3 panel/tests/prove_fail.py                    # the panel tests catch broken panels
 cd helper/tests
-python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms test_lockstep test_switch test_leave test_notes
+python3 -m unittest test_sbhelper test_games test_links test_lobby test_rooms test_lockstep test_switch test_leave test_notes test_agent_notes
 python3 -m unittest test_e2e test_web test_dial      # several helpers and a local matchmaker
 python3 prove_fail.py                                # every helper mutation must be caught (about 40 min)
 ./py37.sh                                            # the suites under Python 3.7 in Docker (the DreamPi's python3)
@@ -88,6 +88,14 @@ reads the record back (OUT/report.json).
 `rig/lsreplay.py run OUT` records a lockstep game (default SBBOMB) on one Beetle console and replays the recording
 twice (notes/design.md, *Recorded inputs*), comparing bundle and state-hash digests, a screenshot and work RAM at the
 same held run (OUT/report.json).
+
+The lag benchmark (#20): `rig/lagbench.py` measures press-to-reaction offline in one Beetle (stock, idle hook, a
+one-seat session). Online, a `PROBE=1 patches/<game>/build.sh` hook (`mkonline.py --probe` makes its disc; never a
+release disc) reports when its game's watched value changed, and every helper in the session runs
+`sbhelper.py --lag-probe wh` (or `bomb`): the same presses at the same runs, each put in its seat's pad by that seat's
+helper, and per press R-F in runs on its own console ("own" if its seat pressed, else "peer"), with median, p90, p99 and
+pauses per minute logged as `lag probe summary` when the scenario ends. `rig/lagonline.py run OUT` runs it on the Mac
+(a Beetle console and an `rig/lsbots.py` seat, the delay pinned by the session file's `"pin": true`).
 
 Rooms (a host, a game picked in the room, seats, invites, watchers; notes/design.md, *Rooms*) live in the helper and
 show in the panel when the helper has cap 0x200. `rig/roombots.py` runs headless room players (they join, watch, and

@@ -27,7 +27,10 @@
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in IP code nothing runs after boot */
 #define LS_PADLOG
 #endif
+#define LS_READ2
 #include "lsnet.h"
+
+static volatile unsigned char in_step;  /* the main context is in step(): the vblank-out leaves the UART alone */
 
 /* bss lies in the IP's security code (hook.ld), zeroed by hook_boot. */
 static struct {
@@ -128,8 +131,11 @@ void hook_wait(void)
     }
     if (S.seats && !S.armed && G.ready)
         arm();
-    if (S.armed)
+    if (S.armed) {
+        in_step = 1;
         step();
+        in_step = 0;
+    }
 }
 
 /* In place of main's call of the title (0x06018DFC): lockstep starts at the title's first frame wait. */
@@ -145,7 +151,8 @@ long hook_title_cd(void)
     return S.armed ? 1 : ((long (*)(void))0x060175F8)();
 }
 
-/* In place of the vblank-out's call of the pad read: in a session the vblank-out only reads this console's port 1. */
+/* In place of the vblank-out's call of the pad read: in a session the vblank-out reads only this console's port 1, and the
+   FIFO (LS_READ2). */
 void hook_vbo(void)
 {
     if (!S.armed) {
@@ -157,6 +164,8 @@ void hook_vbo(void)
         G.vbo_held = digital(G.per_stat, G.per_data);
         G.vbo_pad |= G.vbo_held;
     }
+    if (!in_step)
+        ls_read2();                         /* the step reads just after the vblank-in */
 }
 
 /* In place of the pad read's SBL per-get: while a session's step feeds it, the bundle's taps. */

@@ -4,10 +4,12 @@
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
  * LS_PARTS (it defines ls_part(p) too: the check word's parts 1-3, helper LS_PARTS), LS_FREEZE (its interrupt work
- * asks ls_waiting(); ls_hold() holds a step unmasked), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
+ * asks ls_waiting(); ls_hold() holds a step unmasked), LS_READ2 (its mid-field interrupt calls ls_read2(): the FIFO is
+ * read twice a field, and the helper's window shortens), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
  * 6 bits go up every 4th run. S.local is active high, Start A C B in bits 3-0 of its first byte. LS_PADW LS_TRANSPORT:
  * a slot of the game's own bytes, not a pad; the hook defines LS_LEAVE_OF(pad) and sends no hash, and up packets queue
- * for the FIFO (ls_tx). */
+ * for the FIFO (ls_tx). LS_LAG_PROBE (PROBE=1 builds only) with the hook's LS_PROBE, a watched game value: the
+ * runs since it last changed (63: 63 or more) go up in the drops slot every other rotation (helper LS_CAP_PROBE). */
 
 #ifndef LS_QN
 #define LS_QN 32
@@ -36,6 +38,8 @@
 #define LS_STALL    0x80            /* info: we wait for this run's bundle */
 #define LS_VALID    0x40            /* info: the low 6 bits are S.aux[run & 3], or the check at run & 3 == 0 */
 #define LS_CAP_PARTS 0x01           /* info without LS_VALID (a wait's packets): the check is in parts (helper LS_CAP_PARTS) */
+#define LS_CAP_READ2 0x02           /* ... the FIFO is read twice a field (helper LS_CAP_READ2: a shorter window) */
+#define LS_CAP_PROBE 0x04           /* ... and run & 7 == 6 carries the probe's age, not drops (helper LS_CAP_PROBE) */
 #define LS_UPK      5               /* an unchanged pad goes up every LS_UPK runs (helper LS_UPK) */
 #define LS_STALLS   1               /* S.aux indexes, as helper LS_AUX */
 #define LS_DROPS    2
@@ -81,11 +85,18 @@ static struct {
 #ifdef LS_KEEPALIVE
     unsigned char quiet;            /* fields since our last packet */
 #endif
+#if defined(LS_LAG_PROBE) && defined(LS_PROBE)
+    unsigned long probe_v, probe_run;
+#endif
 #if LS_PADW == LS_TRANSPORT
     unsigned char pb, txh, txt, txq[32];    /* the slot byte being read; the up queue (an up packet is 17 bytes) */
     unsigned long rxn, txn, ovr;            /* bytes read and written, overruns */
 #endif
     ls_pad q[LS_QN][LS_SEATS], last[LS_SEATS], cur[LS_SEATS];
+#ifdef LS_READ2
+    unsigned char rxing;            /* the main context is in ls_rx: ls_read2() leaves the FIFO to it */
+    unsigned char r2;               /* a second read has run (or the hook reads more often): LS_CAP_READ2 */
+#endif
 } S;
 
 #if LS_PADW != LS_TRANSPORT
@@ -100,8 +111,30 @@ LS_FN unsigned long ls_fold(unsigned long v)
     return v ^ v >> 6;
 }
 
+#ifdef LS_READ2
+#define LS_CAP_R2 (*(volatile unsigned char *)&S.r2 ? LS_CAP_READ2 : 0)
+#define LS_RXING (*(volatile unsigned char *)&S.rxing)
+#else
+#define LS_CAP_R2 0
+#endif
+#if defined(LS_LAG_PROBE) && defined(LS_PROBE)
+#define LS_PROBE_CAP LS_CAP_PROBE
+#define LS_PROBE_SLOT(r) (((r) & 7) == 6)
+#define LS_AUX_OF(r) (LS_PROBE_SLOT(r) ? ls_probe_age() : S.aux[(r) & 3])
+/* Saturated, not wrapped: a change the helper never saw reads as old, never as a later one. */
+LS_FN unsigned long ls_probe_age(void)
+{
+    unsigned long a = S.run - S.probe_run;
+
+    return a < 63 ? a : 63;
+}
+#else
+#define LS_PROBE_CAP 0
+#define LS_PROBE_SLOT(r) 0
+#define LS_AUX_OF(r) S.aux[(r) & 3]
+#endif
 #ifdef LS_PARTS
-#define LS_CAPS LS_CAP_PARTS
+#define LS_CAPS (LS_CAP_PARTS | LS_CAP_R2 | LS_PROBE_CAP)
 LS_FN unsigned long ls_part(int p);
 /* The check at run & 3 == 0 is part (run >> 2) & 3: 0 ls_hash(), 1 fields per frame, 2 a field count, 3 the CD status. */
 LS_FN unsigned long ls_check(void)
@@ -111,7 +144,7 @@ LS_FN unsigned long ls_check(void)
     return p ? ls_fold(ls_part(p)) : ls_hash();
 }
 #else
-#define LS_CAPS 0
+#define LS_CAPS (LS_CAP_R2 | LS_PROBE_CAP)
 #define ls_check ls_hash
 #endif
 
@@ -351,6 +384,9 @@ LS_FN void ls_rx(void)
 {
     int n = 48;
 
+#ifdef LS_READ2
+    LS_RXING = 1;
+#endif
     while (n-- && (ls_lsr() & 1)) {
         ls_rx_byte(ls_rd(LS_RBR));
 #if LS_PADW == LS_TRANSPORT
@@ -360,7 +396,25 @@ LS_FN void ls_rx(void)
 #if LS_PADW == LS_TRANSPORT
     ls_tx();
 #endif
+#ifdef LS_READ2
+    LS_RXING = 0;
+#endif
 }
+
+#ifdef LS_READ2
+/* The second FIFO read of a field (#20, B1 point 5), from the hook's mid-field interrupt: it only fills the queue
+   sooner, so a bundle is never played at another run. An interrupt that lands inside the main context's ls_rx() reads
+   nothing (the parser is that read's); with no session (no seats), nothing either. The cap goes up only once one has
+   run, so a hook whose interrupt never fires keeps the helper's full window. */
+LS_FN void ls_read2(void)
+{
+    if (!S.seats)
+        return;
+    S.r2 = 1;
+    if (!LS_RXING)
+        ls_rx();
+}
+#endif
 
 #if LS_PADW == LS_TRANSPORT
 /* A byte for the up queue (full: the FIFO drains and the down bytes are read meanwhile). */
@@ -459,10 +513,10 @@ LS_FN void ls_send_up(unsigned char info)
     }
     if (!info) {
 #if LS_PADW == LS_TRANSPORT
-        v = S.aux[S.run & 3];               /* no hash: each console runs its own side of a transport game */
+        v = LS_AUX_OF(S.run);               /* no hash: each console runs its own side of a transport game */
         info = S.run & 3 ? LS_VALID | (v & 0x3F) : 0;
 #else
-        v = S.run & 3 ? S.aux[S.run & 3] : ls_check();
+        v = S.run & 3 ? LS_AUX_OF(S.run) : ls_check();
         info = LS_VALID | (v & 0x3F);
 #endif
     }
@@ -518,11 +572,19 @@ LS_FN void ls_poll(void)
    one; else the helper plays the pad of the run before). */
 LS_FN void ls_offer(void)
 {
+#if defined(LS_LAG_PROBE) && defined(LS_PROBE)
+    unsigned long pv = (unsigned long)(LS_PROBE);
+
+    if (pv != S.probe_v) {
+        S.probe_v = pv;
+        S.probe_run = S.run;
+    }
+#endif
 #ifdef LS_PADLOG
     ((volatile unsigned short *)(LS_MBP + 0xD0))[S.run & 63] = S.local;
 #endif
 #ifdef LS_EARLY_WAIT
-    if (S.v2 && S.up_run == S.run)          /* a wait in the pad read already sent it */
+    if (S.v2 && S.up_run == S.run && !LS_PROBE_SLOT(S.run))     /* a wait in the pad read already sent it */
         ;
     else
 #endif
