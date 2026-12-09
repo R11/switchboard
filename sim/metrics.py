@@ -43,6 +43,7 @@ class PressBook:
         (src <= run; earlier when a late change was moved, or a lost up packet was filled from the run before).
         Each bit that rises is the earliest press of that bit since the last decided state's source; any other
         press of it in that span, or before it, can never be played: lost."""
+        got = []
         q_all = self.src[seat]
         last = self.last_src[seat]
         self.last_src[seat] = src
@@ -54,7 +55,7 @@ class PressBook:
                 self.seat[seat][0] += 1
                 self.seat[seat][3] += 1
         if pad == self.sync:
-            return
+            return got
         up = pad & ~self.prev_dec[seat]
         self.prev_dec[seat] = pad
         for i, b in enumerate(self.bits) if up else ():
@@ -64,6 +65,7 @@ class PressBook:
                     self.phantom += 1
                     continue
                 n = q.popleft()
+                got.append(n)
                 self.presses += 1
                 self.seat[seat][0] += 1
                 mv = run - n
@@ -76,6 +78,7 @@ class PressBook:
                         self.moved_more += 1
                         self.seat[seat][2] += 1
         self._drop_upto(q_all, src, seat)
+        return got
 
     def _drop_upto(self, q_all, src, seat):
         """Presses at or before src that this state did not play (two of one button played as one, or pressed and
@@ -108,6 +111,8 @@ class Metrics:
         self.warm = cfg.warm_s
         self.pause_s = cfg.pause_ms / 1000.0
         self.book = PressBook(cfg.seats, cfg.width)
+        self.pressed = {}               # (frame, seat) -> the runs whose presses that frame plays
+        self.react = []                 # press to reaction (s): its step's start to its own console playing it
         self.ep = [None] * self.n               # current stall episode per console: [start, end, dur, {leg: s}, other]
         self.stalls = collections.Counter()     # (leg) -> stall episodes of players
         self.pauses = collections.Counter()
@@ -239,6 +244,21 @@ class Metrics:
         self.delay_min = min(self.delay_min, d)
         self.delay_max = max(self.delay_max, d)
 
+    def decided(self, frame, seat, run, pad, src):
+        """The decided stream's frame `frame` plays seat's pad as run's input (PressBook.decided); its presses are
+        timed when the seat's own console plays that frame (played)."""
+        got = self.book.decided(seat, run, pad, src)
+        if got:
+            self.pressed.setdefault((frame, seat), []).extend(got)
+
+    def played(self, c, frame, t, start):
+        """Console c plays frame at t: each press of its own seat in it, from the start of the step that sampled
+        it (start[run]); waits and pauses included."""
+        runs = self.pressed.pop((frame, c), None)
+        if runs and t >= self.warm:
+            for n in runs:
+                self.react.append(t - start[n])
+
     def apply(self, c, frame, row_bytes):
         """Console c plays this row as frame `frame` (in order)."""
         self.crc[c] = zlib.crc32(row_bytes, self.crc[c])
@@ -303,6 +323,7 @@ class Metrics:
             "W3_moved1_per_1000": 1000.0 * self.book.moved1 / pr if pr else 0.0,
             "W3_moved_more_per_1000": 1000.0 * self.book.moved_more / pr if pr else 0.0,
             "presses_lost": self.book.lost,
+            "press_to_reaction_frames": _lag(self.react),
             "presses_phantom": self.book.phantom,
             "delay_frames": {"fixed": self.fixed_delay,
                              "mean": self.delay_sum / self.delay_n if self.delay_n else None,
@@ -345,6 +366,14 @@ def _hist_q(hist, q):
         if acc >= k:
             return i
     return len(hist) - 1
+
+
+def _lag(v):
+    v = sorted(x / T0 for x in v)
+    if not v:
+        return {"n": 0, "p50": None, "p90": None, "p99": None, "max": None}
+    q = lambda p: v[min(len(v) - 1, int(p * len(v)))]       # noqa: E731
+    return {"n": len(v), "p50": q(0.5), "p90": q(0.9), "p99": q(0.99), "max": v[-1]}
 
 
 class Downlink:

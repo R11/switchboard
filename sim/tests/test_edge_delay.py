@@ -102,6 +102,30 @@ class EdgeDelay(unittest.TestCase):
                 self.assertEqual(r["presses_lost"], 0)
             self.assertLessEqual(live, fixed, n)
 
+    @unittest.expectedFailure
+    def test_press_to_reaction_against_the_host_reading_twice(self):
+        """OPEN for R11 (R11's gate, 12:32Z). The measured lines pass every seed (edge 14/15/17 against 18-19/19-20/20-21).
+        One-bad fails: with each seat's path ending on its worst receiver's down leg (the default), the bad line is in
+        every seat's budget (seed 1: edge p50 31 against 22); ending on its own down leg (edge_path_down "own") passes
+        seeds 1, 2, 7 and misses seed 3's p99 by one field (38 against 37, the other seats' presses), but pauses more
+        on the measured lines.
+        R11's acceptance (12:32Z): edge's press-to-reaction p90 and p99, waits and pauses included, no more than the
+        host's reading twice in every scenario, one-bad too; its median no more on the measured lines, and at most a
+        field more on one-bad. Edge as it ships: loss-driven repair, two reads."""
+        from sim import scenarios
+        for sc, slack in ((calib.scenario(10), 0.0), (scenarios.by_name("one-bad"), 1.0)):
+            for seed in TUNING + HELD_OUT:
+                e = run.run_one(sc, dataclasses.replace(_cfg(10), edge_repair="loss", reads_per_field=2,
+                                                        edge_path_down="own"), seed, "edge")
+                h = run.run_one(sc, dataclasses.replace(_cfg(10), reads_per_field=2), seed, "host+loop+pace")
+                # whole fields: each lag is a number of a console's fields, off the nominal by its clock's ppm
+                le = {k: round(v) for k, v in e["press_to_reaction_frames"].items()}
+                lh = {k: round(v) for k, v in h["press_to_reaction_frames"].items()}
+                self.assertGreater(le["n"], 1000)
+                self.assertLessEqual(le["p50"], lh["p50"] + slack, (sc.name, seed, le, lh))
+                self.assertLessEqual(le["p90"], lh["p90"], (sc.name, seed, le, lh))
+                self.assertLessEqual(le["p99"], lh["p99"], (sc.name, seed, le, lh))
+
     def test_edge_holds_no_more_delay_than_the_host_with_no_more_pauses(self):
         for n in (2, 4):
             sc = calib.scenario(n)

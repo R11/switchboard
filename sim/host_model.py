@@ -244,7 +244,7 @@ class HostModel:
                     pnext += 1
                     if run >= 0:
                         for s in range(N):
-                            m.book.decided(s, run, row[s], srcs[s])
+                            m.decided(b, s, run, row[s], srcs[s])
                     continue
                 eb = t_need
                 pnext += 1
@@ -272,7 +272,7 @@ class HostModel:
             m.delay(d0 + shift)
             if run is not None and run >= 0:
                 for s in range(N):
-                    m.book.decided(s, run, row[s], srcs[s])
+                    m.decided(b, s, run, row[s], srcs[s])
             same = b > 0 and row == rows[b - 1]
             prev = rows[b - 1] if b else idle
             # -- each console's helper feeds its Saturn
@@ -364,6 +364,8 @@ class HostModel:
                             heapq.heappush(asks, (t_ask, c, need, b))
                 R[c].append(rb_t)
                 m.apply(c, b, rowb[b])
+                if c < N:
+                    m.played(c, b, rb_t, start[c])
                 ns = rb_t + T[c]
                 if sync_i[c] < len(syncs.F) and b == syncs.F[sync_i[c]]:
                     ns += ceil_fields(sess.loads[sync_i[c]][c], T[c])

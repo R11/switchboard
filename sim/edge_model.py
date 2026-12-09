@@ -177,7 +177,10 @@ class EdgeModel:
                 if c == s:
                     continue
                 i = np.frombuffer(net[s][c].e, dtype=np.float32).astype(np.float64)
-                d = np.frombuffer(down[c].d, dtype=np.float32).astype(np.float64)
+                # the down leg: the seat's own (B1 point 1: each helper's budget is its own console's legs; a
+                # receiver's slow down leg stalls only that receiver), or the receiver's ("receiver": every seat's
+                # path then runs through the worst line's down leg, and one bad line moves everyone's delay)
+                d = np.frombuffer(down[s if cfg.edge_path_down == "own" else c].d, dtype=np.float32).astype(np.float64)
                 ik = i[t1 % len(i)]
                 ok = ok_u & np.isfinite(ik)
                 t2 = t1 + np.where(ok, np.rint(ik * hz), 0).astype(np.int64)
@@ -371,7 +374,7 @@ class EdgeModel:
                     i = pend_i[s]
                     if i < len(ps) and ps[i][0] + ds <= f:
                         dec = ps[i][1]
-                        m.book.decided(s, intended, dec, ps[i][0])
+                        m.decided(f, s, intended, dec, ps[i][0])
                         pend_i[s] = i + 1
                         if pend_i[s] > 256:
                             del ps[:pend_i[s]]
@@ -379,7 +382,7 @@ class EdgeModel:
                     elif Ds >= quiet_at[s]:
                         dec = 0
                         if last_dec[s]:
-                            m.book.decided(s, intended, 0, intended)
+                            m.decided(f, s, intended, 0, intended)
                     else:
                         dec = last_dec[s]
                     last_dec[s] = dec
@@ -514,6 +517,8 @@ class EdgeModel:
                     m.violations += 1
                 R[c].append(rt)
                 m.apply(c, g, rowb[g])
+                if c < N:
+                    m.played(c, g, rt, start[c])
                 if c >= N:
                     lag = rt - target
                     if lag > m.w_lag_max and rt >= cfg.warm_s:
