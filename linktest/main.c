@@ -1405,7 +1405,7 @@ void lt_line_end(void)
     if (lt_online()) send_cfg();
 }
 
-void lt_hang_up(void) { leave(); }
+void lt_hang_up(void) { (void)leave(false); }
 int lt_modem_open(void) { return s_open; }
 const char* lt_connect_line(void) { return s_connect; }
 
