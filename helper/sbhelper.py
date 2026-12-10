@@ -4685,6 +4685,12 @@ class Lockstep:
             log.info("lockstep %08X: our Saturn leaves at run %d (stop frame %s); its hook cannot reset it", self.sid,
                      f.run, stop["frame"])
 
+    def back_to_room(self):
+        """The game ends with no stop frame (the room's host ended it, or is gone): our console goes back to the room
+        (its hook resets it, or the lobby disc loads) when the session ends, rather than wait for a bundle for good."""
+        if self.sid is not None and self.stop is None:
+            self.stop = dict(frame=None, game=LOBBY_PICK, t=self.L.clock(), own=True)
+
     def on_release(self, why=None, tell=True):
         """Our player's leave, and an end of the game (why), act once A+B+C+Start is up: a console reset with it held
         boots to the BIOS CD player."""
@@ -5241,6 +5247,7 @@ class Lockstep:
                 if self.stop is not None:
                     self.on_release("the host switches the game", tell=False)
                 elif self.rcfg is not None and self.rcfg["sid"] == self.sid:
+                    self.back_to_room()
                     self.on_release("the host ended the room's game", tell=False)     # back to the room
                 else:
                     self._go_solo("the host ended the session")
@@ -7037,6 +7044,7 @@ class Rooms:
         L = self.L
         if st:
             if L.ls is not None and L.ls.sid is not None and L.ls.sid == st["sid"]:
+                L.ls.back_to_room()             # our console is sent back, never left waiting in the game
                 L.ls.on_release(why)
             elif st["kind"] != K_LOCKSTEP and L.patch is not None and L.patch.game == st["game"]:
                 L.end_patch(why)
