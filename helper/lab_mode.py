@@ -828,11 +828,12 @@ class Lab:
                     saturn=self.ltgo is not None and bool(self.lt.active), loop=self.loop)
 
     def _plan_spec(self):
-        """A's plan as B builds it: "full", "short", or the plan file's entries; None from B (or for Steps)."""
+        """A's plan as B builds it: "full", "short", "modem", or the plan file's entries; None from B (or for
+        Steps)."""
         if self.label != "A":
             return None
         p = self.opts.plan
-        if p is None or p in ("full", "short"):
+        if p is None or p in ("full", "short", "modem"):
             return p or "full"
         if isinstance(p, str):
             with open(p, encoding="utf-8") as fh:

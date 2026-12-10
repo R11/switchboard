@@ -100,5 +100,6 @@ assert [(x["ev"], x.get("result")) for x in recs] == [("answer_at", "OK"), ("ans
 other = Ser("\r\nOK\r\n", 0)
 call("199410", other)
 assert other.tx == "" and len(open(out).readlines()) == 3, other.tx      # a live setup acts on the codes only
+assert [e["lines"] for e in recs if e["ev"] == "answered"] == [["CONNECT"]], recs
 print("OK")
 EOF
