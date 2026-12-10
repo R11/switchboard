@@ -335,7 +335,8 @@ class Kit(unittest.TestCase):
         r = self.run_kit("stop")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(self.results()), 1)
-        self.assertEqual(os.listdir(os.path.join(self.root, "var", "tmp", "sbtest")), [])
+        # only the helper's identity stays (by design, P1); no run folder is left unpacked
+        self.assertEqual(os.listdir(os.path.join(self.root, "var", "tmp", "sbtest")), [".identity"])
 
     def test_a_restore_that_cannot_start_dreampi_says_how(self):
         self.assertStarted(self.run_kit("start"))
@@ -494,8 +495,7 @@ class Kit(unittest.TestCase):
 
     def test_a_unit_stop_has_time_for_the_whole_restore(self):
         self.assertStarted(self.run_kit("start", SBTEST_STOP_S="5"))
-        runs = [line for line in self.log() if line.startswith("systemd-run")]
-        for line in runs:
+        for line in self.kit_runs():                     # the two kit units (the deadline timer has no stop phase)
             t = int(line.split("TimeoutStopSec=")[1].split()[0])
             self.assertGreaterEqual(t, 2 * 5 + 10 + 40)   # the sibling's kill + wait, then the bounded packing
 
