@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,7 +68,8 @@ while [ $# -gt 0 ]; do
     case "$1" in
     --unit=*) unit="${1#--unit=}" ;;
     -p) shift; case "$1" in ExecStopPost=*) post="${1#ExecStopPost=}" ;; esac ;;
-    --setenv=*|--collect|--quiet) ;;
+    --setenv=*|--collect|--quiet|--timer-property=*) ;;
+    --on-active=*) timer=1 ;;
     *) break ;;
     esac
     shift
@@ -75,7 +77,7 @@ done
 [ -f "$D/fail_run_$unit" ] && exit 1
 echo "$*" > "$D/cmd_$unit"
 [ -n "$post" ] && printf '%s' "$post" > "$D/stoppost/$unit"
-echo active > "$D/units/$unit"
+if [ -n "${timer:-}" ]; then echo active > "$D/units/$unit.timer"; else echo active > "$D/units/$unit"; fi
 ''',
     "journalctl": r'''#!/bin/sh
 echo "journalctl $*" >> "$SHIM_DIR/log"
@@ -245,10 +247,13 @@ class Kit(unittest.TestCase):
         with open(os.path.join(self.shim, "cmd_sbtest-dreampi")) as f:
             self.assertIn("dreampi_testkit.py --no-daemon", f.read())
         runs = [line for line in self.log() if line.startswith("systemd-run")]
-        self.assertEqual(len(runs), 2)
-        for line in runs:
-            self.assertIn("RuntimeMaxSec=7200", line)
+        self.assertEqual(len(runs), 3)
+        kit = [line for line in runs if "--on-active" not in line]
+        self.assertEqual(len(kit), 2)
+        for line in kit:
+            self.assertIn("RuntimeMaxSec=%d" % (7200 + 1800 + 120), line)     # the backstop after a game's grace
             self.assertIn("TimeoutStopSec=", line)
+        runs = kit
         self.assertIn("-p User=pi", runs[0])
         self.assertIn("--setenv=SB_TESTKIT_PORT=20011", runs[1])
         self.assertIn("/run/sbtest/code/", runs[1])
@@ -512,6 +517,118 @@ class Kit(unittest.TestCase):
         self.assertStarted(self.run_kit("start", SBTEST_BUNDLE=None))
         self.assertFalse([line for line in self.log() if line.startswith("curl")])
 
+    # -- sync mode, lag probe, identity, games and the deadline (RUNBOOK2 P1) --
+    def kit_runs(self):
+        return [line for line in self.log() if line.startswith("systemd-run") and "--on-active" not in line]
+
+    def status_file(self, state):
+        self.write(os.path.join(self.root, "var", "tmp", "sbtest", ".identity", "sbhelper_status.json"),
+                   '{"state": "%s", "version": 9, "pid": 4242, "t": 0}' % state)
+
+    def deadline(self, **env):
+        """What the deadline timer runs: sbtest.sh _deadline, from the copy in /run/sbtest/code."""
+        e = dict(os.environ, SHIM_DIR=posix(self.shim), SBTEST_POLL_S="1")
+        e["PATH"] = os.path.join(self.shim, "bin") + os.pathsep + e["PATH"]
+        e.update(env)
+        return subprocess.run([SH, posix(os.path.join(self.root, "run", "sbtest", "code", "sbtest.sh")), "_deadline"],
+                              env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                              timeout=120)
+
+    def test_sync_and_probe_reach_the_helper(self):
+        self.assertStarted(self.run_kit("start", SBTEST_SYNC="edge", SBTEST_PROBE="wh"))
+        helper = self.kit_runs()[0]
+        self.assertIn("--setenv=SBHELPER_SYNC=edge", helper)
+        self.assertIn("--setenv=SBHELPER_LAG_PROBE=wh", helper)
+        self.assertIn("sync edge, probe wh", self.run_kit("status").stdout)
+
+    def test_the_defaults_are_host_sync_and_no_probe(self):
+        self.assertStarted(self.run_kit("start"))
+        helper = self.kit_runs()[0]
+        self.assertIn("--setenv=SBHELPER_SYNC=host", helper)
+        self.assertNotIn("SBHELPER_LAG_PROBE", helper)
+
+    def test_an_unknown_sync_or_probe_is_refused(self):
+        self.assertEqual(self.run_kit("start", SBTEST_SYNC="fast").returncode, 2)
+        self.assertEqual(self.run_kit("start", SBTEST_PROBE="dh").returncode, 2)
+        self.assertNothingChanged()
+
+    def test_the_helper_keeps_its_identity_across_runs(self):
+        ident = os.path.join(self.root, "var", "tmp", "sbtest", ".identity", "sbhelper_state.json")
+        self.assertStarted(self.run_kit("start"))
+        self.assertIn("--setenv=SBHELPER_STATE_FILE=%s" % posix(ident), self.kit_runs()[0])
+        self.write(ident, '{"id": "d526a396ce0a2494"}')
+        self.assertEqual(self.run_kit("stop").returncode, 0)
+        self.assertStarted(self.run_kit("start"))
+        with open(ident) as f:
+            self.assertIn("d526a396ce0a2494", f.read())
+        self.assertEqual(self.run_kit("forget").returncode, 0)
+        self.assertFalse(os.path.exists(ident))
+
+    def test_stop_refuses_while_a_game_is_up_unless_forced(self):
+        self.assertStarted(self.run_kit("start"))
+        self.status_file("in game")
+        r = self.run_kit("stop")
+        self.assertEqual(r.returncode, 7)
+        self.assertIn("--force", r.stderr)
+        self.assertEqual(self.unit("sbtest-helper"), "active")
+        r = self.run_kit("stop", "--force")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRestored()
+
+    def test_start_arms_a_deadline_timer_that_stop_disarms(self):
+        self.assertStarted(self.run_kit("start", "2"))
+        timer = [line for line in self.log() if "--on-active" in line]
+        self.assertEqual(len(timer), 1)
+        self.assertIn("--unit=sbtest-deadline", timer[0])
+        self.assertIn("--on-active=7200", timer[0])
+        self.assertIn("_deadline", timer[0])
+        self.assertEqual(self.run_kit("stop").returncode, 0)
+        self.assertEqual(self.unit("sbtest-deadline.timer"), "inactive")
+
+    def test_the_deadline_stops_at_once_when_no_game_is_up(self):
+        self.assertStarted(self.run_kit("start", SBTEST_GAME_GRACE="30"))
+        self.status_file("idle")
+        r = self.deadline()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRestored()
+        self.assertNotIn("waiting", r.stdout)
+
+    def test_the_deadline_waits_for_the_game_but_not_forever(self):
+        self.assertStarted(self.run_kit("start", SBTEST_GAME_GRACE="3"))
+        self.status_file("in game")
+        t0 = time.time()
+        r = self.deadline()
+        self.assertGreaterEqual(time.time() - t0, 3)                 # it did wait, for the grace
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("waiting", r.stdout)
+        self.assertRestored()
+
+    def test_the_deadline_never_cuts_a_game_that_ends_within_the_grace(self):
+        self.assertStarted(self.run_kit("start", SBTEST_GAME_GRACE="60"))
+        self.status_file("in game")
+        e = dict(os.environ, SHIM_DIR=posix(self.shim), SBTEST_POLL_S="1")
+        e["PATH"] = os.path.join(self.shim, "bin") + os.pathsep + e["PATH"]
+        d = subprocess.Popen([SH, posix(os.path.join(self.root, "run", "sbtest", "code", "sbtest.sh")), "_deadline"],
+                             env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        try:
+            self.assertIn("waiting", d.stdout.readline())
+            time.sleep(4)                                             # the game is still up: nothing is stopped
+            during = (self.unit("sbtest-helper"), self.unit("sbtest-dreampi"))
+            self.status_file("idle")                                  # the game ends
+            out = d.communicate(timeout=120)[0]
+        finally:
+            if d.poll() is None:
+                d.kill()
+        self.assertEqual(during, ("active", "active"))
+        self.assertEqual(d.returncode, 0, out)
+        self.assertRestored()
+
+    def test_a_stale_game_status_from_an_earlier_run_is_never_this_runs(self):
+        self.status_file("in game")                                   # left by a run that ended mid-game
+        self.assertStarted(self.run_kit("start"))
+        r = self.run_kit("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     # -- status, results, forget --
     def test_status_says_running_or_not(self):
         s = self.run_kit("status")
@@ -531,6 +648,13 @@ class Kit(unittest.TestCase):
             journal = [n for n in names if n.endswith("journal.txt")]
             self.assertTrue(journal, names)
             self.assertIn(b"listening", t.extractfile(journal[0]).read())
+
+    def test_forget_also_removes_a_bundle_beside_the_script(self):
+        shutil.copytree(self.bundle, os.path.join(self.t, "sbtest-bundle"))
+        self.assertStarted(self.run_kit("start", SBTEST_BUNDLE=None))
+        self.assertEqual(self.run_kit("forget", SBTEST_BUNDLE=None).returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.t, "sbtest-bundle")))
+        self.assertFalse(os.path.exists(self.script))
 
     def test_forget_removes_the_results_and_the_script(self):
         self.assertStarted(self.run_kit("start"))

@@ -2,7 +2,12 @@
 # The Saturn online test kit, DreamPi side: a temporary switchboard helper for a test session. Nothing is installed.
 #   sudo sh sbtest.sh start [HOURS] [ROOM]   HOURS 0.5-12 (default 4): it stops by itself after that, or when the Pi
 #                                     restarts; ROOM: the matchmaker room, two digits (default 98)
-#   sudo sh sbtest.sh stop            stops it now; DreamPi and anything paused come back exactly as they were
+#   sudo sh sbtest.sh stop [--force]  stops it now; DreamPi and anything paused come back exactly as they were. It
+#                                     refuses while a game is up (exit 7) unless --force. At the time limit the kit
+#                                     waits for a game to end (at most SBTEST_GAME_GRACE s, default 1800), then stops.
+#   SBTEST_SYNC=host|edge (default host) and SBTEST_PROBE=none|wh|bomb (default none) set the helper's lockstep mode
+#   and lag benchmark (SBHELPER_SYNC / SBHELPER_LAG_PROBE), e.g. sudo SBTEST_SYNC=edge sh sbtest.sh start 4 97. The
+#   helper keeps one identity across runs (/var/tmp/sbtest/.identity), so peers know it again.
 #   sudo sh sbtest.sh status          running or not (exit 0 running, 3 not running)
 #   sudo sh sbtest.sh forget          stop, then delete the results and this script
 # While it runs, DreamPi's own service is stopped and DreamPi runs unchanged under helper/dreampi_testkit.py, which routes
@@ -12,7 +17,7 @@
 # at the pinned commits below and checked by md5; the only things left on the SD card are the results
 # (~pi/sbtest-results) and this script.
 # Exit codes: 0 ok, 1 failed (put back as far as possible; says what is left), 2 usage, 3 this DreamPi can't run it,
-# 4 a download or md5 mismatch, 5 already running, 6 a call is up.
+# 4 a download or md5 mismatch, 5 already running, 6 a call is up, 7 a game is up (stop without --force).
 set -eu
 
 HELPER_ARGS="--debug-remote --keep-line 60"
@@ -32,6 +37,10 @@ USER_="${SBTEST_USER:-pi}"
 STOP_S="${SBTEST_STOP_S:-30}"
 WAIT_S="${SBTEST_WAIT:-30}"
 R="${SBTEST_ROOT:-}"
+GAME_GRACE="${SBTEST_GAME_GRACE:-1800}"
+POLL_S="${SBTEST_POLL_S:-5}"
+SYNC="${SBTEST_SYNC:-host}"
+PROBE="${SBTEST_PROBE:-none}"
 # The restore (a kit unit's ExecStopPost) waits for the other kit unit (killed at KILL_AT, given up at GIVE_UP), then
 # packs the results, each part bounded by PACK_S. TSTOP, the units' TimeoutStopSec, covers all of it with room to
 # spare, and a client stop waits longer still, so nothing is ever cut off mid-restore.
@@ -54,7 +63,14 @@ paths() {
     if [ -n "$R" ]; then PIHOME="$R/home/$USER_"; else PIHOME=$(getent passwd "$USER_" | cut -d: -f6); fi
     RUN="$R/run/sbtest"
     VAR="$R/var/tmp/sbtest"
+    IDENT="$VAR/.identity"
     RESULTS="$PIHOME/sbtest-results"
+}
+
+# A game is up: the kit's helper runs and its own status file (sbhelper.py _write_status, beside its state file) says so.
+game_up() {
+    active sbtest-helper && [ -f "$IDENT/sbhelper_status.json" ] &&
+        grep -q '"state": "in game"' "$IDENT/sbhelper_status.json"
 }
 
 # A stop that hangs (a DreamPi holding a call) is killed, then stopped again; nothing waits without a bound. A kit
@@ -133,6 +149,7 @@ restore() {
     . "$RUN/state.env"
     timings
     mkdir "$RUN/restore.lock" 2>/dev/null || return 0
+    systemctl --no-block stop sbtest-deadline.timer >/dev/null 2>&1 || true
     for u in $UNITS; do
         [ "$u" = "$self" ] && continue
         case "$(state_of "$u")" in active|activating|reloading) systemctl --no-block stop "$u" || true ;; esac
@@ -205,6 +222,10 @@ pack_leftovers() {
 # unit got to run is run here, and DreamPi is checked against how it was before start. If no record survived at all,
 # an enabled DreamPi is started (that is how the Pi boots). /run/sbtest goes once no kit unit is busy.
 do_stop() {
+    if [ "${1:-}" != --force ] && game_up; then
+        die 7 "a game is up: stop when it ends (status shows it), or sudo sh sbtest.sh stop --force to end it now"
+    fi
+    systemctl --no-block stop sbtest-deadline.timer >/dev/null 2>&1 || true
     was_busy=""
     for u in $UNITS; do
         if busy "$u"; then was_busy=1; stop_unit "$u" || echo "sbtest: $u did not stop" >&2; fi
@@ -271,6 +292,9 @@ do_start() {
     secs=$(hours_to_s "$1") || die 2 "hours must be 0.5 to 12, not '$1'"
     ROOM="$2"
     case "$ROOM" in [0-9][0-9]) ;; *) die 2 "the room must be two digits, not '$ROOM'" ;; esac
+    case "$SYNC" in host|edge) ;; *) die 2 "SBTEST_SYNC must be host or edge, not '$SYNC'" ;; esac
+    case "$PROBE" in none|wh|bomb) ;; *) die 2 "SBTEST_PROBE must be none, wh or bomb, not '$PROBE'" ;; esac
+    case "$GAME_GRACE" in ''|*[!0-9]*) die 2 "SBTEST_GAME_GRACE must be seconds, not '$GAME_GRACE'" ;; esac
     for u in $UNITS sb-lab-dreampi; do
         busy "$u" && die 5 "$u is already running (sudo sh sbtest.sh status); not starting a second one"
     done
@@ -296,15 +320,20 @@ do_start() {
     if active dreampi.service; then DREAMPI_WAS=active; else DREAMPI_WAS=inactive; fi
     PAUSED=""
     for u in $PAUSABLE; do active "$u" && PAUSED="$PAUSED $u"; done
-    mkdir -p "$RUN/lab" "$VAR/$STAMP"
+    mkdir -p "$RUN/lab" "$VAR/$STAMP" "$IDENT"
     chmod 0700 "$RUN/lab"
-    chown "$USER_" "$RUN/lab" "$VAR/$STAMP"
+    chown "$USER_" "$RUN/lab" "$VAR/$STAMP" "$IDENT"
+    rm -f "$IDENT/sbhelper_status.json"           # the last run's: never read as this run's game
     cat > "$RUN/state.env" <<EOF
 STAMP='$STAMP'
 START='$START'
 DEADLINE='$DEADLINE'
 PIN='$SBTEST_PIN'
 ROOM='$ROOM'
+SYNC='$SYNC'
+PROBE='$PROBE'
+GAME_GRACE='$GAME_GRACE'
+IDENT='$IDENT'
 DREAMPI_WAS='$DREAMPI_WAS'
 PAUSED='$PAUSED'
 USER_='$USER_'
@@ -320,18 +349,22 @@ EOF
         stop_unit dreampi.service || { restore ""; die 1 "dreampi.service did not stop; everything is put back"; }
     fi
     uid=$(id -u "$USER_")
+    hard=$((secs + GAME_GRACE + 120))             # the backstop: the deadline timer normally stops it first
+    probe_env=""
+    [ "$PROBE" = none ] || probe_env="--setenv=SBHELPER_LAG_PROBE=$PROBE"
     # shellcheck disable=SC2086
-    if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$secs" -p "TimeoutStopSec=$TSTOP" \
+    if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
             -p "User=$USER_" -p "WorkingDirectory=$VAR/$STAMP" \
             -p "ExecStopPost=+/bin/sh $RUN/code/sbtest.sh _restore sbtest-helper" \
             --setenv="SBHELPER_PLAYER_FILE=$VAR/$STAMP/netlink_player.txt" \
             --setenv="SBHELPER_NETLINK=$(dirname "$DREAMPI")" \
+            --setenv="SBHELPER_STATE_FILE=$IDENT/sbhelper_state.json" --setenv="SBHELPER_SYNC=$SYNC" $probe_env \
             python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" --room "$ROOM" $HELPER_ARGS; then
         restore ""
         die 1 "the helper unit did not start; everything is put back"
     fi
     # shellcheck disable=SC2086
-    if ! systemd-run --unit=sbtest-dreampi --collect -p "RuntimeMaxSec=$secs" -p "TimeoutStopSec=$TSTOP" \
+    if ! systemd-run --unit=sbtest-dreampi --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
             -p "ExecStopPost=/bin/sh $RUN/code/sbtest.sh _restore sbtest-dreampi" \
             --setenv="SB_DREAMPI=$DREAMPI" --setenv="SB_TESTKIT_PORT=$PORT" \
             --setenv="SB_LAB_CTL=$RUN/lab/ctl.json" --setenv="SB_LAB_OUT=$RUN/lab/out.jsonl" --setenv="SB_LAB_UID=$uid" \
@@ -340,25 +373,31 @@ EOF
         restore ""
         die 1 "the DreamPi unit did not start; everything is put back"
     fi
+    systemd-run --unit=sbtest-deadline --on-active="$secs" --timer-property=AccuracySec=1s \
+        /bin/sh "$RUN/code/sbtest.sh" _deadline ||
+        echo "sbtest: the time-limit timer did not start; the units still end at $hard s" >&2
     i=0
     until journalctl -u sbtest-helper --since "@$START" -o cat --no-pager 2>/dev/null | grep -q "listening on" &&
             active sbtest-helper && active sbtest-dreampi; do
         i=$((i + 1))
         if [ "$i" -gt "$WAIT_S" ]; then
             echo "sbtest: the helper did not start listening in $WAIT_S s (journalctl -u sbtest-helper); stopping" >&2
-            do_stop || true
+            do_stop --force || true
             exit 1
         fi
         sleep 1
     done
-    say "running until $(date -d "@$DEADLINE" +%H:%M) ($1 h), room $ROOM, pin $SBTEST_PIN; stop early: sudo sh $0 stop"
+    say "running until $(date -d "@$DEADLINE" +%H:%M) ($1 h), room $ROOM, sync $SYNC, probe $PROBE, pin $SBTEST_PIN;" \
+        "stop early: sudo sh $0 stop"
 }
 
 do_status() {
     if any_busy; then
         if [ -f "$RUN/state.env" ]; then
             . "$RUN/state.env"
-            say "running until $(date -d "@$DEADLINE" +%H:%M), room ${ROOM:-?}, pin $PIN"
+            say "running until $(date -d "@$DEADLINE" +%H:%M), room ${ROOM:-?}, sync ${SYNC:-host}, probe ${PROBE:-none}," \
+                "pin $PIN"
+            game_up && say "  a game is up: stop waits for it (or stop --force)"
         else
             say "running (its record in $RUN is missing; sudo sh $0 stop still stops it)"
         fi
@@ -377,6 +416,17 @@ do_status() {
 
 [ "$(id -u)" = 0 ] || exec sudo sh "$0" "$@"
 case "${1:-}" in
+_deadline)                           # the time-limit timer: let a game end (bounded), then stop
+    RUN=$(cd "$(dirname "$0")/.." && pwd)
+    [ -f "$RUN/state.env" ] || exit 0
+    . "$RUN/state.env"
+    waited=0
+    if game_up; then
+        say "the time is up; waiting for the game to end (at most $GAME_GRACE s)"
+        while game_up && [ "$waited" -lt "$GAME_GRACE" ]; do sleep "$POLL_S"; waited=$((waited + POLL_S)); done
+    fi
+    do_stop --force
+    exit $? ;;
 _restore)                            # a kit unit's ExecStopPost: this copy lives in /run/sbtest/code
     RUN=$(cd "$(dirname "$0")/.." && pwd)
     [ -f "$RUN/state.env" ] || exit 0
@@ -387,13 +437,17 @@ start)
     [ $# -le 3 ] || die 2 "usage: sbtest.sh start [HOURS] [ROOM]"
     paths
     do_start "${2:-4}" "${3:-$ROOM_DEFAULT}" ;;
-stop)   paths; do_stop ;;
+stop)
+    case "${2:-}" in ''|--force) ;; *) die 2 "usage: sbtest.sh stop [--force]" ;; esac
+    paths; do_stop "${2:-}" ;;
 status) paths; do_status ;;
 forget)
     paths
-    do_stop || true
+    do_stop --force || true
     rm -rf "$RESULTS" "$VAR"
-    case "$0" in */sbtest.sh|sbtest.sh) rm -f "$0" ;; esac
-    say "removed the results and this script" ;;
-*)  die 2 "usage: sudo sh sbtest.sh start [HOURS] [ROOM] | stop | status | forget" ;;
+    case "$0" in
+    */sbtest.sh|sbtest.sh) rm -rf "$(dirname "$0")/sbtest-bundle"; rm -f "$0" ;;
+    esac
+    say "removed the results and this script (and its sbtest-bundle)" ;;
+*)  die 2 "usage: sudo sh sbtest.sh start [HOURS] [ROOM] | stop [--force] | status | forget" ;;
 esac
