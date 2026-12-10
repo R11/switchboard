@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """games.json against mkonline.py's GAMES and the helper's ROOM_GAMES, and mkmanifest.py on discs.
 /usr/bin/python3 -m unittest -v test_manifest   (SB_ONLINE_DISCS=<built online folder> also rebuilds the file;
-SB_ONLINE_DISCS_AETHER=<the FRONT=aether build's> with it)"""
+SB_ONLINE_DISCS_AETHER=<the FRONT=aether build's> with it; SB_BUILT_DISCS=<online folders, ':'-separated, any subset of
+the discs>: each disc's embedded match id is games.json's)"""
 
 import collections
 import json
@@ -18,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
 import mkmanifest  # noqa: E402
-from mkonline import GAMES  # noqa: E402
+from mkonline import GAMES, MATCH_IDS  # noqa: E402
 
 sb = test_games.sb
 FILE = os.path.join(REPO, "games.json")
@@ -79,6 +80,10 @@ class Schema(unittest.TestCase):
             self.assertEqual((d["seats"], d["method"]), (seats, "lockstep" if kind == sb.K_LOCKSTEP else "relay"),
                              d["disc"])
             self.assertEqual(d.get("fixed_delay"), sb.game_fixed_delay(d["disc_title"]), d["disc"])
+
+    def test_mkonline_pins_every_lockstep_disc_to_its_published_id(self):
+        ids = {d["disc"]: d["match_id"] for d in committed()["discs"] if d["method"] == "lockstep"}
+        self.assertEqual(MATCH_IDS, ids)
 
     def test_the_helpers_lockstep_ids_are_the_manifests(self):
         ids = {int(d["match_id"], 16): d["disc_title"] for d in committed()["discs"] if d["method"] == "lockstep"}
@@ -181,6 +186,21 @@ class Release(unittest.TestCase):
                                                    aether=os.environ.get("SB_ONLINE_DISCS_AETHER")))
         with open(FILE, encoding="utf-8") as f:
             self.assertEqual(got, f.read())
+
+
+@unittest.skipUnless(os.environ.get("SB_BUILT_DISCS"), "SB_BUILT_DISCS: built online folders (either front, any discs)")
+class Built(unittest.TestCase):
+    def test_each_built_disc_carries_its_published_match_id(self):
+        want = {d["disc"]: d["match_id"] for d in committed()["discs"]}
+        seen = 0
+        for root in os.environ["SB_BUILT_DISCS"].split(":"):
+            for name in sorted(os.listdir(root)):
+                cue = os.path.join(root, name, name + ".cue")
+                if name in want and os.path.exists(cue):
+                    got = sb.read_disc(cue)
+                    self.assertEqual("%08X" % got[0] if got else None, want[name], cue)
+                    seen += 1
+        self.assertTrue(seen, "no built discs found")
 
 
 if __name__ == "__main__":

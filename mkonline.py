@@ -121,6 +121,11 @@ GAMES = {
                   SB + ["--mailbox", "002E5DBC"], None, False),
 }
 
+# The lockstep discs' published match ids (games.json, sbhelper.py ROOM_GAME_IDS): mkdisc.py's default is a CRC over the
+# game's files, hooks included, so a hook rebuild would move the id. Change one only when the lockstep wire changes.
+MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SBDHL": "FE60B651", "SBTANK": "F3088D4F",
+             "SBWH4": "5AD43FB7"}
+
 
 def md5(path):
     h = hashlib.md5()
@@ -178,7 +183,8 @@ def make(name, cue, out, force=False):
             run("patches/" + script, cue, Path(tmp) / "p", "--hook", h, "--name", name,
                 *[e.format(lib=H2H_LIB) for e in extra])
             src = Path(tmp) / "p" / (name + ".cue")
-        run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args)
+        pin = ["--game-id", MATCH_IDS[name]] if name in MATCH_IDS and not PROBE else []
+        run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args, *pin)
         made = next((Path(tmp) / "d").glob("* SWITCHBOARD.cue"))
         made.rename(made.with_name(name + ".cue"))
         dest.parent.mkdir(parents=True, exist_ok=True)
