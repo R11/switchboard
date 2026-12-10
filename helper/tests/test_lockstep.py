@@ -1539,6 +1539,35 @@ class DelayLoop(unittest.TestCase):
         ls._on_bundle(p, struct.pack(">IIBB", 7, 11, 1, 2) + bytes(2) + struct.pack(">I", 9))   # an older host
         self.assertNotIn(11, ls.feed.pframe)
 
+    def test_a_lost_datagram_either_way_is_sent_again_on_the_next_resend(self):
+        """The lab lost every copy of a run and never asked again (aether-lab-mode bd2c4c2). Here the host's resend
+        starts at the seat's own `have`, and a seat's D_LS_IN carries every pad the host has not bundled."""
+        sent = []
+        p = type("P", (), {"hid": "S", "sess": True})()
+        L = type("L", (), {"peers": {"S": p, "H": p}, "_send": lambda self_, t, body, to: sent.append((t, body)),
+                           "clock": Clock()})()
+        host = sb.Lockstep.__new__(sb.Lockstep)
+        host.L, host.sid, host.width, host.recv, host.have = L, 7, 1, {"S": 1}, {"S": 0}
+        host.relay = r = sb.LsRelay(2, 2, Clock())
+        r.lined_up = True
+        for fr in range(2, 12):
+            r.put(0, fr, 0)
+            r.put(1, fr, 0)
+        r.emit()
+        host.have["S"] = 6                              # its last D_LS_IN: bundles 0-5 in; 6-11 went out and were lost
+        host._send_bundles("S", host.have["S"])
+        first, n = struct.unpack(">II", sent[-1][1][:8])[1], sent[-1][1][8]
+        self.assertEqual((sent[-1][0], first, n), (sb.D_LS_BUNDLE, 6, 6))
+        seat = sb.Lockstep.__new__(sb.Lockstep)
+        seat.L, seat.sid, seat.src, seat.width, seat.host_hid, seat.save_buf = L, 7, 1, 1, "H", None
+        seat.host_next, seat.host_pnext = 10, 8         # the host has bundled pad frames under 8
+        seat.inputs = {fr: 0x10 + fr for fr in range(6, 14)}    # the D_LS_IN with 8-13 was lost
+        seat.feed = sb.LsFeed(1, 2, 2, Clock())
+        seat._send_in()
+        t, body = sent[-1]
+        first, n = struct.unpack(">IBIIB", body[:14])[3:]
+        self.assertEqual((t, first, list(body[14:14 + n])), (sb.D_LS_IN, 8, [0x10 + fr for fr in range(8, 14)]))
+
     def test_a_seat_gone_solo_never_takes_the_hosts_bundles_again(self):
         ls = sb.Lockstep.__new__(sb.Lockstep)
         ls.host, ls.host_hid, ls.sid, ls.seats, ls.width, ls.delay = False, "H", 7, 2, 1, 2
@@ -2009,6 +2038,18 @@ class LowerRule(AdaptDelay):
         # bundle 0's own trip at the start)
         self.assertEqual(sim.trace[-1][0], 3)
         self.assertEqual(sum(sim.since(1)[-1][2]) - sum(sim.since(1)[0][2]), 0)
+
+    def test_a_lowering_makes_no_wait_of_its_own_and_is_never_put_back_on_a_steady_line(self):
+        """#20 P5: a 250 ms line from 19 frames. Every lowering's transition (the pad frames left out) must leave the
+        console its spare bundle: no wait after it, so nothing puts it back."""
+        cons = [dict(line=lambda n: 0.250, net=0.0, period=1 / 60.0, up=0.1),
+                dict(line=lambda n: 0.010, net=0.0035, period=1 / 60.0)]
+        sim = LoopSim(cons, delay=19).go(120)
+        delays = [d for d, _, _ in sim.trace]
+        first = next(i for i, d in enumerate(delays) if d < 19)
+        self.assertTrue(all(b <= a for a, b in zip(delays[first:], delays[first + 1:])), sorted(set(delays)))
+        self.assertLess(delays[-1], 19)
+        self.assertEqual(sim.stalls, [1, 1])            # bundle 0's own trip only
 
     def test_a_quiet_window_of_lead_never_lowers_under_a_consoles_ask(self):
         ls, clock = self.ls(12)
