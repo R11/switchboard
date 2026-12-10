@@ -583,9 +583,9 @@ class Feed(unittest.TestCase):
         self.assertEqual(sb.game_seats("DEATH TANK ZWEI"), (7, sb.K_LOCKSTEP, 2, 6))
 
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
-        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 8))    # starts at its fixed delay
-        self.assertEqual(sb.game_seats("", 0x5AD43FB7), (4, sb.K_LOCKSTEP, 2, 8))
-        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x5AD43FB7)), (8, 8))
+        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 7))    # starts at its fixed delay
+        self.assertEqual(sb.game_seats("", 0x5AD43FB7), (4, sb.K_LOCKSTEP, 2, 7))
+        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x5AD43FB7)), (7, 7))
         self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
         self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
@@ -2131,7 +2131,7 @@ class DelayModes(AdaptDelay):
             ls.game_fixed = sb.game_fixed_delay("WINTER HEAT 4P")
             self.mode(ls, m)
             r = ls.relay
-            self.assertEqual(r.delay_now(), 8, m)           # the start's delay is the game's
+            self.assertEqual(r.delay_now(), 7, m)           # the start's delay is the game's
             ls._adapt_delay()                               # no console has reported: nothing to do
             ls.links_of = {0: self.link(14, 1), 1: self.link(9, 1)}
             seen = set()
@@ -2146,13 +2146,13 @@ class DelayModes(AdaptDelay):
                 ls._adapt_delay()
                 r.changed = r.next = 100 * step
                 seen.add(r.delay_now())
-            self.assertEqual(seen, {8}, m)
+            self.assertEqual(seen, {7}, m)
             self.assertEqual((r.repeat, r.lower, r.breaks, ls.fixed), (0, 0, 0, None), m)
             for m2 in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):     # the host changes the mode mid-game
                 self.mode(ls, m2)
                 self.wait(ls, 0, 25, 9000)
                 ls._adapt_delay()
-                self.assertEqual((r.delay_now(), r.breaks), (8, 0), (m, m2))
+                self.assertEqual((r.delay_now(), r.breaks), (7, 0), (m, m2))
 
     def test_a_game_delay_a_start_disagrees_with_is_made_the_games_at_once(self):
         ls, clock = self.ls(6)                          # an older room host's start
