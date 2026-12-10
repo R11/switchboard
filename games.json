@@ -2,7 +2,7 @@
   "schema": 2,
   "switchboard": {
     "version": "261204",
-    "commit": "835abee"
+    "commit": "9b34645"
   },
   "discs": [
     {
@@ -162,8 +162,8 @@
         "image": "Saturn Bomberman (USA) (1S), Redump",
         "track01_md5": "b0911243c1b96bdab6ecb5a641e81b4b"
       },
-      "track01_md5": "fd1e81f687233f9eeb07a69cd93de3f0",
-      "track01_md5_aether": "adce5b283136b424df3bdb1bdf31cd69"
+      "track01_md5": "6a28a72c5de3294f96c89ada9c3b3bf5",
+      "track01_md5_aether": "e363cf35624c3722a07d4b51072eeb0a"
     },
     {
       "disc": "SBGH",
@@ -210,8 +210,8 @@
         "image": "Die Hard Arcade (USA), retail",
         "track01_md5": "cf92e7e4283e4b00a74855d5ec98a35f"
       },
-      "track01_md5": "41aefa1c91a270625a297c8d2c899f52",
-      "track01_md5_aether": "1f6650f85ed52823f249049a0c9942d8"
+      "track01_md5": "5cfbc5cd920e7d20b25d582d91c55440",
+      "track01_md5_aether": "5f08a12d603f04f4625225ef10895012"
     },
     {
       "disc": "SBTANK",
@@ -243,8 +243,8 @@
         "image": "Winter Heat (USA), retail",
         "track01_md5": "3a10f37b8fec880a0981868242809b28"
       },
-      "track01_md5": "ad373151ac434d44942dddb8cbc3386b",
-      "track01_md5_aether": "185be4048f675e4116336804c87d8a44"
+      "track01_md5": "165ed6e1ca18fe343d9d66212270aefc",
+      "track01_md5_aether": "7f09a4ff1abf8a45065e5525b707f0db"
     },
     {
       "disc": "SBLOBBY",
@@ -269,8 +269,8 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "2f0752d04176c953ea25b6aa7c8d00ce",
-      "track01_md5_aether": "2f0752d04176c953ea25b6aa7c8d00ce"
+      "track01_md5": "8c1c4c5f7fe19716371ea21f888c03ec",
+      "track01_md5_aether": "8c1c4c5f7fe19716371ea21f888c03ec"
     }
   ]
 }
