@@ -317,6 +317,8 @@ LS_UPK = 5                  # a v2 hook sends an unchanged pad every LS_UPK runs
 LS_START_S = 0.5
 LS_KEEP = 256               # bundles kept for go-back and late seats
 LS_REPORT_S = 10.0
+EDGE_STALL_S = 2.0          # --sync edge: a release that waits this long says which frame and which seats (#20 freeze)
+EDGE_DROP_LOG_S = 10.0      # ... a D_LS_EDGE _on_edge drops: logged at most this often per sender, the rest counted
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
 EDGE_Q = 0.995              # --sync edge (#20): the delay is this quantile of a press's whole path (R11, A2)
 EDGE_FIELD_S = 1 / 59.825   # ... in the Saturn's measured fields (S0FF11EF: ~1,916 ppm slow of the nominal 59.94 Hz)
@@ -3968,6 +3970,7 @@ class EdgeSession:
         self.cap = None                             # the lockstep host's stop frame: the horizon goes no further
         self.next_rel = 0
         self.sent_upto, self.sent_t, self.sent_sched = -1, -1e9, 0
+        self.rx_size = {}                           # helper seat -> its last D_LS_EDGE's size (diagnostics)
 
     # -- the delay schedule
     def _timeline(self, s):
@@ -4131,6 +4134,7 @@ class EdgeSession:
         m = edge_unpack(data, self.seats, self.width)
         s = m["seat"]
         self.heard[s] = now
+        self.rx_size[s] = len(data)
         for i, p in enumerate(m["pads"] if s < self.seats else ()):
             self._put(s, m["first"] + i, p)
         for rs, rf, rp in m["relay"]:
@@ -4150,6 +4154,15 @@ class EdgeSession:
             if len(self.sched) >= m["nsched"] and m["horizon"] > self.horizon:
                 self.horizon = m["horizon"]
         self._decide()
+
+    def waiting(self):
+        """(the next frame to release, the seats whose pad for it is not in), or (it, None) when it is at or past the
+        lockstep host's horizon (or the stop frame): what a stalled release waits on."""
+        f = self.next_rel
+        lim = self.horizon if self.cap is None else min(self.horizon, self.cap)
+        if f >= lim:
+            return f, None
+        return f, [s for s in range(self.seats) if not self.dropped(f, s) and f not in self.pads[s]]
 
     # -- our Saturn
     def release(self):
@@ -4314,6 +4327,9 @@ class Lockstep:
     def _reset(self):
         self.sid = None
         self.edge = None                # --sync edge: this session's EdgeSession (None: the host bundles, as ever)
+        self.edge_drops = {}            # ... a peer's name -> [when its last drop was logged, drops not logged since]
+        self.edge_wait = None           # ... [the frame release waits at, since when, when last said]
+        self.next_edge_report = 0.0     # ... the next edge state line
         self.edge_delay = None          # ... our seat's path budget (EdgeDelay)
         self.edge_seats = None          # ... the host's per-seat delays (EdgeSeats)
         self.edge_budget_t = 0.0
@@ -5193,6 +5209,59 @@ class Lockstep:
         for f, row in e.release():
             self.feed.add(f, ls_row(list(row), self.width), f)
         self.pump()
+        self._edge_watch(now)
+        if now >= self.next_edge_report:
+            self.next_edge_report = now + LS_REPORT_S
+            log.info("lockstep %08X: %s", self.sid, self.edge_text(now))
+
+    def _edge_name(self, s):
+        return "P%d %s" % (s + 1, self._src_name(s)) if s < self.seats else "W%d %s" % (s - self.seats + 1,
+                                                                                        self._src_name(s))
+
+    def edge_text(self, now):
+        """--sync edge's state (the periodic line and `ctl edge`): ours, what we hold of each seat, each peer's."""
+        e = self.edge
+        held = " ".join("P%d %d" % (s + 1, e.have[s]) for s in range(e.seats))
+        peers = []
+        for s in sorted(e.peer_have):
+            heard = e.heard.get(s)
+            peers.append("%s has %s, heard %s, last %s B" % (
+                self._edge_name(s), "/".join(str(x) for x in e.peer_have[s]),
+                "%.1f s ago" % (now - heard) if heard is not None else "never", e.rx_size.get(s, "-")))
+        drops = ", ".join("%s %d" % (n, d[2]) for n, d in sorted(self.edge_drops.items())) or "none"
+        return ("edge state: seat %s, decided %d, released to %d, horizon %d%s; held %s; peers: %s; dropped: %s" % (
+            e.seat + 1 if e.seat < e.seats else "none (watching)", e.decided, e.next_rel - 1, e.horizon,
+            "" if e.cap is None else ", stop frame %d" % e.cap, held, "; ".join(peers) or "none heard", drops))
+
+    def _edge_watch(self, now):
+        """A release that waits over EDGE_STALL_S: its frame and the seats it lacks (again each LS_REPORT_S)."""
+        f, missing = self.edge.waiting()
+        w = self.edge_wait
+        if w is None or w[0] != f:
+            self.edge_wait = [f, now, None]
+            return
+        if self.edge.cap is not None and f >= self.edge.cap:
+            return                      # the stop frame: no frame past it is meant to come
+        if now - w[1] >= EDGE_STALL_S and (w[2] is None or now - w[2] >= LS_REPORT_S):
+            w[2] = now
+            if missing is None:
+                who = "the lockstep host's horizon %d" % self.edge.horizon
+            else:
+                who = ", ".join("seat %d (%s)" % (s + 1, self._src_name(s)) for s in missing) or "nothing"
+            log.info("lockstep %08X: release stalled at frame %d waiting on %s for %.1f s", self.sid, f, who, now - w[1])
+
+    def _edge_dropped(self, p, body, err):
+        """A D_LS_EDGE of our session that edge_unpack refused: logged (rate-limited per sender), never silent."""
+        now, name = self.L.clock(), p.name if p is not None else "?"
+        d = self.edge_drops.setdefault(name, [None, 0, 0])      # last logged, not logged since, total
+        d[2] += 1
+        if d[0] is not None and now - d[0] < EDGE_DROP_LOG_S:
+            d[1] += 1
+            return
+        more = " (%d more dropped since)" % d[1] if d[1] else ""
+        d[0], d[1] = now, 0
+        log.info("lockstep %08X: dropped a D_LS_EDGE from %s: %s %s (%d B, first %s)%s", self.sid, name,
+                 type(err).__name__, err, len(body) - 4, body[4:20].hex(), more)
 
     def _on_edge(self, p, body):
         if self.edge is None or len(body) < 4 or struct.unpack(">I", body[:4])[0] != self.sid:
@@ -5201,7 +5270,8 @@ class Lockstep:
             self.acked.add(p.hid)       # it took our START
         try:
             self.edge.receive(body[4:], self.L.clock())
-        except (struct.error, IndexError, ValueError):
+        except (struct.error, IndexError, ValueError) as err:
+            self._edge_dropped(p, body, err)
             return
         self._edge_tick(self.L.clock())
 
@@ -10738,6 +10808,12 @@ class DebugRemote:
         cmd, args, mode, h = words[0].lower(), words[1:], self._mode(), self.h
         if cmd == "status":
             return self.status()
+        if cmd == "edge":
+            ls = self._lockstep()
+            if ls is None or ls.edge is None or ls.sid is None:
+                return "error: no --sync edge game on this helper"
+            return "ok edge %08X\n%s" % (ls.sid, ls.edge_text(self.clock() if hasattr(self, "clock") else
+                                                                time.monotonic()).replace("; ", "\n"))
         if cmd not in ("pad", "load", "menu"):
             return "error: unknown command %r (status, pad BUTTONS [FIELDS], load DISC, menu, note TEXT)" % cmd
         if mode is None:
