@@ -115,6 +115,7 @@ class Install(Base):
             self.assertEqual(self.read(p), b, p)
         self.assertEqual(self.journal()["state"], "installed")
         self.assertIn("restore", self.out)
+        self.assertIn("this can take a while", self.out)       # the card-wide scan never looks like a hang
 
     def test_files_it_replaces_are_kept_beside_them_by_rename(self):
         self.put(os.path.join(self.card, "autoboot.iso"), b"RINGS")

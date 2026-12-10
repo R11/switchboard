@@ -2,7 +2,8 @@
 """Builds the test kit's card zip: sbtest-card/ with cardkit.py, README.txt, MANIFEST.json (every file's md5 and size,
 the pins, the discs' match ids) and payload/ (the card's files as they go on it).
   python3 mkkit.py OUT.zip --aether BUILD --disc DIR [--disc DIR ...] [--spec kit.json]
-BUILD is an Aether card build: autoboot.iso and aether/ (no menu.bin). Each DIR is one pinned disc folder (its name is
+BUILD is an Aether card build: autoboot.iso and aether/ (no menu.bin; aether/MUSIC, SAVES, trip and the files Aether
+rewrites itself are left out). Each DIR is one pinned disc folder (its name is
 the disc's, e.g. SBWH4P), copied to AetherOnlineGames/<name>/; its Track 01 must have kit.json's md5. aether/DEBUG.INI
 (Aether online at boot, remote pad) is added. A PLACEHOLDER in kit.json goes into the zip, and cardkit refuses it."""
 
@@ -13,9 +14,17 @@ import os
 import sys
 import zipfile
 
+from cardkit import SNAPSHOT
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = "sbtest-card"
 PH = "PLACEHOLDER"
+# never in a kit: the 1 GB music, saves, and the files Aether rewrites itself (they stay the tester's)
+SKIP_DIRS = ("aether/MUSIC/", "aether/SAVES/", "aether/trip/")
+
+
+def skipped(rel):
+    return rel in SNAPSHOT or rel.endswith(".NEW") or rel.startswith(SKIP_DIRS)
 
 
 def md5(b):
@@ -36,7 +45,7 @@ def payload(aether, discs, spec):
     for rel, p in walk(aether):
         if rel.lower() == "menu.bin":
             raise ValueError("%s has a menu.bin: the kit never writes one" % aether)
-        if rel == "autoboot.iso" or rel.startswith("aether/"):
+        if (rel == "autoboot.iso" or rel.startswith("aether/")) and not skipped(rel):
             with open(p, "rb") as f:
                 out[rel] = f.read()
     if "autoboot.iso" not in out:

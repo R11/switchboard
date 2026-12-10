@@ -4,7 +4,11 @@ file the kit runs. The helper files come from the session's pin; dreampi_testkit
 (the kit's own, until both are on one).
   mkmanifest_testkit.py SCRIPT --repo DIR --pin SHA [--kit-pin SHA] [--check]     from git, at those commits
   mkmanifest_testkit.py SCRIPT --dir DIR --commit LABEL [--check]                 from a folder laid out as the repo
---check exits 1 (and changes nothing) when the block differs from what would be written."""
+--check exits 1 (and changes nothing) when the block differs from what would be written.
+Pinning: dreampi_answer.py and dreampi_lab.py always come from the same --pin, because they are a pair (PR #44's
+V32B answer must meet a dreampi_lab.py that sets _sb_lab_setup, or a live lab setup gets AT+MS appended). Before
+publishing a pin, copy that pin's two files over a checkout of --kit-pin and run helper/tests/test_dreampi_testkit.py
+(and helper/tests/py27_testkit.sh against a DreamPi's netlink.py)."""
 
 import argparse
 import hashlib

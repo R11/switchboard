@@ -336,6 +336,12 @@ class Run(unittest.TestCase):
         self.assertIn("netlink_server", p.stderr)
         self.assertIsNone(self.ran())
 
+    def test_check_mode_never_runs_dreampi_even_when_netlink_imports_it(self):
+        importing = "try:\n    import dreampi\nexcept ImportError:\n    pass\n" + GOOD_NETLINK   # as netlink.py:42 does
+        p = self.run_kit(importing, "--check")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIsNone(self.ran())
+
     def test_check_mode_says_yes_or_no_and_never_runs_dreampi(self):
         self.assertEqual(self.run_kit(GOOD_NETLINK, "--check").returncode, 0)
         self.assertIsNone(self.ran())

@@ -121,6 +121,8 @@ def _patch(m):
 def main(argv):
     if argv == ["--check"]:
         sys.path.insert(0, os.path.dirname(os.path.realpath(dreampi_answer.DREAMPI)))
+        import types
+        sys.modules.setdefault("dreampi", types.ModuleType("dreampi"))  # netlink imports it: never run DreamPi here
         import netlink
         why = check(netlink)
         if why:

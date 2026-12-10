@@ -16,8 +16,8 @@ A. THE SD CARD  (on your PC or Mac)
 
 B. THE DREAMPI  (from the same Terminal or PowerShell)
  1. ssh pi@dreampi.local          (or pi@ the DreamPi's address; your DreamPi password)
- 2. curl -fsSLO https://raw.githubusercontent.com/R11/switchboard/<PIN>/helper/lab/sbtest.sh
- 3. sudo sh sbtest.sh start 4      (4 = it stops by itself after 4 hours; at most 12)
+ 2. Then this one line (4 = it stops by itself after 4 hours; at most 12):
+        curl -fsSLO https://raw.githubusercontent.com/R11/switchboard/<PIN>/helper/lab/sbtest.sh && sudo sh sbtest.sh start 4
     The last line says "sbtest: running until HH:MM".
 
 C. PLAY

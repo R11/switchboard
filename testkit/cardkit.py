@@ -200,6 +200,7 @@ def install(card, kit, ask=input, stamp=None):
     menu = at(card, "menu.bin")
     menu_before = md5_of(menu) if os.path.isfile(menu) else None
     stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+    say("scanning the card for saves and launch files first (this can take a while on a full card)")
     os.makedirs(at(card, KIT_DIR), exist_ok=True)
     old = at(card, JOURNAL)
     if os.path.exists(old):

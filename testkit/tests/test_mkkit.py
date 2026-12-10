@@ -82,6 +82,18 @@ class Kit(unittest.TestCase):
         self.assertEqual(m["pins"], {"switchboard": "abc1234", "aether": "def5678"})
         self.assertEqual(m["discs"]["SBWH4P"]["match_id"], "7DCCCA07")
 
+    def test_music_saves_and_aethers_own_state_files_stay_out_of_the_zip(self):
+        for rel in ("aether/MUSIC/BGM.MUS", "aether/SAVES/X/A.BUP", "aether/SETTINGS.INI", "aether/LIBRARY.IDX",
+                    "aether/trip/AETHER.TRP", "aether/LIBRARY.IDX.NEW"):
+            self.put(self.aether, rel, b"x")
+        self.assertEqual(self.build(), 0, self.log)
+        files = self.manifest()["files"]
+        self.assertFalse([r for r in files if "MUSIC" in r or "SAVES" in r or "trip/" in r], sorted(files))
+        self.assertNotIn("aether/SETTINGS.INI", files)
+        self.assertNotIn("aether/LIBRARY.IDX", files)
+        self.assertNotIn("aether/LIBRARY.IDX.NEW", files)
+        self.assertIn("aether/LAUNCHER.BIN", files)
+
     def test_a_disc_whose_track_01_is_not_the_pinned_one_is_refused(self):
         self.put(self.disc, "SBWH4P SWITCHBOARD (Track 01).bin", b"another build")
         self.assertEqual(self.build(), 1)
