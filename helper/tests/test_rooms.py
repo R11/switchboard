@@ -226,7 +226,8 @@ class DelayMode(Rooms):
 
     def test_a_game_with_its_own_delay_starts_at_it_whatever_the_rooms_mode(self):
         a, b = self.started(WH4, "WINTER HEAT 4P")
-        self.assertEqual((a.ls.delay, b.ls.delay, a.ls.game_fixed, a.ls.relay.delay_now()), (7, 7, 7, 7))
+        d = sb.ROOM_FIXED_DELAY["WINTER HEAT 4P"]          # the table, not a copy of it: 10 -> 8 -> 7 broke the copy
+        self.assertEqual((a.ls.delay, b.ls.delay, a.ls.game_fixed, a.ls.relay.delay_now()), (d, d, d, d))
         self.assertEqual(a.ls.relay.breaks, 0)                              # Breaks is not acted on
 
     def test_a_game_without_its_own_delay_follows_the_rooms_mode(self):

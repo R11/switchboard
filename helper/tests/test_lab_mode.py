@@ -1880,15 +1880,16 @@ class Peers(LabCase):
         seat = lab_seats.seat_step(None, SES, "typical", 18000)
         plan = lambda: [ls.Step("S0 IDENT", 0, lw.P_IDENT), seat]          # noqa: E731
         a, b = self.pair(plan(), traces=os.path.join(self.tmp, "traces"))
-        longest = {}
+        longest, wall = {}, {}          # a pass's own CPU time (its work) and its wall time (work, waits, preemption)
         for x in (a, b):
             def timed(f=x.srv.step, who=x.name):
                 def g(*k, **kw):
-                    t = time.perf_counter()
+                    t, c = time.perf_counter(), time.thread_time()
                     try:
                         return f(*k, **kw)
                     finally:
-                        longest[who] = max(longest.get(who, 0.0), time.perf_counter() - t)
+                        longest[who] = max(longest.get(who, 0.0), time.thread_time() - c)
+                        wall[who] = max(wall.get(who, 0.0), time.perf_counter() - t)
                 return g
             x.srv.step = timed()
         raw = lambda x: x.lab.session and x.lab.session.run and x.lab.session.run.state == "raw"   # noqa: E731
@@ -1898,7 +1899,10 @@ class Peers(LabCase):
             st = x.lab.seats.st
             self.assertIsNotNone(st, x.name)
             self.assertGreater(st["next_run"], 200, x.name)
-        self.assertLess(max(longest.values()), 0.06, longest)
+        # the work a pass does stays a slice (WARM_SLICE_S); wall time only bounds a blocking read: a busy host's
+        # scheduler can hold a pass for longer than 0.06 s (measured: 4 of 10 runs at 36 busy loops on 12 CPUs)
+        self.assertLess(max(longest.values()), 0.06, (longest, wall))
+        self.assertLess(max(wall.values()), 0.5, (longest, wall))
 
     def test_a_sync_step_waits_for_a_lab_peer_still_in_an_earlier_step(self):
         """Step 2's short smoke: A's console at ~36 fields/s took 80 s longer than B's over S1's 10,800-field line, so
