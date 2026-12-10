@@ -379,7 +379,7 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
-ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 10}
+ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 8}
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
                  0xFE60B651: "DIE HARD ARCADE 2P", 0xF3088D4F: "DEATH TANK ZWEI", 0x5AD43FB7: "WINTER HEAT 4P"}
