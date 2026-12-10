@@ -2,7 +2,7 @@
   "schema": 2,
   "switchboard": {
     "version": "261204",
-    "commit": "47bdadc"
+    "commit": "3eb92b7"
   },
   "discs": [
     {
@@ -162,8 +162,8 @@
         "image": "Saturn Bomberman (USA) (1S), Redump",
         "track01_md5": "b0911243c1b96bdab6ecb5a641e81b4b"
       },
-      "track01_md5": "4f56c7249320f93fc8fd2138c3793727",
-      "track01_md5_aether": "e43f262de6936a0a08662f8f270478fa"
+      "track01_md5": "33f83399fce50b0aedbf820ca3da956d",
+      "track01_md5_aether": "974c54c309ce01b697c5017718a4b211"
     },
     {
       "disc": "SBGH",
@@ -210,8 +210,8 @@
         "image": "Die Hard Arcade (USA), retail",
         "track01_md5": "cf92e7e4283e4b00a74855d5ec98a35f"
       },
-      "track01_md5": "090589136e20ddca117c79c8e699a68c",
-      "track01_md5_aether": "009926370d27c5a4d977efaa44772737"
+      "track01_md5": "44b1ed99c8f8350f4d523ce71c9bfd9c",
+      "track01_md5_aether": "34da41e71c8832aa03bcb51634fce0f1"
     },
     {
       "disc": "SBTANK",
@@ -243,8 +243,8 @@
         "image": "Winter Heat (USA), retail",
         "track01_md5": "3a10f37b8fec880a0981868242809b28"
       },
-      "track01_md5": "e6daf330afee1291a870198c66a25b2a",
-      "track01_md5_aether": "4b1325e159367c118ff2c37c7a86c382"
+      "track01_md5": "3b68b24ad9b581d96a1dca94bee8854a",
+      "track01_md5_aether": "ed0b5f2a7d14176d07eee00d229fdde4"
     },
     {
       "disc": "SBLOBBY",
@@ -256,8 +256,8 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "e2caa671bc7226cfa739b79ff3ac4b28",
-      "track01_md5_aether": "e2caa671bc7226cfa739b79ff3ac4b28"
+      "track01_md5": "e2dcecd11fe56689e552032270b7afc7",
+      "track01_md5_aether": "e2dcecd11fe56689e552032270b7afc7"
     },
     {
       "disc": "SBLINK",
@@ -269,8 +269,8 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "30bb7fa56eb33fb6aa44522afa899544",
-      "track01_md5_aether": "30bb7fa56eb33fb6aa44522afa899544"
+      "track01_md5": "3e79ad7f2492e9212220fb7fec18ea8f",
+      "track01_md5_aether": "3e79ad7f2492e9212220fb7fec18ea8f"
     }
   ]
 }
