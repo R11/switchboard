@@ -78,6 +78,12 @@ results = [call("7926", Ser("\r\nCONNECT\r\n", 13)), call("7926", Ser("\r\nNO CA
 print("python %d.%d: 7926 connect %s, no carrier %s, silent %s; 199410 (DreamPi's own) %s" % (
     sys.version_info[0], sys.version_info[1], results[0], results[1], results[2], results[3]))
 assert results == [(True, 13.0), (False, 24.8), (False, 26.0), (False, 60.0)], results
+ser = Ser("\r\nOK\r\n\r\nCONNECT\r\n", 0)
+r = call("7926", ser)
+other = Ser("\r\nOK\r\n", 0)
+call("199410", other)
+print("python %d.%d: 7926 %s, sent %r; 199410 sent %r" % (sys.version_info[0], sys.version_info[1], r, ser.tx, other.tx))
+assert r[0] is True and ser.tx == "AT+MS=V32B\r\nATA\r\n" and other.tx == "", (r, ser.tx, other.tx)
 
 import json, os, tempfile
 d = tempfile.mkdtemp()

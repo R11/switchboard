@@ -139,7 +139,20 @@ class Core(unittest.TestCase):
         self.wrap(m)
         port = Port()
         m.Netlink(port, "7926").modem_answer()
-        self.assertEqual([b.strip() for b in port.tx], [b"ATA"])
+        self.assertEqual([b.strip() for b in port.tx], [b"AT+MS=" + dreampi_answer.MS.encode("ascii"), b"ATA"])
+
+    def test_a_live_setup_replaces_the_default_modulation(self):
+        self.write_ctl()
+        m = upstream()
+        self.wrap(m)
+        port = Port()
+        n = m.Netlink(port, "7926")
+        n.modem_answer()
+        self.assertEqual([b.strip() for b in port.tx], [b"AT\\N0", b"AT%C0", b"ATA"])
+        os.remove(self.ctl)
+        port.tx = []
+        n.modem_answer()
+        self.assertEqual([b.strip() for b in port.tx], [b"AT+MS=" + dreampi_answer.MS.encode("ascii"), b"ATA"])
 
     def test_expired_control_is_ignored(self):
         self.write_ctl(deadline=self.clock.t - 1)
@@ -147,7 +160,7 @@ class Core(unittest.TestCase):
         self.wrap(m)
         port = Port()
         m.Netlink(port, "7926").modem_answer()
-        self.assertEqual([b.strip() for b in port.tx], [b"ATA"])
+        self.assertEqual([b.strip() for b in port.tx], [b"AT+MS=" + dreampi_answer.MS.encode("ascii"), b"ATA"])
 
     def test_other_dial_codes_are_untouched(self):
         self.write_ctl()

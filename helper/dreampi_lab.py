@@ -138,6 +138,7 @@ def patch_lab(mod, ctl_path=CTL, out_path=OUT, clock=time.time, sleep=time.sleep
 
     def modem_answer(self):
         c = read_control(ctl_path, clock(), uid) if getattr(self, "dial_string", None) in dreampi_answer.CODES else None
+        self._sb_lab_setup = c is not None
         if c is not None:
             self._sb_lab = c                        # set first: whatever part of the setup went through, reset undoes
             try:
