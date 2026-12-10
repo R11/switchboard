@@ -438,6 +438,31 @@ class Settings(Base):
         self.assertEqual(snapshot(self.card), before)
 
 
+class OnlineIni(Base):
+    """A friend's card goes online through Aether's own "Go online at start"; the tester's own Online settings come
+    back at restore, like SETTINGS.INI."""
+
+    def setUp(self):
+        super().setUp()
+        b = b"at_start=1\npop_all=0\n"
+        self.put(os.path.join(self.kit, "payload", "aether", "ONLINE.INI"), b)
+        self.manifest["files"]["aether/ONLINE.INI"] = {"md5": md5(b), "size": len(b)}
+        del self.manifest["files"]["aether/DEBUG.INI"]
+        os.remove(os.path.join(self.kit, "payload", "aether", "DEBUG.INI"))
+        self.write_manifest()
+
+    def test_the_testers_online_settings_come_back(self):
+        self.put(os.path.join(self.card, "aether", "ONLINE.INI"), b"at_start=0\npop_all=1\n")
+        before = snapshot(self.card)
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertEqual(self.read("aether/ONLINE.INI"), b"at_start=1\npop_all=0\n")
+        self.assertFalse(os.path.exists(os.path.join(self.card, "aether", "DEBUG.INI")))
+        self.put(os.path.join(self.card, "aether", "ONLINE.INI"), b"at_start=1\npop_all=0\nret=1\n")  # a room's game
+        self.assertEqual(self.restore(), 0, self.out)
+        self.assertEqual(self.read("aether/ONLINE.INI"), b"at_start=0\npop_all=1\n")
+        self.assertEqual(snapshot(self.card), before)
+
+
 class Verify(Base):
     def test_verify_says_whether_the_kit_is_intact(self):
         self.assertEqual(cardkit.verify(self.card), 2)

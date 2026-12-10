@@ -78,7 +78,7 @@ class Kit(unittest.TestCase):
         self.assertIn("sbtest-card/cardkit.py", names)
         self.assertIn("sbtest-card/README.txt", names)
         self.assertEqual(set(m["files"]), {"autoboot.iso", "aether/LAUNCHER.BIN", "aether/ONLINE.IDX",
-                                           "aether/DEBUG.INI", "aether/SETTINGS.INI",
+                                           "aether/ONLINE.INI", "aether/SETTINGS.INI",
                                            "AetherOnlineGames/SBWH4P/SBWH4P.cue",
                                            "AetherOnlineGames/SBWH4P/SBWH4P SWITCHBOARD (Track 01).bin",
                                            "AetherOnlineGames/SBWH4P/Winter Heat (USA) (Track 02).bin",
@@ -105,6 +105,23 @@ class Kit(unittest.TestCase):
             ini = z.read("sbtest-card/payload/aether/SETTINGS.INI").decode().splitlines()
         self.assertIn("saves=off", ini)
         self.assertIn("saves_first=share", ini)       # explicit: without it Aether reads saves as on (settings.c:162)
+
+    def test_a_friends_card_goes_online_by_aethers_own_setting_without_debug_ini(self):
+        self.put(self.aether, "aether/ONLINE.INI", b"at_start=0\npop_all=1\n")   # a build's own never ships
+        self.assertEqual(self.build(), 0, self.log)
+        with zipfile.ZipFile(self.out) as z:
+            names = z.namelist()
+            ini = z.read("sbtest-card/payload/aether/ONLINE.INI")
+        self.assertNotIn("sbtest-card/payload/aether/DEBUG.INI", names)
+        self.assertEqual(ini, b"at_start=1\npop_all=0\n")      # "Go online at start" (onnet.c prefs_save layout)
+        self.assertFalse(self.manifest().get("debug"))
+
+    def test_our_own_consoles_kit_adds_debug_ini_for_the_remote_pad(self):
+        self.assertEqual(self.build("--debug"), 0, self.log)
+        files = self.manifest()["files"]
+        self.assertIn("aether/DEBUG.INI", files)
+        self.assertIn("aether/ONLINE.INI", files)
+        self.assertTrue(self.manifest()["debug"])
 
     def test_a_disc_whose_track_01_is_not_the_pinned_one_is_refused(self):
         self.put(self.disc, "SBWH4P SWITCHBOARD (Track 01).bin", b"another build")

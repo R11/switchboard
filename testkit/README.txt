@@ -21,8 +21,8 @@ B. THE DREAMPI  (from the same Terminal or PowerShell)
     The last line says "sbtest: running until HH:MM".
 
 C. PLAY
- Put the card in the Satiator and turn the Saturn on. Aether goes online by itself (it calls
- 7926 through your DreamPi; you never dial). Meet us in room <ROOM> at the agreed time.
+ Put the card in the Satiator and turn the Saturn on. Aether goes online by itself (its
+ "Go online at start" setting is on; it calls 7926 through your DreamPi; you never dial). Meet us in room <ROOM> at the agreed time.
 
 D. AFTERWARDS  (in this order)
  1. Turn the Saturn off.
@@ -40,9 +40,8 @@ netlink_config.ini is never written by the kit (DreamPi itself may refresh it fr
 starts, as on any reboot); every other dial code (Dreamcast, classic NetLink and XBAND, homebrew
 numbers); your Satiator's menu.bin; and your saves (any save made during the test stays on the card).
 THE TEST CARD runs with Aether's per-game saves off, so your Saturn's own save memory is left alone;
-restore puts your own Aether settings back.
-WHILE THE TEST CARD IS IN: anyone on your home network can open http://dreampi.local:7926/ and
-press buttons on your Saturn. Restoring the card ends that.
+restore puts your own Aether settings and Online settings back.
+WHILE THE TEST RUNS: http://dreampi.local:7926/ on your home network shows the lobby and rooms.
 THE TEST GAMES are for this test only: restore takes them off the card.
 PROBLEMS: "sudo sh sbtest.sh status" shows what is running. Restarting the DreamPi always puts
 it back to normal. "python3 cardkit.py verify ..." checks the kit on the card.

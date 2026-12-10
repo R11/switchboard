@@ -8,8 +8,9 @@ rewrites itself are left out). Each DIR is one pinned disc folder, copied whole 
 defaults to the folder's own name and must be one of kit.json's discs); exactly one (Track 01) file, with kit.json's
 md5. --data DIR adds Aether's generic files (GAMES.DB, VRTILES.BIN, LOADBG.BIN, TERMS.TXT) for a card that has no
 Aether yet; never a card's own ART.PAK or the music. --online-idx FILE: its lines for exactly the kit's discs become
-aether/ONLINE.IDX (a disc without a line is refused). aether/DEBUG.INI (Aether online at boot, remote pad) and
-aether/SETTINGS.INI (per-game saves off) are added. A PLACEHOLDER in kit.json goes into the zip, and cardkit refuses it."""
+aether/ONLINE.IDX (a disc without a line is refused). aether/ONLINE.INI ("Go online at start") and aether/SETTINGS.INI
+(per-game saves off) are added; aether/DEBUG.INI (unbounded redial, the helper's remote pad) only with --debug, for our
+own consoles, never a friend's. A PLACEHOLDER in kit.json goes into the zip, and cardkit refuses it."""
 
 import argparse
 import hashlib
@@ -30,6 +31,10 @@ SKIP_DIRS = ("aether/MUSIC/", "aether/SAVES/", "aether/trip/")
 # swapped; saves_first is explicit because without it Aether reads saves as on (R11/Aether menu/src/settings.c:162-166).
 # cardkit backs up the tester's own SETTINGS.INI and restore puts it back.
 SETTINGS = b"saves=off\nsaves_first=share\n"
+# a friend's card goes online through Aether's own "Go online at start" (ONLINE.INI at_start=1, the layout of
+# R11/Aether menu/app/onnet.c prefs_save); cardkit keeps the tester's own aside and puts it back. DEBUG.INI (online at
+# boot with unbounded redial, and the helper's remote pad merged into pad 1) only with --debug, for our own consoles.
+ONLINE_INI = b"at_start=1\npop_all=0\n"
 DATA_FILES = ("GAMES.DB", "VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT")
 DEFAULT_URL = "https://raw.githubusercontent.com/R11/switchboard/<PIN>/helper/lab/sbtest.sh"
 
@@ -60,7 +65,7 @@ def disc_arg(arg):
     return d, name or os.path.basename(os.path.normpath(d))
 
 
-def payload(aether, discs, spec, data=None, online_idx=None):
+def payload(aether, discs, spec, data=None, online_idx=None, debug=False):
     """rel -> a source path, or bytes; raises ValueError."""
     out = {}
     for rel, p in walk(aether):
@@ -74,7 +79,9 @@ def payload(aether, discs, spec, data=None, online_idx=None):
         for n in DATA_FILES:
             if os.path.isfile(os.path.join(data, n)):
                 out["aether/" + n] = os.path.join(data, n)
-    out["aether/DEBUG.INI"] = b""
+    if debug:
+        out["aether/DEBUG.INI"] = b""
+    out["aether/ONLINE.INI"] = ONLINE_INI
     out["aether/SETTINGS.INI"] = SETTINGS
     names = []
     for arg in discs:
@@ -125,11 +132,12 @@ def main(argv):
     ap.add_argument("--data")
     ap.add_argument("--online-idx")
     ap.add_argument("--spec", default=os.path.join(HERE, "kit.json"))
+    ap.add_argument("--debug", action="store_true", help="our own consoles only: add aether/DEBUG.INI (remote pad)")
     a = ap.parse_args(argv)
     with open(a.spec) as f:
         spec = json.load(f)
     try:
-        files, names = payload(a.aether, a.disc, spec, a.data, a.online_idx)
+        files, names = payload(a.aether, a.disc, spec, a.data, a.online_idx, a.debug)
     except (OSError, ValueError) as e:
         print("mkkit: %s; no zip written" % e)
         return 1
@@ -138,7 +146,7 @@ def main(argv):
         b = src if isinstance(src, bytes) else None
         sums[rel] = {"md5": hashlib.md5(b).hexdigest() if b is not None else md5_file(src),
                      "size": len(b) if b is not None else os.path.getsize(src)}
-    manifest = {"format": 1, "pins": {"switchboard": spec["switchboard_pin"], "aether": spec["aether_pin"]},
+    manifest = {"format": 1, "debug": a.debug, "pins": {"switchboard": spec["switchboard_pin"], "aether": spec["aether_pin"]},
                 "discs": dict((n, {"match_id": spec["discs"][n]["match_id"]}) for n in names), "files": sums}
     if PH in json.dumps(manifest):
         print("mkkit: kit.json still has PLACEHOLDERs: this zip is for testing the kit only; cardkit refuses it")
