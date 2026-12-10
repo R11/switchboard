@@ -38,12 +38,35 @@ from . import lines as Lmod
 from . import wire
 from .metrics import Downlink, Metrics, ceil_fields
 from .pads import SYNC
-from .session import FIELD_HZ, T0
+from .session import FIELD_HZ, T0, fifo_window, read_offsets
 
 INF = math.inf
 AHEAD = 60                      # runs past the decision a delay change lands (lab DELAY_AHEAD: every helper hears it)
 LOWER_QUIET = 300               # runs after a raise before a lowering (helper LS_LOWER_RUNS)
 
+
+
+def read_wait_max(cfg):
+    """The longest wait, in fields, from a down packet's last byte to the read whose step plays it."""
+    o = read_offsets(cfg)
+    if len(o) == 1 or not cfg.read2_usable:
+        return 1.0
+    o = o + (1.0,)
+    return max(b - a for a, b in zip(o, o[1:]))
+
+
+def read_waits(cfg, rng, k):
+    """k draws of that wait (an arrival at a uniform phase of the field): up to a field, or with the second read's
+    bytes usable, to the next read. The old even split keeps its one draw."""
+    o = read_offsets(cfg)
+    if len(o) == 1 or not cfg.read2_usable:
+        return rng.uniform(0.0, T0, k)
+    if all(abs(x - i / len(o)) < 1e-12 for i, x in enumerate(o)):
+        return rng.uniform(0.0, T0 / len(o), k)
+    u = rng.uniform(0.0, 1.0, k)
+    nxt = np.array(o[1:] + (1.0,))
+    j = np.searchsorted(np.array(o), u, side="right") - 1
+    return (nxt[j] - u) * T0
 
 class _Tally:
     """A Downlink's counters for a replay that measures nothing else."""
@@ -92,8 +115,9 @@ class EdgeModel:
             a = a[np.isfinite(a)]
             if len(a):
                 inet = max(inet, float(np.quantile(a, q)))
-        # down: the line, a full FIFO window's wait (16 bytes a 1.5 fields), the packet's own bytes, and the read
-        dn = [down[c].quantile(q, t0, cal) + (wire.WINDOW_FIELDS * T0 + T0) / cfg.reads_per_field +
+        # down: the line, a full FIFO window's wait (16 bytes in any fifo_window fields), the packet's own bytes, and
+        # the read (the longest gap between reads, or a field when the second read's bytes wait for the main one)
+        dn = [down[c].quantile(q, t0, cal) + (fifo_window(cfg) + read_wait_max(cfg)) * T0 +
               wire.FIFO / Lmod.MODEM_RATE for c in range(n)]
         return U, inet, dn, mx, arg, up_q
 
@@ -126,7 +150,7 @@ class EdgeModel:
         syncs = K.Syncs(sess.rounds)
         kk = self.repeats(cfg)
         ideal = Lmod.Line([0.0] * 8, rate=Lmod.MODEM_RATE, fifo=True)
-        dl = Downlink(ideal, 0, _Tally(), cfg.reads_per_field, 0.0, T0)
+        dl = Downlink.of(cfg, ideal, 0, _Tally())
         prev, changes, last = tuple([0] * N), [], None
         out = np.zeros(frames)
         for f in range(frames):
@@ -165,7 +189,7 @@ class EdgeModel:
         fixed = K.up_ser(cfg.width)
         if fw is None:
             fw = self.fifo_waits(None if t1 is None else t1)
-        read = np.random.default_rng([sess.seed, 9, k0]).uniform(0.0, T0 / cfg.reads_per_field, len(ix))
+        read = read_waits(cfg, np.random.default_rng([sess.seed, 9, k0]), len(ix))
         seats_p = []
         for s in range(N):
             u = np.frombuffer(up[s].e, dtype=np.float32).astype(np.float64)
@@ -233,7 +257,7 @@ class EdgeModel:
         SY = SYNC[w]
         upser = K.up_ser(w)
         syncs = K.Syncs(sess.rounds)
-        dl = [Downlink(down[c], c, m, cfg.reads_per_field, sess.boot[c], T[c]) for c in range(n)]
+        dl = [Downlink.of(cfg, down[c], c, m, sess.boot[c], T[c]) for c in range(n)]
         kk = self.repeats(cfg)
         LAG = kk + 1
         U, inet_q, dn_q, mx, mx_src, up_q = self.budgets(up, down, net)

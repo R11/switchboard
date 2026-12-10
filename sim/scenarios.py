@@ -61,7 +61,7 @@ US_GEO = ("nyc", "bos", "chi", "lax")
 
 def _modem(name, direction):
     p = copy.deepcopy(MODEM[name])
-    p.update(leg="modem", dir=direction, rate_Bps=L.MODEM_RATE, order="fifo")
+    p.update(leg="modem", dir=direction, rate_Bps=p.get("rate_Bps", L.MODEM_RATE), order="fifo")
     return p
 
 

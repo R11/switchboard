@@ -22,6 +22,13 @@ class Config:
     minutes: float = 20.0
     width: int = 1                      # bytes per pad (1: Saturn Bomberman)
     reads_per_field: int = 1            # the hook reads its FIFO once a field (2: the read-twice option)
+    fifo_window_fields: float = 0.0     # the helper's window: no more than FIFO bytes in any this many fields (0: the
+                                        # old even split, 1.5 over the reads; R11 claude/read2 ships 1.35 for reads at
+                                        # both VBlank edges, LS_FIFO_WIN2_S; a mid-field timer read would take 1.0)
+    read2_at: float = 0.5               # the second read's place, a share of the field after the first (VBlank edges:
+                                        # 39 lines of 263 on, VBLANK_EDGES)
+    read2_usable: bool = True           # the second read's bytes play sooner (the budget's read wait halves); False:
+                                        # ls_read2 only fills the queue sooner, the step still takes it at the main read
     ppm: float = 50.0                   # each console's field rate is off by up to this many ppm
     round_s: tuple = (90.0, 150.0)      # play between sync points (a round end and its load)
     load_s: tuple = (0.4, 1.5)          # a player's load at a sync point (Satiator)
@@ -55,6 +62,27 @@ class Config:
     # today's host model
     host_delay0: int = 4                # LS_DELAY
     host_delay_cap: int = 0             # 0: what every hook holds (LS_QUEUE2 - 2); else today's delay stops here
+
+
+VBLANK_EDGES = 39.0 / 263.0           # R11 (#20): ls_read2 at the other VBlank edge, 39 lines after the first read
+
+
+def read_offsets(cfg):
+    """Where in each field the hook reads its FIFO, as shares of the field after the first read."""
+    if cfg.reads_per_field == 1:
+        return (0.0,)
+    return (0.0, float(cfg.read2_at))
+
+
+def read_gap(cfg):
+    """The longest time between two reads, in fields."""
+    o = read_offsets(cfg) + (1.0,)
+    return max(b - a for a, b in zip(o, o[1:]))
+
+
+def fifo_window(cfg):
+    """The helper's window in fields: no more than FIFO bytes in any window this long."""
+    return cfg.fifo_window_fields or 1.5 / cfg.reads_per_field
 
 
 class Session:

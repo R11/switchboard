@@ -13,7 +13,8 @@ from .session import Config
 def _cfg(a):
     kw = dict(seats=a.seats, watchers=a.watchers, minutes=a.minutes, width=a.width, reads_per_field=a.reads,
               edge_q=a.edge_q, edge_k=a.edge_k, edge_repair=a.edge_repair, edge_wire=a.edge_wire, pause_ms=a.pause_ms, hold_every_s=a.hold_every,
-              host_delay_cap=a.delay_cap)
+              host_delay_cap=a.delay_cap, fifo_window_fields=a.fifo_window, read2_at=a.read2_at,
+              read2_usable=not a.read2_queue_only)
     if a.pads:
         kw["pads_file"] = a.pads
     return dataclasses.replace(Config(), **kw)
@@ -25,6 +26,12 @@ def _common(p):
     p.add_argument("--minutes", type=float, default=Config.minutes, help="each session's length")
     p.add_argument("--width", type=int, default=1, choices=(1, 2), help="bytes per pad")
     p.add_argument("--reads", type=int, default=1, choices=(1, 2), help="FIFO reads a field")
+    p.add_argument("--fifo-window", type=float, default=0.0,
+                   help="the helper's FIFO window in fields (0: 1.5 over the reads; claude/read2 ships 1.35)")
+    p.add_argument("--read2-at", type=float, default=Config.read2_at,
+                   help="the second read's place, a share of the field (VBlank edges: 0.148; mid-field timer: 0.5)")
+    p.add_argument("--read2-queue-only", action="store_true",
+                   help="the second read only fills the queue (ls_read2): the budget's read wait stays a field")
     p.add_argument("--edge-q", type=float, default=Config.edge_q, help="edge budgets' quantile")
     p.add_argument("--edge-k", type=int, default=Config.edge_k, help="frames each down packet repeats")
     p.add_argument("--edge-repair", choices=("repeat", "loss"), default=Config.edge_repair,

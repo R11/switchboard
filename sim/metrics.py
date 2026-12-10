@@ -1,11 +1,12 @@
 """What a run measures (#20's data list W1-W7, plus the scaling numbers), the same for both models."""
 
+import bisect
 import collections
 import math
 import zlib
 
 from . import wire
-from .session import FIELD_HZ, T0
+from .session import FIELD_HZ, T0, fifo_window
 
 LEGS = ("modem", "internet", "clock")      # pauses: the modem leg, the internet leg (W7), or clock drift (host)
 QUIET = ("sync", "pacing")                 # waits that are not pauses: a sync point's wait, a pacing hold
@@ -302,7 +303,7 @@ class Metrics:
         mean = sum(i * v for i, v in enumerate(hist)) / fields if fields else 0.0
         p99 = _hist_q(hist, 0.99)
         mx = max((i for i, v in enumerate(hist) if v), default=0)
-        budget = wire.FIFO * cfg.reads_per_field / wire.WINDOW_FIELDS
+        budget = wire.FIFO / fifo_window(cfg)
         pr = self.book.presses
         out = {
             "model": self.model,
@@ -383,11 +384,18 @@ class Downlink:
     Bytes arrive at the line's rate, spread over each packet's last n/rate seconds; more than FIFO bytes between two
     reads overrun it, and the packet that overran is lost (counted)."""
 
-    def __init__(self, line, c, metrics, reads=1, phase=0.0, period=T0):
+    def __init__(self, line, c, metrics, reads=1, phase=0.0, period=T0, win_fields=None, offsets=None):
+        """win_fields: the window in fields (None: the old even split, 1.5 over the reads); offsets: each field's
+        reads as shares of the field (None: evenly spaced). Cfg-driven callers pass Downlink.of(cfg, ...)."""
         self.line, self.c, self.m = line, c, metrics
         self.cap = wire.FIFO
-        self.win_s = wire.WINDOW_FIELDS * T0 / reads
+        self.win_s = (wire.WINDOW_FIELDS / reads if win_fields is None else win_fields) * T0
         self.read_s = period / reads
+        self.period = period
+        offs = tuple(offsets) if offsets is not None else None
+        if offs is not None and all(abs(o - i / len(offs)) < 1e-12 for i, o in enumerate(offs)):
+            offs = None                 # evenly spaced: the reads are read_s apart
+        self.offs = offs
         self.phase = phase
         self.rate = line.rate or 1e9
         self.win = collections.deque()
@@ -396,6 +404,29 @@ class Downlink:
         self.kbytes = 0.0
         self.floor = 0.0
         self.last = 0.0
+
+    @classmethod
+    def of(cls, cfg, line, c, metrics, phase=0.0, period=T0):
+        """The downlink a config's hook and helper make (session.fifo_window, session.read_offsets)."""
+        from .session import fifo_window, read_offsets
+        return cls(line, c, metrics, cfg.reads_per_field, phase, period, fifo_window(cfg), read_offsets(cfg))
+
+    def _ri(self, t):
+        """The read interval t falls in (interval k ends at read k + 1)."""
+        if self.offs is None:
+            return int((t - self.phase) // self.read_s)
+        x = (t - self.phase) / self.period
+        f = math.floor(x)
+        j = bisect.bisect_right(self.offs, x - f) - 1
+        return int(f) * len(self.offs) + max(0, j)
+
+    def _rbounds(self, k):
+        if self.offs is None:
+            return self.phase + k * self.read_s, self.phase + (k + 1) * self.read_s
+        R = len(self.offs)
+        f, j = divmod(k, R)
+        hi = self.offs[j + 1] if j + 1 < R else 1.0
+        return self.phase + (f + self.offs[j]) * self.period, self.phase + (f + hi) * self.period
 
     def _room(self, t, nb):
         win, ws = self.win, self.win_s
@@ -409,8 +440,8 @@ class Downlink:
     def _land(self, a, nb):
         """Bytes of one packet ending at a: False if they overran the FIFO."""
         t0 = a - nb / self.rate
-        k0 = int((t0 - self.phase) // self.read_s)
-        k1 = int((a - self.phase) // self.read_s)
+        k0 = self._ri(t0)
+        k1 = self._ri(a)
         if k0 == k1:                    # the usual case: the whole packet lands between two reads
             if k1 != self.k:
                 self.k, self.kbytes = k1, 0.0
@@ -419,8 +450,9 @@ class Downlink:
         ok = True
         per = self.rate
         for k in range(k0, k1 + 1):
-            lo = max(t0, self.phase + k * self.read_s)
-            hi = min(a, self.phase + (k + 1) * self.read_s)
+            rlo, rhi = self._rbounds(k)
+            lo = max(t0, rlo)
+            hi = min(a, rhi)
             x = (hi - lo) * per if k1 > k0 else nb
             if k != self.k:
                 self.k, self.kbytes = k, 0.0

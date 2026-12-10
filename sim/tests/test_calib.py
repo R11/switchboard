@@ -35,6 +35,28 @@ class Calib(unittest.TestCase):
         self.assertEqual(four[0]["stalls_net"], 974)
         self.assertFalse(four[2]["paired"])
 
+    def test_a_faster_modem_leg_moves_every_home_by_the_same_amount(self):
+        """R11 (#20, 06:56Z): the UART at divisor 4 (28.8k DTE) took A's LINK TEST round trip from 121 to 84 ms. The
+        modem_rtt_ms scenario moves every home's base so A's median round trip is that, half each way; jitter, spikes
+        and the line's 1440 B/s are kept (assumptions)."""
+        from sim import scenarios as S
+        sc = calib.scenario(4, modem_rtt_ms=84.0)
+        self.assertIn("rtt84", sc.name)
+        p = calib.load()["sim"]
+        shift = (84.0 - 121.6) / 2
+        for h in "ABC":
+            m = S.MODEM["0ff11ef-%s-rtt84" % h]
+            self.assertAlmostEqual(m["base_ms"], p["modem_" + h]["base_ms"] + shift)
+            self.assertEqual(m["spikes"], p["modem_" + h]["spikes"])
+        self.assertAlmostEqual(S.MODEM["0ff11ef-A-rtt84"]["base_ms"] * 2, 84.0)
+        self.assertNotIn("rtt", calib.scenario(4).name)
+        from sim.session import Session
+        fast = Session(util.small(seats=4, watchers=0, minutes=0.5), calib.scenario(4, modem_rtt_ms=84.0,
+                                                                                    modem_rate_Bps=2880), 1)
+        self.assertEqual(fast.traces["down"][0].meta["rate_Bps"], 2880.0)
+        slow = Session(util.small(seats=4, watchers=0, minutes=0.5), calib.scenario(4), 1)
+        self.assertEqual(slow.traces["down"][0].meta["rate_Bps"], 1440.0)
+
     def test_its_scenario_runs_both_models(self):
         sc = calib.scenario(2)
         cfg = util.small(seats=2, watchers=0, minutes=1.0)

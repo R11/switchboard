@@ -65,7 +65,7 @@ class HostModel:
         host, d0 = 0, cfg.host_delay0
         upser = K.up_ser(w)
         syncs = K.Syncs(sess.rounds)
-        dl = [Downlink(down[c], c, m, cfg.reads_per_field, sess.boot[c], T[c]) for c in range(n)]
+        dl = [Downlink.of(cfg, down[c], c, m, sess.boot[c], T[c]) for c in range(n)]
         cal = min(cfg.calib_s, sess.seconds)
         base_up = [K.med(up[c], cal, upser) for c in range(n)]
         base_dn = [K.med(down[c], cal, 6.0 / 1440.0) for c in range(n)]

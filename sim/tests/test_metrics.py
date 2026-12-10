@@ -98,6 +98,54 @@ class DownlinkFifo(unittest.TestCase):
             took.append([dl.send(10.0, 16)[0] for _ in range(40)][-1] - 10.0)
         self.assertAlmostEqual(took[0] / took[1], 2.0, delta=0.1)
 
+    def test_reads_at_the_vblank_edges_need_the_longer_window(self):
+        """R11 (claude/read2, LS_FIFO_WIN2_S): the second read sits at the other VBlank edge, 39 lines on, so the
+        longer gap between reads is 0.85 field; a window of 1.35 fields (that gap and the send jitter) never overruns
+        a steady line, the old even split's 0.75 does, and a read in mid-field (gap 0.5) holds with 1.0."""
+        def run(win, at):
+            s, m = metrics()
+            dl = M.Downlink(L.Line(np.full(6000, 0.040), rate=L.MODEM_RATE, fifo=True), 0, m, reads=2,
+                            win_fields=win, offsets=(0.0, at))
+            for _ in range(400):
+                dl.send(10.0, 8)
+            return m.overruns[0], dl
+        vb = 39.0 / 263.0
+        self.assertGreater(run(0.75, vb)[0], 0)
+        self.assertEqual(run(1.35, vb)[0], 0)
+        self.assertEqual(run(1.0, 0.5)[0], 0)
+        self.assertAlmostEqual(run(1.35, vb)[1].win_s, 1.35 * T0)
+
+    def test_the_window_and_reads_follow_the_config(self):
+        """One place decides the window and the reads (session.fifo_window / read_offsets): unset, the old even split
+        (1.5 fields over the reads); set, what the hook and the helper ship."""
+        import dataclasses
+        from sim import session as S
+        c = util.small()
+        self.assertEqual(S.read_offsets(dataclasses.replace(c, reads_per_field=2)), (0.0, 0.5))
+        self.assertAlmostEqual(S.fifo_window(dataclasses.replace(c, reads_per_field=2)), 0.75)
+        self.assertAlmostEqual(S.fifo_window(c), 1.5)
+        v = dataclasses.replace(c, reads_per_field=2, fifo_window_fields=1.35, read2_at=39 / 263.0)
+        self.assertAlmostEqual(S.fifo_window(v), 1.35)
+        self.assertEqual(S.read_offsets(v), (0.0, 39 / 263.0))
+        self.assertAlmostEqual(S.read_gap(v), 224 / 263.0)
+        self.assertEqual(S.read_offsets(dataclasses.replace(v, reads_per_field=1)), (0.0,))
+
+    def test_the_budgets_read_wait_is_a_field_when_the_second_read_only_fills_the_queue(self):
+        """lsnet.h ls_read2 (claude/read2): "it only fills the queue sooner, so a bundle is never played at another
+        run": its bytes wait for the main read, so the budget's read wait stays a field (read2_usable False)."""
+        import dataclasses
+        from sim import edge_model as E
+        c = dataclasses.replace(util.small(), reads_per_field=2, fifo_window_fields=1.35, read2_at=39 / 263.0)
+        self.assertAlmostEqual(E.read_wait_max(c), 224 / 263.0)
+        ship = dataclasses.replace(c, read2_usable=False)
+        self.assertEqual(E.read_wait_max(ship), 1.0)
+        w = E.read_waits(c, np.random.default_rng(1), 20000) / T0
+        self.assertLessEqual(w.max(), 224 / 263.0 + 1e-9)
+        self.assertAlmostEqual(w.mean(), ((224 / 263.0) ** 2 + (39 / 263.0) ** 2) / 2, delta=0.01)
+        self.assertAlmostEqual(E.read_waits(ship, np.random.default_rng(1), 20000).mean() / T0, 0.5, delta=0.01)
+        old = dataclasses.replace(util.small(), reads_per_field=2)
+        self.assertEqual(E.read_wait_max(old), 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()
