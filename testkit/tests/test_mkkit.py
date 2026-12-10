@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,11 @@ import cardkit  # noqa: E402
 import mkkit  # noqa: E402
 
 TRACK1 = b"SBWH4P track 1"
+
+
+def gdb(version):
+    """A GAMES.DB header: OMSATGDB, then the format version (big-endian u16)."""
+    return b"OMSATGDB" + struct.pack(">H", version) + bytes(54)
 
 
 def md5(b):
@@ -123,6 +129,41 @@ class Kit(unittest.TestCase):
         self.assertIn("aether/ONLINE.INI", files)
         self.assertTrue(self.manifest()["debug"])
 
+    def test_a_v1_games_db_never_goes_into_the_zip(self):
+        self.put(self.aether, "aether/GAMES.DB", gdb(1))
+        self.assertEqual(self.build(), 1)
+        self.assertIn("version 1", self.log)
+        self.assertFalse(os.path.exists(self.out))
+
+    def tools(self):
+        t = os.path.join(self.t, "tools")
+        self.put(t, "omsat/__init__.py", b"")
+        self.put(t, "omsat/cardscan.py", b"# scan")
+        self.put(t, "omsat/__pycache__/cardscan.cpython-310.pyc", b"x")
+        for n in ("loader_compat.json", "controller_compat.json", "save_tools.json"):
+            self.put(t, "data/compat/" + n, b"{}")
+        self.put(self.t, "src/GAMES.DB", gdb(2))
+        return t
+
+    def test_the_index_builder_rides_in_the_zip(self):
+        t = self.tools()
+        self.assertEqual(self.build("--omsat", t, "--index-gamesdb", os.path.join(self.t, "src", "GAMES.DB")), 0,
+                         self.log)
+        with zipfile.ZipFile(self.out) as z:
+            names = set(z.namelist())
+            self.assertEqual(z.read("sbtest-card/tools/GAMES.DB"), gdb(2))
+        for n in ("tools/omsat/__init__.py", "tools/omsat/cardscan.py", "tools/data/compat/loader_compat.json"):
+            self.assertIn("sbtest-card/" + n, names)
+        self.assertFalse([n for n in names if "__pycache__" in n])
+        self.assertEqual(self.manifest()["index"], {"tools": "tools", "gamesdb": "tools/GAMES.DB"})
+        self.assertNotIn("aether/GAMES.DB", self.manifest()["files"])
+
+    def test_a_v1_index_source_is_refused(self):
+        t = self.tools()
+        self.put(self.t, "src/GAMES.DB", gdb(1))
+        self.assertEqual(self.build("--omsat", t, "--index-gamesdb", os.path.join(self.t, "src", "GAMES.DB")), 1)
+        self.assertIn("version 1", self.log)
+
     def test_a_disc_whose_track_01_is_not_the_pinned_one_is_refused(self):
         self.put(self.disc, "SBWH4P SWITCHBOARD (Track 01).bin", b"another build")
         self.assertEqual(self.build(), 1)
@@ -192,8 +233,9 @@ class Kit(unittest.TestCase):
             self.put(data, n, n.encode())
         self.assertEqual(self.build("--data", data), 0, self.log)
         files = self.manifest()["files"]
-        for n in ("GAMES.DB", "VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT"):
+        for n in ("VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT"):
             self.assertIn("aether/" + n, files)
+        self.assertNotIn("aether/GAMES.DB", files)        # the card's own is built by cardkit (v2, for that card)
         self.assertNotIn("aether/BGM.MUS", files)          # 1 GB of music: never in a kit
         self.assertNotIn("aether/ART.PAK", files)          # a card's own covers: never in a kit
 

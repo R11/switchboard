@@ -36,6 +36,9 @@ SNAPSHOT = ["aether/SETTINGS.INI", "aether/FAVS.TXT", "aether/RECENT.TXT", "aeth
             "aether/MUSICPOS.TXT", "aether/LIBRARY.IDX", "aether/LIBCHK.BIN", "aether/ONLINE.INI", "aether/DIAG.TXT",
             "aether/CHEATS.PAK", "aether/trip/AETHER.TRP"]
 NEVER = {"menu.bin"}
+# With the builder in the kit (MANIFEST "index"), LIBRARY.IDX and a v2 GAMES.DB are built on the PC for the tester's
+# own card (build_index): the menu cannot scan a big card itself (Saturn 2, 689 folders: "card too big to scan"), and
+# it refuses a v1 GAMES.DB.
 CHUNK = 1 << 20
 
 
@@ -214,6 +217,13 @@ def install(card, kit, ask=input, stamp=None):
     save_journal(card, j)
     try:
         _install(card, kit, j, snap, stamp)
+        if m.get("index"):
+            say("building the card's game index (LIBRARY.IDX, GAMES.DB) on this computer")
+            try:
+                built = build_index(card, kit, m)
+            except Exception as e:                  # a scan that fails is reported, and the card put back
+                raise OSError("the game index could not be built: %s" % e)
+            _install_built(card, j, built, stamp)
     except OSError as e:
         say("install failed (%s); putting the card back" % e)
         failed = _undo(card, j, report=False)
@@ -251,6 +261,84 @@ def _mark(card, j, s, state):
     save_journal(card, j)
 
 
+def _mkdirs(card, j, r):
+    parts = r.split("/")[:-1]
+    for i in range(len(parts)):
+        rd = "/".join(parts[:i + 1])
+        if not os.path.isdir(at(card, rd)):
+            s = _intent(card, j, op="mkdir", path=rd)
+            os.mkdir(at(card, rd))
+            _mark(card, j, s, "done")
+
+
+def _put(card, j, r, stamp):
+    """The staged r (r + NEW) renamed into place, an existing file first renamed beside it; journal before each."""
+    dst = at(card, r)
+    if os.path.lexists(dst):
+        bak = unique(dst + BAK + stamp)
+        s = _intent(card, j, op="backup", path=r, to=os.path.relpath(bak, card).replace(os.sep, "/"),
+                    md5=md5_of(dst))                  # the original, recognisable later wherever it is
+        _rename(dst, bak)
+        _mark(card, j, s, "done")
+    s = _intent(card, j, op="place", path=r)
+    _rename(dst + NEW, dst)
+    _mark(card, j, s, "done")
+
+
+def build_index(card, kit, man):
+    """LIBRARY.IDX and a v2 GAMES.DB for this card, as Aether's card build makes them (R11/Aether tools/omsat
+    cardbuild.build's scan, disc sets, IP.BIN dates, compat rows and USEREDIT.INI, without the covers), with the omsat
+    modules the kit carries (stdlib only). Reads the card; writes nothing."""
+    import importlib
+    from pathlib import Path
+    tools = os.path.join(kit, man["index"]["tools"])
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    cardscan = importlib.import_module("omsat.cardscan")
+    discsets = importlib.import_module("omsat.discsets")
+    compat = importlib.import_module("omsat.compat")
+    useredit = importlib.import_module("omsat.useredit")
+    gamesdb = importlib.import_module("omsat.gamesdb")
+    with open(os.path.join(kit, man["index"]["gamesdb"]), "rb") as f:
+        gdb = gamesdb.to_v2(f.read())
+    recs, _, aliases = gamesdb.read_gamesdb(gdb)
+    ue_path = at(card, "aether/USEREDIT.INI")
+    ue_text = ""
+    if os.path.isfile(ue_path):
+        with open(ue_path, encoding="utf-8", errors="replace") as f:
+            ue_text = f.read()
+    date = int(time.strftime("%Y%m%d"))
+    forced = cardscan.parse_match(ue_text)
+    res = cardscan.scan(cardscan.FsSource(Path(card)), [r.key for r in recs], aliases, date,
+                        forced_keys=forced or None)
+    discsets.apply_edits(res, date, discsets.parse_overrides(ue_text))
+    gdb, _ = gamesdb.fill_dates(gdb, res.dates)
+    cdir = os.path.join(tools, "data", "compat")
+    rules = compat.load(Path(cdir, "loader_compat.json"), Path(cdir, "controller_compat.json"), report=[],
+                        save_tools_json=Path(cdir, "save_tools.json"))
+    gdb, _ = compat.fill_compat(gdb, rules, compat.discs_of(res.entries, res.sysids), [])
+    gdb, _ = useredit.apply(gdb, useredit.parse(ue_text) if ue_text else {})
+    return {"aether/LIBRARY.IDX": res.data, "aether/GAMES.DB": gdb}
+
+
+def _install_built(card, j, built, stamp):
+    """The built index files: recorded in the journal (md5, so verify and restore know them), staged, checked, put."""
+    for r in sorted(built):
+        data = built[r]
+        j["files"][r] = {"md5": hashlib.md5(data).hexdigest(), "size": len(data)}
+        _mkdirs(card, j, r)
+        s = _intent(card, j, op="stage", path=r)
+        with open(at(card, r) + NEW, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if md5_of(at(card, r) + NEW) != j["files"][r]["md5"]:
+            raise OSError("%s did not write correctly" % r)
+        _mark(card, j, s, "done")
+    for r in sorted(built):
+        _put(card, j, r, stamp)
+
+
 def _install(card, kit, j, snap, stamp):
     for r in snap:                                                   # what Aether may rewrite, copied aside
         src = at(card, r)
@@ -262,29 +350,14 @@ def _install(card, kit, j, snap, stamp):
         j["snapshot"].append({"path": r, "existed": existed})
     save_journal(card, j)
     for r in sorted(j["files"]):                                     # staged under a temporary name, checked
-        parts = r.split("/")[:-1]
-        for i in range(len(parts)):
-            rd = "/".join(parts[:i + 1])
-            if not os.path.isdir(at(card, rd)):
-                s = _intent(card, j, op="mkdir", path=rd)
-                os.mkdir(at(card, rd))
-                _mark(card, j, s, "done")
+        _mkdirs(card, j, r)
         s = _intent(card, j, op="stage", path=r)
         shutil.copyfile(at(os.path.join(kit, "payload"), r), at(card, r) + NEW)
         if md5_of(at(card, r) + NEW) != j["files"][r]["md5"]:
             raise OSError("%s did not copy correctly" % r)
         _mark(card, j, s, "done")
     for r in sorted(j["files"]):                                     # then renamed into place, one at a time
-        dst = at(card, r)
-        if os.path.lexists(dst):
-            bak = unique(dst + BAK + stamp)
-            s = _intent(card, j, op="backup", path=r, to=os.path.relpath(bak, card).replace(os.sep, "/"),
-                        md5=md5_of(dst))              # the original, recognisable later wherever it is
-            _rename(dst, bak)
-            _mark(card, j, s, "done")
-        s = _intent(card, j, op="place", path=r)
-        _rename(dst + NEW, dst)
-        _mark(card, j, s, "done")
+        _put(card, j, r, stamp)
 
 
 # -- restore --

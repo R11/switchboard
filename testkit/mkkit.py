@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import struct
 import sys
 import zipfile
 
@@ -35,7 +36,28 @@ SETTINGS = b"saves=off\nsaves_first=share\n"
 # R11/Aether menu/app/onnet.c prefs_save); cardkit keeps the tester's own aside and puts it back. DEBUG.INI (online at
 # boot with unbounded redial, and the helper's remote pad merged into pad 1) only with --debug, for our own consoles.
 ONLINE_INI = b"at_start=1\npop_all=0\n"
-DATA_FILES = ("GAMES.DB", "VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT")
+DATA_FILES = ("VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT")
+# GAMES.DB is never in the payload: cardkit builds the card's own (format v2, with its LIBRARY.IDX) from the index
+# source the kit carries (--omsat, --index-gamesdb). A v1 one anywhere is refused: the menu refuses v1.
+
+
+def gamesdb_version(data):
+    """A GAMES.DB header's format version (OMSATGDB, then a big-endian u16), or None if it is not one."""
+    return struct.unpack(">H", data[8:10])[0] if len(data) >= 10 and data[:8] == b"OMSATGDB" else None
+
+
+def tool_files(tools):
+    """rel -> path for the stdlib omsat modules and the compat data the index build reads (no caches)."""
+    out = {}
+    for rel, path in walk(os.path.join(tools, "omsat")):
+        if rel.endswith(".py") and "__pycache__" not in rel:
+            out["omsat/" + rel] = path
+    for rel, path in walk(os.path.join(tools, "data", "compat")):
+        if rel.endswith(".json"):
+            out["data/compat/" + rel] = path
+    if "omsat/cardscan.py" not in out:
+        raise ValueError("%s has no omsat/cardscan.py: give an Aether tools folder" % tools)
+    return out
 DEFAULT_URL = "https://raw.githubusercontent.com/R11/switchboard/<PIN>/helper/lab/sbtest.sh"
 
 
@@ -71,6 +93,12 @@ def payload(aether, discs, spec, data=None, online_idx=None, debug=False):
     for rel, p in walk(aether):
         if rel.lower() == "menu.bin":
             raise ValueError("%s has a menu.bin: the kit never writes one" % aether)
+        if rel.upper() == "AETHER/GAMES.DB":
+            with open(p, "rb") as f:
+                v = gamesdb_version(f.read(10))
+            if v is not None and v < 2:
+                raise ValueError("%s is GAMES.DB format version 1, which the menu refuses" % p)
+            continue                                    # never shipped: cardkit builds the card's own
         if (rel == "autoboot.iso" or rel.startswith("aether/")) and not skipped(rel):
             out[rel] = p
     if "autoboot.iso" not in out:
@@ -133,6 +161,8 @@ def main(argv):
     ap.add_argument("--online-idx")
     ap.add_argument("--spec", default=os.path.join(HERE, "kit.json"))
     ap.add_argument("--debug", action="store_true", help="our own consoles only: add aether/DEBUG.INI (remote pad)")
+    ap.add_argument("--omsat", help="an Aether tools folder (omsat + data/compat): cardkit builds the card's index")
+    ap.add_argument("--index-gamesdb", help="the GAMES.DB (format v2) the card's own is built from (with --omsat)")
     a = ap.parse_args(argv)
     with open(a.spec) as f:
         spec = json.load(f)
@@ -141,12 +171,27 @@ def main(argv):
     except (OSError, ValueError) as e:
         print("mkkit: %s; no zip written" % e)
         return 1
+    tools = {}
+    if a.omsat or a.index_gamesdb:
+        try:
+            if not (a.omsat and a.index_gamesdb):
+                raise ValueError("--omsat and --index-gamesdb go together")
+            tools = tool_files(a.omsat)
+            with open(a.index_gamesdb, "rb") as f:
+                v = gamesdb_version(f.read(10))
+            if v != 2:
+                raise ValueError("%s is GAMES.DB format version %s, not 2" % (a.index_gamesdb, v))
+            tools["GAMES.DB"] = a.index_gamesdb
+        except (OSError, ValueError) as e:
+            print("mkkit: %s; no zip written" % e)
+            return 1
     sums = {}
     for rel, src in files.items():
         b = src if isinstance(src, bytes) else None
         sums[rel] = {"md5": hashlib.md5(b).hexdigest() if b is not None else md5_file(src),
                      "size": len(b) if b is not None else os.path.getsize(src)}
-    manifest = {"format": 1, "debug": a.debug, "pins": {"switchboard": spec["switchboard_pin"], "aether": spec["aether_pin"]},
+    manifest = {"format": 1, "debug": a.debug, **({"index": {"tools": "tools", "gamesdb": "tools/GAMES.DB"}}
+                                                    if tools else {}), "pins": {"switchboard": spec["switchboard_pin"], "aether": spec["aether_pin"]},
                 "discs": dict((n, {"match_id": spec["discs"][n]["match_id"]}) for n in names), "files": sums}
     if PH in json.dumps(manifest):
         print("mkkit: kit.json still has PLACEHOLDERs: this zip is for testing the kit only; cardkit refuses it")
@@ -155,6 +200,8 @@ def main(argv):
         z.write(os.path.join(HERE, "cardkit.py"), TOP + "/cardkit.py")
         z.writestr(TOP + "/README.txt", readme(spec))
         z.writestr(TOP + "/MANIFEST.json", json.dumps(manifest, indent=1, sort_keys=True))
+        for rel, src in sorted(tools.items()):
+            z.write(src, TOP + "/tools/" + rel)
         for rel, src in sorted(files.items()):
             arc = TOP + "/payload/" + rel
             if isinstance(src, bytes):

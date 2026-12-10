@@ -11,6 +11,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -461,6 +462,110 @@ class OnlineIni(Base):
         self.assertEqual(self.restore(), 0, self.out)
         self.assertEqual(self.read("aether/ONLINE.INI"), b"at_start=0\npop_all=1\n")
         self.assertEqual(snapshot(self.card), before)
+
+
+class Index(Base):
+    """A tester's card gets LIBRARY.IDX and a v2 GAMES.DB built for it on the PC (the menu cannot scan a big card:
+    Saturn 2's FATAL "card too big to scan"), journalled and restorable like every kit file."""
+
+    BUILT = {"aether/LIBRARY.IDX": b"OMSATLIB built for this card", "aether/GAMES.DB": b"OMSATGDB v2 for this card"}
+
+    def setUp(self):
+        super().setUp()
+        self.manifest["index"] = {"tools": "tools", "gamesdb": "tools/GAMES.DB"}
+        self.write_manifest()
+        self.calls = []
+
+        def fake(card, kit, man):
+            self.calls.append(os.path.isdir(os.path.join(card, "AetherOnlineGames", "SBWH4P")))
+            return dict(self.BUILT)
+        p = mock.patch.object(cardkit, "build_index", fake)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_card_gets_an_index_built_after_the_kit_is_on_it(self):
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertEqual(self.calls, [True])             # built over the card as it will boot: the discs included
+        for rel, b in self.BUILT.items():
+            self.assertEqual(self.read(rel), b)
+        self.assertEqual(cardkit.verify(self.card), 0)
+
+    def test_the_testers_own_index_and_db_come_back(self):
+        self.put(os.path.join(self.card, "aether", "LIBRARY.IDX"), b"theirs")
+        self.put(os.path.join(self.card, "aether", "GAMES.DB"), b"their db")
+        before = snapshot(self.card)
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertEqual(self.restore(), 0, self.out)
+        self.assertEqual(snapshot(self.card), before)
+
+    def test_a_build_that_fails_leaves_the_card_as_it_was(self):
+        self.put(os.path.join(self.card, "autoboot.iso"), b"RINGS")
+        before, before_dirs = snapshot(self.card), dirs(self.card)
+
+        def broken(card, kit, man):
+            raise ValueError("scan failed")
+        with mock.patch.object(cardkit, "build_index", broken):
+            self.assertEqual(self.install(), 1)
+        self.assertIn("scan failed", self.out)
+        self.assertEqual(snapshot(self.card), before)
+        self.assertEqual(dirs(self.card), before_dirs)
+
+    def test_a_kit_without_the_builder_builds_nothing(self):
+        del self.manifest["index"]
+        self.write_manifest()
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertEqual(self.calls, [])
+
+    def fresh_card(self):
+        self.card = tempfile.mkdtemp(dir=self.t)
+        self.put(os.path.join(self.card, "menu.bin"), b"satiator menu")
+        self.put(os.path.join(self.card, "aether", "LIBRARY.IDX"), b"theirs")
+
+    def test_an_install_cut_after_any_rename_including_the_index_is_undone(self):
+        self.fresh_card()
+        before = snapshot(self.card)
+        n, real = [0], cardkit._rename
+
+        def count(a, b):
+            n[0] += 1
+            return real(a, b)
+        with mock.patch.object(cardkit, "_rename", count):
+            self.assertEqual(self.install(), 0, self.out)
+        self.assertGreaterEqual(n[0], len(PAYLOAD) + 3)       # the payload, plus the index's own renames
+        for k in range(1, n[0] + 1):
+            with self.subTest(after_rename=k):
+                self.fresh_card()
+                i = [0]
+
+                def cut(a, b):
+                    real(a, b)
+                    i[0] += 1
+                    if i[0] == k:
+                        raise KeyboardInterrupt
+                with mock.patch.object(cardkit, "_rename", cut):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.install()
+                self.assertEqual(self.restore(), 0, self.out)
+                self.assertEqual(snapshot(self.card), before, "cut after rename %d" % k)
+
+
+@unittest.skipUnless(os.environ.get("OMSAT_TOOLS") and os.environ.get("OMSAT_GAMESDB"),
+                     "OMSAT_TOOLS (an Aether tools folder) and OMSAT_GAMESDB (a v2 GAMES.DB) run the real index build")
+class RealIndex(unittest.TestCase):
+    def test_the_real_builder_makes_a_v2_db_and_a_library_for_a_card(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        kit, card = os.path.join(t, "kit"), os.path.join(t, "card")
+        shutil.copytree(os.path.join(os.environ["OMSAT_TOOLS"], "omsat"), os.path.join(kit, "tools", "omsat"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(os.path.join(os.environ["OMSAT_TOOLS"], "data", "compat"),
+                        os.path.join(kit, "tools", "data", "compat"))
+        shutil.copy(os.environ["OMSAT_GAMESDB"], os.path.join(kit, "tools", "GAMES.DB"))
+        os.makedirs(os.path.join(card, "Games", "Empty"))
+        built = cardkit.build_index(card, kit, {"index": {"tools": "tools", "gamesdb": "tools/GAMES.DB"}})
+        self.assertEqual(built["aether/LIBRARY.IDX"][:8], b"OMSATLIB")
+        self.assertEqual(built["aether/GAMES.DB"][:8], b"OMSATGDB")
+        self.assertEqual(struct.unpack(">H", built["aether/GAMES.DB"][8:10])[0], 2)
 
 
 class Verify(Base):
