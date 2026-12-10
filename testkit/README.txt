@@ -31,14 +31,18 @@ D. AFTERWARDS  (in this order)
  3. Send us the results file it names. From your computer:
         scp "pi@dreampi.local:sbtest-results/*" .
  4. Card back as it was:  python3 cardkit.py restore /Volumes/NAME   (Windows: python ... E:)
-    This also removes the test games.
+    The test games and the kit's files go into the card's sbtest folder; delete it when you like.
+    If it stops part-way, just run it again.
  5. Optional, on the DreamPi:  sudo sh sbtest.sh forget
 
-NEVER TOUCHED: your DreamPi's files and settings (dreampi, netlink.py, netlink_config.ini,
-services), every other dial code (Dreamcast, classic NetLink and XBAND, homebrew numbers),
-your Satiator's menu.bin, and your saves (any save made during the test stays on the card).
+NOT CHANGED BY THE KIT: your DreamPi's files and services (dreampi.py, netlink.py, dreampi.service);
+netlink_config.ini is never written by the kit (DreamPi itself may refresh it from upstream when it
+starts, as on any reboot); every other dial code (Dreamcast, classic NetLink and XBAND, homebrew
+numbers); your Satiator's menu.bin; and your saves (any save made during the test stays on the card).
+THE TEST CARD runs with Aether's per-game saves off, so your Saturn's own save memory is left alone;
+restore puts your own Aether settings back.
 WHILE THE TEST CARD IS IN: anyone on your home network can open http://dreampi.local:7926/ and
 press buttons on your Saturn. Restoring the card ends that.
-THE TEST GAMES are for this test only: restore removes them.
+THE TEST GAMES are for this test only: restore takes them off the card.
 PROBLEMS: "sudo sh sbtest.sh status" shows what is running. Restarting the DreamPi always puts
 it back to normal. "python3 cardkit.py verify ..." checks the kit on the card.

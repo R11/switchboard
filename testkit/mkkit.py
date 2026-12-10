@@ -3,9 +3,10 @@
 the pins, the discs' match ids) and payload/ (the card's files as they go on it).
   python3 mkkit.py OUT.zip --aether BUILD --disc DIR [--disc DIR ...] [--spec kit.json]
 BUILD is an Aether card build: autoboot.iso and aether/ (no menu.bin; aether/MUSIC, SAVES, trip and the files Aether
-rewrites itself are left out). Each DIR is one pinned disc folder (its name is
-the disc's, e.g. SBWH4P), copied to AetherOnlineGames/<name>/; its Track 01 must have kit.json's md5. aether/DEBUG.INI
-(Aether online at boot, remote pad) is added. A PLACEHOLDER in kit.json goes into the zip, and cardkit refuses it."""
+rewrites itself are left out). Each DIR is one pinned disc folder (its name is the disc's, e.g. SBWH4P), copied to
+AetherOnlineGames/<name>/; its Track 01 must have kit.json's md5. aether/DEBUG.INI (Aether online at boot, remote pad)
+and aether/SETTINGS.INI (per-game saves off) are added. A PLACEHOLDER in kit.json goes into the zip, and cardkit
+refuses it."""
 
 import argparse
 import hashlib
@@ -21,6 +22,10 @@ TOP = "sbtest-card"
 PH = "PLACEHOLDER"
 # never in a kit: the 1 GB music, saves, and the files Aether rewrites itself (they stay the tester's)
 SKIP_DIRS = ("aether/MUSIC/", "aether/SAVES/", "aether/trip/")
+# the user's decision (2026-12-10): the test card runs with per-game saves off, so the Saturn's own save memory is never
+# swapped; saves_first is explicit because without it Aether reads saves as on (R11/Aether menu/src/settings.c:162-166).
+# cardkit backs up the tester's own SETTINGS.INI and restore puts it back.
+SETTINGS = b"saves=off\nsaves_first=share\n"
 
 
 def skipped(rel):
@@ -51,6 +56,7 @@ def payload(aether, discs, spec):
     if "autoboot.iso" not in out:
         raise ValueError("%s has no autoboot.iso" % aether)
     out["aether/DEBUG.INI"] = b""
+    out["aether/SETTINGS.INI"] = SETTINGS
     for d in discs:
         name = os.path.basename(os.path.normpath(d))
         want = spec["discs"].get(name)

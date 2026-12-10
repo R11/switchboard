@@ -2,14 +2,15 @@
 """Puts the Saturn online test kit on a Satiator SD card, and takes it off again.
 
   python3 cardkit.py install CARD     the kit onto the card (it asks you to type the card's name first)
-  python3 cardkit.py restore CARD     the card back as it was; the test games are removed
+  python3 cardkit.py restore CARD     the card back as it was; the test games go into the card's sbtest folder
   python3 cardkit.py verify CARD      are the kit's files on the card intact?
   python3 cardkit.py status CARD      is the kit on the card?
 CARD is the card's drive: E: on Windows, /Volumes/NAME on a Mac.
 
-Nothing of yours is deleted. A file the kit replaces is renamed beside it (NAME.sbtest-bak-<time>) and renamed back by
-restore. Restore deletes only the kit's own files, and only while they are exactly as the kit put them; anything else
-it finds in the kit's folders is moved into the card's sbtest/ folder. menu.bin is never touched. Files Aether itself
+Nothing on the card is ever deleted. A file the kit replaces is renamed beside it (NAME.sbtest-bak-<time>) and renamed
+back by restore; the kit's own files and folders are moved into the card's sbtest/ folder, which you may delete
+afterwards. Every step is written to sbtest/JOURNAL.json before it happens, so restore finishes the job whatever
+interrupted an install or an earlier restore, and running it again is always safe. menu.bin is never touched. Files Aether itself
 rewrites during the test (settings, the library index, favourites...) are copied aside first and put back by restore;
 saves made during the test are listed and left where they are. Exit codes: 0 ok, 1 failed (says what state the card
 is in), 2 usage / not a card / not installed / already installed, 3 the card's name was not confirmed, 4 a kit file
@@ -18,7 +19,9 @@ Python 3.8 or newer, nothing else."""
 
 import hashlib
 import json
+import ntpath
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -40,22 +43,23 @@ CHUNK = 1 << 20
 def card_root(arg, nt=None):
     nt = os.name == "nt" if nt is None else nt
     if nt:
-        m = re.fullmatch(r"([A-Za-z]):[\\/]?", arg.strip())
+        p = ntpath.normpath(arg.strip())
+        m = re.fullmatch(r"([A-Za-z]):\\?", p)
         if m:
             return m.group(1).upper() + ":\\"
-        return os.path.normpath(arg)
+        return p
     return arg.rstrip("/") or "/"
 
 
 def root_shape(path, nt, system_drive=None):
     """True for the top folder of a removable card: a drive's root that is not the system drive (Windows), or a
-    /Volumes/NAME (macOS) or another mount point (Linux)."""
+    /Volumes/NAME (macOS) or another mount point (Linux). ntpath/posixpath, so either is testable anywhere."""
     if nt:
-        drive, rest = os.path.splitdrive(path)
+        drive, rest = ntpath.splitdrive(path)
         system = (system_drive or os.environ.get("SystemDrive", "C:")).upper()
         return bool(drive) and rest in ("\\", "/") and drive.upper() != system
     p = path.rstrip("/")
-    if os.path.dirname(p) == "/Volumes" and p != "/Volumes":
+    if posixpath.dirname(p) == "/Volumes" and p != "/Volumes":
         return True
     return p not in ("", "/") and os.path.ismount(p)
 
@@ -233,8 +237,17 @@ def install(card, kit, ask=input, stamp=None):
     return 0
 
 
-def _step(card, j, **s):
+def _intent(card, j, **s):
+    """A step written to the journal (fsync'd) BEFORE it acts; _done() marks it after. Restore reads what is on the
+    card, so it resolves a cut on either side of the action."""
+    s["state"] = "intent"
     j["steps"].append(s)
+    save_journal(card, j)
+    return s
+
+
+def _mark(card, j, s, state):
+    s["state"] = state
     save_journal(card, j)
 
 
@@ -249,31 +262,33 @@ def _install(card, kit, j, snap, stamp):
         j["snapshot"].append({"path": r, "existed": existed})
     save_journal(card, j)
     for r in sorted(j["files"]):                                     # staged under a temporary name, checked
-        d = os.path.dirname(at(card, r))
-        rel_parts, made = r.split("/")[:-1], []
-        for i in range(len(rel_parts)):
-            rd = "/".join(rel_parts[:i + 1])
+        parts = r.split("/")[:-1]
+        for i in range(len(parts)):
+            rd = "/".join(parts[:i + 1])
             if not os.path.isdir(at(card, rd)):
+                s = _intent(card, j, op="mkdir", path=rd)
                 os.mkdir(at(card, rd))
-                _step(card, j, op="mkdir", path=rd)
-        assert os.path.isdir(d)
-        _step(card, j, op="stage", path=r)
+                _mark(card, j, s, "done")
+        s = _intent(card, j, op="stage", path=r)
         shutil.copyfile(at(os.path.join(kit, "payload"), r), at(card, r) + NEW)
         if md5_of(at(card, r) + NEW) != j["files"][r]["md5"]:
             raise OSError("%s did not copy correctly" % r)
+        _mark(card, j, s, "done")
     for r in sorted(j["files"]):                                     # then renamed into place, one at a time
         dst = at(card, r)
         if os.path.lexists(dst):
             bak = unique(dst + BAK + stamp)
+            s = _intent(card, j, op="backup", path=r, to=os.path.relpath(bak, card).replace(os.sep, "/"))
             _rename(dst, bak)
-            _step(card, j, op="backup", path=r, to=os.path.relpath(bak, card).replace(os.sep, "/"))
+            _mark(card, j, s, "done")
+        s = _intent(card, j, op="place", path=r)
         _rename(dst + NEW, dst)
-        _step(card, j, op="place", path=r)
+        _mark(card, j, s, "done")
 
 
 # -- restore --
 def _aside(card, j, rel, removed):
-    """rel moved into sbtest/removed-<time>/ (never deleted)."""
+    """rel (a file or a folder) moved into sbtest/removed-<time>/; nothing on the card is ever deleted."""
     src = at(card, rel)
     dst = unique(at(card, "%s/%s/%s" % (KIT_DIR, removed, rel)))
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -281,51 +296,54 @@ def _aside(card, j, rel, removed):
     return os.path.relpath(dst, card).replace(os.sep, "/")
 
 
-def _kit_file_out(card, j, rel, path, removed):
-    """The kit's own copy is deleted only while it is exactly what the kit put there; anything else goes aside."""
-    md5 = j["files"][rel]["md5"]
-    if md5_of(path) == md5:
-        os.remove(path)
-    else:
-        _aside(card, j, os.path.relpath(path, card).replace(os.sep, "/"), removed)
+def _undo_step(card, j, s, removed, moved):
+    """One step undone from what is on the card now, whichever side of its action a cut came. Safe to repeat: once
+    undone it is marked, and the checks below never take the tester's own file for the kit's."""
+    p = at(card, s["path"])
+    kit_dirs = [x["path"] for x in j["steps"] if x["op"] == "mkdir"]
+    if any(s["path"].startswith(d + "/") for d in kit_dirs):
+        return                                # inside a folder the kit made: it leaves with that folder, in one piece
+    if s["op"] in ("stage", "place"):
+        if os.path.lexists(p + NEW):          # staged, never placed: the original (if any) is still at its backup
+            _aside(card, j, s["path"] + NEW, removed)
+        elif s["op"] == "place" and os.path.lexists(p):
+            # placed: the original went to its backup first (backups come before places, and a place's undo runs
+            # before its backup's), so what is at p now is the kit's file or what Aether made of it
+            _aside(card, j, s["path"], removed)
+    elif s["op"] == "backup":
+        bak = at(card, s["to"])
+        if os.path.lexists(bak):              # the original is still aside: anything at p is not the tester's
+            if os.path.lexists(p):
+                _aside(card, j, s["path"], removed)
+            _rename(bak, p)
+    elif s["op"] == "mkdir":
+        if os.path.isdir(p):                  # a folder the kit made, with whatever the test left in it
+            moved.append(_aside(card, j, s["path"], removed))
 
 
 def _undo(card, j, report=True):
-    removed = "removed-" + time.strftime("%Y%m%d-%H%M%S")
+    removed = j.setdefault("removed", "removed-" + time.strftime("%Y%m%d-%H%M%S"))
     failed, moved = [], []
     for s in reversed(j["steps"]):
+        if s.get("state") == "undone":
+            continue
         try:
-            p = at(card, s["path"])
-            if s["op"] == "place":
-                if os.path.lexists(p):
-                    _kit_file_out(card, j, s["path"], p, removed)
-            elif s["op"] == "backup":
-                if os.path.lexists(p):
-                    _aside(card, j, s["path"], removed)
-                _rename(at(card, s["to"]), p)
-            elif s["op"] == "stage":
-                if os.path.lexists(p + NEW):
-                    _kit_file_out(card, j, s["path"], p + NEW, removed)
-            elif s["op"] == "mkdir":
-                if os.path.isdir(p):
-                    for name in sorted(os.listdir(p)):
-                        moved.append(_aside(card, j, s["path"] + "/" + name, removed))
-                    os.rmdir(p)
+            _undo_step(card, j, s, removed, moved)
+            _mark(card, j, s, "undone")
         except OSError as e:
             failed.append("%s %s (%s)" % (s["op"], s["path"], e))
     for snap in j["snapshot"]:                                       # what Aether rewrote, back as it was
         r = snap["path"]
         try:
-            for extra in (r + ".NEW",):
-                if os.path.lexists(at(card, extra)):
-                    _aside(card, j, extra, removed)
+            if os.path.lexists(at(card, r + ".NEW")):
+                _aside(card, j, r + ".NEW", removed)
+            saved = at(card, "%s/snapshot/%s" % (KIT_DIR, r))
             if os.path.lexists(at(card, r)):
-                cur = at(card, r)
-                if snap["existed"] and md5_of(cur) == md5_of(at(card, "%s/snapshot/%s" % (KIT_DIR, r))):
+                if snap["existed"] and md5_of(at(card, r)) == md5_of(saved):
                     continue
                 _aside(card, j, r, removed)
             if snap["existed"]:
-                shutil.copy2(at(card, "%s/snapshot/%s" % (KIT_DIR, r)), at(card, r))
+                shutil.copy2(saved, at(card, r))
         except OSError as e:
             failed.append("put back %s (%s)" % (r, e))
     if report:

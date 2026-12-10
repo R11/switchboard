@@ -75,7 +75,8 @@ class Kit(unittest.TestCase):
         self.assertIn("sbtest-card/cardkit.py", names)
         self.assertIn("sbtest-card/README.txt", names)
         self.assertEqual(set(m["files"]), {"autoboot.iso", "aether/LAUNCHER.BIN", "aether/ONLINE.IDX",
-                                           "aether/DEBUG.INI", "AetherOnlineGames/SBWH4P/SBWH4P.cue",
+                                           "aether/DEBUG.INI", "aether/SETTINGS.INI",
+                                           "AetherOnlineGames/SBWH4P/SBWH4P.cue",
                                            "AetherOnlineGames/SBWH4P/SBWH4P SWITCHBOARD (Track 01).bin",
                                            "AetherOnlineGames/SBWH4P/Winter Heat (USA) (Track 02).bin",
                                            "AetherOnlineGames/SBWH4P/out.desc"})
@@ -89,10 +90,18 @@ class Kit(unittest.TestCase):
         self.assertEqual(self.build(), 0, self.log)
         files = self.manifest()["files"]
         self.assertFalse([r for r in files if "MUSIC" in r or "SAVES" in r or "trip/" in r], sorted(files))
-        self.assertNotIn("aether/SETTINGS.INI", files)
+        self.assertEqual(files["aether/SETTINGS.INI"]["md5"], md5(mkkit.SETTINGS))    # the kit's, not the build's
         self.assertNotIn("aether/LIBRARY.IDX", files)
         self.assertNotIn("aether/LIBRARY.IDX.NEW", files)
         self.assertIn("aether/LAUNCHER.BIN", files)
+
+    def test_the_test_card_runs_with_per_game_saves_off(self):
+        self.put(self.aether, "aether/SETTINGS.INI", b"saves=on\n")         # a build's own settings never ship
+        self.assertEqual(self.build(), 0, self.log)
+        with zipfile.ZipFile(self.out) as z:
+            ini = z.read("sbtest-card/payload/aether/SETTINGS.INI").decode().splitlines()
+        self.assertIn("saves=off", ini)
+        self.assertIn("saves_first=share", ini)       # explicit: without it Aether reads saves as on (settings.c:162)
 
     def test_a_disc_whose_track_01_is_not_the_pinned_one_is_refused(self):
         self.put(self.disc, "SBWH4P SWITCHBOARD (Track 01).bin", b"another build")

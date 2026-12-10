@@ -197,14 +197,18 @@ class Install(Base):
         self.assertEqual(snapshot(self.card), before)
         self.assertEqual(dirs(self.card), before_dirs)
 
-    def test_install_deletes_nothing(self):
+    def test_install_and_restore_delete_nothing(self):
         self.put(os.path.join(self.card, "autoboot.iso"), b"RINGS")
+        before = snapshot(self.card)
 
         def no(*a, **k):
             raise AssertionError("deleted %r" % (a,))
         with mock.patch.object(os, "remove", no), mock.patch.object(os, "unlink", no), \
-                mock.patch.object(shutil, "rmtree", no):
+                mock.patch.object(os, "rmdir", no), mock.patch.object(shutil, "rmtree", no):
             self.assertEqual(self.install(), 0, self.out)
+            self.put(os.path.join(self.card, "AetherOnlineGames", "SBWH4P", "out.desc"), b"rewritten by a launch")
+            self.assertEqual(self.restore(), 0, self.out)
+        self.assertEqual(snapshot(self.card), before)
 
 
 class Restore(Base):
@@ -253,24 +257,14 @@ class Restore(Base):
         self.assertIn("WINTER.BUP", self.out)
         self.assertIn("out.desc", self.out)
 
-    def test_restore_deletes_only_the_kit_files_it_put_there_unchanged(self):
+    def test_restore_moves_the_kit_files_and_folders_into_sbtest(self):
         self.assertEqual(self.install(), 0, self.out)
-        self.put(os.path.join(self.card, "AetherOnlineGames", "SBWH4P", "out.desc"), b"rewritten by a launch")
         self.put(os.path.join(self.card, "AetherOnlineGames", "SBWH4P", "mine.txt"), b"the tester's")
-        removed = []
-        real = os.remove
-
-        def watch(p, *a, **k):
-            removed.append(os.path.relpath(p, self.card).replace(os.sep, "/"))
-            return real(p, *a, **k)
-        with mock.patch.object(os, "remove", watch):
-            self.assertEqual(self.restore(), 0, self.out)
-        self.assertNotIn("AetherOnlineGames/SBWH4P/out.desc", removed)
-        self.assertTrue(set(removed) <= set(PAYLOAD), removed)
-        self.assertFalse(os.path.exists(os.path.join(self.card, "AetherOnlineGames", "SBWH4P", "SBWH4P.cue")))
+        self.assertEqual(self.restore(), 0, self.out)
+        self.assertFalse(os.path.exists(os.path.join(self.card, "AetherOnlineGames")))
         aside = [f for d, _, fs in os.walk(os.path.join(self.card, "sbtest")) for f in fs]
-        self.assertIn("out.desc", aside)
-        self.assertIn("mine.txt", aside)
+        for f in ("SBWH4P.cue", "out.desc", "mine.txt", "DEBUG.INI", "LAUNCHER.BIN"):
+            self.assertIn(f, aside)
 
     def test_a_tester_folder_of_the_same_name_comes_back_intact(self):
         self.put(os.path.join(self.card, "AetherOnlineGames", "SBWH4P", "SBWH4P.cue"), b"their own cue")
@@ -303,6 +297,129 @@ class Restore(Base):
         self.assertEqual(snapshot(self.card), before)
 
 
+class Interrupted(Base):
+    """Restore must resolve every way an install or a restore can stop part-way, and a second restore must never act
+    on what the first one already put back."""
+
+    def setUp(self):
+        super().setUp()
+        self.mine()
+        self.before, self.before_dirs = snapshot(self.card), dirs(self.card)
+
+    def mine(self):
+        self.put(os.path.join(self.card, "autoboot.iso"), b"RINGS")                 # backed up, then replaced
+        self.put(os.path.join(self.card, "aether", "LAUNCHER.BIN"), b"launcher")    # the tester's: the kit's bytes
+
+    def fresh(self, src=None):
+        # a new folder each time: on Windows a folder just removed can still be "delete pending" and refuse reuse
+        self.card = tempfile.mkdtemp(dir=self.t)
+        os.rmdir(self.card)
+        if src:
+            shutil.copytree(src, self.card)
+            return
+        os.makedirs(self.card)
+        self.put(os.path.join(self.card, "menu.bin"), b"satiator menu")
+        self.mine()
+
+    def count(self, fn):
+        n, real = [0], cardkit._rename
+
+        def counting(a, b):
+            n[0] += 1
+            return real(a, b)
+        with mock.patch.object(cardkit, "_rename", counting):
+            self.assertEqual(fn(), 0, self.out)
+        return n[0]
+
+    def cut_at(self, k, after):
+        real, i = cardkit._rename, [0]
+
+        def cut(a, b):
+            i[0] += 1
+            if after:
+                real(a, b)
+            if i[0] == k:
+                raise KeyboardInterrupt                  # power lost, card pulled, window closed
+            if not after:
+                real(a, b)
+        return mock.patch.object(cardkit, "_rename", cut)
+
+    def assertBack(self, what):
+        self.assertEqual(snapshot(self.card), self.before, what)
+        self.assertEqual(dirs(self.card), self.before_dirs, what)
+
+    def test_a_second_restore_after_an_incomplete_one_leaves_the_card_as_before(self):
+        self.assertEqual(self.install(), 0, self.out)
+        real = cardkit._rename
+
+        def busy(a, b):
+            if "DEBUG.INI" in a or "DEBUG.INI" in b:
+                raise OSError("busy")
+            return real(a, b)
+        with mock.patch.object(cardkit, "_rename", busy):
+            self.assertEqual(self.restore(), 1)
+        self.assertEqual(self.read("autoboot.iso"), b"RINGS")
+        self.assertEqual(self.restore(), 0, self.out)
+        self.assertBack("second restore")
+        self.assertEqual(self.restore(), 0, self.out)
+        self.assertBack("third restore")
+
+    def test_an_install_cut_before_or_after_any_rename_is_undone(self):
+        n = self.count(self.install)
+        self.assertGreaterEqual(n, len(PAYLOAD) + 2)
+        for after in (False, True):
+            for k in range(1, n + 1):
+                with self.subTest(after=after, rename=k):
+                    self.fresh()
+                    with self.cut_at(k, after):
+                        with self.assertRaises(KeyboardInterrupt):
+                            self.install()
+                    self.assertEqual(self.restore(), 0, self.out)
+                    self.assertBack("install cut %s rename %d" % ("after" if after else "before", k))
+
+    def test_a_restore_cut_before_or_after_any_rename_finishes_on_the_next_run(self):
+        self.assertEqual(self.install(), 0, self.out)
+        installed = os.path.join(self.t, "installed")
+        shutil.copytree(self.card, installed)
+        n = self.count(self.restore)
+        for after in (False, True):
+            for k in range(1, n + 1):
+                with self.subTest(after=after, rename=k):
+                    self.fresh(installed)
+                    with self.cut_at(k, after):
+                        with self.assertRaises(KeyboardInterrupt):
+                            self.restore()
+                    self.assertEqual(self.restore(), 0, self.out)
+                    self.assertBack("restore cut %s rename %d" % ("after" if after else "before", k))
+
+
+class Settings(Base):
+    """The user's decision: the test card runs with per-game saves off, and the tester's own settings come back."""
+
+    def setUp(self):
+        super().setUp()
+        b = b"saves=off\nsaves_first=share\n"
+        self.put(os.path.join(self.kit, "payload", "aether", "SETTINGS.INI"), b)
+        self.manifest["files"]["aether/SETTINGS.INI"] = {"md5": md5(b), "size": len(b)}
+        self.write_manifest()
+
+    def test_the_test_card_has_saves_off_and_restore_gives_back_the_testers_settings(self):
+        self.put(os.path.join(self.card, "aether", "SETTINGS.INI"), b"music=on\nsaves=on\n")
+        before = snapshot(self.card)
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertIn(b"saves=off", self.read("aether/SETTINGS.INI"))
+        self.put(os.path.join(self.card, "aether", "SETTINGS.INI"), b"saves=off\nsaves_first=share\nmusic=off\n")
+        self.assertEqual(self.restore(), 0, self.out)
+        self.assertEqual(self.read("aether/SETTINGS.INI"), b"music=on\nsaves=on\n")
+        self.assertEqual(snapshot(self.card), before)
+
+    def test_a_card_without_settings_gets_none_back(self):
+        before = snapshot(self.card)
+        self.assertEqual(self.install(), 0, self.out)
+        self.assertEqual(self.restore(), 0, self.out)
+        self.assertEqual(snapshot(self.card), before)
+
+
 class Verify(Base):
     def test_verify_says_whether_the_kit_is_intact(self):
         self.assertEqual(cardkit.verify(self.card), 2)
@@ -325,6 +442,8 @@ class Paths(unittest.TestCase):
         self.assertTrue(cardkit.root_shape("/Volumes/SATIATOR", nt=False))
         self.assertFalse(cardkit.root_shape("/Volumes/SATIATOR/aether", nt=False))
         self.assertFalse(cardkit.root_shape("/Users/me", nt=False))
+        self.assertFalse(cardkit.root_shape("E:", nt=True, system_drive="C:"))
+        self.assertEqual(cardkit.card_root("E:\\aether\\..", nt=True), "E:\\")
 
 
 if __name__ == "__main__":
