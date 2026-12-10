@@ -373,7 +373,6 @@ EOF
     if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
             -p "User=$USER_" -p "WorkingDirectory=$VAR/$STAMP" \
             --setenv="SBHELPER_PLAYER_FILE=$IDENT/netlink_player.txt" \
-            --setenv="SBHELPER_NETLINK=$(dirname "$DREAMPI")" \
             --setenv="SBHELPER_STATE_FILE=$IDENT/sbhelper_state.json" --setenv="SBHELPER_SYNC=$SYNC" $probe_env \
             python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" --room "$ROOM" --udp-port "$UDP_PORT" $HELPER_ARGS; then
         fail_start "the helper unit did not start; everything is put back"

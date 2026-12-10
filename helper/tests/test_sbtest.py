@@ -465,7 +465,9 @@ class Kit(unittest.TestCase):
             self.assertIn("/usr/bin/env python2.7 ", f.read())
         runs = [line for line in self.log() if line.startswith("systemd-run")]
         self.assertIn("--setenv=SB_DREAMPI=%s/dreampi.py" % dp, runs[1])
-        self.assertIn("--setenv=SBHELPER_NETLINK=%s" % dp, runs[0])
+        # never SBHELPER_NETLINK: the helper would import DreamPi's netlink.py under python3, whose top level runs
+        # pip install pystun3 when stun is missing (netlink.py:45-49); the helper calls the matchmaker URL itself
+        self.assertNotIn("SBHELPER_NETLINK", runs[0])
         self.assertTrue([line for line in self.log() if line.startswith("python2.7") and "--check" in line])
 
     def test_the_stock_dreampi_link_is_followed_to_dreampi_py(self):
