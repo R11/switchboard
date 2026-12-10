@@ -298,8 +298,12 @@ class Join(Lobby):
         a.touch_counts = False                      # untouched for 40 minutes would leave the lobby
         self.advance(40 * 60, dt=1.0)
         waits = self.requests(a, "wait")
-        self.assertLessEqual(len(waits), 2 + 40 * 60 / sb.REWAIT_S[0])
-        gaps = [y["t"] - x["t"] for x, y in zip(waits[1:], waits[2:])]
+        # a lone helper's heal finds only itself, so the heal ladder (MERGE_S, MERGE_STEPS) looks again a few times
+        # (each look pops our entry: one more wait) and then stops; after it, waits are the rare refresh alone
+        ladder = sb.HEAL_S[1] + sum(sb.MERGE_S[1] * 2 ** k + 30 for k in range(sb.MERGE_STEPS))
+        self.assertLessEqual(len(waits), 2 + sb.MERGE_STEPS + 40 * 60 / sb.REWAIT_S[0])
+        late = [w for w in waits if w["t"] - waits[0]["t"] > ladder]
+        gaps = [y["t"] - x["t"] for x, y in zip(late, late[1:])]
         self.assertTrue(all(g >= sb.REWAIT_S[0] - sb.POLL_S for g in gaps), gaps)
         self.assertTrue(all(g < LocalMM.EXPIRE_S - 60 for g in gaps), gaps)
         self.assertEqual(self.mm.waiting(), [a.ext[0]])

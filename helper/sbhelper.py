@@ -221,6 +221,8 @@ MM_GAP_S = 1.0              # least time between any two matchmaker requests fro
 REWAIT_S = (300.0, 420.0)   # a waiter lasts about 15 minutes; renewing rarely is what protects stock waits
 HEAL_S = (6.0, 12.0)        # a look that found nobody is tried once more: a member is unseen ~4 s after a pairing
 LOOK_TRIES = 3              # a newcomer handed a dead helper's entry looks again
+MERGE_S = (30.0, 45.0)      # a heal that met no helper outside our clique looks again then (doubling each step):
+MERGE_STEPS = 3             # two cliques that each look complete merge long before the REWAIT_S refresh
 LOOK_RETRY_S = 4.5          # a lobby member is unseen for up to POLL_S + MM_GAP_S after it was paired
 IDLE_S = 120.0
 IDLE_LEAVE_S = 600.0
@@ -882,6 +884,7 @@ class Links:
         self.look_next = 0.0
         self.look_cand = None
         self.need_heal = False
+        self.merge_at, self.merge_step, self.look_out = None, 0, False   # the heal ladder (MERGE_S)
         self.entry = False              # we believe the matchmaker holds a waiting entry for us
         self.next_status = self.next_rewait = self.heal_at = None
         self.mm_q = queue.Queue()
@@ -2484,6 +2487,7 @@ class Links:
 
     def join_lobby(self):
         self.in_lobby, self.heal_at, self.need_heal = True, None, False
+        self.merge_at, self.merge_step = None, 0
         self.lan_n, self.lan_since, self.lan_next = os.urandom(8), self.clock(), self.clock()
         log.info("joining the lobby in room %s", self.room)
         self._start_look("join")
@@ -2495,6 +2499,7 @@ class Links:
         if ours is the oldest, match hands us ourselves and we skip past it."""
         self.phase, self.look_kind, self.look_cand = "look", kind, None
         self.look_tries = self.look_nobody = 0
+        self.look_out = False
         self.look_next = self.clock()
         if self.entry:
             self.mm_plan = ["status"]
@@ -2502,6 +2507,7 @@ class Links:
     def leave_lobby(self, why):
         """Hang up on every lobby link (household links stay: they carry the stock-session guard)."""
         self.in_lobby, self.phase, self.look_cand, self.heal_at = False, None, None, None
+        self.merge_at, self.merge_step = None, 0
         self.rooms.leave_all(why)
         n = 0
         for p in list(self.peers.values()):
@@ -2667,6 +2673,12 @@ class Links:
         if self.phase != "look":
             return
         self.need_heal = nobody and self.look_kind == "join"
+        if self.look_kind == "heal":
+            if self.look_out:                   # it reached another clique: the ladder is done
+                self.merge_at, self.merge_step = None, 0
+            elif self.merge_step < MERGE_STEPS:  # only our own clique (or nobody): another clique may be out there
+                self.merge_at = self.clock() + random.uniform(*MERGE_S) * 2 ** self.merge_step
+                self.merge_step += 1
         self.phase, self.look_kind, self.look_cand = "listen", None, None
 
     def _lobby_cand(self, addr):
@@ -2684,7 +2696,16 @@ class Links:
         self.cands = [c for c in self.cands if not (c.lobby and (c.addr == p.addr or (c.lan_target and
                                                                                       c.lan_target == p.ext_port)))]
         if self.phase == "look" and self.look_cand is not None:
+            if self.look_kind == "heal" and self._in_clique(p):
+                self.look_cand, self.look_next = None, self.clock()   # one of ours: a heal looks past its clique
+                return
+            self.look_out = True
             self._end_look()
+
+    def _in_clique(self, p):
+        """p (just linked) was already in our clique: a member of a lobby peer we were linked to before it."""
+        return any(q.hid != p.hid and q.state == "linked" and q.members is not None and p.hid in q.members
+                   for q in self.peers.values())
 
     def _lobby_tick(self, now):
         if self.ls and self.ls.active:
@@ -2750,7 +2771,10 @@ class Links:
         if self.phase == "look":
             if self.look_cand is not None or now < self.look_next:
                 return
-            if self.look_tries >= LOOK_TRIES or self.full():
+            tries = LOOK_TRIES
+            if self.look_kind == "heal":        # past every member of our own clique popped first
+                tries = min(max(LOOK_TRIES, sum(1 for q in self.active() if q.state == "linked") + 1), MAX_PEERS + 1)
+            if self.look_tries >= tries or self.full():
                 self._end_look()
             else:
                 self.look_tries += 1
@@ -2763,6 +2787,9 @@ class Links:
             return
         if self.heal_at is not None and now >= self.heal_at:
             self.heal_at = None
+            self._start_look("heal")
+        elif self.merge_at is not None and now >= self.merge_at:
+            self.merge_at = None
             self._start_look("heal")
         elif now >= self.next_rewait:
             if self.stun_host:
