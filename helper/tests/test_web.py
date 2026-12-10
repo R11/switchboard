@@ -313,7 +313,8 @@ class Round5(Page):
         self.assertEqual(self.get(wa)["me"]["status"], "Playing SATURN BOMBERMAN")
         self.assertEqual(self.do(wa, op="end")[0], 200)
         self.advance(1.0)
-        self.assertEqual(self.get(wa)["me"]["status"], "Game over: press Reset")    # no MiSTer to load the lobby
+        self.assertEqual(self.get(wa)["me"]["status"], "Returning to the room")    # sent back, never "press Reset" (R11 14:49Z)
+        a.set_returning(False)                                  # the return's hold over (a MiSTer then loads the lobby)
         wa.C.H.lobby_loading = True
         self.assertEqual(self.get(wa)["me"]["status"], "Loading the lobby")
 

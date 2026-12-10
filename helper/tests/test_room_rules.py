@@ -493,7 +493,7 @@ class MidGame(Aether):
         for l in (b, c):
             self.assertIsNone(l.ls.sid, l.name)                 # ended, not playing on alone
             self.assertFalse(l.ls.solo, l.name)
-            self.assertTrue(over[l.name], l.name)               # back to the room
+            self.assertTrue(l.returning, l.name)                 # sent back to the room (R11 14:49Z)
             self.assertEqual(l.rooms.room().phase, sb.PH_IDLE, l.name)
             self.assertEqual(l.rooms.room().host, b.hid, l.name)
         self.assertIsNone(b.rooms.cur)

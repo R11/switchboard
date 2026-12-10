@@ -971,7 +971,7 @@ class StartFlow(Rooms):
         for l in (b, c):
             self.assertIsNone(l.ls.sid, l.name)                 # ended, not playing on alone
             self.assertFalse(l.ls.solo, l.name)
-            self.assertTrue(over[l.name], l.name)               # a MiSTer goes back to the lobby disc
+            self.assertTrue(l.returning, l.name)                 # sent back to the room (R11 14:49Z: never "press Reset")
             self.assertEqual(l.rooms.room().phase, sb.PH_IDLE, l.name)
         for l in (b, c):                                        # back in the room on the game's panel
             l.set_local(where=sb.W_SWITCHBOARD)
@@ -1500,7 +1500,7 @@ class Friction(Rooms):
         self.advance(1.0)
         for l in (a, b, c):
             self.assertIsNone(l.ls.sid, l.name)                 # every session over
-            self.assertTrue(over[l.name], l.name)               # a MiSTer goes back to the lobby disc
+            self.assertTrue(l.returning, l.name)                 # sent back to the room (R11 14:49Z: never "press Reset")
             self.assertEqual(l.rooms.room().phase, sb.PH_IDLE, l.name)
         self.assertEqual(c.rooms.news_now()[1], "A ended the game - back to the room")
         for l in (a, b, c):
