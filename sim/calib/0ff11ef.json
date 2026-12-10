@@ -1,0 +1,282 @@
+{
+ "name": "0ff11ef",
+ "provenance": {
+  "session": "S0FF11EF, the real two-Saturn #20 session, 2026-12-09 00:56-03:48Z (A: likeagfeld's Saturn+DreamPi, B: R11's)",
+  "source_A": "console A's raw lab folder (stamps.jsonl B5 echoes, probes.jsonl helper-to-helper echoes, results.jsonl)",
+  "source_B": "console B's own lab files (R11's gist 8ad4f76f, B0FF stamps.jsonl B5 echoes, events, results)",
+  "extracted_by": "scratchpad calib0ff.py / calib_aa.py, aether-lab-mode 941cf9e lab_stamps.h1_analysis",
+  "excluded": [
+   "drop_bulk stalls (6 edges every 120 runs) and what they caused, incl. S5 4 seats adaptive #0",
+   "first-attempt connect times right after a dreampi_lab service switch",
+   "S5 adaptive rows and pace-stall counts (the lab model is flawed)",
+   "S2 EC-off lines (error control off): a different line mode, not the play default",
+   "internet probe gaps of 50+ and round trips of 1 s or more: helper-side pauses, not the network",
+   "B's S5 4 seats fixed 15 attempt 1 (289 missed, partly drop_bulk; R11 05:17Z)"
+  ]
+ },
+ "modem": {
+  "A": {
+   "source": "S1/S3/S8 A/A lines, 18,116 B5 echoes, the Saturn's own clock",
+   "rtt_ms": {
+    "min": 92.8,
+    "p10": 109.2,
+    "p50": 121.6,
+    "p90": 139.1,
+    "p99": 148.7,
+    "max": 198.4
+   },
+   "jitter_sd_ms": 11.5,
+   "spikes_per_min": 2.76,
+   "spike_over_ms": 40,
+   "lost": 0,
+   "of": 32400
+  },
+  "B": {
+   "source": "S1/S3/S8 A/A lines, 18,447 B5 echoes, the Saturn's own clock",
+   "rtt_ms": {
+    "min": 105.2,
+    "p10": 123.0,
+    "p50": 129.0,
+    "p90": 144.7,
+    "p99": 160.6
+   },
+   "jitter_sd_ms": 8.7,
+   "spikes_per_min": 4.19,
+   "spike_over_ms": 40,
+   "lost": 0,
+   "of": 32400,
+   "excluded": "one echo of 538 s (a stamp across a field-counter wrap)"
+  }
+ },
+ "split": {
+  "supported": false,
+  "why": "h1_analysis per A/A line on each console's B5 stamps (Saturn field clock against the helper's) fits a steady 1,890-1,950 ppm drift on both consoles, the Saturn's real field rate against the nominal 59.94 Hz FIELD_NS, so R2's 50 ppm gate calls it invalid; with that linear drift removed, each direction's variation is usable (A up p50/p99 10/38 ms, down 20/49; B up 16/37, down 16/46), but two clocks with no shared time give no absolute one-way delay: the base stays half each way, an assumption",
+  "variation_ms": {
+   "A": {
+    "up": {
+     "p50": 9.8,
+     "p99": 38.3
+    },
+    "down": {
+     "p50": 20.7,
+     "p99": 48.9
+    }
+   },
+   "B": {
+    "up": {
+     "p50": 16.0,
+     "p99": 37.1
+    },
+    "down": {
+     "p50": 16.1,
+     "p99": 46.5
+    }
+   }
+  }
+ },
+ "internet": {
+  "source": "595,300 helper-to-helper echoes over 170 min",
+  "rtt_ms": {
+   "min": 11.8,
+   "p50": 21.2,
+   "p90": 25.7,
+   "p95": 27.7,
+   "p99": 38.2
+  },
+  "jitter_sd_ms": 3.29,
+  "spikes_per_min": 7.49,
+  "spike_height_ms": {
+   "p50": 30.4,
+   "max": 978.7
+  },
+  "spike_len_ms": {
+   "p50": 34,
+   "max": 2885
+  },
+  "loss_single": 7e-05,
+  "drift_ppm": -1.22
+ },
+ "console": {
+  "field_hz": {
+   "value": 59.825,
+   "ppm_slow": 1916.0,
+   "per_line_ppm": {
+    "A": [
+     1890.4,
+     1901.7,
+     1905.1
+    ],
+    "B": [
+     1937.1,
+     1914.1,
+     1947.5
+    ]
+   },
+   "source": "lab_stamps.h1_analysis drift per S1/S3/S8 A/A line on each console's B5 stamps (the Saturn's field counter against the helper's clock): every line ~1,890-1,950 ppm slow of the nominal 59.94 Hz; R11 (05:17Z): the real hardware's rate. A-B differ by ~34 ppm here (R11's console-to-console check: 24 ppm), so cfg.ppm (50) stays the spread"
+  },
+  "helper_window_fps": {
+   "A": 59.77,
+   "B": 59.4,
+   "note": "fields over each S5 window's wall seconds (window slop included): not the field rate"
+  },
+  "bytes_per_field": {
+   "peak": 16,
+   "mean_10": 6.7,
+   "mean_4": 5.7
+  }
+ },
+ "s5_fixed_15_A": [
+  {
+   "seats": 10,
+   "attempt": 0,
+   "stalls": 35,
+   "stall_fields": 74,
+   "note": "drop_bulk misses 517: excluded"
+  },
+  {
+   "seats": 10,
+   "attempt": 1,
+   "stalls": 12,
+   "stall_fields": 22
+  },
+  {
+   "seats": 4,
+   "attempt": 0,
+   "stalls": 4,
+   "stall_fields": 20
+  },
+  {
+   "seats": 4,
+   "attempt": 1,
+   "stalls": 2,
+   "stall_fields": 18
+  },
+  {
+   "seats": 4,
+   "attempt": 2,
+   "stalls": 28,
+   "stall_fields": 197
+  }
+ ],
+ "sim": {
+  "modem_A": {
+   "base_ms": 60.8,
+   "jitter_ms": 8.1,
+   "jitter_corr": 0.95,
+   "spikes": {
+    "per_min": 2.76,
+    "ms": [
+     40,
+     80
+    ],
+    "len_ms": [
+     100,
+     400
+    ]
+   }
+  },
+  "modem_B": {
+   "base_ms": 64.5,
+   "jitter_ms": 6.2,
+   "jitter_corr": 0.95,
+   "spikes": {
+    "per_min": 4.19,
+    "ms": [
+     40,
+     80
+    ],
+    "len_ms": [
+     100,
+     400
+    ]
+   }
+  },
+  "modem_C": {
+   "base_ms": 72.0,
+   "jitter_ms": 9.0,
+   "jitter_corr": 0.95,
+   "spikes": {
+    "per_min": 4.0,
+    "ms": [
+     40,
+     120
+    ],
+    "len_ms": [
+     100,
+     600
+    ]
+   },
+   "note": "SYNTHETIC third home: B's measured line 15 ms slower, more and higher spikes"
+  },
+  "access": {
+   "base_ms": 1.0,
+   "jitter_ms": 1.65,
+   "spikes": {
+    "per_min": 3.75,
+    "ms": [
+     15,
+     45
+    ],
+    "len_ms": [
+     20,
+     100
+    ]
+   },
+   "loss": {
+    "p": 3.5e-05,
+    "burst": 1
+   }
+  },
+  "region_ms": {
+   "ab": 8.6,
+   "ac": 20.0,
+   "bc": 20.0,
+   "note": "ab: half of A-B's 21.2 ms internet median less both accesses; ac/bc SYNTHETIC"
+  }
+ },
+ "s5_fixed_15_B": [
+  {
+   "seats": 10,
+   "attempt": 0,
+   "paired": true,
+   "stalls_net": 0,
+   "stalls_pace": 3,
+   "pace_holds": 0
+  },
+  {
+   "seats": 10,
+   "attempt": 1,
+   "paired": true,
+   "stalls_net": 2,
+   "stalls_pace": 2,
+   "pace_holds": 2
+  },
+  {
+   "seats": 10,
+   "attempt": 2,
+   "paired": false,
+   "stalls_net": 0,
+   "stalls_pace": 82,
+   "pace_holds": 0,
+   "note": "B alone (no peer)"
+  },
+  {
+   "seats": 4,
+   "attempt": 0,
+   "paired": true,
+   "stalls_net": 974,
+   "stalls_pace": 3,
+   "pace_holds": 182,
+   "note": "stalls_net counts runs the hook flagged LS_STALL (977 waits); the console's own timeline (lab slips, a field or more) slipped 1.9 s over runs 0-16821, A's 2.5 s over the window, ~17 ms every ~350 runs on both: B lost no more time than A. A's same attempt: 0 net, 0 pace holds; internet probes clean over the window (p50 21.2, p99 34.4, max 182 ms)"
+  },
+  {
+   "seats": 4,
+   "attempt": 2,
+   "paired": false,
+   "stalls_net": 0,
+   "stalls_pace": 61,
+   "pace_holds": 0,
+   "note": "B alone (no peer): no host, no asymmetry"
+  }
+ ]
+}
