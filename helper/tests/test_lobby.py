@@ -308,6 +308,100 @@ class Join(Lobby):
         self.until(lambda: self.meshed([a, b]), 15, "found after 40 minutes")
 
 
+class SplitMM(LocalMM):
+    """LocalMM whose match pops only waiters of the asker's own group while `wall` is set: the queue order a cold start
+    can produce (every early look finds a member of its own cluster), made on purpose."""
+
+    def __init__(self, clock):
+        super().__init__(clock)
+        self.wall = None            # client ip12 -> group, or None: the measured rules alone
+
+    def answer(self, q):
+        if not self.wall or q.get("action") != "match":
+            return super().answer(q)
+        mine = self.wall.get(q.get("client_ip"))
+        hidden = {k: r for k, r in self.rows.items() if self.wall.get(k) != mine}
+        for k in hidden:
+            del self.rows[k]
+        try:
+            return super().answer(q)
+        finally:
+            self.rows.update(hidden)
+
+
+class Split(Lobby):
+    """test_e2e.LobbyDistinct.test_twenty_links failed about 1 run in 6 (#20 bug agent, 2026-12-10): the 21 helpers
+    formed two full cliques (7 + 14) that never met. Each cluster's heal looks popped its own members, every look then
+    ended "linked", and the next look was the refresh REWAIT_S (300-420 s) away: no matchmaker match for minutes while
+    two halves of one room could not see each other. A lobby split in two must become one well before the refresh."""
+
+    MERGE_S = 120.0
+
+    def setUp(self):
+        super().setUp()
+        self.mm = SplitMM(self.clock)
+
+    def groups(self, stagger):
+        self.mm.wall = {}
+        out = {"x": [], "y": []}
+        for g in ("x", "y"):
+            for i in range(3):
+                l = self.make("%s%d" % (g.upper(), i), stagger=0)
+                self.mm.wall[sb.ip12(l.ext[0])] = g             # walled before its first look
+                out[g].append(l)
+                if stagger:
+                    self.advance(stagger)
+        return out["x"], out["y"]
+
+    def assert_merges(self, x, y):
+        everyone = x + y
+        self.assertTrue(self.meshed(x) and self.meshed(y), [self.linked(l) for l in everyone])
+        self.assertEqual([self.linked(l) for l in x], [sorted({"X0", "X1", "X2"} - {l.name}) for l in x])
+        now = self.clock.t
+        self.assertTrue(all(l.phase == "listen" and l.entry and l.heal_at is None and not l.need_heal for l in everyone),
+                        [(l.name, l.phase, l.entry, l.heal_at, l.need_heal) for l in everyone])
+        self.assertGreater(min(l.next_rewait for l in everyone) - now, self.MERGE_S)   # the refresh is not what merges
+        self.assertEqual(sorted(self.mm.waiting()), sorted(l.ext[0] for l in everyone))
+        self.mm.wall = None                                     # one room again: every waiter is findable
+        n = len(self.mm.log)
+        self.advance(self.MERGE_S, dt=0.5)
+        matches = [q for q in self.mm.log[n:] if q["action"] == "match"]
+        self.assertTrue(self.meshed(everyone),
+                        "two cliques %.0f s after both are findable; match requests since: %d; refresh in %.0f-%.0f s; "
+                        "links: %s" % (self.MERGE_S, len(matches),
+                                       min(l.next_rewait for l in everyone) - self.clock.t,
+                                       max(l.next_rewait for l in everyone) - self.clock.t,
+                                       {l.name: self.linked(l) for l in everyone}))
+
+    def test_two_settled_cliques_merge_before_the_refresh(self):
+        x, y = self.groups(stagger=1.0)
+        self.until(lambda: self.meshed(x) and self.meshed(y), 60, "each group of three linked")
+        self.advance(sb.HEAL_S[1] + 10, dt=0.5)                # their heal looks done: all listening, waiting
+        self.assert_merges(x, y)
+
+    def test_helpers_that_join_in_one_tick_are_one_lobby(self):
+        """The cold start, by the measured rules alone (no wall): helpers whose looks and heal looks fall in the same
+        tick pop their own entries (FIFO, oldest first), the heal ends on "nobody", and nothing looks again until the
+        refresh. Which seeds split is chance; none may."""
+        split = []
+        for n in (2, 3, 6):
+            for seed in range(10):
+                self.tearDown()
+                self.setUp()
+                self.mm.wall = None
+                random.seed(seed)
+                group = [self.make("P%d" % i, stagger=0) for i in range(n)]
+                self.advance(self.MERGE_S, dt=0.5)
+                if not self.meshed(group):
+                    acts = [q["action"] for q in self.mm.log if q["action"] != "status"]
+                    last = max(q["t"] for q in self.mm.log if q["action"] == "match") - 1000.0
+                    split.append("%d helpers, seed %d: links %s; last match at %.1f s; %s; refresh in %.0f-%.0f s" % (
+                        n, seed, {l.name: self.linked(l) for l in group}, last, " ".join(acts),
+                        min(l.next_rewait for l in group) - self.clock.t,
+                        max(l.next_rewait for l in group) - self.clock.t))
+        self.assertEqual(split, [], "\n".join(split))
+
+
 class Exit(Lobby):
     def test_a_clean_exit_says_bye_and_times_out(self):
         a, b = self.make("A"), self.make("B")
