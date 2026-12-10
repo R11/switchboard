@@ -6,6 +6,7 @@ build/switchboard.bin run on a small SH-2 model as the security code calls it (*
 with pr, r4-r15 untouched.  /usr/bin/python3 -m unittest -v test_igrkeep
 """
 
+import importlib.util
 import os
 import re
 import shutil
@@ -18,11 +19,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.environ.get("SB_REPO") or os.path.dirname(os.path.dirname(HERE))
 IGRKEEP = os.environ.get("IGRKEEP_UNDER_TEST") or os.path.join(REPO, "igrkeep.c")     # prove_fail.py: a mutated copy
 BUILD = os.environ.get("SB_BUILD") or os.path.join(REPO, "build")
+_spec = importlib.util.spec_from_file_location("sbhelper", os.environ.get("SBHELPER_UNDER_TEST") or
+                                               os.path.join(REPO, "helper", "sbhelper.py"))
+sb = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sb)
 STUB, LONGS, SEAL, VECTOR, FLD = 0x06002800, 0x152, 0xFFFFFFA5, 0x06002270, 0x00200000
 GUARD = 0x060003C0
 
 
-class Keep(unittest.TestCase):
+class Built(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cc = shutil.which("cc")
@@ -42,6 +47,8 @@ class Keep(unittest.TestCase):
                              check=True).stdout.split("\n")
         return dict((l.split()[0], l.split()[1:]) for l in out if l)
 
+
+class Keep(Built):
     def test_the_guard_and_a_sealed_stub_are_kept_and_the_read_hooked(self):
         r = self.run_with(GUARD, "sealed")
         self.assertEqual((r["kept"], r["copy"], r["sum"]), (["1"], ["1"], ["ffffffa5"]))
@@ -58,6 +65,58 @@ class Keep(unittest.TestCase):
             self.assertEqual((r["kept"], r["vector"]), (["0"], ["00200000", "06004000"]), hex(word))
 
 
+class Diag(Built):
+    """The IGR diagnostic lines (igrdiag.h) the switchboard sends: IGR1 after HELLO, IGR2 raw on the UART at a launch,
+    read back by the helper's IgrDiag."""
+
+    LAST = (SEAL - sum(0x2F00 * i + 0x4F22 for i in range(LONGS - 1))) & 0xFFFFFFFF
+
+    def lines(self, execdmp, home):
+        r = self.run_with(execdmp, home)
+        return [bytes.fromhex(r[k][0]) for k in ("line1", "line2")]
+
+    def test_the_start_line_says_what_igr_keep_saw(self):
+        cases = ((GUARD, "sealed", "060003C0 (guard)", "FFFFFFA5 (sealed)", "00004F22", "%08X" % self.LAST, "kept"),
+                 (GUARD, "broken", "060003C0 (guard)", "000000A5 (BROKEN)", "00004F22", "%08X" % self.LAST,
+                  "not kept: the seal is broken"),
+                 (0x00001A40, "sealed", "00001A40 (NOT the guard)", "FFFFFFA5 (sealed)", "00004F22", "%08X" % self.LAST,
+                  "not kept: no guard"),
+                 (GUARD, "zero", "060003C0 (guard)", "00000000 (BROKEN)", "00000000", "00000000",
+                  "not kept: the seal is broken"))
+        for word, home, g, seal, first, last, why in cases:
+            line = self.lines(word, home)[0]
+            self.assertEqual(sb.IgrDiag().feed(line), ["IGR diag: start front=aether execdmp=%s stub sum=%s first=%s "
+                                                       "last=%s -> %s" % (g, seal, first, last, why)], (word, home))
+
+    def test_the_launch_line_says_the_read_cell_and_the_copy(self):
+        line = self.lines(GUARD, "sealed")[1]
+        self.assertEqual(sb.IgrDiag().feed(line), ["IGR diag: launch cell=0600AB00 (igr_restore_ptr; igr_restore_ptr="
+                                                   "0600AB00) execdmp=060003C0 (guard) copy sum=FFFFFFA5 (sealed)"])
+        line = self.lines(0x00001A40, "sealed")[1]
+        self.assertEqual(sb.IgrDiag().feed(line), ["IGR diag: launch cell=00200000 (FLD_KNL; igr_restore_ptr="
+                                                   "0600AB00) execdmp=00001A40 (NOT the guard) copy sum=FFFFFFA5 "
+                                                   "(sealed)"])
+
+    def test_the_lines_survive_any_split_and_noise_and_a_changed_byte_is_dropped(self):
+        a, b = self.lines(GUARD, "broken")
+        stream = b"\xa5\x06\x13\x00garbage" + a + bytes(range(256)) + b + b"\xa6\x01\x00\x00\x40\x41"
+        d, got = sb.IgrDiag(), []
+        for i in range(len(stream)):
+            got += d.feed(stream[i:i + 1])
+        self.assertEqual(len(got), 2)
+        self.assertTrue(got[0].startswith("IGR diag: start ") and got[1].startswith("IGR diag: launch "), got)
+        for k in range(4, len(a) - 5):
+            bad = bytearray(a)
+            bad[k] = ord("0") if bad[k] != ord("0") else ord("1")
+            self.assertEqual(sb.IgrDiag().feed(bytes(bad)), [], k)
+
+    def test_the_lines_are_noise_to_the_frame_and_lockstep_parsers(self):
+        for line in self.lines(GUARD, "sealed"):
+            self.assertFalse(set(line) & {0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0x7D, 0x2B}, line)
+            self.assertEqual(sb.Decoder().feed(line), [])
+            self.assertEqual(sb.LsUpParser(2).feed(line), [])
+
+
 class Wiring(unittest.TestCase):
     def src(self, name):
         with open(os.path.join(REPO, name)) as f:
@@ -68,7 +127,10 @@ class Wiring(unittest.TestCase):
         body = main[main.index("int main(void)\n{"):]
         self.assertEqual(body.split("\n")[2].strip().split(";")[0], "(void)igr_keep()")
         launch = self.src("xos_launch.c")
-        self.assertIn("    U32(IP_HOOK) = igr_read_vector(FLD_ADDR);\n", launch)
+        self.assertIn("    U32(IP_HOOK) = igr_read_vector(FLD_ADDR);\n    if (p->local_game) igr_diag_launch();", launch)
+        hello = main[main.index("static bool helper_hello(void)"):]
+        hello = hello[:hello.index("\n}\n")]
+        self.assertLess(hello.index("sbc_hello_as("), hello.index("igr_diag_keep_line(line, IGR_FRONT)"))
         self.assertNotIn("U32(IP_HOOK) = FLD_ADDR", launch)
 
 

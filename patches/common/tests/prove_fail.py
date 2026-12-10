@@ -59,6 +59,9 @@ MUTATIONS = [
      "        LS_JMP(g);\n        LS_W16(0x25890008, (unsigned short)~0x0020);"),
     ("guard: the wrong cell read", "LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP))", "LS_R32(g)"),
     ("guard: LS_NO_GUARD ignored", "#ifndef LS_NO_GUARD\n    if (LS_R32", "#if 1\n    if (LS_R32"),
+    ("igr diag: never sent", "#ifdef LS_IGR_DIAG\n    ls_igr_diag();\n#endif\n", ""),
+    ("igr diag: the stub one long short", "    for (i = 0; i < 0x152; i++)", "    for (i = 1; i < 0x152; i++)"),
+    ("igr diag: the wrong word", "    v[0] = (unsigned int)LS_R32(LS_IGR_EXECDMP);", "    v[0] = (unsigned int)LS_R32(LS_IGR_GUARD);"),
 ]
 
 
@@ -73,6 +76,7 @@ def main():
         tmp = tempfile.mkdtemp()
         try:
             shutil.copytree(HERE, os.path.join(tmp, "tests"))
+            shutil.copy(os.path.join(os.path.dirname(HERE), "igrdiag.h"), tmp)
             with open(os.path.join(tmp, "lsnet.h"), "w") as f:
                 f.write(src.replace(old, new))
             helper = os.path.join(tmp, "helper")

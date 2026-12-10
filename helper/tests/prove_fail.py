@@ -912,12 +912,21 @@ MUTATIONS = [
     (SATRET, "satret: DCHG left set", "        SATC_HIRQ = (uint16_t)~HIRQ_DCHG;\n", ""),
     (SATRET, "satret: no jump to the guard", "        JUMP(IGR_GUARD);\n    }\n    SCSP_MVOL",
      "        ;\n    }\n    SCSP_MVOL"),
-    (IGRKEEP, "igrkeep: kept without the guard", "    if (REG32(IGR_EXECDMP_CELL) != IGR_GUARD_ADDR) return 0;\n", ""),
-    (IGRKEEP, "igrkeep: kept without the seal", "    igr_kept = s == IGR_SEAL;", "    igr_kept = 1;"),
-    (IGRKEEP, "igrkeep: the copy one long short", "    for (i = 0; i < IGR_STUB_LONGS; i++) s +=",
-     "    for (i = 1; i < IGR_STUB_LONGS; i++) s +="),
-    (IGRKEEP, "igrkeep: never hooked", "    return igr_kept && read == IGR_FLD ? IGR_RESTORE_ADDR : read;", "    return read;"),
+    (IGRKEEP, "igrkeep: kept without the guard", "igr_seen[0] != IGR_GUARD_ADDR ? IGR_WHY_NO_GUARD : ", ""),
+    (IGRKEEP, "igrkeep: kept without the seal", "igr_seen[1] != IGR_SEAL ? IGR_WHY_SEAL : ", ""),
+    (IGRKEEP, "igrkeep: the copy one long short", "    for (i = 0; i < IGR_STUB_LONGS; i++) igr_stub_copy[i] =",
+     "    for (i = 1; i < IGR_STUB_LONGS; i++) igr_stub_copy[i] ="),
+    (IGRKEEP, "igrkeep: never hooked", "    return igr_kept && read == IGR_FLD ? IGR_RESTORE_CELL : read;", "    return read;"),
     (IGRKEEP, "igrkeep: any read hooked", "igr_kept && read == IGR_FLD ?", "igr_kept ?"),
+    (IGRKEEP, "igrkeep: diag without the front", "front << 8 | igr_why", "igr_why"),
+    (IGRKEEP, "igrkeep: diag the home's first long for its last", "    igr_seen[3] = igr_stub_copy[IGR_STUB_LONGS - 1];",
+     "    igr_seen[3] = igr_stub_copy[0];"),
+    (IGRKEEP, "igrkeep: diag launch reads the wrong cell", "{ REG32(IGR_CELL), ", "{ IGR_FLD, "),
+    (IGRKEEP, "igrkeep: diag launch line cut", "    for (i = 0; i < n; i++) {\n        for (t = 200000;",
+     "    for (i = 1; i < n; i++) {\n        for (t = 200000;"),
+    (PY, "igrkeep: helper diag check not checked", "    if sum(head) & 0xFF != int(m.group(3), 16):\n        return None\n", ""),
+    (PY, "igrkeep: helper diag guard never named", '"guard" if w == IGR_GUARD else', '"guard" if False else'),
+    (PY, "igr server: reports never read", "        for line in c.setdefault(\"igr\", IgrDiag()).feed(data):\n            log.info(\"call %d: %s\", c[\"n\"], line)\n", ""),
     (SATRET, "satret: the wrong cell", "#define IGR_EXECDMP REG32(0x0600026Cu)", "#define IGR_EXECDMP REG32(0x06000270u)"),
 ]
 
@@ -964,6 +973,8 @@ def main():
                 mods = ["test_room_rules"]
             elif what.startswith("status:"):
                 mods = ["test_status"]
+            elif what.startswith("igr server:"):
+                mods = ["test_sbhelper.KeepLine"]
             elif what.startswith("igrkeep:"):
                 mods = ["test_igrkeep"]
             elif what.startswith("satret:"):

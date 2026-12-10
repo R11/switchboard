@@ -19,6 +19,13 @@ uint32_t igr_read_vector(uint32_t read);
 
 extern uint32_t igr_stub_copy[IGR_STUB_LONGS];
 extern uint32_t igr_kept;
+
+/* The IGR diagnostic (patches/common/igrdiag.h): what igr_keep saw, its line ("IGR1") for the helper's call, and the
+ * launch's ("IGR2": the read cell, the guard word, igr_restore_ptr, the copy's sum), sent raw on the UART. */
+enum { IGR_WHY_KEPT = 0, IGR_WHY_NO_GUARD = 1, IGR_WHY_SEAL = 2 };
+extern uint32_t igr_seen[4], igr_why;     /* seen: the word at IGR_EXECDMP_CELL, the home's sum, first and last long */
+int  igr_diag_keep_line(char* out, uint32_t front);
+void igr_diag_launch(void);
 void igr_restore(void);
 extern void (*const igr_restore_ptr)(void);
 

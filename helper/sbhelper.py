@@ -483,6 +483,59 @@ class Decoder:
         return out
 
 
+IGR_DIAG_RE = re.compile(rb"IGR([123])((?: [0-9A-F]{8}){4,5}) ([0-9A-F]{2})\r\n")
+IGR_GUARD, IGR_SEAL, IGR_FLD = 0x060003C0, 0xFFFFFFA5, 0x00200000
+IGR_WHY = {0: "kept", 1: "not kept: no guard", 2: "not kept: the seal is broken"}
+
+
+class IgrDiag:
+    """The Saturn's in-game-reset reports (patches/common/igrdiag.h), raw text in any mode: IGR1 the switchboard at its
+    start, IGR2 its launch, IGR3 the hook at a leave. feed() returns each checked report as one log line."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def feed(self, data):
+        self.buf += data
+        out, end = [], 0
+        for m in IGR_DIAG_RE.finditer(self.buf):
+            end = m.end()
+            line = igr_diag_line(m)
+            if line:
+                out.append(line)
+        del self.buf[:end]
+        if len(self.buf) > 128:
+            del self.buf[:-64]
+        return out
+
+
+def igr_diag_line(m):
+    """'IGR diag: ...' for a matched report, or None if its check fails or its kind has the wrong count."""
+    head = m.group(0)[:-5]
+    if sum(head) & 0xFF != int(m.group(3), 16):
+        return None
+    kind, v = int(m.group(1)), [int(x, 16) for x in m.group(2).split()]
+    if len(v) != (5 if kind == 1 else 4):
+        return None
+
+    def guard(w):
+        return "%08X (%s)" % (w, "guard" if w == IGR_GUARD else "NOT the guard")
+
+    def seal(s):
+        return "%08X (%s)" % (s, "sealed" if s == IGR_SEAL else "BROKEN")
+
+    if kind == 1:
+        front, why = v[4] >> 8, v[4] & 0xFF
+        return "IGR diag: start front=%s execdmp=%s stub sum=%s first=%08X last=%08X -> %s" % (
+            {0: "default", 1: "aether"}.get(front, "%X" % front), guard(v[0]), seal(v[1]), v[2], v[3],
+            IGR_WHY.get(why, "why %X" % why))
+    if kind == 2:
+        cell = "igr_restore_ptr" if v[0] == v[2] else "FLD_KNL" if v[0] == IGR_FLD else "OTHER"
+        return "IGR diag: launch cell=%08X (%s; igr_restore_ptr=%08X) execdmp=%s copy sum=%s" % (
+            v[0], cell, v[2], guard(v[1]), seal(v[3]))
+    return "IGR diag: leave execdmp=%s stub sum=%s first=%08X last=%08X" % (guard(v[0]), seal(v[1]), v[2], v[3])
+
+
 def _lenstr(body, off, limit):
     """(bytes, next offset) for a len+bytes field, or (None, off) if it does not fit."""
     if off >= len(body) or body[off] > limit or off + 1 + body[off] > len(body):
@@ -10469,6 +10522,8 @@ class Server:
         if not data:
             self._close("hung up")
             return
+        for line in c.setdefault("igr", IgrDiag()).feed(data):
+            log.info("call %d: %s", c["n"], line)
         if c["mode"] == "relay":
             self._relay_in(c, data)
         elif c["mode"] == "lockstep":

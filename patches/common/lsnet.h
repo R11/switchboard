@@ -217,6 +217,34 @@ LS_FN void ls_unmask_irq(unsigned long sr)
 #if !defined(LS_HOST) || defined(LS_HOST_SYSRES)
 #define LS_IGR_EXECDMP 0x0600026C   /* Aether's in-game-reset guard is installed when SYS_EXECDMP points at it */
 #define LS_IGR_GUARD   0x060003C0
+#ifdef LS_IGR_DIAG
+#include "igrdiag.h"
+/* "IGR3 guard sum first last" (Aether's stub home 0x06002800-0x06002D47) to the helper before the leave; then ~0.2 s
+ * more, so the modem has sent it before a SYSRES hangs up. */
+LS_FN void __attribute__((noinline)) ls_igr_diag(void)
+{
+    char o[IGR_DIAG_MAX];
+    unsigned int v[4], s = 0, t;
+    int i, n;
+
+    for (i = 0; i < 0x152; i++)
+        s += (unsigned int)LS_R32(0x06002800 + 4 * i);
+    v[0] = (unsigned int)LS_R32(LS_IGR_EXECDMP);
+    v[1] = s;
+    v[2] = (unsigned int)LS_R32(0x06002800);
+    v[3] = (unsigned int)LS_R32(0x06002D44);
+    n = igr_diag_fmt(o, '3', v, 4);
+    for (i = 0; i < n; i++) {
+        for (t = 200000; t && !(ls_rd(LS_LSR) & 0x20); t--)
+            ;
+        ls_wr((unsigned char)o[i]);
+    }
+    for (t = 200000; t && !(ls_rd(LS_LSR) & 0x40); t--)
+        ;
+    for (t = 0x200000; t; t--)
+        __asm__ volatile("");
+}
+#endif
 /* RESET from the helper, a leave or a lost call: back to Aether through its guard, keeping the call (its stub takes a
  * set HIRQ DCHG for a lid exit, so clear it first); else SMPC SYSRES, as the console's own reset. Never returns. */
 LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
@@ -225,6 +253,9 @@ LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
     int i;
 
     LS_MASK_ALL();
+#ifdef LS_IGR_DIAG
+    ls_igr_diag();
+#endif
     __asm__("" : "+r"(g), "+r"(sf));         /* one literal each: the cells beside them are offsets */
 #ifndef LS_NO_GUARD
     if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {

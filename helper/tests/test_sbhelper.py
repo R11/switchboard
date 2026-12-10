@@ -393,6 +393,20 @@ class KeepLine(unittest.TestCase):
 
     def test_off_by_default(self):
         self.assertEqual(sb.Server(sb.Helper(os.path.join(self.dir, "q.txt")), "127.0.0.1", 0).keep_line_s, 0.0)
+
+    def test_an_igr_diag_line_is_logged_between_frames_and_split_across_reads(self):
+        head = b"IGR1 060003C0 FFFFFFA5 00004F22 D6FD7BE3 00000100"
+        line = head + b" %02X\r\n" % (sum(head) & 0xFF)
+        s = socket.create_connection(self.srv.addr, timeout=2)
+        d = sb.Decoder()
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s.sendall(sb.encode(0x01, 1, hello_body(ver=5)) + line[:20])
+            self.assertEqual(self.frame(s, d)[0], sb.T_WELCOME)
+            s.sendall(line[20:] + sb.encode(sb.T_LOADING, 2, struct.pack(">IB", GAME, 0)))
+            self.assertEqual(self.frame(s, d)[:2], (sb.T_OK, 2))
+        self.assertIn("call 1: IGR diag: start front=aether execdmp=060003C0 (guard) stub sum=FFFFFFA5 (sealed) "
+                      "first=00004F22 last=D6FD7BE3 -> kept", "\n".join(logs.output))
+        s.close()
         self.assertEqual(sb.build_parser().parse_args([]).keep_line, 0.0)
         self.srv.keep_line_s = 0.0
         s, _ = self.loading()

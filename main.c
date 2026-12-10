@@ -12,6 +12,7 @@
 #ifdef SB_FRONT_AETHER                 /* FRONT=aether: Aether's look (aether/README.md) */
 #include "aether/screen.h"
 #define FRONT_NAME "Aether Online"
+#define IGR_FRONT 1
 #define FRONT_JOINING "Joining Aether Online..."
 #else
 #include "lobby/screen.h"
@@ -19,6 +20,7 @@
 #define screen_vblank() ((void)0)
 #define screen_fade_out() ((void)0)
 #define FRONT_NAME "Switchboard"
+#define IGR_FRONT 0
 #define FRONT_JOINING "Connecting..."
 #endif
 #include "nlc.h"
@@ -29,6 +31,7 @@
 #include "bupraw.h"
 #include "satret.h"
 #include "igrkeep.h"
+#include "patches/common/igrdiag.h"
 #include "satlaunch.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
@@ -593,6 +596,10 @@ static bool helper_hello(void)
     char name[13];
     if (!sbc_hello_as(hello_caps(), 4, P->match_id, my_title(), name))
         return false;
+    {
+        char line[IGR_DIAG_MAX];
+        saturn_io_write_raw((const uint8_t*)line, igr_diag_keep_line(line, IGR_FRONT));
+    }
     /* a helper that cannot load discs here (no MiSTer): a Satiator can, so say so in a second HELLO */
     if (!g_sat && !(sbc_helper_caps & SB_CAP_LAUNCH)) {
         g_sat = sat_present() ? 1 : -1;

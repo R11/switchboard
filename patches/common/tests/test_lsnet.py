@@ -466,6 +466,7 @@ class Sysres(unittest.TestCase):
     console jumps to the guard; otherwise, or with LS_NO_GUARD, it is SMPC SYSRES as before."""
 
     SYSRES = ["r8 20100063"] * 3 + ["w8 20100063 01", "w8 2010001f 0d"]
+    GUARD = ["r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"]
 
     @classmethod
     def setUpClass(cls):
@@ -473,7 +474,7 @@ class Sysres(unittest.TestCase):
             raise unittest.SkipTest("no host cc")
         cls.tmp = tempfile.mkdtemp()
         cls.exe = {}
-        for flag in ("", "-DLS_NO_GUARD"):
+        for flag in ("", "-DLS_NO_GUARD", "-DLS_IGR_DIAG"):
             exe = os.path.join(cls.tmp, "sysres" + flag)
             subprocess.check_call([shutil.which("cc"), "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-o", exe] +
                                   [flag] * bool(flag) + [os.path.join(HERE, "sysres_host.c")])
@@ -483,10 +484,18 @@ class Sysres(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def lines(self, word, flag=""):
-        out = subprocess.run([self.exe[flag], "%08x" % word], stdout=subprocess.PIPE, universal_newlines=True,
+    def lines(self, word, flag="", home="sealed"):
+        out = subprocess.run([self.exe[flag], "%08x" % word, home], stdout=subprocess.PIPE, universal_newlines=True,
                              check=True).stdout
         return out.strip().split("\n")
+
+    def diag(self, word, home="sealed"):
+        """(the report's bytes, the accesses after it) of an LS_IGR_DIAG build."""
+        out = self.lines(word, "-DLS_IGR_DIAG", home)
+        self.assertEqual(out[:2], ["mask", "r32 0600026c"])
+        tx = [l for l in out[2:] if l.startswith("tx ")]
+        self.assertEqual(out[2:2 + len(tx)], tx)
+        return bytes(int(l[3:], 16) for l in tx), out[2 + len(tx):]
 
     def test_the_guard_installed_clears_dchg_then_jumps_to_it(self):
         self.assertEqual(self.lines(0x060003C0), ["mask", "r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"])
@@ -497,6 +506,24 @@ class Sysres(unittest.TestCase):
 
     def test_ls_no_guard_never_looks_and_is_sysres(self):
         self.assertEqual(self.lines(0x060003C0, "-DLS_NO_GUARD"), ["mask"] + self.SYSRES)
+
+    def test_igr_diag_reports_the_guard_and_the_stub_then_leaves_as_before(self):
+        last = (0xFFFFFFA5 - sum(0x2F00 * i + 0x4F22 for i in range(0x151))) & 0xFFFFFFFF
+        cases = ((0x060003C0, "sealed", "060003C0 (guard)", "FFFFFFA5 (sealed)", self.GUARD),
+                 (0x060003C0, "broken", "060003C0 (guard)", "000000A5 (BROKEN)", self.GUARD),
+                 (0x00001A40, "sealed", "00001A40 (NOT the guard)", "FFFFFFA5 (sealed)", self.SYSRES))
+        for word, home, g, s, rest in cases:
+            line, after = self.diag(word, home)
+            self.assertEqual(after, ["r32 0600026c"] + rest if rest is self.SYSRES else rest, (word, home))
+            self.assertEqual(sb.IgrDiag().feed(line), ["IGR diag: leave execdmp=%s stub sum=%s first=00004F22 last=%08X"
+                                                       % (g, s, last)], (word, home))
+            self.assertFalse(set(line) & {0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0x7D, 0x2B}, line)
+            self.assertEqual(sb.LsUpParser(2).feed(line), [])
+            self.assertEqual(sb.Decoder().feed(line), [])
+
+    def test_igr_diag_off_sends_nothing(self):
+        for flag in ("", "-DLS_NO_GUARD"):
+            self.assertFalse([l for l in self.lines(0x060003C0, flag) if l.startswith("tx ")], flag)
 
 
 if __name__ == "__main__":

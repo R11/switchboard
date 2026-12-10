@@ -1,28 +1,75 @@
 /* igrkeep.c - see igrkeep.h. The restore mirrors Aether's own arming hook (menu/launcher/igr.c): it runs as the IP's
  * read vector, after the logo is decompressed from the stub's home and before the first read. */
 #include "igrkeep.h"
+#include "patches/common/igrdiag.h"
 
 #ifdef IGR_HOST
 #include "igrkeep_host.h"
 #else
 #define REG32(a) (*(volatile uint32_t *)(a))
+#define REG8(a) (*(volatile uint8_t *)(a))
 #define IGR_RESTORE_CELL ((uint32_t)&igr_restore_ptr)
 #endif
 
+#define IGR_CELL 0x06002270u
+#define UART_THR 0x25895001u
+#define UART_LSR 0x25895015u
+#define UART_QUIRK 0x2582503Du
+
 uint32_t igr_stub_copy[IGR_STUB_LONGS];
 uint32_t igr_kept;
+uint32_t igr_seen[4], igr_why;
 #ifndef IGR_HOST
 void (*const igr_restore_ptr)(void) = igr_restore;
 #endif
 
-int igr_keep(void)
+static uint32_t copy_sum(void)
 {
     uint32_t i, s = 0;
+    for (i = 0; i < IGR_STUB_LONGS; i++) s += igr_stub_copy[i];
+    return s;
+}
+
+int igr_keep(void)
+{
+    uint32_t i;
     igr_kept = 0;
-    if (REG32(IGR_EXECDMP_CELL) != IGR_GUARD_ADDR) return 0;
-    for (i = 0; i < IGR_STUB_LONGS; i++) s += igr_stub_copy[i] = REG32(IGR_STUB_ADDR + 4u * i);
-    igr_kept = s == IGR_SEAL;
+    for (i = 0; i < IGR_STUB_LONGS; i++) igr_stub_copy[i] = REG32(IGR_STUB_ADDR + 4u * i);
+    igr_seen[0] = REG32(IGR_EXECDMP_CELL);
+    igr_seen[1] = copy_sum();
+    igr_seen[2] = igr_stub_copy[0];
+    igr_seen[3] = igr_stub_copy[IGR_STUB_LONGS - 1];
+    igr_why = igr_seen[0] != IGR_GUARD_ADDR ? IGR_WHY_NO_GUARD : igr_seen[1] != IGR_SEAL ? IGR_WHY_SEAL : IGR_WHY_KEPT;
+    igr_kept = igr_why == IGR_WHY_KEPT;
     return (int)igr_kept;
+}
+
+int igr_diag_keep_line(char* out, uint32_t front)
+{
+    unsigned int v[5] = { igr_seen[0], igr_seen[1], igr_seen[2], igr_seen[3], front << 8 | igr_why };
+    return igr_diag_fmt(out, '1', v, 5);
+}
+
+static uint8_t uart_lsr(void)
+{
+    uint8_t v = REG8(UART_LSR);
+    REG8(UART_QUIRK) = 0;
+    return v;
+}
+
+/* Interrupts masked, after the handover: each byte waits for THRE, then the line for TEMT (bounded). */
+void igr_diag_launch(void)
+{
+    char line[IGR_DIAG_MAX];
+    unsigned int v[4] = { REG32(IGR_CELL), REG32(IGR_EXECDMP_CELL), IGR_RESTORE_CELL, copy_sum() };
+    int i, n = igr_diag_fmt(line, '2', v, 4);
+    uint32_t t;
+    for (i = 0; i < n; i++) {
+        for (t = 200000; t && !(uart_lsr() & 0x20); t--) ;
+        REG8(UART_THR) = (uint8_t)line[i];
+        REG8(UART_QUIRK) = 0;
+    }
+    for (t = 200000; t && !(uart_lsr() & 0x40); t--) ;
 }
 
 uint32_t igr_read_vector(uint32_t read)

@@ -1,6 +1,7 @@
-/* Host build of lsnet.h's ls_sysres for test_lsnet.py: argv[1] the word at 0x0600026C (hex). Prints each register
- * access in order ("mask", "r32 A", "w16 A V", "jmp A", "r8 A", "w8 A V") and stops at the jump or the COMREG write.
- * SMPC SF reads busy (1) twice, then 0. -DLS_NO_GUARD builds it as a hook without the return to Aether. */
+/* Host build of lsnet.h's ls_sysres for test_lsnet.py: argv[1] the word at 0x0600026C (hex), argv[2] "sealed" or
+ * "broken" for the stub home. Prints each register access in order ("mask", "r32 A", "w16 A V", "jmp A", "r8 A",
+ * "w8 A V", "tx V"; the home's reads are not printed) and stops at the jump or the COMREG write. SMPC SF reads busy (1)
+ * twice, then 0. -DLS_NO_GUARD builds it as a hook without the return to Aether; -DLS_IGR_DIAG with the report. */
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,12 +14,15 @@
 static jmp_buf done;
 static unsigned long execdmp;
 static int sf_busy = 2;
+static unsigned int home[0x152];
 
-static unsigned char ls_rd(int r) { (void)r; return 0; }
-static void ls_wr(unsigned char v) { (void)v; }
+static unsigned char ls_rd(int r) { return r == 20 ? 0x60 : 0; }
+static void ls_wr(unsigned char v) { printf("tx %02x\n", v); }
 
 static __attribute__((unused)) unsigned long r32(unsigned long a)
 {
+    if (a >= 0x06002800 && a < 0x06002D48)
+        return home[(a - 0x06002800) / 4];
     printf("r32 %08lx\n", a);
     return a == 0x0600026C ? execdmp : 0xDEADBEEF;
 }
@@ -58,7 +62,13 @@ static unsigned long ls_hash(void)
 
 int main(int argc, char **argv)
 {
+    unsigned int i, s = 0;
     execdmp = argc > 1 ? strtoul(argv[1], NULL, 16) : 0;
+    for (i = 0; i + 1 < 0x152; i++)
+        s += home[i] = 0x2F00u * i + 0x4F22u;
+    home[0x151] = 0xFFFFFFA5u - s;
+    if (argc > 2 && argv[2][0] == 'b')
+        home[17] ^= 0x100u;
     if (!setjmp(done))
         ls_sysres();
     return 0;
