@@ -20,7 +20,7 @@ import time
 from dh2 import BTN as DH_BTN, Ctl
 
 BTN = dict(DH_BTN, b=8, c=11)
-HOOK_S = 0x06002A00                      # hook.c's S: run first
+HOOK_S = 0x06002100                      # hook.c's S: run first
 FIELDS = 0x06061DC4
 RNG = 0x060FFF3C
 

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "xos_launch.h"
+#include "igrkeep.h"
 
 #define U8(a)  (*(volatile uint8_t*)(a))
 #define U16(a) (*(volatile uint16_t*)(a))
@@ -123,7 +124,7 @@ void xos_launch(const xos_launch_t* p)
     U8(BIOS_BOOT_DIR + 1) = p->track;
     U16(BIOS_BOOT_DIR + 2) = p->dir_fid;
     memcpy((void*)FLD_ADDR, p->fld, p->fld_size);
-    U32(IP_HOOK) = FLD_ADDR;
+    U32(IP_HOOK) = igr_read_vector(FLD_ADDR);
 
     U8(CCR) = (uint8_t)(U8(CCR) | 0x10);   /* purge: the IP region held XBAND's own IP */
     enter_ip();

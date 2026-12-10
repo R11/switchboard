@@ -52,7 +52,7 @@ struct per {                        /* SGL PerDigital */
     unsigned long pad[4];
 };
 
-/* bss in the IP's security code and AIP (hook.ld), zeroed by hook_boot. */
+/* bss in the IP's security code below Aether's stub (hook.ld), zeroed by hook_boot. */
 static struct {
     unsigned char off, ready;                          /* off: always 0, the callback's frame flag in a session */
     unsigned short f_any;                              /* this console's port 1 at every field since the last step */
@@ -171,7 +171,7 @@ void hook_idle(void);
 
 /* A session's input step, at every slSynch: the run's bundle becomes SGL's records, the per-field pad history and
    the field counts advance by the frame's fields, and the frame's work runs if the main loop flagged it. */
-void synch_step(unsigned long caller, unsigned long sp)
+T2 void synch_step(unsigned long caller, unsigned long sp)
 {
     int n, k;
 
@@ -281,7 +281,7 @@ struct shared_save {
     unsigned char dir[36];          /* BupDir: name 12, comment 11, language, date, datasize, blocksize */
     unsigned char data[SAVE_MAX];
 };
-#define SAVE ((struct shared_save *)0x06002100)     /* the IP's security code, dead once hook_boot runs */
+#define SAVE ((struct shared_save *)0x06002D48)     /* the IP's area code and AIP, past Aether's stub; mkwh.py */
 #define SAVE_STAGE ((struct shared_save *)0x002FC000)
 #define BUP_NON 1
 #define BUP_NOT_FOUND 5

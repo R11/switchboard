@@ -36,9 +36,10 @@ the AIP's last jump (through *0x060020F0, the first-read field) going through `h
 
 ## The hook
 
-Text in WHIP.BIN's tail 0x06003400-; more in 00EXEC.EXE's "SEGA" fill 0x06018000-0x06018D74 (no literal points into it
-and no run so far wrote it); bss 0x06002A00-, in the IP's security code and AIP, dead once hook_boot runs; mailbox
-0x06003FF8/0x06003FFC; the shared save 0x06002100-0x060029F4 (staged by the switchboard at 0x002FC000).
+Text in WHIP.BIN's tail 0x06003640-; more in 00EXEC.EXE's "SEGA" fill 0x06018000-0x06018D74 (no literal points into it
+and no run so far wrote it); bss 0x06002100-0x06002800, in the IP's security code, dead once hook_boot runs; mailbox
+0x06003FF8/0x06003FFC; the shared save 0x06002D48-0x0600363C (staged by the switchboard at 0x002FC000). Nothing of the
+hook's is in 0x06002800-0x06002D47: Aether's in-game-reset stub, which the switchboard puts back during the boot.
 
 - Boot (the AIP's jump): zeroes the hook's bss, takes START's seed (`4C53 <seats> 02`, 1-4 seats) and the session seed,
   moves the shared save from low RAM into the IP's security code, zeroes 0x06059800-0x06100000 (above 00EXEC.EXE; the

@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Aether's in-game-reset stub kept across a game launch (igrkeep.c): igr_keep copies it only when the guard is installed
+and its seal holds; igr_read_vector hooks the IP's read only then; and igr_restore, the linked SH-2 bytes in
+build/switchboard.bin run on a small SH-2 model as the security code calls it (*(*(0x06002270))), puts the copy back at
+0x06002800 so the guard's seal holds again, puts FLD_KNL back in the cell and jumps to FLD_KNL's read (*(0x00200000))
+with pr, r4-r15 untouched.  /usr/bin/python3 -m unittest -v test_igrkeep
+"""
+
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.environ.get("SB_REPO") or os.path.dirname(os.path.dirname(HERE))
+IGRKEEP = os.environ.get("IGRKEEP_UNDER_TEST") or os.path.join(REPO, "igrkeep.c")     # prove_fail.py: a mutated copy
+BUILD = os.environ.get("SB_BUILD") or os.path.join(REPO, "build")
+STUB, LONGS, SEAL, VECTOR, FLD = 0x06002800, 0x152, 0xFFFFFFA5, 0x06002270, 0x00200000
+GUARD = 0x060003C0
+
+
+class Keep(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cc = shutil.which("cc")
+        if not cc:
+            raise unittest.SkipTest("no host cc")
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.exe = os.path.join(cls.tmp.name, "cigrkeep")
+        subprocess.check_call([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-DIGR_HOST", "-I", os.path.join(HERE, "stub"),
+                               "-I", REPO, "-o", cls.exe, os.path.join(HERE, "cigrkeep_main.c"), IGRKEEP])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_with(self, execdmp, home):
+        out = subprocess.run([self.exe, "%08x" % execdmp, home], stdout=subprocess.PIPE, universal_newlines=True,
+                             check=True).stdout.split("\n")
+        return dict((l.split()[0], l.split()[1:]) for l in out if l)
+
+    def test_the_guard_and_a_sealed_stub_are_kept_and_the_read_hooked(self):
+        r = self.run_with(GUARD, "sealed")
+        self.assertEqual((r["kept"], r["copy"], r["sum"]), (["1"], ["1"], ["ffffffa5"]))
+        self.assertEqual(r["vector"], ["0600ab00", "06004000"])        # only FLD_KNL's read is hooked
+
+    def test_a_broken_seal_or_an_empty_home_is_not_kept(self):
+        for home in ("broken", "zero"):
+            r = self.run_with(GUARD, home)
+            self.assertEqual((r["kept"], r["vector"]), (["0"], ["00200000", "06004000"]), home)
+
+    def test_no_guard_is_not_kept(self):
+        for word in (0x00001A40, 0, GUARD + 4):
+            r = self.run_with(word, "sealed")
+            self.assertEqual((r["kept"], r["vector"]), (["0"], ["00200000", "06004000"]), hex(word))
+
+
+class Wiring(unittest.TestCase):
+    def src(self, name):
+        with open(os.path.join(REPO, name)) as f:
+            return f.read()
+
+    def test_the_switchboard_keeps_the_stub_first_and_every_launch_asks_for_the_read_cell(self):
+        main = self.src("main.c")
+        body = main[main.index("int main(void)\n{"):]
+        self.assertEqual(body.split("\n")[2].strip().split(";")[0], "(void)igr_keep()")
+        launch = self.src("xos_launch.c")
+        self.assertIn("    U32(IP_HOOK) = igr_read_vector(FLD_ADDR);\n", launch)
+        self.assertNotIn("U32(IP_HOOK) = FLD_ADDR", launch)
+
+
+def symbols(path):
+    sym = {}
+    with open(path) as f:
+        lines = f.read().splitlines()
+    for line in lines:
+        m = re.match(r"\s+0x([0-9a-f]+)\s+(_\w+)\s*$", line)
+        if m:
+            sym[m.group(2)] = int(m.group(1), 16)
+    return sym
+
+
+def run_sh2(image, base, entry, mem, regs, steps=100000):
+    """The few SH-2 instructions igr_restore may use; anything else fails the test. Runs until a jump leaves the image."""
+    r, pc, t, writes = list(regs), entry, 0, []
+
+    def rd32(a):
+        if base <= a < base + len(image):
+            return struct.unpack(">I", image[a - base:a - base + 4])[0]
+        return mem[a]
+
+    def wr32(a, v):
+        writes.append(a)
+        mem[a] = v & 0xFFFFFFFF
+
+    delay = None
+    for _ in range(steps):
+        if not base <= pc < base + len(image):
+            return r, pc, t, writes
+        op = struct.unpack(">H", image[pc - base:pc - base + 2])[0]
+        n, m, nxt = (op >> 8) & 15, (op >> 4) & 15, pc + 2
+        if op >> 12 == 0xD:                                             # mov.l @(disp,PC),Rn
+            r[n] = rd32(((pc + 4) & ~3) + (op & 0xFF) * 4)
+        elif op >> 12 == 0x9:                                           # mov.w @(disp,PC),Rn
+            a = pc + 4 + (op & 0xFF) * 2
+            r[n] = struct.unpack(">h", image[a - base:a - base + 2])[0] & 0xFFFFFFFF
+        elif op & 0xF00F == 0x6006:                                     # mov.l @Rm+,Rn
+            r[n] = rd32(r[m])
+            if n != m:
+                r[m] = (r[m] + 4) & 0xFFFFFFFF
+        elif op & 0xF00F == 0x6002:                                     # mov.l @Rm,Rn
+            r[n] = rd32(r[m])
+        elif op & 0xF00F == 0x2002:                                     # mov.l Rm,@Rn
+            wr32(r[n], r[m])
+        elif op & 0xF0FF == 0x4010:                                     # dt Rn
+            r[n] = (r[n] - 1) & 0xFFFFFFFF
+            t = int(r[n] == 0)
+        elif op >> 12 == 0x7:                                           # add #imm,Rn
+            r[n] = (r[n] + struct.unpack(">b", bytes([op & 0xFF]))[0]) & 0xFFFFFFFF
+        elif op >> 8 == 0x8F:                                           # bf.s
+            if not t:
+                nxt = ("slot", pc + 4 + struct.unpack(">b", bytes([op & 0xFF]))[0] * 2)
+        elif op & 0xF0FF == 0x402B:                                     # jmp @Rm
+            nxt = ("slot", r[n])
+        elif op == 0x0009:                                              # nop
+            pass
+        else:
+            raise AssertionError("igr_restore uses %04x at %08x: not modelled" % (op, pc))
+        if delay is not None:
+            pc, delay = delay, None
+            continue
+        if isinstance(nxt, tuple):
+            delay, pc = nxt[1], pc + 2
+            continue
+        pc = nxt
+    raise AssertionError("igr_restore did not leave")
+
+
+@unittest.skipUnless(os.path.exists(os.path.join(BUILD, "switchboard.map")), "needs build/ (./build.sh)")
+class Restore(unittest.TestCase):
+    def test_the_linked_restore_puts_the_sealed_stub_back_and_jumps_to_fld_knl(self):
+        sym = symbols(os.path.join(BUILD, "switchboard.map"))
+        with open(os.path.join(BUILD, "switchboard.bin"), "rb") as f:
+            image = f.read()
+        words = [(0x2F00 * i + 0x4F22) & 0xFFFFFFFF for i in range(LONGS - 1)]
+        words.append((SEAL - sum(words)) & 0xFFFFFFFF)
+        mem = {sym["_igr_stub_copy"] + 4 * i: w for i, w in enumerate(words)}
+        mem.update({STUB + 4 * i: 0x11112222 for i in range(LONGS)})            # the game's IP over the stub
+        mem[FLD] = 0x00200F00                                                   # FLD_KNL's read
+        cell = struct.unpack(">I", image[sym["_igr_restore_ptr"] - 0x06006000:][:4])[0]
+        self.assertEqual(cell, sym["_igr_restore"])
+        mem[VECTOR] = sym["_igr_restore_ptr"]
+        regs = [0xA0000000 + k for k in range(16)]
+        r, pc, _, writes = run_sh2(image, 0x06006000, cell, mem, regs)
+        self.assertEqual(pc, 0x00200F00)
+        self.assertEqual([mem[STUB + 4 * i] for i in range(LONGS)], words)
+        self.assertEqual(sum(mem[STUB + 4 * i] for i in range(LONGS)) & 0xFFFFFFFF, SEAL)    # the guard's check
+        self.assertEqual(mem[VECTOR], FLD)
+        self.assertEqual(sorted(set(writes)), sorted([STUB + 4 * i for i in range(LONGS)] + [VECTOR]))
+        self.assertEqual(r[4:], regs[4:])                               # the read's arguments and the stack pass through
+
+
+if __name__ == "__main__":
+    unittest.main()

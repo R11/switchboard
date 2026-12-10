@@ -28,6 +28,7 @@
 #include "xos_launch.h"
 #include "bupraw.h"
 #include "satret.h"
+#include "igrkeep.h"
 #include "satlaunch.h"
 
 #define REG8(a)  (*(volatile uint8_t*)(a))
@@ -982,6 +983,7 @@ static void __attribute__((noreturn)) panel_ui(void)
 
 int main(void)
 {
+    (void)igr_keep();                       /* first: Aether's stub, before a launch copies the game's IP over it */
     g_fps = (TVSTAT & 0x0001) ? 50 : 60;
     {
         line_t l = { .n = 0 };

@@ -33,7 +33,9 @@ EXE_MD5 = "402ec3902a283e084ac6f04398f57fb5"
 IP_BASE = 0x06002000
 IP_SIZE = 0x2000
 MAILBOX = 0x06003FF8
-HOOK_BASE = 0x06003400
+HOOK_BASE = 0x06003640
+SAVE_ADDR, SAVE_MAX = 0x06002D48, 0x8C8    # hook.c's shared save, past Aether's stub (0x06002800-0x06002D47)
+IGR_STUB_END = 0x06002D48
 EXE_BASE = 0x06004000
 TEXT2, TEXT2_MAX = 0x06018000, 0x06018D74      # 00EXEC.EXE's "SEGA" fill: no literal points into it
 LOADER_ADDR = 0x00280000
@@ -119,7 +121,7 @@ def main():
     hook = Path(a.hook).read_bytes()
     sym = symbols(Path(a.hook).with_suffix(".sym"))
     if sym["_hook_synch"] != HOOK_BASE or sym["_hook_end"] > (0x06003E00 if "_MB_HARNESS" in sym else MAILBOX) or \
-            sym["_bss_end"] > IP_BASE + 0x1400:
+            sym["_bss_end"] > 0x06002800 or SAVE_ADDR < IGR_STUB_END or SAVE_ADDR + 8 + 36 + SAVE_MAX > HOOK_BASE:
         raise SystemExit("hook does not sit in the IP tail (%08X-%08X)" % (HOOK_BASE, sym["_hook_end"]))
     patch_exe(exe, hook, sym)
 
