@@ -90,10 +90,14 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
         a, b, cons = self.start(sync)
         ans = a.ls.ctl_pad(sb.PAD_ABCS, sb.PAD_COMBO_FIELDS, "menu")      # `ctl menu` on the host's seat
         self.assertTrue(ans.startswith("ok"), ans)
+        self.stops = {}                         # helper -> (its stop frame, its edge hold) as first seen
         for _ in range(400):                    # up to 20 s: the leave, its release, the stop, the end, the resets
             for c in cons:
                 c.tick()
             self.advance(0.05, dt=0.05)
+            for l in (a, b):
+                if l.name not in self.stops and l.ls.sid is not None and l.ls.stop and l.ls.stop.get("frame"):
+                    self.stops[l.name] = (l.ls.stop["frame"], l.ls.edge.cap if l.ls.edge is not None else None)
             if all(c.reset_at is not None for c in cons) and a.ls.sid is None and b.ls.sid is None:
                 break
         return a, b, cons
@@ -107,6 +111,15 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
         self.assertEqual(played[0], played[1], "both consoles got the same frames before the reset (%s): %s" %
                          (sync, played))
         self.assertEqual(cons[0].frames, cons[1].frames, "and the same bundles (%s)" % sync)
+        # R11 (14:14Z): the seat learns the stop frame from the host's stop message, holds there, and no console
+        # plays a bundle at or past it
+        self.assertIn("B", self.stops, "B heard the stop frame (%s)" % sync)
+        fa, fb = self.stops["A"][0], self.stops["B"][0]
+        self.assertEqual(fa, fb, "one stop frame (%s)" % sync)
+        self.assertGreater(fa, 60, "a real frame, not 0 (%s)" % sync)
+        self.assertEqual(played, [fa, fa], "every console played up to the stop frame and no further (%s)" % sync)
+        if sync == "edge":
+            self.assertEqual((self.stops["A"][1], self.stops["B"][1]), (fa, fa), "both edge sessions hold there")
 
     def check_quiet(self, sync):
         """B's Saturn goes silent mid-game (reset by hand, power cut): its helper leaves the game within LS_QUIET_S,
@@ -123,6 +136,27 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
             cons[0].tick()
             self.advance(0.05, dt=0.05)
         self.assertGreater(cons[0].run, run + 30, "A plays on (%s)" % sync)
+
+    def check_host_dies(self, sync):
+        """R11 (14:14Z): the HOST's helper dies mid-game: the seat goes solo or leaves (its console reset), but its
+        console never waits for good (RT12 can't be power-cycled)."""
+        a, b, cons = self.start(sync)
+        moved = False
+        for i in range(int(60 / 0.05)):
+            cons[1].tick()
+            self.advance(0.05, dt=0.05, skip=(a,))
+            if i == int(55 / 0.05):
+                run = cons[1].run
+        moved = cons[1].run > run + 30
+        self.assertTrue(cons[1].reset_at is not None or moved,
+                        "B's console reset or plays on, not waiting (%s): run %d, reset %s, B session %s" % (
+                            sync, cons[1].run, cons[1].reset_at, b.ls.sid))
+
+    def test_host_decided_the_hosts_helper_dying_leaves_no_seat_waiting(self):
+        self.check_host_dies("host")
+
+    def test_edge_decided_the_hosts_helper_dying_leaves_no_seat_waiting(self):
+        self.check_host_dies("edge")
 
     def test_host_decided_a_quiet_seat_leaves_and_the_host_plays_on(self):
         self.check_quiet("host")
