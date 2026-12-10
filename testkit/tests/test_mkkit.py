@@ -51,13 +51,16 @@ class Kit(unittest.TestCase):
         with open(p, "wb") as f:
             f.write(b)
 
-    def build(self):
+    def build(self, *extra, discs=None):
         spec = os.path.join(self.t, "kit.json")
         with open(spec, "w") as f:
             json.dump(self.spec, f)
         buf = io.StringIO()
+        args = [self.out, "--spec", spec, "--aether", self.aether]
+        for d in (discs or [self.disc]):
+            args += ["--disc", d]
         with redirect_stdout(buf), redirect_stderr(buf):
-            rc = mkkit.main([self.out, "--spec", spec, "--aether", self.aether, "--disc", self.disc])
+            rc = mkkit.main(args + list(extra))
         self.log = buf.getvalue()
         return rc
 
@@ -143,10 +146,66 @@ class Kit(unittest.TestCase):
             self.assertEqual(cardkit.install(card, os.path.join(kit, "sbtest-card"), ask=lambda p: "SAT"), 0)
             self.assertEqual(cardkit.verify(card), 0)
 
-    def test_the_committed_kit_json_names_the_two_probe_discs(self):
+    def test_the_committed_kit_json_names_the_probe_discs_and_has_no_placeholders(self):
         with open(os.path.join(os.path.dirname(HERE), "kit.json")) as f:
             spec = json.load(f)
-        self.assertEqual(set(spec["discs"]), {"SBWH4P", "SBBOMBP"})
+        self.assertTrue({"SBWH4P", "SBBOMBP"} <= set(spec["discs"]))
+        self.assertNotIn("PLACEHOLDER", json.dumps(spec))
+        self.assertEqual((spec["discs"]["SBWH4P"]["match_id"], spec["discs"]["SBBOMBP"]["match_id"]),
+                         ("286AC700", "2E52ADD3"))
+
+    def test_a_single_file_discs_bin_is_its_track_01(self):
+        link = os.path.join(self.t, "SBLINK")
+        self.put(link, "SBLINK.cue", b"cue")
+        self.put(link, "SBLINK.bin", b"link test")
+        self.spec["discs"]["SBLINK"] = {"match_id": "4C4E4B54", "track01_md5": md5(b"link test")}
+        self.assertEqual(self.build(discs=[self.disc, link]), 0, self.log)
+        self.assertIn("AetherOnlineGames/SBLINK/SBLINK.bin", self.manifest()["files"])
+        self.spec["discs"]["SBLINK"]["track01_md5"] = md5(b"another")
+        self.assertEqual(self.build(discs=[self.disc, link]), 1)
+
+    def test_a_disc_folder_can_be_named_for_the_card(self):
+        self.spec["discs"] = {"Winter Heat 4P (USA)": dict(self.spec["discs"]["SBWH4P"])}
+        self.assertEqual(self.build(discs=[self.disc + "=Winter Heat 4P (USA)"]), 0, self.log)
+        self.assertIn("AetherOnlineGames/Winter Heat 4P (USA)/SBWH4P.cue", self.manifest()["files"])
+
+    def test_generic_aether_data_comes_from_a_data_folder(self):
+        data = os.path.join(self.t, "data")
+        for n in ("GAMES.DB", "VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT", "BGM.MUS", "ART.PAK"):
+            self.put(data, n, n.encode())
+        self.assertEqual(self.build("--data", data), 0, self.log)
+        files = self.manifest()["files"]
+        for n in ("GAMES.DB", "VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT"):
+            self.assertIn("aether/" + n, files)
+        self.assertNotIn("aether/BGM.MUS", files)          # 1 GB of music: never in a kit
+        self.assertNotIn("aether/ART.PAK", files)          # a card's own covers: never in a kit
+
+    def test_online_idx_lists_exactly_the_kits_discs(self):
+        idx = os.path.join(self.t, "lines.txt")
+        with open(idx, "wb") as f:
+            f.write(b"286AC700 4 2 1 AetherOnlineGames/SBWH4P/\tWINTER HEAT 4P\n"
+                    b"2E52ADD3 10 2 2 AetherOnlineGames/SBBOMBP/\tSATURN BOMBERMAN\n")
+        self.assertEqual(self.build("--online-idx", idx), 0, self.log)
+        with zipfile.ZipFile(self.out) as z:
+            self.assertEqual(z.read("sbtest-card/payload/aether/ONLINE.IDX"),
+                             b"286AC700 4 2 1 AetherOnlineGames/SBWH4P/\tWINTER HEAT 4P\n")
+
+    def test_a_disc_without_an_online_idx_line_is_refused(self):
+        idx = os.path.join(self.t, "lines.txt")
+        with open(idx, "wb") as f:
+            f.write(b"2E52ADD3 10 2 2 AetherOnlineGames/SBBOMBP/\tSATURN BOMBERMAN\n")
+        self.assertEqual(self.build("--online-idx", idx), 1)
+        self.assertIn("SBWH4P", self.log)
+
+    def test_the_readme_names_the_room_and_the_pinned_script(self):
+        self.spec.update(room="97", sbtest_url="https://example/sbtest.sh")
+        self.assertEqual(self.build(), 0, self.log)
+        with zipfile.ZipFile(self.out) as z:
+            readme = z.read("sbtest-card/README.txt").decode()
+        self.assertIn("room 97", readme)
+        self.assertIn("sbtest.sh start 4 97", readme)
+        self.assertIn("https://example/sbtest.sh", readme)
+        self.assertNotIn("<ROOM>", readme)
 
 
 if __name__ == "__main__":

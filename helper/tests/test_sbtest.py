@@ -494,6 +494,24 @@ class Kit(unittest.TestCase):
             t = int(line.split("TimeoutStopSec=")[1].split()[0])
             self.assertGreaterEqual(t, 2 * 5 + 10 + 40)   # the sibling's kill + wait, then the bounded packing
 
+    # -- the room, and a bundle beside the script --
+    def test_the_room_is_a_start_option(self):
+        self.assertStarted(self.run_kit("start", "2", "97"))
+        with open(os.path.join(self.shim, "cmd_sbtest-helper")) as f:
+            self.assertIn("--port 20011 --room 97 --debug-remote --keep-line 60", f.read())
+        self.assertIn("room 97", self.run_kit("status").stdout)
+
+    def test_a_room_that_is_not_two_digits_is_refused(self):
+        for room in ("9", "123", "ab", "-2"):
+            with self.subTest(room=room):
+                self.assertEqual(self.run_kit("start", "2", room).returncode, 2)
+        self.assertNothingChanged()
+
+    def test_a_bundle_beside_the_script_is_used_without_downloading(self):
+        shutil.copytree(self.bundle, os.path.join(self.t, "sbtest-bundle"))
+        self.assertStarted(self.run_kit("start", SBTEST_BUNDLE=None))
+        self.assertFalse([line for line in self.log() if line.startswith("curl")])
+
     # -- status, results, forget --
     def test_status_says_running_or_not(self):
         s = self.run_kit("status")

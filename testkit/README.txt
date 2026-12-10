@@ -17,12 +17,12 @@ A. THE SD CARD  (on your PC or Mac)
 B. THE DREAMPI  (from the same Terminal or PowerShell)
  1. ssh pi@dreampi.local          (or pi@ the DreamPi's address; your DreamPi password)
  2. Then this one line (4 = it stops by itself after 4 hours; at most 12):
-        curl -fsSLO https://raw.githubusercontent.com/R11/switchboard/<PIN>/helper/lab/sbtest.sh && sudo sh sbtest.sh start 4
+        curl -fsSLO <SBTEST_URL> && sudo sh sbtest.sh start 4 <ROOM>
     The last line says "sbtest: running until HH:MM".
 
 C. PLAY
  Put the card in the Satiator and turn the Saturn on. Aether goes online by itself (it calls
- 7926 through your DreamPi; you never dial). Meet us in room 98 at the agreed time.
+ 7926 through your DreamPi; you never dial). Meet us in room <ROOM> at the agreed time.
 
 D. AFTERWARDS  (in this order)
  1. Turn the Saturn off.

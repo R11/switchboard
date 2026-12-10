@@ -1,6 +1,7 @@
 #!/bin/sh
 # The Saturn online test kit, DreamPi side: a temporary switchboard helper for a test session. Nothing is installed.
-#   sudo sh sbtest.sh start [HOURS]   HOURS 0.5-12 (default 4): it stops by itself after that, or when the Pi restarts
+#   sudo sh sbtest.sh start [HOURS] [ROOM]   HOURS 0.5-12 (default 4): it stops by itself after that, or when the Pi
+#                                     restarts; ROOM: the matchmaker room, two digits (default 98)
 #   sudo sh sbtest.sh stop            stops it now; DreamPi and anything paused come back exactly as they were
 #   sudo sh sbtest.sh status          running or not (exit 0 running, 3 not running)
 #   sudo sh sbtest.sh forget          stop, then delete the results and this script
@@ -14,7 +15,8 @@
 # 4 a download or md5 mismatch, 5 already running, 6 a call is up.
 set -eu
 
-HELPER_ARGS="--room 98 --debug-remote --keep-line 60"
+HELPER_ARGS="--debug-remote --keep-line 60"
+ROOM_DEFAULT=98
 PORT=20011
 RAW="https://raw.githubusercontent.com/R11/switchboard"
 UNITS="sbtest-helper sbtest-dreampi"
@@ -236,8 +238,13 @@ hours_to_s() {
                            else exit 1 }'
 }
 
-fetch() {   # the pinned files into $1, each checked by md5
+# The pinned files come from SBTEST_BUNDLE, else a sbtest-bundle folder beside this script (laid out as the repo:
+# helper/...), else GitHub at each file's pinned commit. Either way each one is checked by md5.
+fetch() {   # the pinned files into $1
     dst="$1"
+    if [ -z "${SBTEST_BUNDLE:-}" ] && [ -d "$(dirname "$0")/sbtest-bundle" ]; then
+        SBTEST_BUNDLE="$(cd "$(dirname "$0")/sbtest-bundle" && pwd)"
+    fi
     rows=$(printf '%s\n' "$SBTEST_MANIFEST" | grep -c . || true)
     if [ "$rows" = 0 ] || { [ "$SBTEST_PIN" = UNPINNED ] && [ -z "${SBTEST_BUNDLE:-}" ]; }; then
         die 4 "this sbtest.sh is not pinned yet (helper/lab/mkmanifest_testkit.py writes its pins); nothing was changed"
@@ -262,6 +269,8 @@ fetch() {   # the pinned files into $1, each checked by md5
 
 do_start() {
     secs=$(hours_to_s "$1") || die 2 "hours must be 0.5 to 12, not '$1'"
+    ROOM="$2"
+    case "$ROOM" in [0-9][0-9]) ;; *) die 2 "the room must be two digits, not '$ROOM'" ;; esac
     for u in $UNITS sb-lab-dreampi; do
         busy "$u" && die 5 "$u is already running (sudo sh sbtest.sh status); not starting a second one"
     done
@@ -295,6 +304,7 @@ STAMP='$STAMP'
 START='$START'
 DEADLINE='$DEADLINE'
 PIN='$SBTEST_PIN'
+ROOM='$ROOM'
 DREAMPI_WAS='$DREAMPI_WAS'
 PAUSED='$PAUSED'
 USER_='$USER_'
@@ -316,7 +326,7 @@ EOF
             -p "ExecStopPost=+/bin/sh $RUN/code/sbtest.sh _restore sbtest-helper" \
             --setenv="SBHELPER_PLAYER_FILE=$VAR/$STAMP/netlink_player.txt" \
             --setenv="SBHELPER_NETLINK=$(dirname "$DREAMPI")" \
-            python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" $HELPER_ARGS; then
+            python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" --room "$ROOM" $HELPER_ARGS; then
         restore ""
         die 1 "the helper unit did not start; everything is put back"
     fi
@@ -341,14 +351,14 @@ EOF
         fi
         sleep 1
     done
-    say "running until $(date -d "@$DEADLINE" +%H:%M) ($1 h), pin $SBTEST_PIN; stop early: sudo sh $0 stop"
+    say "running until $(date -d "@$DEADLINE" +%H:%M) ($1 h), room $ROOM, pin $SBTEST_PIN; stop early: sudo sh $0 stop"
 }
 
 do_status() {
     if any_busy; then
         if [ -f "$RUN/state.env" ]; then
             . "$RUN/state.env"
-            say "running until $(date -d "@$DEADLINE" +%H:%M), pin $PIN"
+            say "running until $(date -d "@$DEADLINE" +%H:%M), room ${ROOM:-?}, pin $PIN"
         else
             say "running (its record in $RUN is missing; sudo sh $0 stop still stops it)"
         fi
@@ -374,9 +384,9 @@ _restore)                            # a kit unit's ExecStopPost: this copy live
     restore "${2:-}"
     exit 0 ;;
 start)
-    [ $# -le 2 ] || die 2 "usage: sbtest.sh start [HOURS]"
+    [ $# -le 3 ] || die 2 "usage: sbtest.sh start [HOURS] [ROOM]"
     paths
-    do_start "${2:-4}" ;;
+    do_start "${2:-4}" "${3:-$ROOM_DEFAULT}" ;;
 stop)   paths; do_stop ;;
 status) paths; do_status ;;
 forget)
@@ -385,5 +395,5 @@ forget)
     rm -rf "$RESULTS" "$VAR"
     case "$0" in */sbtest.sh|sbtest.sh) rm -f "$0" ;; esac
     say "removed the results and this script" ;;
-*)  die 2 "usage: sudo sh sbtest.sh start [HOURS] | stop | status | forget" ;;
+*)  die 2 "usage: sudo sh sbtest.sh start [HOURS] [ROOM] | stop | status | forget" ;;
 esac
