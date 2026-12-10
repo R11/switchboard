@@ -25,6 +25,8 @@ class Console:
         self.frames = []
         self.run = 0
         self.reset_at = None            # the run it was at when the RESET came
+        self.quiet = False              # it went silent (reset by hand, power cut): it sends nothing more
+        self.waited = 0                 # ticks spent waiting for the current run's bundle
         self.sent = 0                   # runs whose pad went up (a run's packet goes before its wait, as ls_next)
         helper.ls.deliver = lambda data: self.buf.extend(data) or True
 
@@ -35,19 +37,25 @@ class Console:
             self.frames += [row for _, row in self.parser.feed(data)]
         if self.parser.resets and self.reset_at is None:
             self.reset_at = self.run
-        if self.reset_at is not None or self.l.ls.feed is None:
+        if self.reset_at is not None or self.quiet or self.l.ls.feed is None:
             return
+        if self.run == 10 and self.sent == 10:      # its hook's keepalive (an old run): it says it is alive
+            self.l.ls.from_saturn(sb.ls_up(self.run - 2, 0, lead=LEAD))
         for _ in range(max_runs):
             if self.sent <= self.run:
                 self.l.ls.from_saturn(sb.ls_up(self.run, pad_of(self.seat)(self.run), lead=LEAD))
                 self.sent = self.run + 1
-            if self.run >= len(self.frames):    # run r plays bundle r: wait for it
+            if self.run >= len(self.frames):    # run r plays bundle r: wait for it, saying so every ~0.5 s (ls_wait)
+                self.waited += 1
+                if self.waited % 10 == 0:
+                    self.l.ls.from_saturn(sb.ls_up(self.run, 0, sb.LS_STALL, lead=0 | sb.LS_LEAD_EVERY))
                 return
+            self.waited = 0
             self.run += 1
 
 
 class HostEndsWithCtlMenu(test_rooms.Rooms):
-    def play(self, sync):
+    def start(self, sync):
         a, b = self.group("A", "B")
         for l in (a, b):
             l.sync = sync
@@ -76,6 +84,10 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
                 c.tick()
             self.advance(0.05, dt=0.05)
         self.assertGreater(min(c.run for c in cons), 60)
+        return a, b, cons
+
+    def play(self, sync):
+        a, b, cons = self.start(sync)
         ans = a.ls.ctl_pad(sb.PAD_ABCS, sb.PAD_COMBO_FIELDS, "menu")      # `ctl menu` on the host's seat
         self.assertTrue(ans.startswith("ok"), ans)
         for _ in range(400):                    # up to 20 s: the leave, its release, the stop, the end, the resets
@@ -95,6 +107,28 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
         self.assertEqual(played[0], played[1], "both consoles got the same frames before the reset (%s): %s" %
                          (sync, played))
         self.assertEqual(cons[0].frames, cons[1].frames, "and the same bundles (%s)" % sync)
+
+    def check_quiet(self, sync):
+        """B's Saturn goes silent mid-game (reset by hand, power cut): its helper leaves the game within LS_QUIET_S,
+        and A plays on, B's port idle: no console waits for good."""
+        a, b, cons = self.start(sync)
+        cons[1].quiet = True
+        for _ in range(int((sb.LS_QUIET_S + sb.LS_LOST_S + 3) / 0.05)):
+            for c in cons:
+                c.tick()
+            self.advance(0.05, dt=0.05)
+        self.assertIsNone(b.ls.sid, "B's helper left the game (%s)" % sync)
+        run = cons[0].run
+        for _ in range(40):
+            cons[0].tick()
+            self.advance(0.05, dt=0.05)
+        self.assertGreater(cons[0].run, run + 30, "A plays on (%s)" % sync)
+
+    def test_host_decided_a_quiet_seat_leaves_and_the_host_plays_on(self):
+        self.check_quiet("host")
+
+    def test_edge_decided_a_quiet_seat_leaves_and_the_host_plays_on(self):
+        self.check_quiet("edge")
 
     def test_host_decided_the_hosts_ctl_menu_stops_every_console_at_one_frame_then_resets_them(self):
         self.check("host")
