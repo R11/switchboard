@@ -5,10 +5,11 @@
 #   sudo sh sbtest.sh status          running or not (exit 0 running, 3 not running)
 #   sudo sh sbtest.sh forget          stop, then delete the results and this script
 # While it runs, DreamPi's own service is stopped and DreamPi runs unchanged under helper/dreampi_testkit.py, which routes
-# dial code 7926 to the kit's helper in memory only. No DreamPi file (dreampi.py, netlink.py, netlink_config.ini, its
-# service) is touched, no unit is enabled, disabled or edited, and no other dial code reaches the kit. Code runs from
-# /run/sbtest (memory), downloaded at the pinned commits below and checked by md5; the only things left on the SD card
-# are the results (~pi/sbtest-results) and this script.
+# dial code 7926 to the kit's helper in memory only. dreampi.py and its python come from dreampi.service's own
+# ExecStart. No DreamPi file (dreampi.py, netlink.py, netlink_config.ini, its service) is written by the kit, no unit is
+# enabled, disabled or edited, and no other dial code reaches the kit. Code runs from /run/sbtest (memory), downloaded
+# at the pinned commits below and checked by md5; the only things left on the SD card are the results
+# (~pi/sbtest-results) and this script.
 # Exit codes: 0 ok, 1 failed (put back as far as possible; says what is left), 2 usage, 3 this DreamPi can't run it,
 # 4 a download or md5 mismatch, 5 already running, 6 a call is up.
 set -eu
@@ -29,11 +30,23 @@ USER_="${SBTEST_USER:-pi}"
 STOP_S="${SBTEST_STOP_S:-30}"
 WAIT_S="${SBTEST_WAIT:-30}"
 R="${SBTEST_ROOT:-}"
+# The restore (a kit unit's ExecStopPost) waits for the other kit unit (killed at KILL_AT, given up at GIVE_UP), then
+# packs the results, each part bounded by PACK_S. TSTOP, the units' TimeoutStopSec, covers all of it with room to
+# spare, and a client stop waits longer still, so nothing is ever cut off mid-restore.
+PACK_S=20
+timings() {     # from STOP_S: again after a run's record is read, so a restore uses the timings its run started with
+    KILL_AT=$((STOP_S * 2))
+    GIVE_UP=$((KILL_AT + 10))
+    TSTOP=$((GIVE_UP + PACK_S * 2 + 30))
+}
+timings
 
 say() { echo "sbtest: $*"; }
 die() { rc="$1"; shift; echo "sbtest: $*" >&2; exit "$rc"; }
 active() { systemctl is-active --quiet "$1"; }
 state_of() { systemctl show -p ActiveState --value "$1" 2>/dev/null || echo unknown; }
+busy() { case "$(state_of "$1")" in active|activating|deactivating|reloading) return 0 ;; esac; return 1; }
+any_busy() { for u in $UNITS; do busy "$u" && return 0; done; return 1; }
 
 paths() {
     if [ -n "$R" ]; then PIHOME="$R/home/$USER_"; else PIHOME=$(getent passwd "$USER_" | cut -d: -f6); fi
@@ -43,11 +56,10 @@ paths() {
 }
 
 # A stop that hangs (a DreamPi holding a call) is killed, then stopped again; nothing waits without a bound. A kit
-# unit's stop includes its ExecStopPost (the restore), which systemd bounds by TimeoutStopSec on its own, so the wait
-# for one covers both phases: never killed mid-restore.
+# unit's stop includes its ExecStopPost (the restore), so the client waits longer than TSTOP for those.
 stop_unit() {
     s="$STOP_S"
-    case "$1" in sbtest-*) s=$((STOP_S * 3 * 2 + 30)) ;; esac
+    case "$1" in sbtest-*) s=$((TSTOP + 30)) ;; esac
     timeout "$s" systemctl stop "$1" && return 0
     echo "sbtest: $1 did not stop in $s s; killing it" >&2
     systemctl kill -s KILL "$1" || true
@@ -64,58 +76,103 @@ dreampi_busy() {
     return 1
 }
 
-pack() {    # pack DIR: its folder into the results, then remove it
+is_python() { head -n 1 "$1" 2>/dev/null | grep -q '^#!.*python'; }
+
+# dreampi.py and the python that runs it, as dreampi.service starts it: its SB_DREAMPI (an installed switchboard
+# drop-in), else its ExecStart's program followed through symlinks (stock: /usr/local/bin/dreampi --no-daemon), else
+# an argument naming dreampi.py, else DreamPi's own folder. The python is dreampi.py's own #! line.
+find_dreampi() {
+    DREAMPI=""
+    for kv in $(systemctl show -p Environment --value dreampi.service 2>/dev/null); do
+        case "$kv" in SB_DREAMPI=*) DREAMPI="$R${kv#SB_DREAMPI=}" ;; esac
+    done
+    argv=$(systemctl show -p ExecStart --value dreampi.service 2>/dev/null | sed -n 's/.*argv\[\]=\([^;]*\);.*/\1/p')
+    set -f
+    # shellcheck disable=SC2086
+    set -- $argv
+    set +f
+    if [ -z "$DREAMPI" ] && [ $# -gt 0 ] && [ -e "$R$1" ]; then
+        f=$(readlink -f "$R$1" 2>/dev/null || echo "$R$1")
+        is_python "$f" && DREAMPI="$f"
+    fi
+    if [ -z "$DREAMPI" ]; then
+        for a; do case "$a" in */dreampi.py) DREAMPI="$R$a" ;; esac; done
+    fi
+    if [ -z "$DREAMPI" ]; then
+        DREAMPI="$PIHOME/dreampi/dreampi.py"
+        echo "sbtest: dreampi.service's ExecStart ($argv) does not lead to dreampi.py; using $DREAMPI" >&2
+    fi
+    [ -f "$DREAMPI" ] || die 3 "DreamPi's dreampi.py is not at $DREAMPI; nothing was changed"
+    if is_python "$DREAMPI"; then
+        DPY=$(head -n 1 "$DREAMPI" | sed 's/^#![[:space:]]*//' | tr -d '\r')
+    else
+        DPY="/usr/bin/env python"
+    fi
+}
+
+pack() {    # pack DIR: its folder into the results, then remove it (bounded: never holds up a stop)
     d="$1"
     [ -d "$d" ] || return 0
     mkdir -p "$RESULTS"
-    if tar -czf - -C "$(dirname "$d")" "$(basename "$d")" > "$RESULTS/sbtest-$(basename "$d").tar.gz"; then
+    if timeout "$PACK_S" tar -czf - -C "$(dirname "$d")" "$(basename "$d")" > "$RESULTS/sbtest-$(basename "$d").tar.gz"
+    then
         rm -rf "$d"
     fi
     chown -R "$USER_" "$RESULTS" 2>/dev/null || true
 }
 
-# Puts everything back: the other kit unit stopped, DreamPi and the paused helpers started as they were, the results
-# packed, /run/sbtest gone. Run once (a lock), by whichever unit ends first (its ExecStopPost) or by start/stop.
+# Puts everything back, once (a lock), from whichever kit unit ends first (its ExecStopPost), or from start/stop:
+# the other kit unit stopped and waited for; DreamPi started (only if it was running, and never while the kit's
+# DreamPi still holds the modem); the paused helpers started; then the results packed. state.env becomes
+# restored.env. /run/sbtest itself stays: a client stop or start clears it once no kit unit is busy.
 restore() {
     self="$1"
     [ -f "$RUN/state.env" ] || return 0
     . "$RUN/state.env"
+    timings
     mkdir "$RUN/restore.lock" 2>/dev/null || return 0
     for u in $UNITS; do
         [ "$u" = "$self" ] && continue
         case "$(state_of "$u")" in active|activating|reloading) systemctl --no-block stop "$u" || true ;; esac
     done
-    for u in $UNITS; do     # never two DreamPis on the modem: the kit's must be gone before DreamPi's own starts
+    for u in $UNITS; do
         [ "$u" = "$self" ] && continue
         i=0
-        while :; do
-            case "$(state_of "$u")" in inactive|failed|unknown|"") break ;; esac
+        while busy "$u"; do
             i=$((i + 1))
-            if [ "$i" -eq $((STOP_S * 2)) ]; then systemctl kill -s KILL "$u" || true; fi
-            [ "$i" -gt $((STOP_S * 2 + 10)) ] && break
+            if [ "$i" -eq "$KILL_AT" ]; then systemctl kill -s KILL "$u" || true; fi
+            [ "$i" -ge "$GIVE_UP" ] && break
             sleep 1
         done
     done
     if [ "$DREAMPI_WAS" = active ]; then
-        systemctl --no-block start dreampi.service || echo "sbtest: could not start dreampi.service" >&2
+        if [ "$self" != sbtest-dreampi ] && busy sbtest-dreampi; then
+            echo "sbtest: sbtest-dreampi still holds the modem: dreampi.service not started; sudo sh sbtest.sh stop" \
+                 "finishes the job" >&2
+        else
+            systemctl --no-block start dreampi.service || echo "sbtest: could not start dreampi.service" >&2
+        fi
     fi
     for u in $PAUSED; do
         systemctl --no-block start "$u" || echo "sbtest: could not start $u" >&2
     done
+    mv "$RUN/state.env" "$RUN/restored.env"
     d="$VAR/$STAMP"
     if [ -d "$d" ]; then
-        journalctl -u sbtest-helper -u sbtest-dreampi -u dreampi.service --since "@$START" -o short-iso --no-pager \
-            > "$d/journal.txt" 2>&1 || true
+        timeout "$PACK_S" journalctl -u sbtest-helper -u sbtest-dreampi -u dreampi.service --since "@$START" \
+            -o short-iso --no-pager > "$d/journal.txt" 2>&1 || true
         [ -f "$RUN/lab/out.jsonl" ] && cp "$RUN/lab/out.jsonl" "$d/" || true
-        cp "$RUN/state.env" "$d/state.env"
+        cp "$RUN/restored.env" "$d/state.env"
     fi
     pack "$d"
-    rm -rf "$RUN"
 }
 
-# The paused services and DreamPi as they were before start; 0, or 1 with what to type.
-verify() {
-    bad=0
+# What restore could not do (DreamPi held back while the kit's DreamPi was stuck), done now that no kit unit is busy;
+# then DreamPi and the paused services as they were before start: 0, or 1 with what to type.
+finish() {
+    if [ "$DREAMPI_WAS" = active ] && ! active dreampi.service && ! busy sbtest-dreampi; then
+        systemctl --no-block start dreampi.service || true
+    fi
     i=0
     while :; do
         bad=0
@@ -135,21 +192,43 @@ verify() {
     return 1
 }
 
+pack_leftovers() {
+    found=""
+    for d in "$VAR"/*; do [ -d "$d" ] && { pack "$d"; found=1; }; done
+    [ -n "$found" ] && say "packed the results of an earlier run into $RESULTS"
+    return 0
+}
+
+# Decided by the kit's units, not by a file: whatever is busy is stopped (its ExecStopPost restores), a restore no
+# unit got to run is run here, and DreamPi is checked against how it was before start. If no record survived at all,
+# an enabled DreamPi is started (that is how the Pi boots). /run/sbtest goes once no kit unit is busy.
 do_stop() {
-    if [ ! -f "$RUN/state.env" ]; then
-        found=""
-        for d in "$VAR"/*; do [ -d "$d" ] && { pack "$d"; found=1; }; done
-        [ -n "$found" ] && say "packed the results of an earlier run into $RESULTS"
-        say "not running"
-        return 0
-    fi
-    . "$RUN/state.env"
+    was_busy=""
     for u in $UNITS; do
-        if active "$u"; then stop_unit "$u" || echo "sbtest: $u did not stop" >&2; fi
+        if busy "$u"; then was_busy=1; stop_unit "$u" || echo "sbtest: $u did not stop" >&2; fi
     done
-    restore ""                       # if no unit's ExecStopPost did it (units already gone)
-    verify || return 1
-    say "stopped; DreamPi is as it was. Results: $RESULTS/sbtest-$STAMP.tar.gz"
+    restore ""
+    rc=0
+    if [ -f "$RUN/restored.env" ]; then
+        . "$RUN/restored.env"
+        finish || rc=1
+        [ "$rc" = 0 ] && say "stopped; DreamPi is as it was. Results: $RESULTS/sbtest-$STAMP.tar.gz"
+    elif [ -n "$was_busy" ]; then
+        if systemctl is-enabled --quiet dreampi.service && ! active dreampi.service && ! busy sbtest-dreampi; then
+            say "the kit's record was lost; starting dreampi.service (it is enabled)"
+            systemctl --no-block start dreampi.service || rc=1
+        fi
+    else
+        say "not running"
+    fi
+    pack_leftovers
+    if any_busy; then
+        echo "sbtest: a kit unit is still busy; /run/sbtest kept. Run stop again, or restart the Pi" >&2
+        rc=1
+    else
+        rm -rf "$RUN"
+    fi
+    return "$rc"
 }
 
 hours_to_s() {
@@ -184,22 +263,20 @@ fetch() {   # the pinned files into $1, each checked by md5
 do_start() {
     secs=$(hours_to_s "$1") || die 2 "hours must be 0.5 to 12, not '$1'"
     for u in $UNITS sb-lab-dreampi; do
-        active "$u" && die 5 "$u is already running (sudo sh sbtest.sh status); not starting a second one"
+        busy "$u" && die 5 "$u is already running (sudo sh sbtest.sh status); not starting a second one"
     done
     dreampi_busy && die 6 "DreamPi has a call up; start again when it is idle"
     v=$(systemctl --version | awk 'NR == 1 { print $2 }')
     [ "${v:-0}" -ge 236 ] 2>/dev/null || die 3 "systemd $v is too old (236 or newer is needed)"
     pv=$(python3 --version 2>&1 | awk '{ print $2 }')
     case "$pv" in 3.[5-9]*|3.[1-9][0-9]*) ;; *) die 3 "python3 3.5 or newer is needed (found '$pv')" ;; esac
-    dreampi="$PIHOME/dreampi/dreampi.py"
-    for kv in $(systemctl show -p Environment --value dreampi.service 2>/dev/null); do
-        case "$kv" in SB_DREAMPI=*) dreampi="${kv#SB_DREAMPI=}" ;; esac
-    done
+    find_dreampi
 
-    rm -rf "$RUN"                     # a stale folder (no unit is running: checked above)
+    rm -rf "$RUN"                     # a folder from an earlier run (no kit unit is busy: checked above)
     if ! (fetch "$RUN/code"); then rm -rf "$RUN"; exit 4; fi
     cp "$0" "$RUN/code/sbtest.sh"
-    if ! SB_DREAMPI="$dreampi" python "$RUN/code/dreampi_testkit.py" --check >/dev/null; then
+    # shellcheck disable=SC2086
+    if ! SB_DREAMPI="$DREAMPI" $DPY "$RUN/code/dreampi_testkit.py" --check >/dev/null; then
         rm -rf "$RUN"
         die 3 "this DreamPi's netlink.py can't take the kit (above); nothing was changed"
     fi
@@ -233,20 +310,22 @@ EOF
         stop_unit dreampi.service || { restore ""; die 1 "dreampi.service did not stop; everything is put back"; }
     fi
     uid=$(id -u "$USER_")
-    tstop=$((STOP_S * 3))
-    if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$secs" -p "TimeoutStopSec=$tstop" \
+    # shellcheck disable=SC2086
+    if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$secs" -p "TimeoutStopSec=$TSTOP" \
             -p "User=$USER_" -p "WorkingDirectory=$VAR/$STAMP" \
             -p "ExecStopPost=+/bin/sh $RUN/code/sbtest.sh _restore sbtest-helper" \
             --setenv="SBHELPER_PLAYER_FILE=$VAR/$STAMP/netlink_player.txt" \
+            --setenv="SBHELPER_NETLINK=$(dirname "$DREAMPI")" \
             python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" $HELPER_ARGS; then
         restore ""
         die 1 "the helper unit did not start; everything is put back"
     fi
-    if ! systemd-run --unit=sbtest-dreampi --collect -p "RuntimeMaxSec=$secs" -p "TimeoutStopSec=$tstop" \
+    # shellcheck disable=SC2086
+    if ! systemd-run --unit=sbtest-dreampi --collect -p "RuntimeMaxSec=$secs" -p "TimeoutStopSec=$TSTOP" \
             -p "ExecStopPost=/bin/sh $RUN/code/sbtest.sh _restore sbtest-dreampi" \
-            --setenv="SB_DREAMPI=$dreampi" --setenv="SB_TESTKIT_PORT=$PORT" \
+            --setenv="SB_DREAMPI=$DREAMPI" --setenv="SB_TESTKIT_PORT=$PORT" \
             --setenv="SB_LAB_CTL=$RUN/lab/ctl.json" --setenv="SB_LAB_OUT=$RUN/lab/out.jsonl" --setenv="SB_LAB_UID=$uid" \
-            /usr/bin/env python "$RUN/code/dreampi_testkit.py" --no-daemon; then
+            $DPY "$RUN/code/dreampi_testkit.py" --no-daemon; then
         stop_unit sbtest-helper || true
         restore ""
         die 1 "the DreamPi unit did not start; everything is put back"
@@ -266,11 +345,16 @@ EOF
 }
 
 do_status() {
-    if [ -f "$RUN/state.env" ] && { active sbtest-helper || active sbtest-dreampi; }; then
-        . "$RUN/state.env"
-        say "running until $(date -d "@$DEADLINE" +%H:%M), pin $PIN"
-        for u in $UNITS dreampi.service $PAUSED; do say "  $u: $(state_of "$u")"; done
-        v=$(journalctl -u sbtest-helper --since "@$START" -o cat --no-pager 2>/dev/null | grep "listening on" | tail -n 1)
+    if any_busy; then
+        if [ -f "$RUN/state.env" ]; then
+            . "$RUN/state.env"
+            say "running until $(date -d "@$DEADLINE" +%H:%M), pin $PIN"
+        else
+            say "running (its record in $RUN is missing; sudo sh $0 stop still stops it)"
+        fi
+        for u in $UNITS dreampi.service ${PAUSED:-}; do say "  $u: $(state_of "$u")"; done
+        v=$(journalctl -u sbtest-helper --since "@${START:-0}" -o cat --no-pager 2>/dev/null | grep "listening on" |
+            tail -n 1)
         [ -n "$v" ] && say "  helper: $v"
         return 0
     fi
