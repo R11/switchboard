@@ -116,6 +116,7 @@ static bool link_init(saturn_io_mode_t mode, const char* number)
     cfg.dial_number = number;
     cfg.dial_timeout_secs = 30;
     cfg.advanced.use_irq = false;
+    cfg.advanced.fixed_baud_divisor = SB_UART_DIVISOR;
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
     g_open = true;
     return true;

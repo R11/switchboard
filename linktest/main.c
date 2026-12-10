@@ -172,9 +172,9 @@ static const char* const k_mod_cmd[][2] = { { 0, 0 }, { "AT+MS=V22B", "AT+MS=2" 
                                             { "AT+MS=V32B", "AT+MS=10" }, { "AT+MS=V34", "AT+MS=11" } };
 static const char* const k_rep[] = { "W2 (default)", "\\V1 one line" };
 #ifdef LT_FAST_DTE
-/* Test build only (SBLINKF): the UART divisor in the Report row; 0 keeps saturn-io's retail divisor 8 (14400). */
-static const char* const k_dte[] = { "14400 (div 8)", "28800 (div 4)", "38400 (div 3)", "57600 (div 2)" };
-static const uint16_t k_dte_div[] = { 0, 4, 3, 2 };
+/* Test build only (SBLINKF): the UART divisor in the Report row; the first is every disc's. */
+static const char* const k_dte[] = { "28800 (div 4)", "14400 (div 8)", "38400 (div 3)", "57600 (div 2)" };
+static const uint16_t k_dte_div[] = { SB_UART_DIVISOR, 8, 3, 2 };
 static uint8_t s_dte, s_dte_dialled;
 #endif
 
@@ -257,6 +257,8 @@ static bool link_init(saturn_io_mode_t mode, const char* number, const char* ini
     cfg.advanced.init_string = init;
 #ifdef LT_FAST_DTE
     cfg.advanced.fixed_baud_divisor = k_dte_div[s_dte];
+#else
+    cfg.advanced.fixed_baud_divisor = SB_UART_DIVISOR;
 #endif
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
     s_open = true;

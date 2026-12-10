@@ -9,6 +9,9 @@
 
 #define SB_HELPER_CODE "7926"     /* plain digits only: an unconfigured #..# would be matchmaking */
 #define SB_VERSION     5
+/* The UART divisor (4: 28800) of every disc and of the menu that dials: the NetLink locks its DTE rate at the dial,
+ * and a disc re-attaching at another divisor garbles every byte. */
+#define SB_UART_DIVISOR 4
 #define SB_CAP_PEERS   0x00000004u
 #define SB_CAP_PLAY    0x00000008u
 #define SB_CAP_GAMES   0x00000010u    /* GAMES? and PICK */
