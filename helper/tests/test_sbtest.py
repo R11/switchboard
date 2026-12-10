@@ -584,6 +584,21 @@ class Kit(unittest.TestCase):
         self.assertIn("--setenv=SBHELPER_SYNC=host", helper)
         self.assertNotIn("SBHELPER_LAG_PROBE", helper)
 
+    def test_the_link_port_is_an_option(self):
+        self.assertStarted(self.run_kit("start", SBTEST_UDP_PORT="20012"))
+        self.assertIn("--udp-port 20012", self.kit_runs()[0])
+        self.assertIn("link port 20012", self.run_kit("status").stdout)
+
+    def test_the_link_port_defaults_to_20011(self):
+        self.assertStarted(self.run_kit("start"))
+        self.assertIn("--udp-port 20011", self.kit_runs()[0])
+
+    def test_a_link_port_out_of_range_is_refused(self):
+        for port in ("80", "1023", "65536", "abc", ""):
+            with self.subTest(port=port):
+                self.assertEqual(self.run_kit("start", SBTEST_UDP_PORT=port).returncode, 2)
+        self.assertNothingChanged()
+
     def test_an_unknown_sync_or_probe_is_refused(self):
         self.assertEqual(self.run_kit("start", SBTEST_SYNC="fast").returncode, 2)
         self.assertEqual(self.run_kit("start", SBTEST_PROBE="dh").returncode, 2)

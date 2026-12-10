@@ -5,6 +5,8 @@
 #   sudo sh sbtest.sh stop [--force]  stops it now; DreamPi and anything paused come back exactly as they were. It
 #                                     refuses while a game is up (exit 7) unless --force. At the time limit the kit
 #                                     waits for a game to end (at most SBTEST_GAME_GRACE s, default 1800), then stops.
+#   SBTEST_UDP_PORT (default 20011): the helper's peer link port (--udp-port), e.g. 20012 for a second DreamPi behind
+#   the same public address (with its own UDP port-forward); peers learn it by STUN.
 #   SBTEST_SYNC=host|edge (default host) and SBTEST_PROBE=none|wh|bomb (default none) set the helper's lockstep mode
 #   and lag benchmark (SBHELPER_SYNC / SBHELPER_LAG_PROBE), e.g. sudo SBTEST_SYNC=edge sh sbtest.sh start 4 97. The
 #   helper keeps one identity across runs (/var/tmp/sbtest/.identity), so peers know it again.
@@ -40,6 +42,7 @@ R="${SBTEST_ROOT:-}"
 GAME_GRACE="${SBTEST_GAME_GRACE:-1800}"
 POLL_S="${SBTEST_POLL_S:-5}"
 SYNC="${SBTEST_SYNC:-host}"
+UDP_PORT="${SBTEST_UDP_PORT-20011}"
 PROBE="${SBTEST_PROBE:-none}"
 # The restore (a kit unit's ExecStopPost) waits for the other kit unit (killed at KILL_AT, given up at GIVE_UP), then
 # packs the results, each part bounded by PACK_S. TSTOP, the units' TimeoutStopSec, covers all of it with room to
@@ -303,6 +306,9 @@ do_start() {
     ROOM="$2"
     case "$ROOM" in [0-9][0-9]) ;; *) die 2 "the room must be two digits, not '$ROOM'" ;; esac
     case "$SYNC" in host|edge) ;; *) die 2 "SBTEST_SYNC must be host or edge, not '$SYNC'" ;; esac
+    case "$UDP_PORT" in ''|*[!0-9]*) die 2 "SBTEST_UDP_PORT must be a port 1024-65535, not '$UDP_PORT'" ;; esac
+    [ "$UDP_PORT" -ge 1024 ] && [ "$UDP_PORT" -le 65535 ] ||
+        die 2 "SBTEST_UDP_PORT must be a port 1024-65535, not '$UDP_PORT'"
     case "$PROBE" in none|wh|bomb) ;; *) die 2 "SBTEST_PROBE must be none, wh or bomb, not '$PROBE'" ;; esac
     case "$GAME_GRACE" in ''|*[!0-9]*) die 2 "SBTEST_GAME_GRACE must be seconds, not '$GAME_GRACE'" ;; esac
     for u in $UNITS sb-lab-dreampi; do
@@ -341,6 +347,7 @@ DEADLINE='$DEADLINE'
 PIN='$SBTEST_PIN'
 ROOM='$ROOM'
 SYNC='$SYNC'
+UDP_PORT='$UDP_PORT'
 PROBE='$PROBE'
 GAME_GRACE='$GAME_GRACE'
 IDENT='$IDENT'
@@ -368,7 +375,7 @@ EOF
             --setenv="SBHELPER_PLAYER_FILE=$IDENT/netlink_player.txt" \
             --setenv="SBHELPER_NETLINK=$(dirname "$DREAMPI")" \
             --setenv="SBHELPER_STATE_FILE=$IDENT/sbhelper_state.json" --setenv="SBHELPER_SYNC=$SYNC" $probe_env \
-            python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" --room "$ROOM" $HELPER_ARGS; then
+            python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" --room "$ROOM" --udp-port "$UDP_PORT" $HELPER_ARGS; then
         fail_start "the helper unit did not start; everything is put back"
     fi
     # shellcheck disable=SC2086
@@ -404,7 +411,7 @@ do_status() {
         if [ -f "$RUN/state.env" ]; then
             . "$RUN/state.env"
             say "running until $(date -d "@$DEADLINE" +%H:%M), room ${ROOM:-?}, sync ${SYNC:-host}, probe ${PROBE:-none}," \
-                "pin $PIN"
+                "link port ${UDP_PORT:-20011}, pin $PIN"
             game_up && say "  a game is up: stop waits for it (or stop --force)"
         else
             say "running (its record in $RUN is missing; sudo sh $0 stop still stops it)"
