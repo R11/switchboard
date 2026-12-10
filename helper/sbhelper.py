@@ -5631,6 +5631,17 @@ class Lockstep:
         # decides a pad); else the host bundles, as ever
         edge = L.sync == "edge" and not waiting and all(h is not None for h in c["plays"]) and \
             all(bool(L.peers[h].xflags & X_EDGE) for h in ready)
+        if L.sync == "edge" and not edge:             # say why (#20: 117F8FDD, F234483D fell back with no line)
+            why = []
+            if waiting:
+                why.append("not on the disc: " + ", ".join(L.rooms.name_of(h) for h in waiting))
+            empty = [str(i + 1) for i, h in enumerate(c["plays"]) if h is None]
+            if empty:
+                why.append("empty seat " + ", ".join(empty))
+            plain = [L.rooms.name_of(h) for h in ready if not L.peers[h].xflags & X_EDGE]
+            if plain:
+                why.append("no --sync edge on " + ", ".join(plain))
+            log.info("lockstep: room session %08X --sync edge off (%s): the host bundles", c["sid"], "; ".join(why))
         self._begin(c["sid"], c["game"], len(c["plays"]), c["delay"], self.my_src(), L.hid, c["pad"], srcs,
                     edge=edge, host_seat=self.my_src())
         self.recv = ready
@@ -5661,6 +5672,8 @@ class Lockstep:
             if p is None or p.where != W_SWITCHBOARD or p.game != cfg["game"]:
                 return
             peers[i] = p.hid
+            if edge and not p.xflags & X_EDGE:
+                log.info("lockstep: --sync edge off (no --sync edge on %s): the host bundles", name)
             edge = edge and bool(p.xflags & X_EDGE)
         self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid,
                     cfg["pad"], cfg["seats"], edge=edge)
@@ -9271,7 +9284,8 @@ class Helper:
             self.shelf.refresh()
             if self.links:
                 L = self.links
-                L.touch_counts = ver >= LOBBY_SATURN_VERSION
+                # a Saturn driven remotely (CAP_DEBUG: a test card's DEBUG.INI, nobody at its pads) is never idle
+                L.touch_counts = ver >= LOBBY_SATURN_VERSION and not caps & CAP_DEBUG
                 L.touch()
                 L.loading = L.want_launch = L.reset_needed = False
                 if not again:

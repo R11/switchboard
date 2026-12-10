@@ -676,6 +676,28 @@ class Idle(Lobby):
         self.advance(sb.IDLE_LEAVE_S + 10, dt=1.0)
         self.assertEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
 
+    def hello_then_ten_minutes(self, caps):
+        a, b = self.make("A"), self.make("B")
+        self.until(lambda: self.meshed([a, b]), 20, "linked")
+        ha = sb.Helper(os.path.join(self.dir, "a.txt"), links=a, clock=self.clock)
+        ha.handle(ha.new_call(), sb.T_HELLO, 1, bytes([5]) + struct.pack(">II", caps, 0) + bytes([6]) + b"AETHER")
+        for _ in range(int(sb.IDLE_LEAVE_S) + 10):
+            self.step(1.0)
+            b.touch()
+        return a
+
+    def test_a_remote_driven_saturn_is_never_idle(self):
+        """#20 2026-12-10 (FARKUS, 13:27 and 15:15): a test card's Aether (DEBUG.INI: HELLO with CAP_DEBUG, driven by
+        `sbhelper.py ctl`, nobody at its pads) waited in the lobby for its partner and was hung up after 10 minutes
+        ("left the lobby (idle for 10 minutes): hung up on 1"). A Saturn whose HELLO says CAP_DEBUG is never idle."""
+        a = self.hello_then_ten_minutes(0x5F | sb.CAP_DEBUG)
+        self.assertNotEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
+        self.assertEqual(self.linked(a), ["B"])
+
+    def test_a_saturn_without_cap_debug_still_leaves_after_ten_idle_minutes(self):
+        a = self.hello_then_ten_minutes(0x5F)
+        self.assertEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
+
     def test_an_old_saturn_is_never_idle(self):
         a, b = self.make("A"), self.make("B")
         a.touch_counts = b.touch_counts = False
