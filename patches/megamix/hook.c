@@ -21,6 +21,7 @@
 
 #define LS_SEATS PLAYERS
 #define LS_PADW  2
+#define LS_NO_GUARD                 /* no room for Aether's return: a RESET or lost call is SMPC SYSRES */
 #ifdef HARNESS
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in IP code nothing runs after boot */
 #define LS_PADLOG

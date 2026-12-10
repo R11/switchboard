@@ -53,6 +53,12 @@ MUTATIONS = [
     ("hold: plays the run", "        ;\n    LS_WAITED = 1;\n}", "        ;\n    LS_WAITED = 1;\n    S.run++;\n}"),
     ("an overrun's FIFO kept", "        while (ls_rd(LS_LSR) & 1)\n            (void)ls_rd(LS_RBR);\n        s &= ~1;", "        ;"),
     ("the probe never reported after a wait in the pad read", " && !LS_PROBE_SLOT(S.run)", ""),
+    ("guard: never taken", "    if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {", "    if (0) {"),
+    ("guard: DCHG left set", "        LS_W16(0x25890008, (unsigned short)~0x0020);\n", ""),
+    ("guard: jumps before DCHG is cleared", "        LS_W16(0x25890008, (unsigned short)~0x0020);\n        LS_JMP(g);",
+     "        LS_JMP(g);\n        LS_W16(0x25890008, (unsigned short)~0x0020);"),
+    ("guard: the wrong cell read", "LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP))", "LS_R32(g)"),
+    ("guard: LS_NO_GUARD ignored", "#ifndef LS_NO_GUARD\n    if (LS_R32", "#if 1\n    if (LS_R32"),
 ]
 
 

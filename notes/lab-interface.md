@@ -218,7 +218,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 
 **Write points:** after each step's RESULT is granted, before EXIT, at END, and after every 5-minute S5 profile.
 
-**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 248 KB (§7; 255 KB until #20 step 2). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
+**Size:** about 300 KB for a full session (mostly S5's 3 × ~180 KB, written in 16 KB windows). The disc refuses past 4 MB (status 10). The RAM buffer is 247 KB (§7; 255 KB until #20 step 2, 248 KB until the return to Aether's guard). If it fills before a window is granted, the oldest BULK is dropped first and a NOTE records the drop.
 
 ## 6. The S0 gate: IDENT's result
 
@@ -249,7 +249,7 @@ LAB_PING and LAB_PONG give S↔H pairs at about 1 Hz with an S-stamp at receipt 
 **The lab adds at most:**
 - 24 KB of code (lsnet.h at 10 seats, the probes, the Satiator file calls);
 - 8 KB of state;
-- the 248 KB record buffer (255 KB until #20 step 2);
+- the 247 KB record buffer (255 KB until #20 step 2, then 248 KB);
 - 32 KB of blobs (LAB_LOAD).
 
 That ends below 0x06070000, leaving over 500 KB under the stack.

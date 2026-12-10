@@ -3,6 +3,7 @@
  * in an interrupt), LS_KEEPALIVE (LS_KEEPALIVE_INFO LS_STALL: the helper then allows a load's masked VBL a while),
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
+ * LS_NO_GUARD (no room for ls_sysres's return to Aether: SYSRES alone),
  * LS_PARTS (it defines ls_part(p) too: the check word's parts 1-3, helper LS_PARTS), LS_FREEZE (its interrupt work
  * asks ls_waiting(); ls_hold() holds a step unmasked), LS_READ2 (its mid-field interrupt calls ls_read2(): the FIFO is
  * read twice a field, and the helper's window shortens), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
@@ -205,16 +206,36 @@ LS_FN void ls_unmask_irq(unsigned long sr)
     __asm__ volatile("ldc %0,sr" : : "r"(sr) : "memory");
 }
 
-/* RESET from the helper (a switch or restart): SMPC SYSRES, as the console's own reset; never returns. */
+#define LS_MASK_ALL() __asm__ volatile("stc sr,r0\n\tor #0xF0,r0\n\tldc r0,sr" : : : "r0", "memory")
+#define LS_R8(a) (*(volatile unsigned char *)(a))
+#define LS_W8(a, v) (*(volatile unsigned char *)(a) = (v))
+#define LS_R32(a) (*(volatile unsigned long *)(a))
+#define LS_W16(a, v) (*(volatile unsigned short *)(a) = (v))
+#define LS_JMP(a) do { __asm__ volatile("jmp @%0\n\tnop" : : "r"(a)); __builtin_unreachable(); } while (0)
+#endif
+
+#if !defined(LS_HOST) || defined(LS_HOST_SYSRES)
+#define LS_IGR_EXECDMP 0x0600026C   /* Aether's in-game-reset guard is installed when SYS_EXECDMP points at it */
+#define LS_IGR_GUARD   0x060003C0
+/* RESET from the helper, a leave or a lost call: back to Aether through its guard, keeping the call (its stub takes a
+ * set HIRQ DCHG for a lid exit, so clear it first); else SMPC SYSRES, as the console's own reset. Never returns. */
 LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
 {
+    unsigned long g = LS_IGR_GUARD, sf = 0x20100063;
     int i;
 
-    __asm__ volatile("stc sr,r0\n\tor #0xF0,r0\n\tldc r0,sr" : : : "r0", "memory");
-    for (i = 400000; i && (*(volatile unsigned char *)0x20100063 & 1); i--)
+    LS_MASK_ALL();
+    __asm__("" : "+r"(g), "+r"(sf));         /* one literal each: the cells beside them are offsets */
+#ifndef LS_NO_GUARD
+    if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {
+        LS_W16(0x25890008, (unsigned short)~0x0020);
+        LS_JMP(g);
+    }
+#endif
+    for (i = 400000; i && (LS_R8(sf) & 1); i--)
         ;
-    *(volatile unsigned char *)0x20100063 = 1;
-    *(volatile unsigned char *)0x2010001F = 0x0D;
+    LS_W8(sf, 1);
+    LS_W8(sf - 0x44, 0x0D);                 /* COMREG */
     for (;;)
         ;
 }

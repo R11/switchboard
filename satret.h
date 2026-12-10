@@ -1,4 +1,4 @@
-/* satret.h - leave a running image for the Satiator's own menu, as Aether's in-game reset does (SMPC SYSRES). */
+/* satret.h - leave a running image for the Satiator's menu: Aether's in-game-reset guard if installed, else SYSRES. */
 #ifndef SATRET_H
 #define SATRET_H
 

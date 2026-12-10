@@ -9,11 +9,7 @@
 #include "nlc.h"
 #include "satcmd.h"
 
-#ifdef LT_FAST_DTE
-#define REC_MAX      (247u * 1024u)    /* the SBLINKF test build's divisor code must fit under 0x06070000 too */
-#else
-#define REC_MAX      (248u * 1024u)
-#endif
+#define REC_MAX      (247u * 1024u)    /* RAM must end under 0x06070000 (Makefile) */
 #define FILE_MAX     (4u * 1024u * 1024u)
 #define WRITES       8               /* 2 KB writes in one window */
 #define CHUNK        2048u

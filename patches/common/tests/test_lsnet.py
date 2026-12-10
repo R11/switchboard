@@ -461,5 +461,43 @@ class TransportSlot(unittest.TestCase):
         self.assertEqual([p[1] for p in pkts], [int.from_bytes(x, "big") for x in (a, a, b, b)])
 
 
+class Sysres(unittest.TestCase):
+    """ls_sysres (sysres_host.c): with Aether's guard installed (0x0600026C = 0x060003C0) HIRQ DCHG is cleared and the
+    console jumps to the guard; otherwise, or with LS_NO_GUARD, it is SMPC SYSRES as before."""
+
+    SYSRES = ["r8 20100063"] * 3 + ["w8 20100063 01", "w8 2010001f 0d"]
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("cc"):
+            raise unittest.SkipTest("no host cc")
+        cls.tmp = tempfile.mkdtemp()
+        cls.exe = {}
+        for flag in ("", "-DLS_NO_GUARD"):
+            exe = os.path.join(cls.tmp, "sysres" + flag)
+            subprocess.check_call([shutil.which("cc"), "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-o", exe] +
+                                  [flag] * bool(flag) + [os.path.join(HERE, "sysres_host.c")])
+            cls.exe[flag] = exe
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def lines(self, word, flag=""):
+        out = subprocess.run([self.exe[flag], "%08x" % word], stdout=subprocess.PIPE, universal_newlines=True,
+                             check=True).stdout
+        return out.strip().split("\n")
+
+    def test_the_guard_installed_clears_dchg_then_jumps_to_it(self):
+        self.assertEqual(self.lines(0x060003C0), ["mask", "r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"])
+
+    def test_no_guard_is_sysres_as_before(self):
+        for word in (0x00001A40, 0, 0x060003C4, 0x060003BF, 0xFFFFFFFF):     # a BIOS SYS_EXECDMP, nothing, near misses
+            self.assertEqual(self.lines(word), ["mask", "r32 0600026c"] + self.SYSRES, hex(word))
+
+    def test_ls_no_guard_never_looks_and_is_sysres(self):
+        self.assertEqual(self.lines(0x060003C0, "-DLS_NO_GUARD"), ["mask"] + self.SYSRES)
+
+
 if __name__ == "__main__":
     unittest.main()

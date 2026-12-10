@@ -36,6 +36,7 @@ typedef int (*load_fn)(const char *name, void *addr);
 #define LS_TX_MASKED
 #define LS_IO_INLINE
 #ifdef HARNESS
+#define LS_NO_GUARD                 /* no room beside the mailbox code; the rig has no Aether */
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in IP code nothing runs after boot */
 #define LS_PADLOG
 #endif
