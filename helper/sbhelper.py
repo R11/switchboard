@@ -3965,6 +3965,7 @@ class EdgeSession:
         self.last_own = 0
         self.decided = -1                           # our seat's last decided frame
         self.horizon = EDGE_AHEAD if host else 0
+        self.cap = None                             # the lockstep host's stop frame: the horizon goes no further
         self.next_rel = 0
         self.sent_upto, self.sent_t, self.sent_sched = -1, -1e9, 0
 
@@ -4040,8 +4041,16 @@ class EdgeSession:
         self.own_next = max(self.own_next, run + 1)
         if self.is_host:
             self.horizon = max(self.horizon, self.own_next + EDGE_AHEAD)
+            if self.cap is not None:
+                self.horizon = min(self.horizon, self.cap)
             self._fill()
         self._decide()
+
+    def hold(self, frame):
+        """The lockstep host stops every console at frame: no helper releases a frame at or past it (each releases
+        only under the host's horizon, which goes no further now)."""
+        self.cap = frame if self.cap is None else min(self.cap, frame)
+        self.horizon = min(self.horizon, self.cap)
 
     def _decide(self):
         """Our seat's pad for every frame under the horizon whose sample our console has sent."""
@@ -4148,7 +4157,7 @@ class EdgeSession:
         """(frame, bundle) for each frame now complete, in order."""
         out = []
         sync = LS_SYNC[self.width]
-        while self.next_rel < self.horizon:
+        while self.next_rel < self.horizon and (self.cap is None or self.next_rel < self.cap):
             f = self.next_rel
             row = []
             for s in range(self.seats):
@@ -4712,9 +4721,14 @@ class Lockstep:
         if self.stop is not None:
             self.stop.update(game=game, done=done)
             return self.stop["frame"]
-        f = self.relay.next
-        self.relay.hold = f if self.relay.hold is None else min(self.relay.hold, f)
-        self.stop = dict(frame=self.relay.hold, game=game, t=now, done=done, sent=0.0)
+        if self.edge is not None:       # edge: no host bundles; every console stops at the host's horizon
+            self.edge.hold(self.edge.horizon)
+            frame = self.edge.horizon
+        else:
+            f = self.relay.next
+            self.relay.hold = f if self.relay.hold is None else min(self.relay.hold, f)
+            frame = self.relay.hold
+        self.stop = dict(frame=frame, game=game, t=now, done=done, sent=0.0)
         frame = self.stop["frame"]
         log.info("lockstep %08X: every console stops at frame %d (next game %08X)", self.sid, frame, game)
         self._stop_tick(now)
@@ -4977,11 +4991,13 @@ class Lockstep:
             return
         self.acked.add(p.hid)
         self.have[p.hid] = max(self.have.get(p.hid, 0), have)
-        self.relay.heard_from(seat)     # every console's pads come in: a watcher's are played once a port takes it
+        edge = self.edge is not None    # edge: no relay; a seat's D_LS_IN brings its run (the stop) and its counts
+        if not edge:
+            self.relay.heard_from(seat)     # every console's pads come in: a watcher's are played once a port takes it
         w = self.width
         if len(body) < 14 + n * w + 7:
             return
-        for i in range(n):
+        for i in range(n if not edge else 0):
             self.relay.put(seat, first + i, int.from_bytes(body[14 + i * w:14 + (i + 1) * w], "big"))
         off = 14 + n * w
         stalls, drops, rx_bad, nh = struct.unpack(">HHHB", body[off:off + 7])
@@ -4991,7 +5007,8 @@ class Lockstep:
             if off + 5 > len(body):
                 break
             fr, h = struct.unpack(">IB", body[off:off + 5])
-            self.relay.put_hash(seat, fr, h)
+            if not edge:
+                self.relay.put_hash(seat, fr, h)
             off += 5
         if off + 2 <= len(body):        # after the hashes: its hook's queue (A6: 32) and the delay it asks for
             fl, need = body[off], body[off + 1]
@@ -5004,7 +5021,8 @@ class Lockstep:
                 run = struct.unpack(">I", body[off + 12:off + 16])[0]
                 self.runs[seat] = -1 if run == 0xFFFFFFFF else run
             self.links_of[seat] = link
-        self._emit()
+        if not edge:
+            self._emit()
 
     # -- a seat --
 
@@ -5204,6 +5222,8 @@ class Lockstep:
             sid, frame, game = struct.unpack(">III", body[:12])
             if sid == self.sid and self.stop is None:
                 self.stop = dict(frame=frame, game=game, t=self.L.clock())
+                if self.edge is not None:   # no frame at or past it is released here either
+                    self.edge.hold(frame)
                 log.info("lockstep %08X: the host stops every console at frame %d (next game %08X); our Saturn is at "
                          "run %d", sid, frame, game, self.feed.run if self.feed else -1)
                 self._send_in()
@@ -5613,6 +5633,12 @@ class Lockstep:
                         self._send_save(p)
             if self.edge is not None:
                 self._edge_tick(now)
+                if self.stop is not None:
+                    self._stop_tick(now)
+                    if self.sid is None:
+                        return
+                if self._saturn_quiet(now):
+                    self._host_quiet_end(now)
                 return
             if now >= self.next_send:
                 self.next_send = now + LS_RESEND_S
@@ -5631,26 +5657,26 @@ class Lockstep:
                 self._stop_tick(now)
                 if self.sid is None:
                     return
-            f = self.feed
             if self._saturn_quiet(now):
-                log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); the game ends for every seat",
-                         self.sid, now - f.last_rx, f.run)      # the host's console is gone: the seats go back to the room
-                self.stop = dict(frame=None, game=LOBBY_PICK, t=now, done=None, sent=0.0)
-                self.end("our Saturn went quiet", over=False)
-                self.L.set_local(where=W_AWAY, partner=NO_HID)
-                self.L.drop_line("our Saturn was reset: its line is free for its next call")
+                self._host_quiet_end(now)
                 return
         else:
             if self.edge is not None:
                 self._edge_tick(now)
+                if self._saturn_quiet(now):
+                    self._seat_quiet_end(now)
+                    return
+                if self.stop is not None and now >= self.next_send:
+                    self._send_in()     # our Saturn's run, which the host's stop waits on (edge sends no D_LS_IN else)
+                host = self.L.peers.get(self.host_hid)
+                if self.active and (host is None or host.state != "linked"):
+                    # edge has no solo play: our console leaves for the room (its hook resets it), never left waiting
+                    log.info("lockstep %08X: the host's helper is lost; our Saturn leaves the game", self.sid)
+                    self.stop = dict(frame=None, game=LOBBY_PICK, t=now, own=True)
+                    self.end("the host's helper is lost")
                 return
-            f = self.feed
             if not self.solo and self._saturn_quiet(now):
-                log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); we leave the game", self.sid,
-                         now - f.last_rx, f.run)
-                self.end("our Saturn went quiet", over=False)
-                self.L.set_local(where=W_AWAY, partner=NO_HID)
-                self.L.drop_line("our Saturn was reset: its line is free for its next call")
+                self._seat_quiet_end(now)
                 return
             if not self.solo and now >= self.next_send:
                 self._send_in()
@@ -5667,6 +5693,23 @@ class Lockstep:
             log.info("lockstep %08X: %.0f frames/s, Saturn link %.0f B/s up %.0f B/s down; %s", self.sid,
                      (frame - fr) / dt, (f.up_bytes - up) / dt, (f.down_bytes - down) / dt, self.summary())
             self.mark = (now, f.up_bytes, f.down_bytes, frame)
+
+    def _host_quiet_end(self, now):
+        f = self.feed
+        log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); the game ends for every seat",
+                 self.sid, now - f.last_rx, f.run)      # the host's console is gone: the seats go back to the room
+        self.stop = dict(frame=None, game=LOBBY_PICK, t=now, done=None, sent=0.0)
+        self.end("our Saturn went quiet", over=False)
+        self.L.set_local(where=W_AWAY, partner=NO_HID)
+        self.L.drop_line("our Saturn was reset: its line is free for its next call")
+
+    def _seat_quiet_end(self, now):
+        f = self.feed
+        log.info("lockstep %08X: our Saturn silent %.1f s at run %d (reset?); we leave the game", self.sid,
+                 now - f.last_rx, f.run)
+        self.end("our Saturn went quiet", over=False)
+        self.L.set_local(where=W_AWAY, partner=NO_HID)
+        self.L.drop_line("our Saturn was reset: its line is free for its next call")
 
     def _saturn_quiet(self, now):
         """Our Saturn (its hook keeps alive) silent LS_QUIET_S, or LS_QUIET_WAIT_S while it waits for a bundle; what came
