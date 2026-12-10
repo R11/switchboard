@@ -18,6 +18,29 @@ def _cfg(n):
     return dataclasses.replace(Config(), seats=n, watchers=0, minutes=5.0)
 
 
+def _spiked(sess, seat, t0, t1, add):
+    """sess with seat's modem legs (up and down) add seconds slower over [t0, t1)."""
+    from sim import lines as L
+    orig = sess.lines
+
+    def lines():
+        up, down, net = orig()
+        for legs in (up, down):
+            ln = legs[seat]
+            g = np.frombuffer(ln.d, dtype=np.float32).astype(np.float64)
+            g = np.where(g < 0, np.nan, g)
+            g[int(t0 * L.GRID_HZ):int(t1 * L.GRID_HZ)] += add
+            legs[seat] = L.Line(g, rate=ln.rate, fifo=ln.fifo, name=ln.name, drops=ln.drops)
+        return up, down, net
+    sess.lines = lines
+    return sess
+
+
+def _seat_live(n, measure, minutes=5.0, **kw):
+    return dataclasses.replace(_cfg(n), minutes=minutes, edge_repair="loss", reads_per_field=2, edge_path_down="own",
+                               edge_seat_delay=True, edge_seat_cap=2, edge_seat_reeval=True, edge_measure=measure, **kw)
+
+
 class EdgeDelay(unittest.TestCase):
     def test_the_budget_is_the_tail_of_the_whole_path_not_each_legs_tail_summed(self):
         """#20 S0FF11EF (A1, R11 agreed 05:17Z): summing the up, internet and down legs' 0.999 quantiles stacked three
@@ -118,6 +141,40 @@ class EdgeDelay(unittest.TestCase):
                     self.assertGreaterEqual(d[s] * T0 + o[c] - o[s], (P[s] + P[c]) / 2 + th - 1e-9)
         d2, _, _ = EdgeModel.seat_delays(P, T0, th, 0.4, 3, cap=2)
         self.assertEqual(d2[2], sorted(d2)[2] + 2)
+
+    def test_a_seats_delay_comes_down_after_a_spike_only_with_an_always_on_measure(self):
+        """#20 (R11 2026-12-09 21:32Z): claude/edge's per-seat delays only go up. Its modem leg is a wait's round trip
+        (LsFeed._waited) and once the delay covers the line there are no waits: fewer than 30 in the window, the budget
+        is unknown and the delay kept. Every step's LEAD (lsnet ls_poll: bundles held at the step, sent in the packet
+        right after) bounds the round trip from above with no new byte: the newest bundle held, from its send to that
+        packet. Seat 2's line 150 ms slower each way for a minute: all three raise it; the lines themselves (the oracle)
+        and LEAD bring it back down a field a minute (the 300-quiet-run rule), waits alone never do."""
+        out = {}
+        for measure in ("oracle", "waits", "lead"):
+            sess = _spiked(Session(_seat_live(4, measure, minutes=10.0), calib.scenario(4), 1), 1, 120.0, 180.0, 0.15)
+            r = EdgeModel(sess).run()
+            lv = out[measure] = r["edge_seat_live"]
+            lv["peak"] = max(d for _, s, d in lv["changes"] if s == 1)
+            self.assertGreaterEqual(lv["peak"], lv["initial"][1] + 3, measure)
+            self.assertEqual(r["W6_desyncs"], 0)
+        self.assertEqual(out["waits"]["final"][1], out["waits"]["peak"])     # stuck: no wait after it, no budget
+        self.assertLessEqual(out["lead"]["final"][1], out["oracle"]["final"][1] + 1)
+        self.assertLessEqual(out["lead"]["final"][1], out["lead"]["peak"] - 4)
+
+    def test_the_lead_measure_keeps_each_seats_delay_within_a_field_of_the_lines_own(self):
+        """The LEAD-measured per-seat delays against the same rule fed the lines themselves (the oracle), and the
+        pauses against the host reading twice, on the calibrated lines (round ends and their loads included: a step
+        right after a load measures nothing)."""
+        for n in (4, 10):
+            sc = calib.scenario(n)
+            for seed in TUNING + HELD_OUT:
+                h = run.run_one(sc, dataclasses.replace(_cfg(n), reads_per_field=2), seed, "host+loop+pace")
+                o = run.run_one(sc, _seat_live(n, "oracle"), seed, "edge")
+                e = run.run_one(sc, _seat_live(n, "lead"), seed, "edge")
+                self.assertLessEqual(e["delay_frames"]["mean"], o["delay_frames"]["mean"] + 1.0, (n, seed))
+                self.assertLessEqual(e["delay_frames"]["max"], o["delay_frames"]["max"] + 1, (n, seed))
+                self.assertLessEqual(e["pauses_per_10h"], h["pauses_per_10h"], (n, seed))
+                self.assertEqual(e["W6_desyncs"], 0)
 
     @unittest.expectedFailure
     def test_press_to_reaction_against_the_host_reading_twice(self):

@@ -220,7 +220,31 @@ class EdgeModel:
         return max(seats_p) if cfg.modem_budget == "max" else float(np.median(seats_p))
 
     @staticmethod
-    def seat_delays(P, T, theta, up_share, dmin, cap=0):
+    def measured_budget(modem, inet, fifo, phase_s, fixed, q, min_samples=30, bin_s=0.001):
+        """The helper's EdgeDelay.budget (claude/edge 43c8517): the q quantile of the sum of a seat's measured legs, as
+        histograms (modem round trips, half each internet round trip, the FIFO waits, a uniform read phase), plus the
+        up packet's bytes; None (unknown: the delay kept) with fewer than min_samples modem round trips."""
+        if len(modem) < min_samples:
+            return None
+
+        def hist(xs, scale=1.0):
+            xs = np.asarray(xs, dtype=np.float64)
+            xs = xs[np.isfinite(xs)]
+            if not len(xs):
+                return np.ones(1)
+            b = np.bincount(np.maximum(0, np.rint(xs * scale / bin_s)).astype(np.int64))
+            return b / float(b.sum())
+
+        h = np.convolve(hist(modem), hist(inet, 0.5))
+        h = np.convolve(h, hist(fifo))
+        n = int(round(phase_s / bin_s))
+        if n > 1:
+            h = np.convolve(h, np.full(n, 1.0 / n))
+        k = int(np.searchsorted(np.cumsum(h), q - 1e-12))
+        return min(k, len(h) - 1) * bin_s + fixed
+
+    @staticmethod
+    def seat_delays(P, T, theta, up_share, dmin, cap=0, given=None):
         """Per-seat delay (R11 13:32Z): seat s's own path budget P_s (its up, the internet, its own down) gives it
         d_s = ceil((P_s + theta) / T), so a seat whose lines are slow takes the extra frames and every other seat keeps
         its own. Each console c plays offset o_c behind the shared schedule, the least with o_c - o_s >= (P_s + P_c) / 2
@@ -229,7 +253,10 @@ class EdgeModel:
         delays.solve_offsets). Seat s's deadline lead h_s leaves up_share of P_s for its up leg."""
         N = len(P)
         d = [max(dmin, int(math.ceil((P[s] + theta) / T - 1e-9))) for s in range(N)]
-        if cap:                         # no seat more than `cap` frames over the median seat's: past that its own
+        if given is not None:           # the delay rule's own (a lowering one frame at a time): offsets for those
+            d = list(given)
+            P = [min(P[s], d[s] * T - theta) for s in range(N)]
+        elif cap:                         # no seat more than `cap` frames over the median seat's: past that its own
             top = sorted(d)[N // 2] + cap   # console waits out its line's spikes instead
             d = [min(x, top) for x in d]
             P = [min(P[s], d[s] * T - theta) for s in range(N)]
@@ -277,7 +304,11 @@ class EdgeModel:
         ps = cfg.edge_seat_delay and not cfg.edge_delay and not pp
         live = cfg.edge_reeval_s > 0 and not cfg.edge_delay and not pp and not ps
         pps = pp or ps                  # every seat its own delay and every console its own offset
-        fw_all = self.fifo_waits(sess.seconds) if live else None
+        # per-seat re-evaluation (helper EdgeSeats, R11 13:32Z/15:32Z): every edge_reeval_s each seat's delay from its
+        # own path over the last edge_reeval_s, capped at the median seat's + edge_seat_cap, raised at once, lowered a
+        # frame at a time only LOWER_QUIET runs after that seat's last raise; measured as edge_measure says
+        seat_live = ps and cfg.edge_seat_reeval and cfg.edge_reeval_s > 0
+        fw_all = self.fifo_waits(sess.seconds) if live or seat_live else None
         next_eval = min(cfg.calib_s, sess.seconds) + cfg.edge_reeval_s
         sched, last_raise, want_d = [], -LOWER_QUIET, d     # sched: (frame it lands at, delay, deadline lead)
         if pp:
@@ -303,6 +334,9 @@ class EdgeModel:
         elif ps:
             Pd = self.path_budget(up, down, net, per_seat=True)
             dS, oS, hS = self.seat_delays(Pd, T0, theta, U / (U + H0), LAG + 1, cfg.edge_seat_cap)
+            up_share = U / (U + H0)
+            s_target, s_raise, s_sched, s_P = list(dS), [-LOWER_QUIET] * N, [], list(Pd)
+            s_trace, s_evals, s_initial = [], [], list(dS)
             oC = oS + [max(oS)] * (n - N)
             m.fixed_delay = None
             m.notes["edge_seat_delay"] = {"d": dS, "path_ms": [round(x * 1000, 1) for x in Pd],
@@ -346,6 +380,10 @@ class EdgeModel:
         idle = tuple([0] * N)
 
         uplost = None if cfg.edge_up_repeat else [bytearray() for _ in range(n)]
+        modem_s = [[] for _ in range(N)]        # each seat's helper: (when, round trip) its modem leg's samples
+        leadq = [[] for _ in range(N)]          # steps whose LEAD packet is not resolved yet: (run, poll, arrival)
+        measured = seat_live and cfg.edge_measure != "oracle"
+        lead_on = measured and cfg.edge_measure == "lead"
 
         def add_up(c, r, s):
             """Run r's pad reaches its helper (with up repeats: in the first packet that gets through)."""
@@ -386,6 +424,57 @@ class EdgeModel:
                         sched.append((f + AHEAD, to, Hw * max(0.0, to * T0 - theta) / (Uw + Hw)))
                         want_d = to
                     next_eval += cfg.edge_reeval_s
+                if seat_live and Sf - Href >= next_eval:
+                    t1 = Sf - Href
+                    t0 = max(0.0, t1 - cfg.edge_reeval_s)
+                    if measured:
+                        P = []
+                        fwk = fw_all[int(t0 * FIELD_HZ):int(t1 * FIELD_HZ)]
+                        ts = np.arange(t0, t1, 1.0)         # INFO round trips: every INFO_S 1 s with each peer
+                        ix = (ts * hz).astype(np.int64)
+                        phase = T0 / cfg.reads_per_field if cfg.edge_lead_phase else 0.0
+                        for s in range(N):
+                            ms = modem_s[s]
+                            cut = 0
+                            while cut < len(ms) and ms[cut][0] < t1 - 2 * cfg.edge_reeval_s:
+                                cut += 1
+                            del ms[:cut]
+                            mod = [x for t, x in ms if t0 <= t <= t1]
+                            inet = []
+                            for p_ in range(N):
+                                if p_ != s:
+                                    a1 = np.frombuffer(net[s][p_].e, dtype=np.float32)
+                                    a2 = np.frombuffer(net[p_][s].e, dtype=np.float32)
+                                    inet.append(a1[ix % len(a1)].astype(np.float64) + a2[ix % len(a2)])
+                            inet = np.concatenate(inet) if inet else np.zeros(1)
+                            P.append(self.measured_budget(mod, inet, fwk, phase, upser, cfg.edge_path_q))
+                    else:
+                        P = self.path_budget(up, down, net, t0, t1, fw_all, per_seat=True)
+                    want = [None if p_ is None else max(LAG + 1, int(math.ceil((p_ + theta) / T0 - 1e-9))) for p_ in P]
+                    s_evals.append((round(t1, 1), [None if p_ is None else round(p_ * 1000, 1) for p_ in P], want))
+                    known = sorted(x for x in want if x is not None)
+                    if known:
+                        top = known[len(known) // 2] + cfg.edge_seat_cap if cfg.edge_seat_cap else 10 ** 6
+                        for s in range(N):
+                            if want[s] is None:
+                                continue
+                            to = self.next_delay(s_target[s], min(want[s], top), f, s_raise[s])
+                            if to != s_target[s]:
+                                if to > s_target[s]:
+                                    s_raise[s] = f
+                                s_sched.append((f + AHEAD, s, to))
+                                s_target[s] = to
+                            s_P[s] = P[s]
+                    next_eval += cfg.edge_reeval_s
+                if seat_live and s_sched and f >= s_sched[0][0]:
+                    while s_sched and f >= s_sched[0][0]:
+                        _, s, dn = s_sched.pop(0)
+                        s_trace.append((f, s, dn))
+                        dS[s] = dn
+                    # each seat's deadline lead for its delay now; consoles keep their offsets
+                    hS = [max(0.0, dS[a] * T0 - theta - oS[a] - up_share * min(s_P[a], dS[a] * T0 - theta))
+                          for a in range(N)]
+                    dmax = max(dmax, max(dS))
                 if sched and f >= sched[0][0]:
                     _, d, Hn = sched.pop(0)
                     dS, hS = [d] * N, [Hn] * N
@@ -530,6 +619,21 @@ class EdgeModel:
                             for s in range(N):
                                 if s != c and Sf - hS[s] + net[s][c].eff(Sf - hS[s]) > rdyA[c][f] + 1e-6:
                                     m.violations += 1
+            if lead_on:
+                # a step's LEAD: bundles g.. it held at its poll (lsnet ls_poll: rx_next - run, at most 30); its packet
+                # went right after (ls_offer); the newest held bundle's send to that packet bounds down + up above
+                for c in range(N):
+                    q_, i, av = leadq[c], 0, avail[c]
+                    while i < len(q_):
+                        g0, rt_, ta = q_[i]
+                        k, lim = g0 + 1, min(g0 + 30, len(av))
+                        while k < lim and av[k] <= rt_:
+                            k += 1
+                        if k == len(av) and k < g0 + 30:
+                            break
+                        modem_s[c].append((ta, ta - sent[c][k - 1]))
+                        i += 1
+                    del q_[:i]
             # -- every console steps frame g (LAG behind, so a lost packet's repair is known)
             g = f - LAG
             if g < 0 or g >= frames:
@@ -582,6 +686,12 @@ class EdgeModel:
                     m.stall(c, s, rt - s, "sync" if waiting else "pacing")
                 if rt < a - 1e-9:
                     m.violations += 1
+                if measured and c < N:
+                    if a > s:                   # it waited: the hook polls through it and sends when the bundle came
+                        ta = a + upser + up[c].eff(a)
+                        modem_s[c].append((ta, ta - sent[c][g]))
+                    elif lead_on and (not R[c] or rt - R[c][-1] <= 2 * T[c] + 1e-9):
+                        leadq[c].append((g, rt, rt + upser + up[c].eff(rt)))   # not the first step after a load
                 R[c].append(rt)
                 m.apply(c, g, rowb[g])
                 if c < N:
@@ -595,6 +705,11 @@ class EdgeModel:
         m.finish(sess, t_end, frames - dmax)
         if pps:
             m.delay_changes = 0
+        if seat_live:
+            m.delay_changes = len(s_trace)
+            m.notes["edge_seat_live"] = {"measure": cfg.edge_measure, "changes": s_trace, "evals": s_evals,
+                                         "initial": s_initial,
+                                         "final": list(dS)}
         if self.keep_players:
             self.players_trace = ([bytes(R[c]) for c in range(N)], rowb[:])
         return m.summary(sess)
