@@ -48,7 +48,7 @@ class Console:
             if self.run >= len(self.frames):    # run r plays bundle r: wait for it, saying so every ~0.5 s (ls_wait)
                 self.waited += 1
                 if self.waited % 10 == 0:
-                    self.l.ls.from_saturn(sb.ls_up(self.run, 0, sb.LS_STALL, lead=0 | sb.LS_LEAD_EVERY))
+                    self.l.ls.from_saturn(sb.ls_up(self.run, 0, sb.LS_STALL, lead=LEAD))
                 return
             self.waited = 0
             self.run += 1
@@ -151,6 +151,25 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
         self.assertTrue(cons[1].reset_at is not None or moved,
                         "B's console reset or plays on, not waiting (%s): run %d, reset %s, B session %s" % (
                             sync, cons[1].run, cons[1].reset_at, b.ls.sid))
+
+    def check_companion_end(self, sync):
+        """The host's companion `end` mid-game (R11: it hung both consoles): every console goes back to the room."""
+        a, b, cons = self.start(sync)
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        for _ in range(int(20 / 0.05)):
+            for c in cons:
+                c.tick()
+            self.advance(0.05, dt=0.05)
+            if all(c.reset_at is not None for c in cons):
+                break
+        self.assertEqual([c.reset_at is not None for c in cons], [True, True], "both consoles back (%s)" % sync)
+        self.assertEqual((a.ls.sid, b.ls.sid), (None, None))
+
+    def test_host_decided_the_companion_end_sends_every_console_back(self):
+        self.check_companion_end("host")
+
+    def test_edge_decided_the_companion_end_sends_every_console_back(self):
+        self.check_companion_end("edge")
 
     def test_host_decided_the_hosts_helper_dying_leaves_no_seat_waiting(self):
         self.check_host_dies("host")
