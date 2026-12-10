@@ -33,7 +33,20 @@ D="$SHIM_DIR"; echo "systemctl $*" >> "$D/log"
 nb=""; [ "$1" = --no-block ] && { nb=1; shift; }
 verb="$1"; shift
 st() { cat "$D/units/$1" 2>/dev/null || echo inactive; }
-set_st() { echo "$2" > "$D/units/$1"; echo "state $1 $2" >> "$D/log"; }
+set_st() {
+    echo "$2" > "$D/units/$1"; echo "state $1 $2" >> "$D/log"
+    if [ "$2" = inactive ]; then
+        for b in "$D"/bindsto_*; do
+            [ -f "$b" ] || continue
+            [ "$(cat "$b")" = "$1" ] || continue
+            u="${b##*/bindsto_}"
+            case "$(st "$u")" in active)
+                set_st "$u" deactivating
+                [ -f "$D/stuck_$u" ] || [ -f "$D/stuck_forever_$u" ] || post "$u" ;;
+            esac
+        done
+    fi
+}
 post() {
     if [ -f "$D/stoppost/$1" ]; then p=$(cat "$D/stoppost/$1"); rm -f "$D/stoppost/$1"; sh -c "${p#+}"; fi
     set_st "$1" inactive
@@ -63,11 +76,11 @@ esac
 ''',
     "systemd-run": r'''#!/bin/sh
 D="$SHIM_DIR"; echo "systemd-run $*" >> "$D/log"
-unit=""; post=""
+unit=""; post=""; binds=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --unit=*) unit="${1#--unit=}" ;;
-    -p) shift; case "$1" in ExecStopPost=*) post="${1#ExecStopPost=}" ;; esac ;;
+    -p) shift; case "$1" in ExecStopPost=*) post="${1#ExecStopPost=}" ;; BindsTo=*) binds="${1#BindsTo=}" ;; esac ;;
     --setenv=*|--collect|--quiet|--timer-property=*) ;;
     --on-active=*) timer=1 ;;
     *) break ;;
@@ -75,6 +88,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -f "$D/fail_run_$unit" ] && exit 1
+case "$post" in +*|!*) echo "Sorry, but +, ! and !! are currently not supported for transient services." >&2; exit 1 ;; esac
+[ -n "${binds:-}" ] && printf '%s' "${binds%.service}" > "$D/bindsto_$unit"
 echo "$*" > "$D/cmd_$unit"
 [ -n "$post" ] && printf '%s' "$post" > "$D/stoppost/$unit"
 if [ -n "${timer:-}" ]; then echo active > "$D/units/$unit.timer"; else echo active > "$D/units/$unit"; fi
@@ -300,14 +315,27 @@ class Kit(unittest.TestCase):
         self.assertEqual(self.unit("aether-sbhelper.service"), "active")
         self.assertEqual(len(self.results()), 1)
 
+    def test_the_helper_ending_on_its_own_still_restores_as_root(self):
+        # systemd 241 refuses "+" on a transient ExecStopPost, so the unprivileged helper unit carries none: the root
+        # DreamPi unit is bound to it (BindsTo=), and its ExecStopPost runs the restore
+        self.assertStarted(self.run_kit("start"))
+        runs = self.kit_runs()
+        self.assertNotIn("ExecStopPost", runs[0])
+        self.assertIn("-p BindsTo=sbtest-helper.service", runs[1])
+        self.timeout("sbtest-helper")
+        self.assertRestored(by_client=False)
+
     def test_one_unit_ending_stops_the_other_and_restores_once(self):
         self.assertStarted(self.run_kit("start"))
         self.timeout("sbtest-helper")
         self.assertRestored(by_client=False)
         starts = [line for line in self.log() if line.endswith("start dreampi.service")]
         self.assertEqual(len(starts), 1, starts)
-        # the sibling's stop ran in the background (--no-block): DreamPi starts only once it is inactive
-        self.assertLess(self.where("state sbtest-dreampi inactive"), self.where("start dreampi.service"))
+        # DreamPi starts only after the helper is gone and the kit's DreamPi has stopped (its ExecStopPost runs the
+        # restore once its main process has ended: the modem is free)
+        start = self.where("start dreampi.service")
+        self.assertLess(self.where("state sbtest-helper inactive"), start)
+        self.assertLess(self.where("state sbtest-dreampi deactivating"), start)
 
     def test_stop_after_the_time_limit_is_a_no_op(self):
         self.assertStarted(self.run_kit("start"))
@@ -323,8 +351,9 @@ class Kit(unittest.TestCase):
         # a reboot: /run is gone, transient units are gone, enabled units start again
         shutil.rmtree(os.path.join(self.root, "run"))
         for u in ("sbtest-helper", "sbtest-dreampi"):
-            os.remove(os.path.join(self.shim, "units", u))
-            os.remove(os.path.join(self.shim, "stoppost", u))
+            for d in ("units", "stoppost"):
+                if os.path.exists(os.path.join(self.shim, d, u)):
+                    os.remove(os.path.join(self.shim, d, u))
         self.set_unit("dreampi.service", "active")
         self.set_unit("sbhelper.service", "active")
         self.assertEqual(tree(self.root, PERSISTENT), self.before)

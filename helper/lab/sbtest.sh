@@ -139,6 +139,9 @@ pack() {    # pack DIR: its folder into the results, then remove it (bounded: ne
     chown -R "$USER_" "$RESULTS" 2>/dev/null || true
 }
 
+# The helper unit runs as the lab user and has no ExecStopPost (systemd 241 refuses "+" on a transient unit, and the
+# restore needs root): the root DreamPi unit is bound to it (BindsTo=), so the helper ending for any reason stops
+# that unit too, and its ExecStopPost restores.
 # Puts everything back, once (a lock), from whichever kit unit ends first (its ExecStopPost), or from start/stop:
 # the other kit unit stopped and waited for; DreamPi started (only if it was running, and never while the kit's
 # DreamPi still holds the modem); the paused helpers started; then the results packed. state.env becomes
@@ -355,7 +358,6 @@ EOF
     # shellcheck disable=SC2086
     if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
             -p "User=$USER_" -p "WorkingDirectory=$VAR/$STAMP" \
-            -p "ExecStopPost=+/bin/sh $RUN/code/sbtest.sh _restore sbtest-helper" \
             --setenv="SBHELPER_PLAYER_FILE=$VAR/$STAMP/netlink_player.txt" \
             --setenv="SBHELPER_NETLINK=$(dirname "$DREAMPI")" \
             --setenv="SBHELPER_STATE_FILE=$IDENT/sbhelper_state.json" --setenv="SBHELPER_SYNC=$SYNC" $probe_env \
@@ -365,6 +367,7 @@ EOF
     fi
     # shellcheck disable=SC2086
     if ! systemd-run --unit=sbtest-dreampi --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
+            -p "BindsTo=sbtest-helper.service" -p "After=sbtest-helper.service" \
             -p "ExecStopPost=/bin/sh $RUN/code/sbtest.sh _restore sbtest-dreampi" \
             --setenv="SB_DREAMPI=$DREAMPI" --setenv="SB_TESTKIT_PORT=$PORT" \
             --setenv="SB_LAB_CTL=$RUN/lab/ctl.json" --setenv="SB_LAB_OUT=$RUN/lab/out.jsonl" --setenv="SB_LAB_UID=$uid" \
