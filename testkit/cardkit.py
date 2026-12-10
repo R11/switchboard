@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Puts the Saturn online test kit on a Satiator SD card, and takes it off again.
+
+  python3 cardkit.py install CARD     the kit onto the card (it asks you to type the card's name first)
+  python3 cardkit.py restore CARD     the card back as it was; the test games are removed
+  python3 cardkit.py verify CARD      are the kit's files on the card intact?
+  python3 cardkit.py status CARD      is the kit on the card?
+CARD is the card's drive: E: on Windows, /Volumes/NAME on a Mac.
+
+Nothing of yours is deleted. A file the kit replaces is renamed beside it (NAME.sbtest-bak-<time>) and renamed back by
+restore. Restore deletes only the kit's own files, and only while they are exactly as the kit put them; anything else
+it finds in the kit's folders is moved into the card's sbtest/ folder. menu.bin is never touched. Files Aether itself
+rewrites during the test (settings, the library index, favourites...) are copied aside first and put back by restore;
+saves made during the test are listed and left where they are. Exit codes: 0 ok, 1 failed (says what state the card
+is in), 2 usage / not a card / not installed / already installed, 3 the card's name was not confirmed, 4 a kit file
+does not match its checksum (or the kit is unfinished), 5 not enough space.
+Python 3.8 or newer, nothing else."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+
+KIT_DIR = "sbtest"
+JOURNAL = KIT_DIR + "/JOURNAL.json"
+NEW, BAK = ".sbtest-new", ".sbtest-bak-"
+# what Aether (R11/Aether claude/card-next2) rewrites on the card at boot, while browsing and online; copied aside at
+# install and put back at restore (testkit_progress 3.1). A replace leaves <name>.NEW when cut.
+SNAPSHOT = ["aether/SETTINGS.INI", "aether/FAVS.TXT", "aether/RECENT.TXT", "aether/PERGAME.INI", "aether/PERGAME.BAK",
+            "aether/MUSICPOS.TXT", "aether/LIBRARY.IDX", "aether/LIBCHK.BIN", "aether/ONLINE.INI", "aether/DIAG.TXT",
+            "aether/CHEATS.PAK", "aether/trip/AETHER.TRP"]
+NEVER = {"menu.bin"}
+CHUNK = 1 << 20
+
+
+# -- the card --
+def card_root(arg, nt=None):
+    nt = os.name == "nt" if nt is None else nt
+    if nt:
+        m = re.fullmatch(r"([A-Za-z]):[\\/]?", arg.strip())
+        if m:
+            return m.group(1).upper() + ":\\"
+        return os.path.normpath(arg)
+    return arg.rstrip("/") or "/"
+
+
+def root_shape(path, nt, system_drive=None):
+    """True for the top folder of a removable card: a drive's root that is not the system drive (Windows), or a
+    /Volumes/NAME (macOS) or another mount point (Linux)."""
+    if nt:
+        drive, rest = os.path.splitdrive(path)
+        system = (system_drive or os.environ.get("SystemDrive", "C:")).upper()
+        return bool(drive) and rest in ("\\", "/") and drive.upper() != system
+    p = path.rstrip("/")
+    if os.path.dirname(p) == "/Volumes" and p != "/Volumes":
+        return True
+    return p not in ("", "/") and os.path.ismount(p)
+
+
+def is_volume_root(card):
+    return os.path.isdir(card) and root_shape(card, os.name == "nt")
+
+
+def card_label(card):
+    if os.name == "nt":
+        import ctypes
+        buf = ctypes.create_unicode_buffer(261)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(ctypes.c_wchar_p(card), buf, 261, None, None, None, None, 0)
+        return buf.value if ok else ""
+    return os.path.basename(card.rstrip("/"))
+
+
+def free_bytes(card):
+    return shutil.disk_usage(card).free
+
+
+def _rename(a, b):
+    os.rename(a, b)
+
+
+# -- small helpers --
+def md5_of(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(CHUNK), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def at(card, rel):
+    return os.path.join(card, *rel.split("/"))
+
+
+def say(*a):
+    print("cardkit:", *a)
+    sys.stdout.flush()
+
+
+def load_journal(card):
+    try:
+        with open(at(card, JOURNAL)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_journal(card, j):
+    p = at(card, JOURNAL)
+    with open(p + ".tmp", "w") as f:
+        json.dump(j, f, indent=1, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(p + ".tmp", p)
+
+
+def listing(card):
+    """name -> [size, mtime] of the saves and the launch descriptors (out.desc, out1..9.desc) on the card."""
+    out = {}
+    for d, dirs, files in os.walk(card):
+        rel = os.path.relpath(d, card).replace(os.sep, "/")
+        if rel == ".":
+            dirs[:] = [x for x in dirs if x != KIT_DIR]
+        saves = rel == "aether/SAVES" or rel.startswith("aether/SAVES/")
+        for f in files:
+            if saves or re.fullmatch(r"out[1-9]?\.desc", f, re.I):
+                st = os.stat(os.path.join(d, f))
+                out[(rel + "/" + f) if rel != "." else f] = [st.st_size, int(st.st_mtime)]
+    return out
+
+
+def unique(path):
+    p, n = path, 1
+    while os.path.lexists(p):
+        n += 1
+        p = "%s.%d" % (path, n)
+    return p
+
+
+# -- the kit --
+def load_kit(kit):
+    with open(os.path.join(kit, "MANIFEST.json")) as f:
+        m = json.load(f)
+    if "PLACEHOLDER" in json.dumps(m):
+        raise ValueError("this kit is not finished: its MANIFEST.json still has PLACEHOLDER values")
+    bad = [p for p in m["files"] if p.lower() in NEVER or p.startswith(KIT_DIR + "/") or ".." in p.split("/")]
+    if bad:
+        raise ValueError("this kit names files it must never write: %s" % ", ".join(bad))
+    return m
+
+
+def check_payload(kit, m):
+    for rel, f in sorted(m["files"].items()):
+        p = at(os.path.join(kit, "payload"), rel)
+        if not os.path.isfile(p):
+            return "%s is missing from the kit" % rel
+        got = md5_of(p)
+        if got != f["md5"]:
+            return "%s does not match the kit's checksum (md5 %s, expected %s): download the kit again" % (
+                rel, got, f["md5"])
+    return None
+
+
+# -- install --
+def install(card, kit, ask=input, stamp=None):
+    if not is_volume_root(card):
+        say("%s is not the top folder of an SD card; give the card's drive (E: or /Volumes/NAME)" % card)
+        return 2
+    try:
+        m = load_kit(kit)
+    except (OSError, ValueError) as e:
+        say(e)
+        return 4
+    why = check_payload(kit, m)
+    if why:
+        say(why + "; nothing on the card was changed")
+        return 4
+    j = load_journal(card)
+    if j and j.get("state") != "restored":
+        say("the test kit is already on this card (%s); run: python3 cardkit.py restore %s" % (j.get("state"), card))
+        return 2
+    label = card_label(card)
+    files = m["files"]
+    replaced = [r for r in files if os.path.lexists(at(card, r))]
+    say("card %s, named %r; %d kit files (%d new, %d replace yours, kept beside them)" % (
+        card, label, len(files), len(files) - len(replaced), len(replaced)))
+    want = label or card
+    if ask("Type the card's name (%s) to go on: " % want).strip() != want:
+        say("the name did not match; nothing on the card was changed")
+        return 3
+    snap = [r for r in SNAPSHOT if r not in files]
+    need = sum(f["size"] for f in files.values()) + sum(
+        os.path.getsize(at(card, r)) for r in snap if os.path.isfile(at(card, r))) + (1 << 20)
+    if free_bytes(card) < need:
+        say("the card needs %d MB free, it has %d MB; nothing on the card was changed" % (
+            need >> 20, free_bytes(card) >> 20))
+        return 5
+    menu = at(card, "menu.bin")
+    menu_before = md5_of(menu) if os.path.isfile(menu) else None
+    stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+    os.makedirs(at(card, KIT_DIR), exist_ok=True)
+    old = at(card, JOURNAL)
+    if os.path.exists(old):
+        _rename(old, unique(at(card, "%s/JOURNAL-%s.json" % (KIT_DIR, stamp))))
+    j = {"format": 1, "state": "installing", "stamp": stamp, "pins": m.get("pins", {}), "files": files, "steps": [],
+         "snapshot": [], "listing": listing(card)}
+    save_journal(card, j)
+    try:
+        _install(card, kit, j, snap, stamp)
+    except OSError as e:
+        say("install failed (%s); putting the card back" % e)
+        failed = _undo(card, j, report=False)
+        if failed:
+            say("could not put back: %s. The card's sbtest/JOURNAL.json lists every change." % "; ".join(failed))
+        else:
+            say("the card is as it was")
+        return 1
+    if menu_before is not None and md5_of(menu) != menu_before:
+        say("menu.bin changed during install: this must never happen; putting the card back")
+        _undo(card, j, report=False)
+        return 1
+    bad = [r for r in files if md5_of(at(card, r)) != files[r]["md5"]]
+    if bad:
+        say("these files did not copy correctly: %s; putting the card back" % ", ".join(bad))
+        _undo(card, j, report=False)
+        return 1
+    j["state"] = "installed"
+    save_journal(card, j)
+    say("Done. To undo: python3 cardkit.py restore %s" % card)
+    return 0
+
+
+def _step(card, j, **s):
+    j["steps"].append(s)
+    save_journal(card, j)
+
+
+def _install(card, kit, j, snap, stamp):
+    for r in snap:                                                   # what Aether may rewrite, copied aside
+        src = at(card, r)
+        existed = os.path.isfile(src)
+        if existed:
+            dst = at(card, "%s/snapshot/%s" % (KIT_DIR, r))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+        j["snapshot"].append({"path": r, "existed": existed})
+    save_journal(card, j)
+    for r in sorted(j["files"]):                                     # staged under a temporary name, checked
+        d = os.path.dirname(at(card, r))
+        rel_parts, made = r.split("/")[:-1], []
+        for i in range(len(rel_parts)):
+            rd = "/".join(rel_parts[:i + 1])
+            if not os.path.isdir(at(card, rd)):
+                os.mkdir(at(card, rd))
+                _step(card, j, op="mkdir", path=rd)
+        assert os.path.isdir(d)
+        _step(card, j, op="stage", path=r)
+        shutil.copyfile(at(os.path.join(kit, "payload"), r), at(card, r) + NEW)
+        if md5_of(at(card, r) + NEW) != j["files"][r]["md5"]:
+            raise OSError("%s did not copy correctly" % r)
+    for r in sorted(j["files"]):                                     # then renamed into place, one at a time
+        dst = at(card, r)
+        if os.path.lexists(dst):
+            bak = unique(dst + BAK + stamp)
+            _rename(dst, bak)
+            _step(card, j, op="backup", path=r, to=os.path.relpath(bak, card).replace(os.sep, "/"))
+        _rename(dst + NEW, dst)
+        _step(card, j, op="place", path=r)
+
+
+# -- restore --
+def _aside(card, j, rel, removed):
+    """rel moved into sbtest/removed-<time>/ (never deleted)."""
+    src = at(card, rel)
+    dst = unique(at(card, "%s/%s/%s" % (KIT_DIR, removed, rel)))
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    _rename(src, dst)
+    return os.path.relpath(dst, card).replace(os.sep, "/")
+
+
+def _kit_file_out(card, j, rel, path, removed):
+    """The kit's own copy is deleted only while it is exactly what the kit put there; anything else goes aside."""
+    md5 = j["files"][rel]["md5"]
+    if md5_of(path) == md5:
+        os.remove(path)
+    else:
+        _aside(card, j, os.path.relpath(path, card).replace(os.sep, "/"), removed)
+
+
+def _undo(card, j, report=True):
+    removed = "removed-" + time.strftime("%Y%m%d-%H%M%S")
+    failed, moved = [], []
+    for s in reversed(j["steps"]):
+        try:
+            p = at(card, s["path"])
+            if s["op"] == "place":
+                if os.path.lexists(p):
+                    _kit_file_out(card, j, s["path"], p, removed)
+            elif s["op"] == "backup":
+                if os.path.lexists(p):
+                    _aside(card, j, s["path"], removed)
+                _rename(at(card, s["to"]), p)
+            elif s["op"] == "stage":
+                if os.path.lexists(p + NEW):
+                    _kit_file_out(card, j, s["path"], p + NEW, removed)
+            elif s["op"] == "mkdir":
+                if os.path.isdir(p):
+                    for name in sorted(os.listdir(p)):
+                        moved.append(_aside(card, j, s["path"] + "/" + name, removed))
+                    os.rmdir(p)
+        except OSError as e:
+            failed.append("%s %s (%s)" % (s["op"], s["path"], e))
+    for snap in j["snapshot"]:                                       # what Aether rewrote, back as it was
+        r = snap["path"]
+        try:
+            for extra in (r + ".NEW",):
+                if os.path.lexists(at(card, extra)):
+                    _aside(card, j, extra, removed)
+            if os.path.lexists(at(card, r)):
+                cur = at(card, r)
+                if snap["existed"] and md5_of(cur) == md5_of(at(card, "%s/snapshot/%s" % (KIT_DIR, r))):
+                    continue
+                _aside(card, j, r, removed)
+            if snap["existed"]:
+                shutil.copy2(at(card, "%s/snapshot/%s" % (KIT_DIR, r)), at(card, r))
+        except OSError as e:
+            failed.append("put back %s (%s)" % (r, e))
+    if report:
+        _report(card, j, moved, removed)
+    j["state"] = "restored" if not failed else "restore-incomplete"
+    save_journal(card, j)
+    return failed
+
+
+def _report(card, j, moved, removed):
+    before, now = j.get("listing", {}), listing(card)
+    changed = sorted(r for r, v in now.items() if before.get(r) != v)
+    if changed:
+        say("made or changed during the test, left where they are:")
+        for r in changed:
+            say("  " + r)
+    for m in moved:
+        if m.endswith("/aether") or "/SAVES" in m or m.endswith("SAVES"):
+            say("the test's Aether folder, with any SAVES made during the test, is kept in %s" % m)
+            break
+
+
+def restore(card):
+    j = load_journal(card)
+    if not j:
+        say("the test kit was never put on this card (no %s)" % JOURNAL)
+        return 2
+    if j.get("state") == "restored":
+        say("this card is already restored")
+        return 0
+    failed = _undo(card, j)
+    if failed:
+        say("could not put back: %s. Run restore again; sbtest/JOURNAL.json lists every change." % "; ".join(failed))
+        return 1
+    say("Done: the card is as it was before the test. The sbtest folder holds only the kit's notes; you may delete it.")
+    return 0
+
+
+def verify(card):
+    j = load_journal(card)
+    if not j or j.get("state") != "installed":
+        say("the test kit is not on this card")
+        return 2
+    bad = [r for r, f in sorted(j["files"].items()) if not os.path.isfile(at(card, r)) or md5_of(at(card, r)) !=
+           f["md5"]]
+    for r in bad:
+        say("changed or missing: " + r)
+    if not bad:
+        say("all %d kit files are intact" % len(j["files"]))
+    return 1 if bad else 0
+
+
+def status(card):
+    j = load_journal(card)
+    if not j:
+        say("the test kit is not on this card")
+        return 2
+    say("state %s since %s, %d files, pins %s" % (j.get("state"), j.get("stamp"), len(j.get("files", {})),
+                                                  json.dumps(j.get("pins", {}), sort_keys=True)))
+    return 0
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("install", "restore", "verify", "status"):
+        sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+        return 2
+    card = card_root(argv[1])
+    if argv[0] == "install":
+        return install(card, os.path.dirname(os.path.abspath(__file__)))
+    return {"restore": restore, "verify": verify, "status": status}[argv[0]](card)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

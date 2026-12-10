@@ -1,0 +1,9 @@
+{
+  "about": "The test kit's card zip (mkkit.py). Measurement test only, never a release. PLACEHOLDERs are filled once R11 posts the session pins and the PROBE=1 div-4 discs; until then a built zip carries them and cardkit.py refuses it.",
+  "switchboard_pin": "PLACEHOLDER",
+  "aether_pin": "PLACEHOLDER",
+  "discs": {
+    "SBWH4P": {"match_id": "PLACEHOLDER", "track01_md5": "PLACEHOLDER"},
+    "SBBOMBP": {"match_id": "PLACEHOLDER", "track01_md5": "PLACEHOLDER"}
+  }
+}
