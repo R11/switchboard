@@ -326,6 +326,7 @@ EDGE_LOWER_QUIET = 300      # ... a lowering, one field at a time, only this man
 EDGE_BIN_S = 0.001          # ... the path's legs are summed as histograms this fine
 EDGE_SEAT_CAP = 2           # ... no seat's delay more than this over the median seat's (R11 15:32Z)
 EDGE_MIN_SAMPLES = 30       # ... a seat's budget is unknown (its delay kept) with fewer modem round trips in the window
+EDGE_LOWER_SAMPLES = 200    # ... and asks no lowering with fewer than this (1 / (1 - EDGE_Q): a thinner tail understates)
 EDGE_DELAY_MAX = 60         # ... a schedule entry's delay, at most (a session file's cap)
 EDGE_DROP = 0xFF            # ... a schedule entry's delay: its seat plays as an idle pad from the entry's frame
 EDGE_NO_BUDGET = 0xFFFF     # ... D_LS_EDGE's budget: not known
@@ -338,6 +339,7 @@ LS_CAP_PROBE = 0x04         # ... and run % 8 == 6 carries its lag probe's age, 
 LS_HINTS = ("cd",)          # parts that may differ in a game that has not split: counted apart, never a desync
 LS_SYNC = {1: 0xFF, 2: 0xFFFF, LS_TRANSPORT: (1 << 96) - 1}  # a pad no D-pad can press: the console waits at one of
                                                              # its game's sync points (a transport hook sends none)
+LS_LEAVE_PAD = {1: 0x0F, 2: 0x0F00}  # Start A C B: our player's leave (lsnet LS_LEAVE)
 LS_ABSENT = {1: 0xFE, 2: 0xFFFE, LS_TRANSPORT: (1 << 96) - 2}    # no console in this seat at the start: no pad
 LS_SESSION_FILE = "sbhelper_session.json"
 STATUS_FILE = "sbhelper_status.json"   # idle / in call / in game, for the service's updater
@@ -801,6 +803,8 @@ class Vouch:
 
 class Links:
     """Peer links on one UDP socket; driven by the Server's loop (tick + on_readable)."""
+
+    debug_remote = False                # --debug-remote: ctl may hold our Saturn's pad in a lockstep game
 
     def __init__(self, port=DEFAULT_UDP_PORT, host="0.0.0.0", room=DEFAULT_ROOM, matchmaker=None,
                  stun=DEFAULT_STUN, clock=time.monotonic, broadcast_ports=(DEFAULT_UDP_PORT,), state_file=None,
@@ -3388,6 +3392,11 @@ class LsFeed:
         self.loops = collections.deque(maxlen=LS_LOOP_RUNS)   # each bundle: our pad in to it back, less our lead
         self.loop = None                # at the last wait: LS_LOOP_Q of those plus the modem's round trip
         self.rtt_samples = collections.deque(maxlen=256)    # (when, s) each wait's round trip, for --sync edge
+        self.lead_samples = collections.deque(maxlen=256)   # (when, s) each step's LEAD bound on it (A4), for edge
+        self.fifo_samples = collections.deque(maxlen=256)   # (when, s) a bundle's wait for the FIFO window, for edge
+        self.ready_t = {}               # frame -> when it could go (inside the queue, not loading): its FIFO wait
+        self.resent_fr = set()          # frames sent again by a go-back: their sent_at is the later copy's
+        self.gap_t = None               # the first packet after a silence: bundles sent before it may have sat out
         self.need = 0                   # frames of input delay its loop asks for (0: it has not waited)
         self.waits = 0                  # waits measured: the host takes `need` afresh when this changes
         self.wait_run = 0               # the run of the last one
@@ -3441,6 +3450,8 @@ class LsFeed:
             if not self.v2:
                 self.credit = min(self.credit + self.burst, self.burst_max)
             r = fr8 if self.run < 0 else self._unwrap(fr8)
+            if r > self.run >= 0 and self.v3 and lead is not None and not info & LS_STALL:
+                self._lead_sample(r, lead, now)
             if r >= self.run:
                 self.step_t, self.since_step, self.loading = now, 0, False
             if lead is not None:
@@ -3497,6 +3508,21 @@ class LsFeed:
                     self.aux_raw[k] = v
         return out
 
+    def _lead_sample(self, r, lead, now):
+        """A4: the hook held bundle r + lo - 1 at run r's step and sent this packet right after, so its arrival less
+        that bundle's send bounds the modem round trip from above (lo: LEAD, the fewest held since its last packet)."""
+        gap = now - self.step_t if self.step_t is not None else 0.0
+        if gap > 2.0 * (1 if self.every else LS_UPK) / max(self.fps, LS_LOAD_FPS):
+            self.gap_t = now
+        lo = lead & LS_LEAD_NONE
+        f = r + lo - 1
+        sent = self.sent_at.get(f)
+        if not 1 <= lo < LS_LEAD_NONE or sent is None or self.loading or f in self.resent_fr or \
+                (self.load_t is not None and sent <= self.load_t) or (self.gap_t is not None and sent <= self.gap_t):
+            return
+        if now > sent:
+            self.lead_samples.append((now, now - sent))
+
     def _probe_age(self, r, v):
         """v: runs since the probe's value changed, at run r (63: too old to place)."""
         if v < 63 and r - v != self.probe_last:
@@ -3512,6 +3538,8 @@ class LsFeed:
         in (None: not known; its first copy says)."""
         if frame >= self.have:
             self.bundles[frame] = bytes(row)
+            if self.sent <= frame < self.run + self.queue and self.run >= 0 and not self.loading:
+                self.ready_t.setdefault(frame, self.clock())
             if pframe is not None and lead is not None and frame not in self.pframe:
                 self.pframe[frame], self.lead[frame] = pframe, lead
                 pad = self.pad_t.get(pframe)
@@ -3529,6 +3557,7 @@ class LsFeed:
                 self.digests.append((self.have, self.digest.hexdigest()[:16]))
         for f in [f for f in self.bundles if f < self.sent - LS_KEEP]:
             del self.bundles[f]
+            self.ready_t.pop(f, None)
             self.pframe.pop(f, None)
             self.lead.pop(f, None)
 
@@ -3724,8 +3753,15 @@ class LsFeed:
             data += pkt
             self._spend(now, len(pkt))
             for fr in range(self.sent, self.sent + n):
+                if fr in self.sent_at:
+                    self.resent_fr.add(fr)
+                ready = self.ready_t.pop(fr, None)
+                if ready is not None and fr not in self.resent_fr and not self.loading and \
+                        (self.load_t is None or ready > self.load_t):
+                    self.fifo_samples.append((now, now - ready))
                 self.sent_at[fr] = now
                 self.sent_at.pop(fr - self.queue, None)
+                self.resent_fr.discard(fr - self.queue)
             self.sent += n
             if self.tail:
                 break
@@ -3742,7 +3778,8 @@ class EdgeDelay:
     def __init__(self, reads=1, width=1, q=EDGE_Q, field_s=EDGE_FIELD_S):
         self.reads, self.q, self.field_s = reads, q, field_s
         self.up_s = (6 if width == 1 else 7) / 1440.0       # an A4 packet on a 14400 line (8N1: 1,440 bytes a second)
-        self.legs = {"modem": collections.deque(), "internet": collections.deque(), "fifo": collections.deque()}
+        self.legs = {"modem": collections.deque(), "lead": collections.deque(), "internet": collections.deque(),
+                     "fifo": collections.deque()}
 
     def _add(self, leg, t, x):
         d = self.legs[leg]
@@ -3752,6 +3789,10 @@ class EdgeDelay:
 
     def modem(self, t, rtt):
         self._add("modem", t, rtt)
+
+    def lead(self, t, rtt):
+        """A step's LEAD bound on the modem round trip: the read's phase is already in it."""
+        self._add("lead", t, rtt)
 
     def internet(self, t, rtt):
         self._add("internet", t, rtt)
@@ -3772,17 +3813,34 @@ class EdgeDelay:
                 out[i + j] += p * r
         return out
 
-    def budget(self, now):
-        """This seat's path budget (s) over [now - EDGE_WINDOW_S, now]; None (unknown) with fewer than
-        EDGE_MIN_SAMPLES modem round trips in it."""
+    def count(self, now, leg):
         t0 = now - EDGE_WINDOW_S
-        if sum(1 for t, _ in self.legs["modem"] if t0 <= t <= now) < EDGE_MIN_SAMPLES:
+        return sum(1 for t, _ in self.legs[leg] if t0 <= t <= now)
+
+    def budget(self, now, delay=None):
+        """This seat's path budget (s) over [now - EDGE_WINDOW_S, now]; None (unknown) with fewer than
+        EDGE_MIN_SAMPLES modem round trips in it. delay: the seat's now, which it asks no less than with fewer than
+        EDGE_LOWER_SAMPLES."""
+        t0 = now - EDGE_WINDOW_S
+        nw, nl = self.count(now, "modem"), self.count(now, "lead")
+        if nw + nl < EDGE_MIN_SAMPLES:
             return None
-        h = self._hist("modem", t0, now)
+        n = max(1, int(round(self.field_s / self.reads / EDGE_BIN_S)))
+        h = collections.defaultdict(float)
+        if nw:
+            for k, p in self._conv(self._hist("modem", t0, now), {k: 1.0 / n for k in range(n)}).items():
+                h[k] += p * nw / (nw + nl)
+        if nl:
+            for k, p in self._hist("lead", t0, now).items():
+                h[k] += p * nl / (nw + nl)
         h = self._conv(h, self._hist("internet", t0, now, 0.5))
         h = self._conv(h, self._hist("fifo", t0, now))
-        n = max(1, int(round(self.field_s / self.reads / EDGE_BIN_S)))
-        h = self._conv(h, {k: 1.0 / n for k in range(n)})
+        b = self._quantile(h)
+        if delay is not None and delay != EDGE_DROP and nw + nl < EDGE_LOWER_SAMPLES:
+            b = max(b, (delay - 0.5) * self.field_s - EDGE_BIN_S)
+        return b
+
+    def _quantile(self, h):
         acc = 0.0
         for k in sorted(h):
             acc += h[k]
@@ -4233,6 +4291,7 @@ class Lockstep:
 
     edge = None                         # --sync edge's EdgeSession (_reset sets it per session)
     probe = None                        # --lag-probe's LagProbe for the session
+    ctl = None                          # --debug-remote's held pad (_reset sets it per session)
 
     def __init__(self, links, path=None):
         self.L = links
@@ -4301,6 +4360,7 @@ class Lockstep:
         self.save_buf = None            # a seat: the host's save as it arrives
         self.save_got, self.save_crc = set(), 0
         self.probe = None
+        self.ctl = None                 # --debug-remote: dict(bits, first, last, what, done) ORed into our pad's runs
 
     @property
     def save_wait(self):
@@ -4768,6 +4828,8 @@ class Lockstep:
         if not f:
             return
         new = f.feed(data)
+        if self.ctl is not None:
+            new = self._ctl_runs(new)
         if self.probe:
             new = self._probe(new)
         self.stats[self.src] = dict(f.aux)
@@ -4794,6 +4856,55 @@ class Lockstep:
             elif new:
                 self._send_in()
         self.pump()
+
+    def ctl_pad(self, pad, fields, what):
+        """--debug-remote in a game: `pad` (smpcpad.h bits) ORed into our Saturn's own pad for its next `fields` runs
+        before the pad leaves this helper, so every console plays it; A+B+C+Start is our player's leave, as the hook's
+        LEAD bit. The ctl answer."""
+        f = self.feed
+        if not getattr(self.L, "debug_remote", False):
+            return "error: the remote pad in a game needs --debug-remote"
+        if f is None or not self.active or self.sid is None or self.stop is not None or self.left:
+            return "error: no lockstep game running for our Saturn"
+        if self.width == LS_TRANSPORT:
+            return "error: this game's slot is its own protocol, not a pad"
+        if self.seat is None:
+            return "error: our Saturn plays no seat (a watcher)"
+        bits = pad & 0xFF if self.width == 1 else (pad & 0xFF) << 8 | pad >> 8 & 0xFF     # R L D U St A C B first
+        first = f.run + 1
+        if fields <= 0:
+            self.ctl = None
+            return "ok %s: nothing held" % what
+        self.ctl = dict(bits=bits, first=first, last=first + fields - 1, what=what, done=[])
+        log.info("lockstep %08X: ctl %s: our seat %d's pad ORs %0*X on runs %d-%d", self.sid, what, self.seat + 1,
+                 2 * self.width, bits, first, first + fields - 1)
+        return "ok %s: our seat %d, runs %d-%d" % (what, self.seat + 1, first, first + fields - 1)
+
+    def _ctl_runs(self, new):
+        c, f, now = self.ctl, self.feed, self.L.clock()
+        leave = LS_LEAVE_PAD[self.width]
+        sync = LS_SYNC[self.width]
+        out = []
+        for fr, pad in new:
+            r = fr - f.delay
+            if c["first"] <= r <= c["last"] and pad != sync:
+                if c["bits"] & leave == leave:
+                    if not f.leaving:
+                        f.leaving, f.leave_t = True, now
+                        log.info("lockstep: our player pressed A+B+C+Start at run %d: leaving the game (ctl)", r)
+                    pad = 0
+                else:
+                    pad |= c["bits"]
+                c["done"].append(r)
+            out.append((fr, pad))
+        if c["bits"] & leave == leave and f.leaving:
+            f.leave_down = f.run < c["last"]
+        if f.run >= c["last"]:
+            d = c["done"]
+            log.info("lockstep %08X: ctl %s: done, on runs %s", self.sid, c["what"],
+                     "%d-%d (%d)" % (d[0], d[-1], len(d)) if d else "none")
+            self.ctl = None
+        return out
 
     def _probe(self, new):
         """--lag-probe: the scenario's presses for our seat go in our pads (pad frame = run + delay), as if our Saturn
@@ -5020,12 +5131,16 @@ class Lockstep:
         ed.reads = 2 if f.read2 else 1
         while f.rtt_samples:
             ed.modem(*f.rtt_samples.popleft())
+        while f.lead_samples:
+            ed.lead(*f.lead_samples.popleft())
+        while f.fifo_samples:
+            ed.fifo(*f.fifo_samples.popleft())
         for p in self._edge_peers():
             while p.rtt_samples:
                 ed.internet(*p.rtt_samples.popleft())
         if now - self.edge_budget_t >= 1.0:
             self.edge_budget_t = now
-            e.budget = ed.budget(now) if e.seat < e.seats else None
+            e.budget = ed.budget(now, e.delay_at(e.horizon, e.seat)) if e.seat < e.seats else None
         if not self.host:
             return
         if self.game_fixed is None and self.delay_mode() == DM_ADAPTIVE:
@@ -10540,6 +10655,9 @@ class DebugRemote:
         lines += ["game: %08X %s" % g for g in self.h.mine()[0]]
         return "\n".join(lines)
 
+    def _lockstep(self):
+        return self.h.links.ls if self.h.links is not None else None
+
     def _mister(self):
         return bool(self.h.launcher and self.h.launcher.available() and self.h.client_games is None)
 
@@ -10575,8 +10693,24 @@ class DebugRemote:
             return "error: unknown command %r (status, pad BUTTONS [FIELDS], load DISC, menu, note TEXT)" % cmd
         if mode is None:
             return "error: no call: the Saturn is not on this helper's line"
-        if mode in ("relay", "lockstep"):
+        if mode == "relay" or mode == "lockstep" and cmd == "load":
             return "error: the Saturn is in a game (%s mode): the remote pad reaches switchboard discs only" % mode
+        if mode == "lockstep":
+            ls = self._lockstep()
+            if ls is None:
+                return "error: the Saturn is in a game (lockstep mode) with no session"
+            if cmd == "menu":
+                return ls.ctl_pad(PAD_ABCS, PAD_COMBO_FIELDS, "menu: A+B+C+START %d" % PAD_COMBO_FIELDS)
+            if not args or len(args) > 2:
+                return "error: pad BUTTONS [FIELDS], e.g. pad A, pad START 8, pad A+B+C+START 20"
+            try:
+                pad = parse_pad(args[0])
+                fields = int(args[1]) if len(args) > 1 else PAD_FIELDS
+            except ValueError as e:
+                return "error: %s" % e
+            if not 0 <= fields <= 255:
+                return "error: fields is 0-255"
+            return ls.ctl_pad(pad, fields, "pad %s %d" % (pad_names(pad), fields))
         caps = h.saturn_caps if self.srv.conn["call"].get("hello") else 0
         job = {"sock": sock, "t": self.clock()}
         if cmd == "pad":
@@ -11425,6 +11559,7 @@ def main(argv=None):
             srv.close()
             return 1
         srv.helper.debug_caps = CAP_DEBUG
+        links.debug_remote = True
         if a.lab:  # lab mode hook (helper/lab_mode.py)
             srv.debug.lab_attach, srv.debug.lab_loops = lab_mode.attach, max(0, a.lab_loop)
     elif a.lab_loop:

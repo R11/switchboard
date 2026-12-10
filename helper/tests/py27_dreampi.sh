@@ -95,6 +95,10 @@ ser = Ser("\r\nOK\r\n\r\nCONNECT\r\n", 0)
 r = call("7926", ser)
 print("python %d.%d: lab 7926 %s, sent %r" % (sys.version_info[0], sys.version_info[1], r, ser.tx))
 assert r[0] is True and ser.tx == "AT\\N0\r\nATA\r\n", (r, ser.tx)
-assert [json.loads(l)["result"] for l in open(out)] == ["OK"]
+recs = [json.loads(l) for l in open(out)]
+assert [(x["ev"], x.get("result")) for x in recs] == [("answer_at", "OK"), ("answer", None), ("answered", None)], recs
+other = Ser("\r\nOK\r\n", 0)
+call("199410", other)
+assert other.tx == "" and len(open(out).readlines()) == 3, other.tx      # a live setup acts on the codes only
 print("OK")
 EOF

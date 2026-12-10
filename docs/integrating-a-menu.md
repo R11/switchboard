@@ -112,6 +112,10 @@ The press arrives as a PAD frame (type 60, frame seq 0) just before the helper's
 in `smpcpad.c`'s `pad_collect()`). `ctl menu` holds A+B+C+Start for 20
 fields; `ctl load DISC` sends the menu a LOAD (why 1) on its next POLL.
 
+In a lockstep game the helper ORs `ctl pad` into our own seat's pad itself, for that many of the console's runs from
+its next one, before the pad leaves the helper, so every console's bundles carry it. There `ctl menu` (or a pad holding
+A+B+C+Start) is our player's leave, as the hook's own. `ctl load` and a relay game still refuse.
+
 Before a change to the panel, run its host tests: `panel/tests/run.sh`, and `panel/tests/prove_fail.py` to check
 that the tests catch a broken panel.
 

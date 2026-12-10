@@ -220,6 +220,79 @@ class Leave(test_rooms.Rooms):
         self.assertTrue(p.lflags & sb.L_LOADING)                        # what an older helper holds a seat for
 
 
+class Ctl(test_rooms.Rooms):
+    """--debug-remote in a lockstep game (unattended runs): ctl pad ORs its buttons into our own seat's pad at the runs
+    it names, before the pad leaves our helper, so every console's bundles carry it; ctl menu holds A+B+C+Start, our
+    player's leave."""
+    play, bundles, room3, send = test_switch.Switch.play, test_switch.Switch.bundles, Leave.room3, Leave.send
+
+    def ctl(self, l, pad, fields, remote=True):
+        l.debug_remote = remote
+        return l.ls.ctl_pad(pad, fields, "pad %s %d" % (sb.pad_names(pad), fields))
+
+    def test_a_ctl_pad_is_in_every_bundle_at_its_runs_on_our_seat_only(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 30)
+        self.advance(0.5)
+        got = self.ctl(b, sb.PAD_BITS["A"], 10)
+        first = self.runs["B"]
+        self.assertTrue(got.startswith("ok"), got)
+        self.assertIn("runs %d-%d" % (first, first + 9), got)
+        self.play(ls, 60)
+        self.advance(1.0)
+        rows = {l.name: self.bundles(l.name) for l in ls}
+        n = min(len(v) for v in rows.values())
+        d = a.ls.delay
+        self.assertGreater(n, first + 10 + d)
+        self.assertEqual(rows["B"][:n], rows["A"][:n])
+        self.assertEqual(rows["C"][:n], rows["A"][:n])
+        for i, l in enumerate(ls):
+            s = l.ls.seat
+            for r in range(n - d):
+                held = l is b and first <= r < first + 10
+                self.assertEqual(rows["A"][r + d][s], sb.ls_pad(pad_of(i)(r) | (0x04 if held else 0)), (l.name, r))
+
+    def test_ctl_menu_is_our_players_leave_acted_on_once_released(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 40)
+        self.advance(0.5)
+        sid = a.ls.sid
+        got = self.ctl(b, sb.PAD_ABCS, sb.PAD_COMBO_FIELDS)
+        self.assertTrue(got.startswith("ok"), got)
+        self.play(ls, sb.PAD_COMBO_FIELDS - 2)
+        self.assertIsNotNone(b.ls.sid)                                  # held: a reset now boots the CD player
+        self.assertNotIn(sb.ls_reset(), bytes(self.out["B"]))
+        self.play(ls, 3)
+        self.assertIsNone(b.ls.sid)
+        self.assertTrue(self.out["B"].endswith(sb.ls_reset()))          # the hook's reset, as for the player's own
+        self.assertEqual((a.returning, b.returning, c.returning), (False, True, False))
+        self.advance(1.0)
+        before = len(self.bundles("A"))
+        self.play([a, c], 40)
+        self.advance(1.0)
+        rows = self.bundles("A")
+        self.assertEqual(a.ls.sid, sid)
+        self.assertGreater(len(rows), before + 30)
+        self.assertEqual({row[1] for row in rows[before:]}, {0})        # B's port: an idle pad
+
+    def test_without_debug_remote_nothing_is_held(self):
+        a, b, c = ls = self.room3()
+        self.play(ls, 30)
+        self.advance(0.5)
+        got = self.ctl(b, sb.PAD_BITS["A"], 10, remote=False)
+        self.assertTrue(got.startswith("error"), got)
+        self.assertIsNone(b.ls.ctl)
+        got = self.ctl(b, sb.PAD_ABCS, sb.PAD_COMBO_FIELDS, remote=False)
+        self.assertTrue(got.startswith("error"), got)
+        self.play(ls, 60)
+        self.advance(1.0)
+        self.assertIsNotNone(b.ls.sid)
+        rows = self.bundles("A")
+        d = a.ls.delay
+        for r in range(len(rows) - d):
+            self.assertEqual(rows[r + d][b.ls.seat], sb.ls_pad(pad_of(1)(r)), r)
+
+
 class Method(test_rooms.Rooms):
     """The last step after a leave, from what the helper knows: no probing of the CD block."""
     helper = test_switch.Loads.helper

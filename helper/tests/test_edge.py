@@ -71,6 +71,129 @@ class Delay(unittest.TestCase):
         self.assertGreater(e.budget(59.0), 0.300)
 
 
+    def test_lead_round_trips_alone_give_a_budget_without_the_reads_phase_again(self):
+        """A LEAD sample runs to the step that read its bundle, so the read's phase is in it; a wait's is not."""
+        lead, wait = sb.EdgeDelay(reads=1), sb.EdgeDelay(reads=1)
+        for i in range(3600):
+            lead.lead(i / 60.0, 0.100)
+            wait.modem(i / 60.0, 0.100)
+        self.assertAlmostEqual(lead.budget(60.0), 0.100 + lead.up_s, delta=0.0015)
+        self.assertGreater(wait.budget(60.0) - lead.budget(60.0), 0.9 * sb.EDGE_FIELD_S)
+
+    def test_a_thin_window_raises_but_never_lowers(self):
+        T = sb.EDGE_FIELD_S
+        e = sb.EdgeDelay(reads=2)
+        for i in range(100):
+            e.lead(i * 0.5, 0.080)
+        self.assertEqual(e.fields(e.budget(50.0, 12)), 12)     # 100 samples ask fewer: kept
+        self.assertLess(e.fields(e.budget(50.0)), 12)
+        hi = sb.EdgeDelay(reads=2)
+        for i in range(100):
+            hi.lead(i * 0.5, 16 * T)
+        self.assertGreater(hi.fields(hi.budget(50.0, 12)), 12)  # ... a raise goes through
+        for i in range(100, 300):
+            e.lead(i * 0.2, 0.080)
+        self.assertLess(e.fields(e.budget(60.0, 12)), 12)       # 300 in the window: it lowers
+
+
+class Lead(unittest.TestCase):
+    """--sync edge's always-on modem leg (#20, likeagfeld 2026-12-10 11:42Z): an A4 hook's packet for run r goes right
+    after the step that held bundle r + LEAD - 1, so its arrival less that bundle's send is >= the round trip."""
+
+    F = 1 / 60.0
+    DOWN, UP, DELAY = 0.035, 0.025, 12
+
+    def run_line(self, runs=600, pause=None, goback=None, delay=DELAY):
+        """One console stepping every field behind a fixed modem line; its helper releases bundle r + delay when run
+        r's pad arrives. pause: (run, fields) the console stops before that run; goback: the run whose packet is
+        followed by a spurious go-back (a STALL with an rx error), its resends paced out by the FIFO window."""
+        import heapq
+        clock = Clock()
+        f = sb.LsFeed(0, 1, 0, clock)
+        f.fast = True
+        hook = sb.LsDownParser(1)
+        for fr in range(delay):
+            f.add(fr, bytes([fr & 0x3F]))
+        ev, n, leads, fifo = [], [0], [], []
+
+        def at(t, kind, x):
+            n[0] += 1
+            heapq.heappush(ev, (t, n[0], kind, x))
+
+        def pump(t):
+            clock.t = t
+            out = f.out()
+            if out:
+                at(t + self.DOWN, "down", out)
+        t0, off = 1000.0, 0.0
+        at(t0 - 0.5, "up", (0, sb.LS_LEAD_NONE))
+        for r in range(1, runs):
+            if pause and r == pause[0]:
+                off += pause[1] * self.F
+            at(t0 + r * self.F + off, "step", r)
+        while ev:
+            t, _, kind, x = heapq.heappop(ev)
+            clock.t = t
+            if kind == "down":
+                hook.feed(x)
+            elif kind == "step":
+                lo = min(hook.next - x, 30)
+                self.assertGreater(lo, 0, "the delay covers the line")
+                at(t + self.UP, "up", (x, lo))
+            elif kind == "up":
+                r, lo = x
+                f.feed(sb.ls_up(r, 0, 0, v2=True, lead=lo | sb.LS_LEAD_EVERY))
+                f.add(r + delay, bytes([(r + delay) & 0x3F]))
+                if r == goback:
+                    f.aux["rx_bad"] += 1
+                    f.feed(sb.ls_up(r, 0, sb.LS_STALL, v2=True, lead=sb.LS_LEAD_NONE | sb.LS_LEAD_EVERY))
+                    self.assertEqual(f.sent, r)
+                pump(t)
+                while f.lead_samples:
+                    leads.append(f.lead_samples.popleft()[1])
+            elif kind == "pump":
+                pump(t)
+            if f.sent < f.have and kind != "pump":
+                at(t + 0.004, "pump", None)
+            while f.fifo_samples:
+                fifo.append(f.fifo_samples.popleft()[1])
+        return f, leads, fifo
+
+    def test_a_covered_line_measures_its_round_trip_every_step_with_no_waits(self):
+        f, x, _ = self.run_line()
+        self.assertEqual(f.waits, 0)
+        self.assertGreater(len(x), 200)
+        self.assertGreaterEqual(min(x), self.DOWN + self.UP - 1e-9)
+        self.assertLessEqual(max(x), self.DOWN + self.UP + self.F + 0.005)
+
+    def test_a_bundle_that_sat_out_a_console_pause_is_no_sample(self):
+        f, x, _ = self.run_line(pause=(300, 5))
+        self.assertGreater(len(x), 200)
+        self.assertLessEqual(max(x), self.DOWN + self.UP + self.F + 0.005)
+
+    def test_a_bundle_resent_by_a_go_back_is_no_sample(self):
+        f, x, _ = self.run_line(goback=300, delay=20)
+        self.assertEqual(f.naks, 1)
+        self.assertGreater(f.resent, 0)
+        self.assertGreater(len(x), 200)
+        self.assertGreaterEqual(min(x), self.DOWN + self.UP - 1e-9)
+
+    def test_the_fifo_wait_is_measured_from_release_to_send(self):
+        _, _, w = self.run_line()
+        self.assertGreater(len(w), 200)
+        self.assertGreaterEqual(min(w), 0.0)
+        self.assertLess(max(w), 0.25)                       # the start's burst of DELAY bundles through the window
+        self.assertLess(max(w[20:]), 1.5 * self.F)
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
 class Seats(unittest.TestCase):
     """The lockstep host's per-seat delays (R11 13:32Z and 15:32Z): each seat's own path, capped at median + 2,
     raised at once, lowered one field at a time 300 runs after that seat's last raise, every 60 s."""

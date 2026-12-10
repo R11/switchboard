@@ -37,6 +37,7 @@ import labwire as lw
 
 LTD_LAB_SYNC = 0x10         # D_LT kinds between lab helpers (an older helper ignores them)
 LTD_LAB_PROBE, LTD_LAB_PROBE_ECHO, LTD_LAB_STAMP, LTD_LAB_SEAT, LTD_LAB_SEAT_ASK = 0x11, 0x12, 0x13, 0x14, 0x15
+LOST_STOP_S = 600.0         # a session whose console was lost (no call back) stops and is summed up this long after
 PEER_WAIT_S = 60.0          # a step both consoles run together waits this long for the other side
 PEER_RESEND_S = 1.0         # hello, gate and "at" go again this often until the other side has answered (UDP)
 PEER_JOIN_S = 600.0         # IDENT waits this long for the lab peer's helper (labrun2: the first console waits)
@@ -507,6 +508,12 @@ class Lab:
         return min(due) if due else None
 
     def tick(self):
+        s = self.session
+        if s is not None and s.lost_t is not None and not (s.ended or s.stopped) and \
+                self.clock() - s.lost_t >= LOST_STOP_S:
+            # its END never comes (no console to run it): every writer stops and summary.json is written
+            self._stop("console %s: lost, no call back in %.0f s" % (self.label, LOST_STOP_S))
+            self.finish()
         if self.session is not None:
             self.session.tick()
             L = self.helper.links

@@ -178,6 +178,27 @@ class Ctl(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not delivered", text)
 
+    def test_in_a_lockstep_game_pad_and_menu_go_to_our_seat_and_load_is_refused(self):
+        self.call(0x5F | CAP_DEBUG)
+        got = []
+        ls = types.SimpleNamespace(ctl_pad=lambda pad, fields, what: got.append((pad, fields)) or "ok %s" % what)
+        self.srv.debug._lockstep = lambda: ls
+        self.srv.conn["mode"] = "lockstep"
+        try:
+            self.assertEqual(self.ctl("pad", "A+UP", "12"), (0, "ok pad A+UP 12"))
+            self.assertEqual(self.ctl("menu")[0], 0)
+            self.assertEqual(got, [(0x14, 12), (sb.PAD_ABCS, sb.PAD_COMBO_FIELDS)])
+            code, text = self.ctl("load", "SBLINK")
+            self.assertEqual(code, 1)
+            self.assertIn("in a game (lockstep mode)", text)
+            self.srv.conn["mode"] = "relay"
+            code, text = self.ctl("pad", "A")
+            self.assertEqual(code, 1)
+            self.assertIn("in a game (relay mode)", text)
+            self.assertEqual(len(got), 2)
+        finally:
+            self.srv.conn["mode"] = "control"
+
     def test_menu_holds_the_combo(self):
         s, d, _ = self.call(0x5F | CAP_DEBUG)
         th, box = self.ctl_start("menu")

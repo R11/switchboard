@@ -175,6 +175,12 @@ class Stamps:
     def on_datagram(self, p, kind, b):
         lab = self.lab
         h4, w4 = lab.mono_ns(), lab.real_ns()
+        s = lab.session
+        if s is not None and (s.stopped or s.ended):
+            if kind == LTD_LAB_PROBE and len(b) >= 20:      # the peer's session may still run: echoed, not logged
+                lab.peer_send_raw(LTD_LAB_PROBE_ECHO, b[:20] + struct.pack(">QQQQ", w4, lab.real_ns(), h4,
+                                                                            lab.mono_ns()))
+            return
         if kind == LTD_LAB_STAMP and len(b) >= 32:
             seq, f, frt, total, h2, w2, w3 = struct.unpack(">HHHHQQQ", b[:32])
             s = lab.session

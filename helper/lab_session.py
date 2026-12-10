@@ -168,6 +168,7 @@ class Session:
         self.ping_out = None
         self.misses = 0
         self.lost = False
+        self.lost_t = None          # when the console was lost (no call back in CALL_BACK_S); None once back
         self.dropped_at = None
         self.stopped = None
         self.stop_told = False      # the console was told the session stopped (ABORT FFFF, reason ABORT_STOPPED)
@@ -225,7 +226,7 @@ class Session:
         step is IDENT again (inserted by _next_step)."""
         now = self.port.now()
         self.connected = True
-        self.misses, self.ping_out, self.lost = 0, None, False
+        self.misses, self.ping_out, self.lost, self.lost_t = 0, None, False, None
         if self.dropped_at is not None:
             self._log("call_back", away_s=round(now - self.dropped_at, 3))
         self.dropped_at = None
@@ -704,7 +705,7 @@ class Session:
         if self.dropped_at is not None and now >= self._back_by() and not self.stopped:
             self._log("console_lost", why="no call back in time")
             self.dropped_at = None
-            self.lost = True
+            self.lost, self.lost_t = True, now
             if r is not None:
                 self._finish(r, FAILED, "the console did not call back")
             return
