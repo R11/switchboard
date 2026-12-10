@@ -433,9 +433,21 @@ class Kit(unittest.TestCase):
             self.skipTest("no symlinks here")
         self.before = tree(self.root, PERSISTENT)
         self.flag("execstart_dreampi.service", STOCK_EXECSTART % ("/usr/local/bin/dreampi2", "/usr/local/bin/dreampi2"))
-        self.assertStarted(self.run_kit("start"))
+        r = self.run_kit("start")
+        self.assertStarted(r)
+        self.assertNotIn("using", r.stderr)          # found through the link, not by the fallback to DreamPi's folder
         runs = [line for line in self.log() if line.startswith("systemd-run")]
         self.assertIn("--setenv=SB_DREAMPI=%s" % posix(os.path.join(self.root, "home/pi/dreampi/dreampi.py")), runs[1])
+
+    def test_execstarts_program_is_used_when_it_is_python_whatever_its_name(self):
+        # the stock /usr/local/bin/dreampi, as a copy rather than a link (runs where links need privileges)
+        self.write(os.path.join(self.root, "opt/dp2/dreampi-run"), "#!/usr/bin/env python2.7\n# DreamPi\n")
+        self.flag("execstart_dreampi.service", STOCK_EXECSTART % ("/opt/dp2/dreampi-run", "/opt/dp2/dreampi-run"))
+        r = self.run_kit("start")
+        self.assertStarted(r)
+        self.assertNotIn("using", r.stderr)
+        runs = [line for line in self.log() if line.startswith("systemd-run")]
+        self.assertIn("--setenv=SB_DREAMPI=%s" % posix(os.path.join(self.root, "opt/dp2/dreampi-run")), runs[1])
 
     def test_an_execstart_that_does_not_name_dreampi_py_falls_back_to_its_folder(self):
         self.flag("execstart_dreampi.service", STOCK_EXECSTART % ("/usr/local/bin/dreampi", "/usr/local/bin/dreampi"))

@@ -364,6 +364,24 @@ class Interrupted(Base):
         self.assertEqual(self.restore(), 0, self.out)
         self.assertBack("third restore")
 
+    def test_a_kit_file_that_cannot_move_once_never_costs_the_tester_the_original(self):
+        # the review's repro D: place's undo fails once, backup's undo then succeeds; the rerun must leave the original
+        for rel in ("autoboot.iso", "aether/LAUNCHER.BIN"):           # different bytes / the kit's own bytes
+            with self.subTest(rel=rel):
+                self.fresh()
+                self.assertEqual(self.install(), 0, self.out)
+                real, n = cardkit._aside, [0]
+
+                def once(card, j, r, removed):
+                    if r == rel and n[0] == 0:
+                        n[0] += 1
+                        raise OSError("busy once")
+                    return real(card, j, r, removed)
+                with mock.patch.object(cardkit, "_aside", once):
+                    self.restore()
+                self.assertEqual(self.restore(), 0, self.out)
+                self.assertBack("place undo failed once on " + rel)
+
     def test_an_install_cut_before_or_after_any_rename_is_undone(self):
         n = self.count(self.install)
         self.assertGreaterEqual(n, len(PAYLOAD) + 2)
