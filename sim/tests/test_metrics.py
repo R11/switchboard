@@ -115,6 +115,23 @@ class DownlinkFifo(unittest.TestCase):
         self.assertEqual(run(1.0, 0.5)[0], 0)
         self.assertAlmostEqual(run(1.35, vb)[1].win_s, 1.35 * T0)
 
+    def test_a_drain_after_a_spike_overruns_the_long_gap_whatever_the_window(self):
+        """The 10-player overruns at 1.35 (#20 window rerun): when the modem leg's delay falls (a spike ends), the bytes
+        the helper spaced by its window arrive back to back at the line's 1440 B/s, about 24 a field. The VBlank-edge
+        reads leave a gap of 0.85 field (about 20 bytes at that rate, more than the FIFO), so no window stops the
+        overrun; a mid-field read's gap of half a field (about 12 bytes) never fills it."""
+        def run(win, at):
+            s, m = metrics()
+            d = np.full(6000, 0.040)
+            d[600:660] = 0.400                        # a spike: what was sent meanwhile drains back to back
+            dl = M.Downlink(L.Line(d, rate=L.MODEM_RATE, fifo=True), 0, m, reads=2, win_fields=win, offsets=(0.0, at))
+            t = 9.5
+            for _ in range(400):
+                t = dl.send(t, 4)[0]
+            return m.overruns[0]
+        self.assertGreater(run(1.35, 39 / 263.0), 0)
+        self.assertEqual(run(1.0, 0.5), 0)
+
     def test_the_window_and_reads_follow_the_config(self):
         """One place decides the window and the reads (session.fifo_window / read_offsets): unset, the old even split
         (1.5 fields over the reads); set, what the hook and the helper ship."""
