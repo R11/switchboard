@@ -1,13 +1,5 @@
 #!/usr/bin/env python
-"""The tester kit's DreamPi wrapper (helper/lab/sbtest.sh runs it). DreamPi's own dreampi.py runs unchanged; in memory
-only, dial code 7926 is routed to the kit's helper (netlink_config.ini is never read for it or written), and a 7926
-call is answered by dreampi_answer.py (with dreampi_lab.py's setups when a lab control file is live). Every other code
-(Dreamcast, classic NetLink and XBAND, the homebrew 1994xx servers) is left exactly as DreamPi handles it.
-  python dreampi_testkit.py [dreampi.py's arguments]     the kit unit's command
-  python dreampi_testkit.py --check                      0 if DreamPi's netlink.py has what the kit patches, else 3
-Env: SB_DREAMPI, SB_TESTKIT_HOST (127.0.0.1), SB_TESTKIT_PORT (20011), SB_LAB_CTL / SB_LAB_OUT / SB_LAB_UID.
-SB_ANSWER_CODES is ignored: the kit's code is 7926 and nothing else.
-Python 2.7 (DreamPi's python) and 3."""
+"""The tester kit's DreamPi wrapper: only dial code 7926 is routed to the kit's helper, in memory."""
 
 import inspect
 import logging
@@ -39,7 +31,7 @@ def _uses_servers(cls, name):
 
 
 def check(mod):
-    """None if netlink has what the kit patches, as the kit patches it; else why not (the kit then refuses)."""
+    """None if netlink has what the kit patches; else why not (the kit then refuses)."""
     why = dreampi_lab.check(mod)
     if why:
         return why
@@ -84,8 +76,7 @@ def route(mod, host, port):
 
 
 def patch(mod, host, port, ctl_path=None, out_path=None):
-    """dreampi_answer's answer, dreampi_lab's setups and the 7926 route, for 7926 only. False, with netlink left
-    unchanged, if netlink lacks what the kit patches."""
+    """dreampi_answer, dreampi_lab's setups and the 7926 route, for 7926 only; False if netlink lacks the parts."""
     if check(mod) is not None:
         return False
     mod._sb_answer = dreampi_answer.patch(mod)

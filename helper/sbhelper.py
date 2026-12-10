@@ -317,7 +317,7 @@ LS_UPK = 5                  # a v2 hook sends an unchanged pad every LS_UPK runs
 LS_START_S = 0.5
 LS_KEEP = 256               # bundles kept for go-back and late seats
 LS_REPORT_S = 10.0
-EDGE_STALL_S = 2.0          # --sync edge: a release that waits this long says which frame and which seats (#20 freeze)
+EDGE_STALL_S = 2.0          # --sync edge: a release that waits this long says which frame and seats
 EDGE_DROP_LOG_S = 10.0      # ... a D_LS_EDGE _on_edge drops: logged at most this often per sender, the rest counted
 LS_DIGEST_EVERY = 600       # frames: each helper logs a digest of every bundle so far, to compare across seats
 EDGE_Q = 0.995              # --sync edge (#20): the delay is this quantile of a press's whole path (R11, A2)
@@ -4156,8 +4156,7 @@ class EdgeSession:
         self._decide()
 
     def waiting(self):
-        """(the next frame to release, the seats whose pad for it is not in), or (it, None) when it is at or past the
-        lockstep host's horizon (or the stop frame): what a stalled release waits on."""
+        """(the next frame to release, the seats whose pad for it is not in), or (it, None) at the horizon or stop frame."""
         f = self.next_rel
         lim = self.horizon if self.cap is None else min(self.horizon, self.cap)
         if f >= lim:
@@ -5219,7 +5218,7 @@ class Lockstep:
                                                                                         self._src_name(s))
 
     def edge_text(self, now):
-        """--sync edge's state (the periodic line and `ctl edge`): ours, what we hold of each seat, each peer's."""
+        """--sync edge's state line (periodic and `ctl edge`): ours, what we hold of each seat, each peer's."""
         e = self.edge
         held = " ".join("P%d %d" % (s + 1, e.have[s]) for s in range(e.seats))
         peers = []

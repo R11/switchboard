@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""helper/lab/sbtest.sh, the tester kit's one command on a DreamPi, run with sh against a fake root (SBTEST_ROOT) and
-stand-ins for systemctl, systemd-run, journalctl, curl, pgrep, ss, id, chown and the two pythons (SHIM_DIR keeps their
-state: units/<unit> active|inactive, log, stoppost/<unit>). What must hold: nothing persistent outside the results
-changes, units are only stopped and started (never enabled, disabled or edited), DreamPi and any installed helper come
-back exactly as they were however the run ends (stop, the time limit, a crash, a reboot), and only the pinned files run.
-python3 -m unittest -v test_sbtest"""
+"""helper/lab/sbtest.sh against a fake root: DreamPi comes back exactly as it was however the run ends."""
 
 import hashlib
 import os
@@ -25,9 +20,6 @@ FILES = ["helper/sbhelper.py", "helper/themes/aether.json", "helper/dreampi_answ
          "helper/dreampi_testkit.py"]
 
 SHIMS = {
-    # like systemd: a stop runs the unit's ExecStopPost (a "+" prefix runs it privileged) and only then is the unit
-    # inactive; --no-block returns at once and does that in the background. stuck_<unit>: the stop hangs until a kill;
-    # stuck_forever_<unit>: even a kill does not end it.
     "systemctl": r'''#!/bin/sh
 D="$SHIM_DIR"; echo "systemctl $*" >> "$D/log"
 nb=""; [ "$1" = --no-block ] && { nb=1; shift; }
@@ -226,8 +218,7 @@ class Kit(unittest.TestCase):
         return sorted(os.listdir(d)) if os.path.isdir(d) else []
 
     def assertRestored(self, dreampi="active", by_client=True):
-        """by_client: a stop/forget ran (it clears /run/sbtest once no kit unit is busy); after a unit ended on its
-        own the folder stays (in memory) with the restore recorded, and the next stop/start/reboot clears it."""
+        """by_client: a stop/forget ran; after a unit ended on its own the folder stays until the next stop/start/reboot clears it."""
         self.assertEqual(self.unit("dreampi.service"), dreampi)
         self.assertEqual(self.unit("sbtest-helper"), "inactive")
         self.assertEqual(self.unit("sbtest-dreampi"), "inactive")
@@ -465,8 +456,6 @@ class Kit(unittest.TestCase):
             self.assertIn("/usr/bin/env python2.7 ", f.read())
         runs = [line for line in self.log() if line.startswith("systemd-run")]
         self.assertIn("--setenv=SB_DREAMPI=%s/dreampi.py" % dp, runs[1])
-        # never SBHELPER_NETLINK: the helper would import DreamPi's netlink.py under python3, whose top level runs
-        # pip install pystun3 when stun is missing (netlink.py:45-49); the helper calls the matchmaker URL itself
         self.assertNotIn("SBHELPER_NETLINK", runs[0])
         self.assertTrue([line for line in self.log() if line.startswith("python2.7") and "--check" in line])
 

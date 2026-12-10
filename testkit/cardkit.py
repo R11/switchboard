@@ -7,14 +7,10 @@
   python3 cardkit.py status CARD      is the kit on the card?
 CARD is the card's drive: E: on Windows, /Volumes/NAME on a Mac.
 
-Nothing on the card is ever deleted. A file the kit replaces is renamed beside it (NAME.sbtest-bak-<time>) and renamed
-back by restore; the kit's own files and folders are moved into the card's sbtest/ folder, which you may delete
-afterwards. Every step is written to sbtest/JOURNAL.json before it happens, so restore finishes the job whatever
-interrupted an install or an earlier restore, and running it again is always safe. menu.bin is never touched. Files Aether itself
-rewrites during the test (settings, the library index, favourites...) are copied aside first and put back by restore;
-saves made during the test are listed and left where they are. Exit codes: 0 ok, 1 failed (says what state the card
-is in), 2 usage / not a card / not installed / already installed, 3 the card's name was not confirmed, 4 a kit file
-does not match its checksum (or the kit is unfinished), 5 not enough space.
+Nothing on the card is ever deleted: a replaced file is renamed beside it and put back by restore, every step is journalled
+first, and running restore again is always safe. menu.bin is never touched.
+Exit codes: 0 ok, 1 failed (says what state the card is in), 2 usage / not a card / not installed / already installed,
+3 the card's name was not confirmed, 4 a kit file does not match its checksum (or the kit is unfinished), 5 not enough space.
 Python 3.8 or newer, nothing else."""
 
 import hashlib
@@ -30,15 +26,10 @@ import time
 KIT_DIR = "sbtest"
 JOURNAL = KIT_DIR + "/JOURNAL.json"
 NEW, BAK = ".sbtest-new", ".sbtest-bak-"
-# what Aether (R11/Aether claude/card-next2) rewrites on the card at boot, while browsing and online; copied aside at
-# install and put back at restore (testkit_progress 3.1). A replace leaves <name>.NEW when cut.
 SNAPSHOT = ["aether/SETTINGS.INI", "aether/FAVS.TXT", "aether/RECENT.TXT", "aether/PERGAME.INI", "aether/PERGAME.BAK",
             "aether/MUSICPOS.TXT", "aether/LIBRARY.IDX", "aether/LIBCHK.BIN", "aether/ONLINE.INI", "aether/DIAG.TXT",
             "aether/CHEATS.PAK", "aether/trip/AETHER.TRP"]
 NEVER = {"menu.bin"}
-# With the builder in the kit (MANIFEST "index"), LIBRARY.IDX and a v2 GAMES.DB are built on the PC for the tester's
-# own card (build_index): the menu cannot scan a big card itself (Saturn 2, 689 folders: "card too big to scan"), and
-# it refuses a v1 GAMES.DB.
 CHUNK = 1 << 20
 
 
@@ -55,8 +46,7 @@ def card_root(arg, nt=None):
 
 
 def root_shape(path, nt, system_drive=None):
-    """True for the top folder of a removable card: a drive's root that is not the system drive (Windows), or a
-    /Volumes/NAME (macOS) or another mount point (Linux). ntpath/posixpath, so either is testable anywhere."""
+    """True for the top folder of a removable card."""
     if nt:
         drive, rest = ntpath.splitdrive(path)
         system = (system_drive or os.environ.get("SystemDrive", "C:")).upper()
@@ -248,8 +238,7 @@ def install(card, kit, ask=input, stamp=None):
 
 
 def _intent(card, j, **s):
-    """A step written to the journal (fsync'd) BEFORE it acts; _done() marks it after. Restore reads what is on the
-    card, so it resolves a cut on either side of the action."""
+    """A step written to the journal (fsync'd) BEFORE it acts; _done() marks it after."""
     s["state"] = "intent"
     j["steps"].append(s)
     save_journal(card, j)
@@ -286,9 +275,7 @@ def _put(card, j, r, stamp):
 
 
 def build_index(card, kit, man):
-    """LIBRARY.IDX and a v2 GAMES.DB for this card, as Aether's card build makes them (R11/Aether tools/omsat
-    cardbuild.build's scan, disc sets, IP.BIN dates, compat rows and USEREDIT.INI, without the covers), with the omsat
-    modules the kit carries (stdlib only). Reads the card; writes nothing."""
+    """LIBRARY.IDX and a v2 GAMES.DB for this card, as Aether's card build makes them. Reads the card; writes nothing."""
     import importlib
     from pathlib import Path
     tools = os.path.join(kit, man["index"]["tools"])
@@ -371,8 +358,7 @@ def _aside(card, j, rel, removed):
 
 
 def _undo_step(card, j, s, removed, moved):
-    """One step undone from what is on the card now, whichever side of its action a cut came. Safe to repeat: once
-    undone it is marked, and the checks below never take the tester's own file for the kit's."""
+    """One step undone from what is on the card now, whichever side of its action a cut came. Safe to repeat."""
     p = at(card, s["path"])
     kit_dirs = [x["path"] for x in j["steps"] if x["op"] == "mkdir"]
     if any(s["path"].startswith(d + "/") for d in kit_dirs):
@@ -381,10 +367,6 @@ def _undo_step(card, j, s, removed, moved):
         if os.path.lexists(p + NEW):          # staged, never placed: the original (if any) is still at its backup
             _aside(card, j, s["path"] + NEW, removed)
         elif s["op"] == "place" and os.path.lexists(p):
-            # placed: the original went to its backup first, so what is at p is normally the kit's file or what Aether
-            # made of it. But if this undo failed once and the backup's undo then moved the kit's file away and put
-            # the original back, p is the tester's again: leave it (its backup is undone, or p is the original by the
-            # md5 journalled at backup time).
             bk = [x for x in j["steps"] if x["op"] == "backup" and x["path"] == s["path"]]
             if bk and (bk[-1].get("state") == "undone" or
                        (not os.path.lexists(at(card, bk[-1]["to"])) and md5_of(p) == bk[-1].get("md5"))):

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""dreampi_testkit.py: the tester kit's DreamPi wrapper. Only dial code 7926 is routed (in memory) to the kit's helper
-and answered by the switchboard's answer; every other code behaves exactly as DreamPi's own. The upstream here is a
-stand-in of DreamPi's netlink.Netlink with the parts the kit touches: servers from read_config, check_number trying
-servers first, netlink_server looking the code up. NETLINK_PY=path/to/netlink.py also runs the real one.
-python3 -m unittest -v test_dreampi_testkit"""
+"""dreampi_testkit.py routes only dial code 7926 to the kit's helper; every other code behaves as DreamPi's own."""
 
 import configparser
 import hashlib
@@ -46,8 +42,6 @@ INI = textwrap.dedent("""\
     """)
 INI_WITH_7926 = INI + "[server:7926]\nhost = 10.0.0.9\nport = 20011\nhandler = transparent\nname = Switchboard helper\n"
 
-# every kind of number DreamPi tells apart: homebrew server codes, matchmaking, XBAND, IP dialling, the hard-coded
-# Sega Rally 2 server, a Dreamcast's PPP number, and the empty "silence" report
 OTHER_CODES = ["199410", "199469", "0", "00", "#012#", "#1*2*3*4*1#", "#192*168*1*2#", "#192168001002#",
                "0352002700", "5551234", "", "79260", "926"]
 

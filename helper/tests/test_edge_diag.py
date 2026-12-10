@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""--sync edge diagnostics (#20 freeze 16457397, R11 yes at 19:35:45Z): a D_LS_EDGE that _on_edge drops is logged
-(rate-limited, its sender, size and first bytes); every edge helper, host or not, logs its edge state every
-LS_REPORT_S and answers `ctl edge`; a release that waits over EDGE_STALL_S names its frame and the seats it waits on.
-Simulated net and clock (test_rooms, test_edge_end's consoles).  /usr/bin/python3 -m unittest -v test_edge_diag"""
+"""--sync edge diagnostics: dropped datagrams, the edge state line and the stalled-release line."""
 
 import logging
 import struct
@@ -106,8 +103,7 @@ class EdgeDiag(test_rooms.Rooms):
 
     # (3)
     def test_a_release_that_waits_over_2_s_names_its_frame_and_the_seat(self):
-        """The 16457397 freeze: one helper's D_LS_EDGE stops decoding at the other. B's release stops at the first
-        frame it lacks A's pad for; past EDGE_STALL_S it says so (and the drops are logged)."""
+        """One helper's D_LS_EDGE stops decoding at the other: B's release stalls, and past EDGE_STALL_S it says so."""
         a, b = self.game()
 
         def bad(data, now):

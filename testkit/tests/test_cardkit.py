@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""testkit/cardkit.py: puts the test kit on a Satiator SD card and takes it off again. A temporary folder stands in
-for the card (its label and "is this a card" checks are replaced). What must hold: the card's label is confirmed
-before anything changes; every payload file matches the manifest or nothing changes; nothing of the tester's is
-deleted (replaced files are renamed beside them); menu.bin is never touched; restore gives back the card as it was,
-except the kit's own folder sbtest/, and deletes only the kit's own unchanged files.
-python3 -m unittest -v test_cardkit"""
+"""testkit/cardkit.py against a temporary folder standing in for the card."""
 
 import hashlib
 import io
@@ -299,8 +294,7 @@ class Restore(Base):
 
 
 class Interrupted(Base):
-    """Restore must resolve every way an install or a restore can stop part-way, and a second restore must never act
-    on what the first one already put back."""
+    """Restore resolves every way an install or a restore can stop part-way, and a second never acts on what the first put back."""
 
     def setUp(self):
         super().setUp()
@@ -440,8 +434,7 @@ class Settings(Base):
 
 
 class OnlineIni(Base):
-    """A friend's card goes online through Aether's own "Go online at start"; the tester's own Online settings come
-    back at restore, like SETTINGS.INI."""
+    """A friend's card goes online through Aether's own Go online at start; the tester's own settings come back at restore."""
 
     def setUp(self):
         super().setUp()
@@ -465,8 +458,7 @@ class OnlineIni(Base):
 
 
 class Index(Base):
-    """A tester's card gets LIBRARY.IDX and a v2 GAMES.DB built for it on the PC (the menu cannot scan a big card:
-    Saturn 2's FATAL "card too big to scan"), journalled and restorable like every kit file."""
+    """A tester's card gets LIBRARY.IDX and a v2 GAMES.DB built for it, journalled and restorable like every kit file."""
 
     BUILT = {"aether/LIBRARY.IDX": b"OMSATLIB built for this card", "aether/GAMES.DB": b"OMSATGDB v2 for this card"}
 

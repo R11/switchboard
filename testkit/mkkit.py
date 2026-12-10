@@ -1,16 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the test kit's card zip: sbtest-card/ with cardkit.py, README.txt (room and script filled in from kit.json),
-MANIFEST.json (every file's md5 and size, the pins, the discs' match ids) and payload/ (the card's files as they go
-on it). Files are streamed, never held in memory, so a kit of several GB builds on a small machine.
+"""Builds the test kit's card zip: sbtest-card/ with cardkit.py, README.txt, MANIFEST.json and payload/.
   python3 mkkit.py OUT.zip --aether BUILD --disc DIR[=NAME] [--disc ...] [--data DIR] [--online-idx FILE] [--spec kit.json]
-BUILD is an Aether card build: autoboot.iso and aether/ (no menu.bin; aether/MUSIC, SAVES, trip and the files Aether
-rewrites itself are left out). Each DIR is one pinned disc folder, copied whole to AetherOnlineGames/<NAME>/ (NAME
-defaults to the folder's own name and must be one of kit.json's discs); exactly one (Track 01) file, with kit.json's
-md5. --data DIR adds Aether's generic files (GAMES.DB, VRTILES.BIN, LOADBG.BIN, TERMS.TXT) for a card that has no
-Aether yet; never a card's own ART.PAK or the music. --online-idx FILE: its lines for exactly the kit's discs become
-aether/ONLINE.IDX (a disc without a line is refused). aether/ONLINE.INI ("Go online at start") and aether/SETTINGS.INI
-(per-game saves off) are added; aether/DEBUG.INI (unbounded redial, the helper's remote pad) only with --debug, for our
-own consoles, never a friend's. A PLACEHOLDER in kit.json goes into the zip, and cardkit refuses it."""
+A PLACEHOLDER in kit.json goes into the zip, and cardkit refuses it."""
 
 import argparse
 import hashlib
@@ -28,17 +19,9 @@ PH = "PLACEHOLDER"
 CHUNK = 1 << 20
 # never in a kit: the 1 GB music, saves, and the files Aether rewrites itself (they stay the tester's)
 SKIP_DIRS = ("aether/MUSIC/", "aether/SAVES/", "aether/trip/")
-# the user's decision (2026-12-10): the test card runs with per-game saves off, so the Saturn's own save memory is never
-# swapped; saves_first is explicit because without it Aether reads saves as on (R11/Aether menu/src/settings.c:162-166).
-# cardkit backs up the tester's own SETTINGS.INI and restore puts it back.
 SETTINGS = b"saves=off\nsaves_first=share\n"
-# a friend's card goes online through Aether's own "Go online at start" (ONLINE.INI at_start=1, the layout of
-# R11/Aether menu/app/onnet.c prefs_save); cardkit keeps the tester's own aside and puts it back. DEBUG.INI (online at
-# boot with unbounded redial, and the helper's remote pad merged into pad 1) only with --debug, for our own consoles.
 ONLINE_INI = b"at_start=1\npop_all=0\n"
 DATA_FILES = ("VRTILES.BIN", "LOADBG.BIN", "TERMS.TXT")
-# GAMES.DB is never in the payload: cardkit builds the card's own (format v2, with its LIBRARY.IDX) from the index
-# source the kit carries (--omsat, --index-gamesdb). A v1 one anywhere is refused: the menu refuses v1.
 
 
 def gamesdb_version(data):
@@ -206,7 +189,7 @@ def main(argv):
             arc = TOP + "/payload/" + rel
             if isinstance(src, bytes):
                 z.writestr(arc, src)
-            else:       # disc images and the ISO barely compress: stored, which is also far faster
+            else:
                 stored = rel.lower().endswith((".bin", ".iso"))
                 z.write(src, arc, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
     os.replace(tmp, a.out)

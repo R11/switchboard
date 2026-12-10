@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""testkit/mkkit.py: builds sbtest-card.zip (cardkit.py, README.txt, MANIFEST.json, payload/) from an Aether build and
-the pinned disc folders, checked against testkit/kit.json. Until kit.json's PLACEHOLDERs are filled, the zip carries
-them and cardkit refuses to install it.
-python3 -m unittest -v test_mkkit"""
+"""testkit/mkkit.py builds sbtest-card.zip from an Aether build and the pinned discs, checked against testkit/kit.json."""
 
 import hashlib
 import io

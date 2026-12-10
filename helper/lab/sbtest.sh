@@ -44,9 +44,7 @@ POLL_S="${SBTEST_POLL_S:-5}"
 SYNC="${SBTEST_SYNC:-host}"
 UDP_PORT="${SBTEST_UDP_PORT-20011}"
 PROBE="${SBTEST_PROBE:-none}"
-# The restore (a kit unit's ExecStopPost) waits for the other kit unit (killed at KILL_AT, given up at GIVE_UP), then
-# packs the results, each part bounded by PACK_S. TSTOP, the units' TimeoutStopSec, covers all of it with room to
-# spare, and a client stop waits longer still, so nothing is ever cut off mid-restore.
+# the restore waits for the other kit unit, then packs the results, each part bounded by PACK_S
 PACK_S=20
 timings() {     # from STOP_S: again after a run's record is read, so a restore uses the timings its run started with
     KILL_AT=$((STOP_S * 2))
@@ -76,8 +74,6 @@ game_up() {
         grep -q '"state": "in game"' "$IDENT/sbhelper_status.json"
 }
 
-# A stop that hangs (a DreamPi holding a call) is killed, then stopped again; nothing waits without a bound. A kit
-# unit's stop includes its ExecStopPost (the restore), so the client waits longer than TSTOP for those.
 stop_unit() {
     s="$STOP_S"
     case "$1" in sbtest-*) s=$((TSTOP + 30)) ;; esac
@@ -99,9 +95,6 @@ dreampi_busy() {
 
 is_python() { head -n 1 "$1" 2>/dev/null | grep -q '^#!.*python'; }
 
-# dreampi.py and the python that runs it, as dreampi.service starts it: its SB_DREAMPI (an installed switchboard
-# drop-in), else its ExecStart's program followed through symlinks (stock: /usr/local/bin/dreampi --no-daemon), else
-# an argument naming dreampi.py, else DreamPi's own folder. The python is dreampi.py's own #! line.
 find_dreampi() {
     DREAMPI=""
     for kv in $(systemctl show -p Environment --value dreampi.service 2>/dev/null); do
@@ -142,13 +135,6 @@ pack() {    # pack DIR: its folder into the results, then remove it (bounded: ne
     chown -R "$USER_" "$RESULTS" 2>/dev/null || true
 }
 
-# The helper unit runs as the lab user and has no ExecStopPost (systemd 241 refuses "+" on a transient unit, and the
-# restore needs root): the root DreamPi unit is bound to it (BindsTo=), so the helper ending for any reason stops
-# that unit too, and its ExecStopPost restores.
-# Puts everything back, once (a lock), from whichever kit unit ends first (its ExecStopPost), or from start/stop:
-# the other kit unit stopped and waited for; DreamPi started (only if it was running, and never while the kit's
-# DreamPi still holds the modem); the paused helpers started; then the results packed. state.env becomes
-# restored.env. /run/sbtest itself stays: a client stop or start clears it once no kit unit is busy.
 restore() {
     self="$1"
     [ -f "$RUN/state.env" ] || return 0
@@ -192,8 +178,6 @@ restore() {
     pack "$d"
 }
 
-# What restore could not do (DreamPi held back while the kit's DreamPi was stuck), done now that no kit unit is busy;
-# then DreamPi and the paused services as they were before start: 0, or 1 with what to type.
 finish() {
     if [ "$DREAMPI_WAS" = active ] && ! active dreampi.service && ! busy sbtest-dreampi; then
         systemctl --no-block start dreampi.service || true
@@ -224,9 +208,6 @@ pack_leftovers() {
     return 0
 }
 
-# Decided by the kit's units, not by a file: whatever is busy is stopped (its ExecStopPost restores), a restore no
-# unit got to run is run here, and DreamPi is checked against how it was before start. If no record survived at all,
-# an enabled DreamPi is started (that is how the Pi boots). /run/sbtest goes once no kit unit is busy.
 do_stop() {
     if [ "${1:-}" != --force ] && game_up; then
         die 7 "a game is up: stop when it ends (status shows it), or sudo sh sbtest.sh stop --force to end it now"
@@ -272,8 +253,6 @@ hours_to_s() {
                            else exit 1 }'
 }
 
-# The pinned files come from SBTEST_BUNDLE, else a sbtest-bundle folder beside this script (laid out as the repo:
-# helper/...), else GitHub at each file's pinned commit. Either way each one is checked by md5.
 fetch() {   # the pinned files into $1
     dst="$1"
     if [ -z "${SBTEST_BUNDLE:-}" ] && [ -d "$(dirname "$0")/sbtest-bundle" ]; then
@@ -369,6 +348,7 @@ EOF
     hard=$((secs + GAME_GRACE + 120))             # the backstop: the deadline timer normally stops it first
     probe_env=""
     [ "$PROBE" = none ] || probe_env="--setenv=SBHELPER_LAG_PROBE=$PROBE"
+    # systemd 241 refuses "+" on a transient unit: the helper has no ExecStopPost, the root DreamPi unit is BindsTo= it and restores.
     # shellcheck disable=SC2086
     if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
             -p "User=$USER_" -p "WorkingDirectory=$VAR/$STAMP" \
