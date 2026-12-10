@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""The room host ends a lockstep game with its remote pad's A+B+C+Start (`ctl menu`: PAD_ABCS for PAD_COMBO_FIELDS
+runs on the host's seat; #20 session, 2026-12-10). Every console must stop at the SAME frame and then get the hook's
+reset, host-decided (the control) and --sync edge alike. Simulated net and clock (test_rooms), consoles that play a
+run only once its bundle has come.  /usr/bin/python3 -m unittest -v test_edge_end"""
+
+import unittest
+
+import test_rooms
+from test_lockstep import pad_of
+
+sb = test_rooms.sb
+BM = test_rooms.BM
+LEAD = sb.LS_LEAD_EVERY | sb.LS_LEAD_RESET
+
+
+class Console:
+    """A Saturn on its helper: it plays run r once bundle r is in, sends that run's pad (A4, LEAD: every run, takes
+    RESET), and stops for good at the hook's RESET."""
+
+    def __init__(self, helper, seat, seats):
+        self.l, self.seat = helper, seat
+        self.parser = sb.LsDownParser(seats)
+        self.buf = bytearray()
+        self.frames = []
+        self.run = 0
+        self.reset_at = None            # the run it was at when the RESET came
+        self.sent = 0                   # runs whose pad went up (a run's packet goes before its wait, as ls_next)
+        helper.ls.deliver = lambda data: self.buf.extend(data) or True
+
+    def tick(self, max_runs=2):
+        if self.buf:
+            data = bytes(self.buf)
+            del self.buf[:]
+            self.frames += [row for _, row in self.parser.feed(data)]
+        if self.parser.resets and self.reset_at is None:
+            self.reset_at = self.run
+        if self.reset_at is not None or self.l.ls.feed is None:
+            return
+        for _ in range(max_runs):
+            if self.sent <= self.run:
+                self.l.ls.from_saturn(sb.ls_up(self.run, pad_of(self.seat)(self.run), lead=LEAD))
+                self.sent = self.run + 1
+            if self.run >= len(self.frames):    # run r plays bundle r: wait for it
+                return
+            self.run += 1
+
+
+class HostEndsWithCtlMenu(test_rooms.Rooms):
+    def play(self, sync):
+        a, b = self.group("A", "B")
+        for l in (a, b):
+            l.sync = sync
+            l.debug_remote = True
+            l._info_all()
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        self.advance(2.0)
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        for l in (a, b):
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        cons = []
+        for seat, l in enumerate((a, b)):
+            self.assertTrue(l.ls.go(BM), l.name)
+            self.assertEqual(l.ls.edge is not None, sync == "edge", l.name)
+            cons.append(Console(l, seat, 2))
+        for _ in range(60):                     # play ~120 runs
+            for c in cons:
+                c.tick()
+            self.advance(0.05, dt=0.05)
+        self.assertGreater(min(c.run for c in cons), 60)
+        ans = a.ls.ctl_pad(sb.PAD_ABCS, sb.PAD_COMBO_FIELDS, "menu")      # `ctl menu` on the host's seat
+        self.assertTrue(ans.startswith("ok"), ans)
+        for _ in range(400):                    # up to 20 s: the leave, its release, the stop, the end, the resets
+            for c in cons:
+                c.tick()
+            self.advance(0.05, dt=0.05)
+            if all(c.reset_at is not None for c in cons) and a.ls.sid is None and b.ls.sid is None:
+                break
+        return a, b, cons
+
+    def check(self, sync):
+        a, b, cons = self.play(sync)
+        played = [len(c.frames) for c in cons]
+        self.assertEqual([c.reset_at is not None for c in cons], [True, True], "both consoles reset (%s)" % sync)
+        self.assertIsNone(a.ls.sid, "A's session ended (%s)" % sync)
+        self.assertIsNone(b.ls.sid, "B's session ended (%s)" % sync)
+        self.assertEqual(played[0], played[1], "both consoles got the same frames before the reset (%s): %s" %
+                         (sync, played))
+        self.assertEqual(cons[0].frames, cons[1].frames, "and the same bundles (%s)" % sync)
+
+    def test_host_decided_the_hosts_ctl_menu_stops_every_console_at_one_frame_then_resets_them(self):
+        self.check("host")
+
+    def test_edge_decided_the_hosts_ctl_menu_stops_every_console_at_one_frame_then_resets_them(self):
+        self.check("edge")
+
+
+if __name__ == "__main__":
+    unittest.main()
