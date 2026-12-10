@@ -446,6 +446,14 @@ class Kit(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(self.unit("dreampi.service"), "active")
         self.assertEqual(self.unit("sbtest-helper"), "inactive")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "run", "sbtest")))   # nothing left behind
+
+    def test_a_helper_unit_that_does_not_start_leaves_nothing_behind(self):
+        self.flag("fail_run_sbtest-helper")
+        r = self.run_kit("start")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.unit("dreampi.service"), "active")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "run", "sbtest")))
 
     # -- DreamPi as its unit starts it --
     def test_dreampi_py_and_its_python_come_from_the_units_execstart(self):
@@ -580,6 +588,18 @@ class Kit(unittest.TestCase):
         self.assertEqual(self.run_kit("start", SBTEST_SYNC="fast").returncode, 2)
         self.assertEqual(self.run_kit("start", SBTEST_PROBE="dh").returncode, 2)
         self.assertNothingChanged()
+
+    def test_the_players_name_persists_across_runs(self):
+        name = os.path.join(self.root, "var", "tmp", "sbtest", ".identity", "netlink_player.txt")
+        self.assertStarted(self.run_kit("start"))
+        self.assertIn("--setenv=SBHELPER_PLAYER_FILE=%s" % posix(name), self.kit_runs()[0])
+        self.write(name, "FARKUS2\n")                          # what the helper's SET_NAME stores
+        self.assertEqual(self.run_kit("stop").returncode, 0)
+        self.assertStarted(self.run_kit("start"))
+        with open(name) as f:
+            self.assertEqual(f.read(), "FARKUS2\n")
+        second = [line for line in self.kit_runs() if "--unit=sbtest-helper" in line][-1]
+        self.assertIn("--setenv=SBHELPER_PLAYER_FILE=%s" % posix(name), second)
 
     def test_the_helper_keeps_its_identity_across_runs(self):
         ident = os.path.join(self.root, "var", "tmp", "sbtest", ".identity", "sbhelper_state.json")

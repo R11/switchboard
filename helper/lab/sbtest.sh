@@ -257,6 +257,13 @@ do_stop() {
     return "$rc"
 }
 
+# A start that fails after changing things: everything put back, and /run/sbtest cleared once no kit unit is busy.
+fail_start() {
+    restore ""
+    any_busy || rm -rf "$RUN"
+    die 1 "$1"
+}
+
 hours_to_s() {
     awk -v h="$1" 'BEGIN { if (h ~ /^[0-9]+(\.[0-9]+)?$/ && h + 0 >= 0.5 && h + 0 <= 12) printf "%d\n", h * 3600;
                            else exit 1 }'
@@ -346,10 +353,10 @@ RESULTS='$RESULTS'
 EOF
 
     for u in $PAUSED; do
-        stop_unit "$u" || { restore ""; die 1 "$u did not stop; everything is put back"; }
+        stop_unit "$u" || fail_start "$u did not stop; everything is put back"
     done
     if [ "$DREAMPI_WAS" = active ]; then
-        stop_unit dreampi.service || { restore ""; die 1 "dreampi.service did not stop; everything is put back"; }
+        stop_unit dreampi.service || fail_start "dreampi.service did not stop; everything is put back"
     fi
     uid=$(id -u "$USER_")
     hard=$((secs + GAME_GRACE + 120))             # the backstop: the deadline timer normally stops it first
@@ -358,12 +365,11 @@ EOF
     # shellcheck disable=SC2086
     if ! systemd-run --unit=sbtest-helper --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
             -p "User=$USER_" -p "WorkingDirectory=$VAR/$STAMP" \
-            --setenv="SBHELPER_PLAYER_FILE=$VAR/$STAMP/netlink_player.txt" \
+            --setenv="SBHELPER_PLAYER_FILE=$IDENT/netlink_player.txt" \
             --setenv="SBHELPER_NETLINK=$(dirname "$DREAMPI")" \
             --setenv="SBHELPER_STATE_FILE=$IDENT/sbhelper_state.json" --setenv="SBHELPER_SYNC=$SYNC" $probe_env \
             python3 -u "$RUN/code/sbhelper.py" --host 127.0.0.1 --port "$PORT" --room "$ROOM" $HELPER_ARGS; then
-        restore ""
-        die 1 "the helper unit did not start; everything is put back"
+        fail_start "the helper unit did not start; everything is put back"
     fi
     # shellcheck disable=SC2086
     if ! systemd-run --unit=sbtest-dreampi --collect -p "RuntimeMaxSec=$hard" -p "TimeoutStopSec=$TSTOP" \
@@ -373,8 +379,7 @@ EOF
             --setenv="SB_LAB_CTL=$RUN/lab/ctl.json" --setenv="SB_LAB_OUT=$RUN/lab/out.jsonl" --setenv="SB_LAB_UID=$uid" \
             $DPY "$RUN/code/dreampi_testkit.py" --no-daemon; then
         stop_unit sbtest-helper || true
-        restore ""
-        die 1 "the DreamPi unit did not start; everything is put back"
+        fail_start "the DreamPi unit did not start; everything is put back"
     fi
     systemd-run --unit=sbtest-deadline --on-active="$secs" --timer-property=AccuracySec=1s \
         /bin/sh "$RUN/code/sbtest.sh" _deadline ||
