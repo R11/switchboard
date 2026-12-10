@@ -1,0 +1,17 @@
+{
+  "about": "The test kit's card zip (mkkit.py). Measurement test only, never a release. Div-8 set (the retail NetLink rate), until a per-console divisor lands.",
+  "switchboard_pin": "017d8cad03837fb42c2de0e470974d459d6c631f",
+  "switchboard_pin_note": "the helper: R11/switchboard session-helper-edgefix (sbhelper.py md5 1438e157547eee3dd1951998188e2603), dreampi_answer.py and dreampi_lab.py from the same commit",
+  "discs_pin": "R11/switchboard claude/session-helper 77ed6a8 + local 28724c3 (sbc.h SB_UART_DIVISOR 8), FRONT=aether, LOBBY_VERSION=261204; scratchpad card_div8",
+  "aether_pin": "R11/Aether claude/igr-room 28001c4d + local 5aec8ec0 (online/sbc.h SB_UART_DIVISOR 8): autoboot.iso 8e57705094c307f5055b72df8b33b492, LAUNCHER.BIN fc94d79a53dcc8f9646043c14b48671e",
+  "room": "97",
+  "sbtest_url": "https://raw.githubusercontent.com/R11/switchboard/aether-testkit/helper/lab/sbtest.sh",
+  "discs": {
+    "SBWH4P": {"match_id": "286AC700", "track01_md5": "4de5bf14a30aa473a9125b39f3d7425d"},
+    "SBBOMBP": {"match_id": "2E52ADD3", "track01_md5": "72b41a989306941a6d39fda3602bbe35"},
+    "SBLINK": {"match_id": "4C4E4B54", "track01_md5": "bdfb4bbf823c9be13f597c1b22d45b49"},
+    "Winter Heat 4P (USA)": {"match_id": "5AD43FB7", "track01_md5": "0b1204d64887e8f4b7bd94cc2b0f89ff"},
+    "Saturn Bomberman (USA)": {"match_id": "20EB4DDD", "track01_md5": "73bb09f15975300625b17f7fa1c8f169"},
+    "Die Hard Arcade 2P (USA)": {"match_id": "FE60B651", "track01_md5": "63f00a57f249fd7378382154e1f55394"}
+  }
+}
