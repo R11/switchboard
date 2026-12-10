@@ -165,23 +165,15 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
         self.assertEqual([c.reset_at is not None for c in cons], [True, True], "both consoles back (%s)" % sync)
         self.assertEqual((a.ls.sid, b.ls.sid), (None, None))
 
-    @unittest.expectedFailure       # PENDING R11: a room end with no stop frame leaves our console waiting ("press
-                                    # Reset", by design today); wip/back-to-room changes it. RT12 can't be power-cycled
     def test_host_decided_the_companion_end_sends_every_console_back(self):
         self.check_companion_end("host")
 
-    @unittest.expectedFailure       # PENDING R11: a room end with no stop frame leaves our console waiting ("press
-                                    # Reset", by design today); wip/back-to-room changes it. RT12 can't be power-cycled
     def test_edge_decided_the_companion_end_sends_every_console_back(self):
         self.check_companion_end("edge")
 
-    @unittest.expectedFailure       # PENDING R11: a room end with no stop frame leaves our console waiting ("press
-                                    # Reset", by design today); wip/back-to-room changes it. RT12 can't be power-cycled
     def test_host_decided_the_hosts_helper_dying_leaves_no_seat_waiting(self):
         self.check_host_dies("host")
 
-    @unittest.expectedFailure       # PENDING R11: a room end with no stop frame leaves our console waiting ("press
-                                    # Reset", by design today); wip/back-to-room changes it. RT12 can't be power-cycled
     def test_edge_decided_the_hosts_helper_dying_leaves_no_seat_waiting(self):
         self.check_host_dies("edge")
 
