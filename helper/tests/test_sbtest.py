@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""helper/lab/sbtest.sh, the tester kit's one command on a DreamPi, run with sh against a fake root (SBTEST_ROOT) and
+stand-ins for systemctl, systemd-run, journalctl, curl, pgrep, ss, id, chown and the two pythons (SHIM_DIR keeps their
+state: units/<unit> active|inactive, log, stoppost/<unit>). What must hold: nothing persistent outside the results
+changes, units are only stopped and started (never enabled, disabled or edited), DreamPi and any installed helper come
+back exactly as they were however the run ends (stop, the time limit, a crash, a reboot), and only the pinned files run.
+python3 -m unittest -v test_sbtest"""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HELPER = os.path.dirname(HERE)
+SCRIPT = os.path.join(HELPER, "lab", "sbtest.sh")
+MKMANIFEST = os.path.join(HELPER, "lab", "mkmanifest_testkit.py")
+SH = shutil.which("sh")
+FILES = ["helper/sbhelper.py", "helper/themes/aether.json", "helper/dreampi_answer.py", "helper/dreampi_lab.py",
+         "helper/dreampi_testkit.py"]
+
+SHIMS = {
+    "systemctl": r'''#!/bin/sh
+D="$SHIM_DIR"; echo "systemctl $*" >> "$D/log"
+nb=""; [ "$1" = --no-block ] && { nb=1; shift; }
+verb="$1"; shift
+st() { cat "$D/units/$1" 2>/dev/null || echo inactive; }
+case "$verb" in
+--version) echo "systemd 241 (241)" ;;
+is-active) [ "$1" = --quiet ] && shift; [ "$(st "$1")" = active ] ;;
+show) case "$2" in
+      ActiveState) st "$4" ;;
+      MainPID) if [ "$(st "$4")" = active ]; then echo 4242; else echo 0; fi ;;
+      Environment) cat "$D/env_$4" 2>/dev/null; echo ;;
+      *) echo ;;
+      esac ;;
+stop) u="$1"; [ -f "$D/fail_stop_$u" ] && exit 1
+      if [ "$(st "$u")" = active ]; then
+          echo deactivating > "$D/units/$u"
+          if [ -f "$D/stoppost/$u" ]; then p=$(cat "$D/stoppost/$u"); rm -f "$D/stoppost/$u"; sh -c "${p#+}"; fi
+          echo inactive > "$D/units/$u"
+      fi ;;
+start) u="$1"; [ -f "$D/fail_start_$u" ] && exit 1; echo active > "$D/units/$u" ;;
+kill|status|reset-failed) for u; do :; done ;;
+*) : ;;
+esac
+''',
+    "systemd-run": r'''#!/bin/sh
+D="$SHIM_DIR"; echo "systemd-run $*" >> "$D/log"
+unit=""; post=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --unit=*) unit="${1#--unit=}" ;;
+    -p) shift; case "$1" in ExecStopPost=*) post="${1#ExecStopPost=}" ;; esac ;;
+    --setenv=*|--collect|--quiet) ;;
+    *) break ;;
+    esac
+    shift
+done
+[ -f "$D/fail_run_$unit" ] && exit 1
+echo "$*" > "$D/cmd_$unit"
+[ -n "$post" ] && printf '%s' "$post" > "$D/stoppost/$unit"
+echo active > "$D/units/$unit"
+''',
+    "journalctl": r'''#!/bin/sh
+echo "journalctl $*" >> "$SHIM_DIR/log"
+cat "$SHIM_DIR/journal" 2>/dev/null
+''',
+    "curl": r'''#!/bin/sh
+D="$SHIM_DIR"; echo "curl $*" >> "$D/log"
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) shift; out="$1" ;; -*) ;; *) url="$1" ;; esac; shift; done
+src="$D/web/${url#https://}"
+[ -f "$src" ] || exit 22
+cp "$src" "$out"
+''',
+    "pgrep": '#!/bin/sh\n[ -f "$SHIM_DIR/pppd" ]\n',
+    "ss": '#!/bin/sh\ncat "$SHIM_DIR/ss" 2>/dev/null\nexit 0\n',
+    "id": '#!/bin/sh\nif [ "$1" = -u ] && [ -n "$2" ]; then echo 1000; else echo 0; fi\n',
+    "chown": '#!/bin/sh\necho "chown $*" >> "$SHIM_DIR/log"\n',
+    "sudo": '#!/bin/sh\necho "sudo $*" >> "$SHIM_DIR/log"\nexit 99\n',
+    "python": r'''#!/bin/sh
+echo "python $*" >> "$SHIM_DIR/log"
+case "$*" in *--check*) rc=$(cat "$SHIM_DIR/check_rc" 2>/dev/null || echo 0)
+    [ "$rc" = 0 ] || echo "sbtest: netlink.Netlink has no read_config; DreamPi is unchanged" >&2; exit "$rc" ;; esac
+''',
+    "python3": '#!/bin/sh\necho "python3 $*" >> "$SHIM_DIR/log"\n[ "$1" = --version ] && echo "Python 3.7.3"\nexit 0\n',
+}
+PERSISTENT = ["home/pi/dreampi", "boot", "etc", "usr/local"]
+
+
+def posix(p):
+    return p.replace("\\", "/")
+
+
+def tree(root, subs):
+    """path -> sha256 for every file under root/sub, for each sub."""
+    out = {}
+    for sub in subs:
+        for d, _, files in os.walk(os.path.join(root, sub)):
+            for f in files:
+                p = os.path.join(d, f)
+                with open(p, "rb") as fh:
+                    out[os.path.relpath(p, root)] = hashlib.sha256(fh.read()).hexdigest()
+    return out
+
+
+@unittest.skipUnless(SH, "needs a POSIX sh")
+class Kit(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.root, self.shim = os.path.join(self.t, "root"), os.path.join(self.t, "shim")
+        for d in ("bin", "units", "stoppost", "web"):
+            os.makedirs(os.path.join(self.shim, d))
+        for name, body in SHIMS.items():
+            p = os.path.join(self.shim, "bin", name)
+            with open(p, "w", newline="\n") as f:
+                f.write(body)
+            os.chmod(p, 0o755)
+        for p, body in (("home/pi/dreampi/dreampi.py", "# DreamPi\n"), ("home/pi/dreampi/netlink.py", "# netlink\n"),
+                        ("home/pi/dreampi/netlink_config.ini", "[server:199410]\nhost = x\n"),
+                        ("boot/cmdline.txt", "console=tty1\n"), ("etc/systemd/system/dreampi.service", "[Service]\n"),
+                        ("usr/local/bin/dreampi", "#!/bin/sh\n")):
+            self.write(os.path.join(self.root, p), body)
+        self.bundle = os.path.join(self.t, "bundle")
+        for p in FILES:
+            self.write(os.path.join(self.bundle, p), "# %s\n" % p)
+        self.script = os.path.join(self.t, "sbtest.sh")
+        shutil.copy(SCRIPT, self.script)
+        self.manifest("--dir", self.bundle, "--commit", "abc1234")
+        self.set_unit("dreampi.service", "active")
+        self.write(os.path.join(self.shim, "journal"), "sbhelper INFO version 9 listening on 127.0.0.1:20011\n")
+        self.before = tree(self.root, PERSISTENT)
+
+    # -- helpers --
+    def write(self, p, body):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", newline="\n") as f:
+            f.write(body)
+
+    def manifest(self, *args):
+        r = subprocess.run([sys.executable, MKMANIFEST, self.script] + list(args), stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
+
+    def set_unit(self, unit, state):
+        self.write(os.path.join(self.shim, "units", unit), state + "\n")
+
+    def unit(self, unit):
+        try:
+            with open(os.path.join(self.shim, "units", unit)) as f:
+                return f.read().strip()
+        except OSError:
+            return "inactive"
+
+    def flag(self, name, body=""):
+        self.write(os.path.join(self.shim, name), body)
+
+    def log(self):
+        try:
+            with open(os.path.join(self.shim, "log")) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def run_kit(self, *args, **env):
+        e = dict(os.environ, SBTEST_ROOT=posix(self.root), SBTEST_BUNDLE=posix(self.bundle), SHIM_DIR=posix(self.shim),
+                 SBTEST_WAIT="2", SBTEST_STOP_S="5")
+        e["PATH"] = os.path.join(self.shim, "bin") + os.pathsep + e["PATH"]
+        e.update(env)
+        e = dict((k, v) for k, v in e.items() if v is not None)
+        return subprocess.run([SH, posix(self.script)] + list(args), env=e, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+
+    def timeout(self, unit):
+        """What systemd does at RuntimeMaxSec: the unit stops and its ExecStopPost runs."""
+        r = subprocess.run([SH, "-c", "systemctl stop %s" % unit],
+                           env=dict(os.environ, SHIM_DIR=posix(self.shim),
+                                    PATH=os.path.join(self.shim, "bin") + os.pathsep + os.environ["PATH"]),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def results(self):
+        d = os.path.join(self.root, "home", "pi", "sbtest-results")
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def assertRestored(self, dreampi="active"):
+        self.assertEqual(self.unit("dreampi.service"), dreampi)
+        self.assertEqual(self.unit("sbtest-helper"), "inactive")
+        self.assertEqual(self.unit("sbtest-dreampi"), "inactive")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "run", "sbtest")))
+        self.assertEqual(tree(self.root, PERSISTENT), self.before)
+
+    def assertStarted(self, r):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.unit("sbtest-helper"), "active")
+        self.assertEqual(self.unit("sbtest-dreampi"), "active")
+        self.assertEqual(self.unit("dreampi.service"), "inactive")
+
+    # -- start and stop --
+    def test_start_runs_the_helper_and_dreampi_as_temporary_units(self):
+        r = self.run_kit("start", "2")
+        self.assertStarted(r)
+        self.assertIn("running until", r.stdout)
+        with open(os.path.join(self.shim, "cmd_sbtest-helper")) as f:
+            helper = f.read()
+        self.assertIn("sbhelper.py --host 127.0.0.1 --port 20011 --room 98 --debug-remote --keep-line 60", helper)
+        self.assertNotIn("--lab", helper)
+        with open(os.path.join(self.shim, "cmd_sbtest-dreampi")) as f:
+            self.assertIn("dreampi_testkit.py --no-daemon", f.read())
+        runs = [line for line in self.log() if line.startswith("systemd-run")]
+        self.assertEqual(len(runs), 2)
+        for line in runs:
+            self.assertIn("RuntimeMaxSec=7200", line)
+            self.assertIn("TimeoutStopSec=", line)
+        self.assertIn("-p User=pi", runs[0])
+        self.assertIn("--setenv=SB_TESTKIT_PORT=20011", runs[1])
+        self.assertIn("/run/sbtest/code/", runs[1])
+
+    def test_start_then_stop_leaves_everything_as_it_was(self):
+        self.assertStarted(self.run_kit("start"))
+        r = self.run_kit("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRestored()
+        self.assertEqual(len(self.results()), 1)
+
+    def test_units_are_never_enabled_disabled_masked_or_edited(self):
+        self.run_kit("start")
+        self.run_kit("status")
+        self.run_kit("stop")
+        bad = ("enable", "disable", "mask", "unmask", "edit", "daemon-reload", "set-property", "revert", "link")
+        for line in self.log():
+            if line.startswith("systemctl"):
+                self.assertFalse(set(line.split()[1:3]) & set(bad), line)
+
+    def test_dreampi_comes_back_only_if_it_was_running(self):
+        self.set_unit("dreampi.service", "inactive")
+        self.assertEqual(self.run_kit("start").returncode, 0)
+        self.assertEqual(self.run_kit("stop").returncode, 0)
+        self.assertRestored(dreampi="inactive")
+        self.assertNotIn("systemctl --no-block start dreampi.service", self.log())
+
+    def test_an_installed_helper_is_paused_and_comes_back(self):
+        self.set_unit("sbhelper.service", "active")
+        self.assertStarted(self.run_kit("start"))
+        self.assertEqual(self.unit("sbhelper.service"), "inactive")
+        self.assertEqual(self.unit("aether-sbhelper.service"), "inactive")
+        self.run_kit("stop")
+        self.assertEqual(self.unit("sbhelper.service"), "active")
+        self.assertEqual(self.unit("aether-sbhelper.service"), "inactive")      # never touched: it was not running
+        self.assertFalse([line for line in self.log() if "aether-sbhelper" in line and "start" in line])
+
+    # -- however it ends --
+    def test_the_time_limit_restores_everything(self):
+        self.set_unit("aether-sbhelper.service", "active")
+        self.assertStarted(self.run_kit("start", "1"))
+        self.timeout("sbtest-dreampi")
+        self.assertRestored()
+        self.assertEqual(self.unit("aether-sbhelper.service"), "active")
+        self.assertEqual(len(self.results()), 1)
+
+    def test_one_unit_ending_stops_the_other_and_restores_once(self):
+        self.assertStarted(self.run_kit("start"))
+        self.timeout("sbtest-helper")
+        self.assertRestored()
+        starts = [line for line in self.log() if line.endswith("start dreampi.service")]
+        self.assertEqual(len(starts), 1, starts)
+
+    def test_stop_after_the_time_limit_is_a_no_op(self):
+        self.assertStarted(self.run_kit("start"))
+        self.timeout("sbtest-helper")
+        r = self.run_kit("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRestored()
+        self.assertEqual(self.run_kit("stop").returncode, 0)
+
+    def test_a_reboot_leaves_nothing_but_the_results(self):
+        self.set_unit("sbhelper.service", "active")
+        self.assertStarted(self.run_kit("start"))
+        # a reboot: /run is gone, transient units are gone, enabled units start again
+        shutil.rmtree(os.path.join(self.root, "run"))
+        for u in ("sbtest-helper", "sbtest-dreampi"):
+            os.remove(os.path.join(self.shim, "units", u))
+            os.remove(os.path.join(self.shim, "stoppost", u))
+        self.set_unit("dreampi.service", "active")
+        self.set_unit("sbhelper.service", "active")
+        self.assertEqual(tree(self.root, PERSISTENT), self.before)
+        s = self.run_kit("status")
+        self.assertEqual(s.returncode, 3)
+        self.assertIn("not running", s.stdout)
+        self.assertIn("results", s.stdout)
+        r = self.run_kit("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.results()), 1)
+        self.assertEqual(os.listdir(os.path.join(self.root, "var", "tmp", "sbtest")), [])
+
+    def test_a_restore_that_cannot_start_dreampi_says_how(self):
+        self.assertStarted(self.run_kit("start"))
+        self.flag("fail_start_dreampi.service")
+        r = self.run_kit("stop")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sudo systemctl start dreampi.service", r.stdout + r.stderr)
+
+    # -- refusals: nothing changes --
+    def assertNothingChanged(self):
+        self.assertEqual(self.unit("dreampi.service"), "active")
+        self.assertFalse([line for line in self.log() if line.startswith(("systemd-run", "systemctl stop",
+                                                                          "systemctl --no-block stop"))])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "run", "sbtest")))
+        self.assertEqual(tree(self.root, PERSISTENT), self.before)
+
+    def test_a_file_that_does_not_match_the_manifest_is_refused(self):
+        self.write(os.path.join(self.bundle, "helper/sbhelper.py"), "# changed\n")
+        r = self.run_kit("start")
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("sbhelper.py", r.stderr)
+        self.assertNothingChanged()
+
+    def test_files_are_downloaded_at_their_pinned_commit(self):
+        for p in FILES:
+            self.write(os.path.join(self.shim, "web", "raw.githubusercontent.com/R11/switchboard/abc1234", p),
+                       "# %s\n" % p)
+        self.assertStarted(self.run_kit("start", SBTEST_BUNDLE=None))
+        curls = [line for line in self.log() if line.startswith("curl")]
+        self.assertEqual(len(curls), len(FILES))
+        self.assertTrue(all("https://raw.githubusercontent.com/R11/switchboard/abc1234/helper/" in c for c in curls))
+
+    def test_an_unpinned_script_refuses_to_download(self):
+        shutil.copy(SCRIPT, self.script)
+        r = self.run_kit("start", SBTEST_BUNDLE=None)
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("not pinned", r.stderr)
+        self.assertNothingChanged()
+
+    def test_a_netlink_the_kit_cannot_patch_is_refused(self):
+        self.flag("check_rc", "3")
+        r = self.run_kit("start")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("read_config", r.stderr)
+        self.assertNothingChanged()
+
+    def test_a_second_start_is_refused(self):
+        self.assertStarted(self.run_kit("start"))
+        r = self.run_kit("start")
+        self.assertEqual(r.returncode, 5)
+        self.set_unit("sbtest-helper", "inactive")
+        self.set_unit("sbtest-dreampi", "inactive")
+        self.set_unit("sb-lab-dreampi", "active")
+        self.assertEqual(self.run_kit("start").returncode, 5)
+
+    def test_a_call_in_progress_is_never_cut(self):
+        self.flag("pppd")
+        r = self.run_kit("start")
+        self.assertEqual(r.returncode, 6)
+        self.assertNothingChanged()
+
+    def test_hours_out_of_range_are_refused(self):
+        for h in ("0", "-1", "13", "abc", "0.2"):
+            with self.subTest(hours=h):
+                self.assertEqual(self.run_kit("start", h).returncode, 2)
+        self.assertNothingChanged()
+        self.assertEqual(self.run_kit("bogus").returncode, 2)
+
+    def test_a_helper_that_never_listens_is_stopped_and_restored(self):
+        self.flag("journal", "sbhelper ERROR cannot listen on 127.0.0.1:20011\n")
+        r = self.run_kit("start")
+        self.assertEqual(r.returncode, 1)
+        self.assertRestored()
+
+    def test_a_unit_that_does_not_start_restores_dreampi(self):
+        self.flag("fail_run_sbtest-dreampi")
+        r = self.run_kit("start")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.unit("dreampi.service"), "active")
+        self.assertEqual(self.unit("sbtest-helper"), "inactive")
+
+    # -- status, results, forget --
+    def test_status_says_running_or_not(self):
+        s = self.run_kit("status")
+        self.assertEqual(s.returncode, 3)
+        self.assertStarted(self.run_kit("start"))
+        s = self.run_kit("status")
+        self.assertEqual(s.returncode, 0)
+        self.assertIn("running until", s.stdout)
+        self.assertIn("abc1234", s.stdout)
+
+    def test_the_results_hold_the_journal(self):
+        self.assertStarted(self.run_kit("start"))
+        self.run_kit("stop")
+        (name,) = self.results()
+        with tarfile.open(os.path.join(self.root, "home", "pi", "sbtest-results", name)) as t:
+            names = t.getnames()
+            journal = [n for n in names if n.endswith("journal.txt")]
+            self.assertTrue(journal, names)
+            self.assertIn(b"listening", t.extractfile(journal[0]).read())
+
+    def test_forget_removes_the_results_and_the_script(self):
+        self.assertStarted(self.run_kit("start"))
+        self.assertEqual(self.run_kit("forget").returncode, 0)
+        self.assertRestored()
+        self.assertEqual(self.results(), [])
+        self.assertFalse(os.path.exists(self.script))
+
+    # -- the manifest --
+    def test_the_manifest_matches_what_the_generator_writes(self):
+        self.manifest("--dir", self.bundle, "--commit", "abc1234", "--check")
+        self.write(os.path.join(self.bundle, "helper/dreampi_lab.py"), "# other\n")
+        r = subprocess.run([sys.executable, MKMANIFEST, self.script, "--dir", self.bundle, "--commit", "abc1234",
+                            "--check"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
