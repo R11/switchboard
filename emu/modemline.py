@@ -10,9 +10,13 @@ flow control stops the line until it holds under XON (RING the hard bound), so t
 and the sender is slowed. Nothing is dropped. "drop" is the old model: no flow control, a full FIFO overruns."""
 
 import collections
+import os
+import re
 import threading
 
-UART_CLOCK = 115200             # the NetLink UART's rate at divisor 1 (DLL 8: 14400, the switchboard's call)
+UART_CLOCK = 115200             # the NetLink UART's rate at divisor 1
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sbc.h")) as _f:
+    SB_DIV = int(re.search(r"^#define SB_UART_DIVISOR (\d+)", _f.read(), re.M).group(1))   # every disc's divisor
 RING = 767                      # the NetLink modem's line->host ring (firmware decomp, data_line_to_host): the hard bound
 XOFF, XON = 361, 150            # its V.42 flow control asserts once the ring holds this much received and not handed on,
                                 # and releases under XON (R11's decomp, FUN_bank2__13d9 / $71.2: unverified)
@@ -21,7 +25,7 @@ DREAMPI_HOLD = 4096             # ASSUMED, not measured: the DreamPi side's hold
 MODELS = ("hold", "drop")
 
 
-def char_s(div=8):
+def char_s(div=SB_DIV):
     """One 10-bit character at the UART divisor `div`, in seconds."""
     return 10.0 * max(1, div) / UART_CLOCK
 
@@ -128,7 +132,7 @@ class Uart16550:
     model, no flow control): a byte that lands on a full FIFO is lost (an overrun)."""
     FIFO = 16
 
-    def __init__(self, div=8, mode="hold"):
+    def __init__(self, div=SB_DIV, mode="hold"):
         assert mode in MODELS, mode
         self.mode = mode
         self.char = char_s(div)

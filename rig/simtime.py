@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "emu"))
+from modemline import SB_DIV, char_s  # noqa: E402
 SWB = HERE.parent
 KIT = Path(os.environ.get("RIG", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/"
                                  "pad-back-to-room/netlink/beetle-modem"))
@@ -582,7 +584,7 @@ class SimBeetle:
         self.F = FIELD_S
         self.fields = 0
         self.run = -1
-        self.char = 10.0 * 8 / 115200   # the call's DTE rate: divisor 8 (14400), as the switchboard leaves it
+        self.char = char_s(SB_DIV)      # the call's DTE rate, as the switchboard leaves it
         self.next_u = 0.0               # the Saturn's modem: when it may hand the UART its next byte
         self.uart_q = collections.deque()   # (time the modem hands it over, byte)
         self.arrived = collections.deque()  # deliver=rig: (arrival at the modem, byte)
@@ -647,7 +649,7 @@ class SimBeetle:
         if inc:
             req["incoming"] = inc
         if self.fields == 0:
-            req["modem_set"] = dict({"div": [8, 0], "connected": True}, **getattr(self.game, "boot_modem", {}))
+            req["modem_set"] = dict({"div": [SB_DIV, 0], "connected": True}, **getattr(self.game, "boot_modem", {}))
         if self.shot_at is not None and self.fields >= self.shot_at:
             req["shot"] = "f%06d.png" % self.fields
             self.shot_at = self.fields + self.shot_every

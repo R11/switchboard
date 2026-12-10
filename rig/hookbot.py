@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "emu"))
-from modemline import DownPath, ModemLine, Uart16550  # noqa: E402
+from modemline import SB_DIV, DownPath, ModemLine, Uart16550  # noqa: E402
 
 SYNC, SPAN, UPSYNC2, RATE, UPSYNC3, RESET = 0xA5, 0xA7, 0xA6, 0xA8, 0xA4, 0xA9
 NONE, EVERY, LEAVING = 31, 0x20, 0x80
@@ -28,7 +28,7 @@ def rol(c, b):
 
 
 class HookConsole:
-    def __init__(self, sock, seats, width, line=None, div=8, model="hold"):
+    def __init__(self, sock, seats, width, line=None, div=SB_DIV, model="hold"):
         self.sock, self.seats, self.width = sock, seats, width
         self.line = ModemLine(*line) if line else None
         self.uart = Uart16550(div, mode=model)
