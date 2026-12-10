@@ -257,7 +257,7 @@ class Kit(unittest.TestCase):
         self.assertIn("running until", r.stdout)
         with open(os.path.join(self.shim, "cmd_sbtest-helper")) as f:
             helper = f.read()
-        self.assertIn("sbhelper.py --host 127.0.0.1 --port 20011 --room 98 --debug-remote --keep-line 60", helper)
+        self.assertIn("sbhelper.py --host 127.0.0.1 --port 20011 --room 98 --udp-port 20011 --debug-remote --keep-line 60", helper)
         self.assertNotIn("--lab", helper)
         with open(os.path.join(self.shim, "cmd_sbtest-dreampi")) as f:
             self.assertIn("dreampi_testkit.py --no-daemon", f.read())
@@ -540,7 +540,7 @@ class Kit(unittest.TestCase):
     def test_the_room_is_a_start_option(self):
         self.assertStarted(self.run_kit("start", "2", "97"))
         with open(os.path.join(self.shim, "cmd_sbtest-helper")) as f:
-            self.assertIn("--port 20011 --room 97 --debug-remote --keep-line 60", f.read())
+            self.assertIn("--port 20011 --room 97 --udp-port 20011 --debug-remote --keep-line 60", f.read())
         self.assertIn("room 97", self.run_kit("status").stdout)
 
     def test_a_room_that_is_not_two_digits_is_refused(self):
