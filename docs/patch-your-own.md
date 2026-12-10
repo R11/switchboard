@@ -5,8 +5,9 @@ It never changes your images. The patcher is pure Python 3 (3.7 or newer) and ne
 
 ## What you supply
 
-- **Your game images** as `.cue` + one `.bin` per track (the Redump layout). Each disc needs one exact retail
-  image, checked by the md5 of Track 01 (`mkonline.py all` skips the discs made from XBAND builds: they are not in a
+- **Your game images** as `.cue` + one `.bin` per track (the Redump layout), or one `.bin` for the whole disc, which
+  `mkonline.py` first cuts into Redump's files. Each disc needs one exact retail image, checked by the md5 of
+  Track 01 (`mkonline.py all` skips the discs made from XBAND builds: they are not in a
   release). Run `python3 mkonline.py list` for the names and md5s. A different version is
   refused, because it would make a disc that does not work online. `--force` tries it anyway.
 - **The switchboard and the hooks**, which you build (see [building.md](building.md)):

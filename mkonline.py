@@ -5,7 +5,8 @@
   mkonline.py all SOURCE_DIR OUTDIR      every release disc's image found under SOURCE_DIR
 
 Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
-SOURCE and OUTDIR share a drive, else copies), and out.desc: the Satiator's description of the image, which a disc's
+SOURCE and OUTDIR share a drive, else copies; an image with one .bin for every track is first cut into Redump's
+one file per track), and out.desc: the Satiator's description of the image, which a disc's
 switchboard mounts to start another game (the Satiator menu writes the same bytes when it boots one). Never writes to SOURCE. Runs mkdisc.py and patches/*/mk*.py.
 The switchboard and hooks come from bin/ (the PATCH-YOUR-OWN kit) or build/ and patches/*/build/ (a checkout, after
 ./build.sh and patches/*/build.sh). The lockstep discs made from a retail image also need Sega's XBAND files in lib/
@@ -25,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from mkdesc import desc  # noqa: E402
+from mkdisc import needs_split, split_cue, track01_md5  # noqa: E402
 KIT = (HERE / "bin").is_dir()
 H2H_LIB = Path(os.environ.get("SB_XBAND_LIB", str(HERE / "lib")))
 H2H_FILES = ("LOADER.BIN", "FLD_KNL.BIN", "XBLIBUS.BIN", "XBAND.BIN", "DRAMDB.BIN", "XBAND.DAT", "GAMEINFO.BIN", "XBMAP.BIN")
@@ -167,8 +169,7 @@ def make(name, cue, out, force=False):
             REF_IMAGES.get(short)
         for f in H2H_FILES if any("{lib}" in e for e in extra) else ():   # an XBAND build carries its own
             need(H2H_LIB / f, "Sega's XBAND files go in %s (or --lib DIR); see docs/patch-your-own.md" % H2H_LIB)
-    t1 = first_file(cue)
-    got = md5(t1)
+    got = track01_md5(cue)
     if got != want_in:
         msg = "%s: Track 01 md5 %s, not %s (%s)" % (cue, got, want_in, title)
         if not force:
@@ -179,8 +180,10 @@ def make(name, cue, out, force=False):
         raise SystemExit("%s already exists; remove it or pick another OUTDIR" % dest)
     with tempfile.TemporaryDirectory(dir=str(out)) as tmp:
         src = Path(cue)
+        if needs_split(src):        # one .bin for the whole disc: the patch step and mkdisc.py take Redump's layout
+            src = split_cue(src, Path(tmp) / "s")
         if patch:
-            run("patches/" + script, cue, Path(tmp) / "p", "--hook", h, "--name", name,
+            run("patches/" + script, src, Path(tmp) / "p", "--hook", h, "--name", name,
                 *[e.format(lib=H2H_LIB) for e in extra])
             src = Path(tmp) / "p" / (name + ".cue")
         pin = ["--game-id", MATCH_IDS[name]] if name in MATCH_IDS and not PROBE else []
@@ -229,7 +232,7 @@ def main():
     found = {}
     for cue in sorted(Path(a.source).rglob("*.cue")):
         try:
-            n = by_md5.get(md5(first_file(cue)))
+            n = by_md5.get(track01_md5(cue))
         except (OSError, SystemExit):
             continue
         if n and n not in found:

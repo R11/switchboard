@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "helper"))
-from mkonline import GAMES, first_file, md5  # noqa: E402
+from mkonline import GAMES, track01_md5  # noqa: E402
 import sbhelper  # noqa: E402
 
 SCHEMA = 2
@@ -42,7 +42,7 @@ def read(online, disc):
     cue = Path(online) / disc / (disc + ".cue")
     if not cue.is_file():
         raise SystemExit("%s: missing" % cue)
-    t1 = md5(first_file(cue))
+    t1 = track01_md5(cue)
     read = sbhelper.read_disc(str(cue))
     if disc in NO_GAME:
         return {"disc": disc, "match_id": "%08X" % read[0] if read else None, "name": NO_GAME[disc],
@@ -111,7 +111,7 @@ def check(online, m):
         if not cue.is_file():
             continue
         read_ = sbhelper.read_disc(str(cue))
-        t1 = md5(first_file(cue))
+        t1 = track01_md5(cue)
         ok = ("%08X" % read_[0] if read_ else None) == d["match_id"]
         out.append((d["disc"], next((f for k, f in fronts.items() if ok and d.get(k) == t1), None)))
     return out
