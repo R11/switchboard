@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """DreamPi's own dreampi.py, run unchanged except that answering a call to the switchboard's code gives up when the
-modem says NO CARRIER, or after SB_ANSWER_S, so DreamPi listens again for the Saturn's redial.
+modem says NO CARRIER, or after SB_ANSWER_S, so DreamPi listens again for the Saturn's redial. Before that ATA it
+sends AT+MS=<SB_ANSWER_MS> (default V32B; empty sends nothing).
   python dreampi_answer.py [dreampi.py's arguments]      (dreampi.service's ExecStart; see install-dreampi.sh)
 Python 2.7 (DreamPi's python) and 3."""
 
@@ -18,6 +19,8 @@ DREAMPI = os.environ.get("SB_DREAMPI", "/home/pi/dreampi/dreampi.py")
 CODES = set(c for c in os.environ.get("SB_ANSWER_CODES", "7926").split(",") if c)
 ANSWER_S = float(os.environ.get("SB_ANSWER_S", "25"))
 ABORT_S = 1.0
+MS = os.environ.get("SB_ANSWER_MS", "V32B").strip()
+MS_S = 1.0
 FAILS = (b"NO CARRIER", b"ERROR", b"BUSY", b"NO ANSWER", b"NO DIALTONE", b"NO DIAL TONE")
 
 log = logging.getLogger("dreampi")
@@ -26,6 +29,36 @@ now, pause = time.time, time.sleep
 
 def _text(line):
     return line.decode("ascii", "replace")
+
+
+def modulation(ser, ms=None, limit=MS_S):
+    """AT+MS=ms before ATA; "OK", "ERROR", "TIMEOUT", or None if ms is empty (nothing sent). Never raises."""
+    ms = MS if ms is None else ms
+    if not ms:
+        return None
+    clock, sleep = now, pause
+    cmd = b"AT+MS"
+    try:
+        cmd = ("AT+MS=%s" % ms).encode("ascii")
+        ser.write(cmd + b"\r\n")
+        start, line = clock(), b""
+        while clock() - start < limit:
+            c = ser.read(1)
+            if not c:
+                sleep(0.01)
+                continue
+            if c != b"\n":
+                line += c
+                continue
+            text, line = line.strip(), b""
+            if text in (b"OK", b"ERROR"):
+                log.info("%s: %s", _text(cmd), _text(text))
+                return _text(text)
+        log.warning("%s: no reply in %.1f s; answering anyway", _text(cmd), limit)
+        return "TIMEOUT"
+    except Exception:
+        log.exception("%s failed; answering anyway", _text(cmd))
+        return "ERROR"
 
 
 def answer(ser, limit=None):
@@ -81,7 +114,10 @@ def patch(mod):
     def modem_answer(self):
         if getattr(self, "dial_string", None) not in CODES:
             return orig(self)
-        return answer(self.modem._serial)
+        ser, start = self.modem._serial, now()
+        if not getattr(self, "_sb_lab_setup", False):          # a live lab setup is the whole experiment
+            modulation(ser)
+        return answer(ser, ANSWER_S - (now() - start))         # the Saturn's redial window counts from here
 
     cls.modem_answer = modem_answer
     return True

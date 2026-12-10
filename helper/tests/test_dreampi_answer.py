@@ -199,6 +199,69 @@ class Hook(Base):
         self.assertEqual((nl._sb_answer, hasattr(nl.Netlink, "modem_answer")), (False, False))
 
 
+class Modulation(Base):
+    """The switchboard's answer sends AT+MS=<SB_ANSWER_MS> (default V32B) alone, before ATA; no other code does."""
+    netlink = Hook.netlink
+
+    def call(self, code, script):
+        nl = self.netlink()
+        m = Modem(self.clock, script)
+        r, took = self.timed(nl.Netlink(m, code).modem_answer)
+        return r, took, m
+
+    def test_v32b_goes_before_ata_on_the_switchboards_code(self):
+        r, took, m = self.call("7926", [(0.02, b"\r\nOK\r\n"), (13.0, b"\r\nCONNECT 14400\r\n")])
+        self.assertEqual((r, m.tx), (True, b"AT+MS=V32B\r\nATA\r\n"))
+        self.assertLess(took, 13.5)
+
+    def test_other_codes_get_nothing_extra(self):
+        r, took, m = self.call("199410", [(0.02, b"\r\nOK\r\n"), (13.0, b"\r\nCONNECT 14400\r\n")])
+        self.assertEqual((r, m.tx), (True, b"ATA\r\n"))
+
+    def test_an_empty_override_sends_nothing(self):
+        self.shim.MS = ""
+        r, took, m = self.call("7926", [(13.0, b"\r\nCONNECT 14400\r\n")])
+        self.assertEqual((r, m.tx), (True, b"ATA\r\n"))
+
+    def test_the_override_is_the_ms_argument(self):
+        self.shim.MS = "V34"
+        r, took, m = self.call("7926", [(0.02, b"\r\nOK\r\n"), (13.0, b"\r\nCONNECT 14400\r\n")])
+        self.assertEqual((r, m.tx), (True, b"AT+MS=V34\r\nATA\r\n"))
+
+    def test_error_still_answers(self):
+        r, took, m = self.call("7926", [(0.02, b"\r\nERROR\r\n"), (13.0, b"\r\nCONNECT 14400\r\n")])
+        self.assertEqual((r, m.tx), (True, b"AT+MS=V32B\r\nATA\r\n"))
+
+    def test_no_reply_still_answers_within_the_same_window(self):
+        r, took, m = self.call("7926", [(13.0, b"\r\nCONNECT 14400\r\n")])
+        self.assertEqual((r, m.tx), (True, b"AT+MS=V32B\r\nATA\r\n"))
+        r, took, m = self.call("7926", [])
+        self.assertEqual((r, m.tx), (False, b"AT+MS=V32B\r\nATA\r\n\r"))
+        self.assertLessEqual(took + 1.4, 28.0)
+
+    def test_a_port_that_raises_still_answers(self):
+        class Broken(Modem):
+            def write(self, data):
+                if data.startswith(b"AT+MS"):
+                    raise IOError("gone")
+                Modem.write(self, data)
+        nl = self.netlink()
+        m = Broken(self.clock, [(13.0, b"\r\nCONNECT 14400\r\n")])
+        self.assertEqual((nl.Netlink(m, "7926").modem_answer(), m.tx), (True, b"ATA\r\n"))
+
+    def test_the_environment_sets_it(self):
+        for env, want in (("V22B", "V22B"), ("", ""), (None, "V32B")):
+            saved = os.environ.pop("SB_ANSWER_MS", None)
+            try:
+                if env is not None:
+                    os.environ["SB_ANSWER_MS"] = env
+                self.assertEqual(load_shim().MS, want)
+            finally:
+                os.environ.pop("SB_ANSWER_MS", None)
+                if saved is not None:
+                    os.environ["SB_ANSWER_MS"] = saved
+
+
 class Main(Base):
     def test_runs_dreampi_as_main_from_its_own_folder_with_its_arguments(self):
         dp = os.path.join(self.dir, "dp")

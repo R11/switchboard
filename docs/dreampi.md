@@ -70,12 +70,22 @@ again at any time: it changes only what differs, and restarts DreamPi only when 
 | `/home/pi/sbhelper/sbhelper.py` and `dreampi_answer.py` | `ls -l /home/pi/sbhelper/` |
 | systemd service `sbhelper`: starts at boot, restarts if it stops, listens on 127.0.0.1:20011 for the call | `systemctl status sbhelper` shows `active (running)` |
 | `[server:7926]` added to `netlink_config.ini` (`/boot/netlink_config.ini` if that exists, else `/home/pi/dreampi/`): name `Switchboard helper`, host 127.0.0.1, port 20011, handler `transparent` | `grep -A4 'server:7926' /home/pi/dreampi/netlink_config.ini` |
-| `/etc/systemd/system/dreampi.service.d/sbhelper-answer.conf`: DreamPi now starts through `dreampi_answer.py`, so a 7926 answer that does not connect frees the line within 25 s instead of 60 | `systemctl cat dreampi` lists the drop-in; `ps -ef \| grep dreampi_answer` |
+| `/etc/systemd/system/dreampi.service.d/sbhelper-answer.conf`: DreamPi now starts through `dreampi_answer.py`, so a 7926 answer that does not connect frees the line within 25 s instead of 60, and a 7926 answer is V.32bis (`AT+MS=V32B` before `ATA`; other numbers are untouched) | `systemctl cat dreampi` lists the drop-in; `ps -ef \| grep dreampi_answer` |
 | backups of anything it replaces, named `<file>.bak-YYYYMMDD-HHMMSS` | `ls /home/pi/dreampi/*.bak-* /home/pi/sbhelper/*.bak-*` |
 
 The installer adds the drop-in only over DreamPi's stock start line. If yours differs, it prints a warning, adds
 no drop-in, and DreamPi keeps its 60 s answer. A `[server:7926]` that points somewhere else is left alone, and
 the installer exits with an error.
+
+A 7926 answer sends `AT+MS=V32B` and waits up to 1 s for its reply before `ATA`. At the NetLink's 14,400 this
+measured about 15 ms less round trip than the modem's default V.34. If the modem answers `ERROR` or nothing, the
+answer goes ahead anyway. To change it, set `SB_ANSWER_MS` in a drop-in of your own, which the installer never
+rewrites: empty sends nothing (the modem's own default), any other value is the `+MS` argument (for example `V34`).
+
+```sh
+sudo sh -c 'printf "[Service]\nEnvironment=SB_ANSWER_MS=\n" > /etc/systemd/system/dreampi.service.d/sbhelper-ms.conf'
+sudo systemctl daemon-reload && sudo systemctl restart dreampi      # between calls
+```
 
 Log lines that show it working:
 
@@ -83,7 +93,7 @@ Log lines that show it working:
   - `version N listening on 127.0.0.1:20011 ... links on UDP 20011`;
   - `STUN: link port 20011 is <public address>:<port> outside` (it found its internet address);
   - `companion page on http://<pi>:7926/`.
-- `journalctl -u dreampi -n 100` after a Saturn dials 7926: `ATA`, then `ATA: CONNECT... after N s` (the modem's own CONNECT line). A failed
+- `journalctl -u dreampi -n 100` after a Saturn dials 7926: `AT+MS=V32B: OK`, `ATA`, then `ATA: CONNECT... after N s` (the modem's own CONNECT line). A failed
   answer shows `ATA: NO CARRIER after ...` or `ATA: no CONNECT in 25 s; listening again`.
 - In a browser on your home network, `http://<pi address>:7926/` shows the lobby, the rooms and your room. It
   listens only on private addresses, never on the internet side. Its look can come from a theme file the installer
@@ -160,6 +170,9 @@ For the #20 measurement session only; a normal install never uses it. `helper/dr
   modem itself as well: `reset()` calls `start_dial_tone()`, which runs `Modem.reset()` (`ATZ0`, `AT&F0`,
   `ATE0W2`), and `stop_dial_tone()` resets it before every answer, unless DreamPi runs with
   `--disable-dial-tone`. So the wrapper's `ATZ` is a second, harmless restore.
+
+While a control file is live, its setup replaces the `AT+MS=V32B` above, so every setup starts from the modem's
+own default; without one, the answer is the normal one, `AT+MS=V32B` included.
 
 It edits no DreamPi file (`netlink.py`, `dreampi.py`, `netlink_config.ini`, service files) and never sends `AT&W`.
 If `netlink.Netlink` lacks `modem_answer()` or `reset()`, or either takes more than `self`, it prints `lab: ...` and
