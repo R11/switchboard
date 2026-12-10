@@ -1,9 +1,4 @@
-"""Line models: one direction of one leg (a Saturn's modem leg, or the internet path between two helpers) as a
-timeline of per-packet one-way delays, with loss, a rate cap and in-order delivery where the leg is a serial line.
-
-A Trace is the timeline as measured or generated: packet send times and their one-way delays (lost: no delay).
-A Line is a Trace resampled onto the simulator's fixed grid (GRID_HZ, sample and hold, looped when the run is longer
-than the trace), plus the leg's rate cap and ordering. File format: README.md, "Trace files"."""
+"""Line models: one direction of one leg as a timeline of per-packet delays, with loss, a rate cap and ordering."""
 
 import math
 from array import array
@@ -12,7 +7,7 @@ import numpy as np
 
 GRID_HZ = 60.0                  # the line timeline's sample rate: one slot per (nominal) field
 MODEM_BPS = 14400
-MODEM_RATE = MODEM_BPS / 10.0   # bytes/s on an 8N1 line: 1440, a byte every 0.69 ms (design.md, lockstep)
+MODEM_RATE = MODEM_BPS / 10.0   # bytes/s on an 8N1 line
 LOST = -1.0
 
 FORMAT = "simtrace 1"
@@ -20,11 +15,7 @@ META_KEYS = ("leg", "dir", "rate_Bps", "order", "base", "rtt_min_ms", "drops", "
 
 
 class Trace:
-    """Packet send times t (s, ascending) and one-way delays (s; nan: lost), with metadata:
-    leg (modem | internet), dir, rate_Bps (serialisation cap, or None), order (fifo | free),
-    base (absolute | variation: delay is the variation over the direction's own minimum, and rtt_min_ms is the
-    modem leg's round-trip minimum, split half each way and labelled uncalibrated), drops [(at_s, len_s)]: a dropped
-    call (every packet in it lost, and the seat's console leaves the session)."""
+    """Packet send times t (s) and one-way delays (s; nan: lost), with leg, dir, rate_Bps, order, base, drops."""
 
     def __init__(self, t, delay, meta=None):
         self.t = np.asarray(t, dtype=np.float64)
@@ -117,9 +108,7 @@ def read_trace(path):
 
 
 class Line:
-    """A trace on the grid, as the simulator uses it. send() is a real packet on a serial leg (rate cap, FIFO
-    order, the line's state moves on); eff() is a stream that repeats a frame in every packet until it gets through
-    (one packet a grid slot), so it gives the first arrival of something first sent at t."""
+    """A trace on the grid: send() is a real packet on a serial leg, eff() a stream repeating until it gets through."""
 
     def __init__(self, delay_grid, rate=None, fifo=False, hz=GRID_HZ, name="", drops=()):
         d = np.asarray(delay_grid, dtype=np.float64)
@@ -162,8 +151,7 @@ class Line:
         return self.e[int(t * self.hz) % self.n]
 
     def send(self, t, nbytes):
-        """(start, arrival of its last byte or None when lost). A rate-capped line sends one packet at a time; a
-        FIFO line never delivers one before the packet sent ahead of it."""
+        """(start, arrival of its last byte or None when lost)."""
         start = t
         if self.rate:
             if start < self.busy:
@@ -186,8 +174,7 @@ class Line:
         return start, arr
 
     def _window(self, a, t0, t1):
-        """The grid over [t0, t1), less any dropped call and the second before it (a call drop is an event the
-        models handle, not the line's behaviour)."""
+        """The grid over [t0, t1), less any dropped call and the second before it."""
         i0, i1 = int(t0 * self.hz), self.n if t1 is None else min(self.n, int(t1 * self.hz))
         keep = np.ones(self.n, dtype=bool)
         for at, ln in self.drops:
@@ -245,16 +232,7 @@ def _gilbert(rng, n, p, burst):
 
 
 def synth(profile, seconds, seed, hz=GRID_HZ):
-    """A Trace from a synthetic profile (a dict; README.md, "Synthetic profiles"), one packet per grid slot.
-
-    base_ms, jitter_ms, jitter_corr: a floor plus correlated jitter (never below the floor less 2 sd, nor 0.5 ms).
-    spikes: {per_min, ms: [lo, hi], len_ms: [lo, hi]} - a queue that fills at once and drains linearly
-            (a V.42 resend, Wi-Fi, bufferbloat).
-    loss: {p, burst} - bursty loss.
-    periodic: {every_s, ms, len_ms, loss} - e.g. a Starlink handover every 15 s.
-    reorder: {p, ms} - a packet held back this much more (internet legs).
-    drop: {at_s, len_s} - a dropped call: everything lost, and the console leaves the session.
-    leg, dir, rate_Bps, order: copied to the trace's metadata."""
+    """A Trace from a synthetic profile (base, jitter, spikes, loss, periodic, reorder, drop; see README.md)."""
     rng = np.random.default_rng(seed)
     n = int(math.ceil(seconds * hz)) + 1
     base = float(profile.get("base_ms", 20.0))

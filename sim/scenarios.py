@@ -1,6 +1,4 @@
-"""The scenario matrix (#20: all good lines, a typical home mix, one bad player, a transcontinental group, and a
-pathological set). Every number here is SYNTHETIC, chosen to be plausible, not measured: lab mode's traces replace
-them (a scenario can name trace files per leg instead of profiles)."""
+"""The scenario matrix. Every number here is synthetic; lab mode's traces replace them."""
 
 import copy
 
@@ -8,7 +6,7 @@ import numpy as np
 
 from . import lines as L
 
-MODEM = {       # one way, each direction of a Saturn <-> DreamPi call (14400, 8N1), base = RTT / 2
+MODEM = {       # one way, each direction of a Saturn <-> DreamPi call (14400, 8N1)
     "good": {"base_ms": 42, "jitter_ms": 2, "jitter_corr": 0.95,
              "spikes": {"per_min": 0.3, "ms": [60, 150], "len_ms": [100, 300]}},
     "home": {"base_ms": 48, "jitter_ms": 4, "jitter_corr": 0.95,
@@ -16,8 +14,6 @@ MODEM = {       # one way, each direction of a Saturn <-> DreamPi call (14400, 8
     "bad": {"base_ms": 58, "jitter_ms": 9, "jitter_corr": 0.95,
             "spikes": {"per_min": 4.0, "ms": [150, 450], "len_ms": [200, 1000]},
             "loss": {"p": 0.002, "burst": 3}},
-    # R11's Beetle rehearsal (#20, 2026-12-05 05:53Z): a Mac Beetle on a 14400-modelled line of ~106 ms round trip
-    # beside a MiSTer on the same LAN; "direct": that MiSTer's own leg, next to nothing
     "mac106": {"base_ms": 53, "jitter_ms": 4, "jitter_corr": 0.95,
                "spikes": {"per_min": 1.0, "ms": [60, 150], "len_ms": [100, 300]}},
     "direct": {"base_ms": 3, "jitter_ms": 0.5, "jitter_corr": 0.5},
@@ -47,11 +43,6 @@ def region_ms(a, b, table=None):
     return t.get((a, b), t.get((b, a), REGION_MS.get((a, b), REGION_MS.get((b, a), 40))))
 
 
-# The agreed geography case (#20, 19:03Z): 2 consoles on the US East Coast, 1 Central, 1 West. One way between
-# cities = half the published average round trip, WonderNetwork's city-to-city pings (wondernetwork.com/pings,
-# read 2026-12-04; data centre to data centre, so each home's access is added on top as in every scenario):
-# New York-Boston 7.9, New York-Chicago 17.8, Boston-Chicago 19.6, New York-Los Angeles 66.4, Boston-Los Angeles
-# 65.8, Chicago-Los Angeles 53.7 ms. SYNTHETIC: replaced by RIPE Atlas timelines later.
 CITY_RTT_MS = {("nyc", "bos"): 7.9, ("nyc", "chi"): 17.8, ("bos", "chi"): 19.6, ("nyc", "lax"): 66.4,
                ("bos", "lax"): 65.8, ("chi", "lax"): 53.7}
 CITY_MS = {k: v / 2.0 for k, v in CITY_RTT_MS.items()}
@@ -87,9 +78,7 @@ def _path(acc_a, acc_b, base):
 
 
 class Scenario:
-    """modems[c]: each console's modem profile; access[c], region[c]: its helper's internet; drops: {console: (at
-    fraction of the session, seconds)}; slow_watchers: watcher indexes (0-based) with a slow drive; files: {("up"|
-    "down", c) or ("net", a, b): trace file} to replay measured traces instead."""
+    """modems[c]: console c's modem profile; access[c], region[c]: its helper's internet; drops; slow_watchers; files."""
 
     def __init__(self, name, title, modems, access, region=None, drops=None, slow_watchers=(), files=None,
                  region_table=None):
@@ -148,7 +137,7 @@ def _home_access(c, rng):
 
 
 def matrix():
-    """The five scenarios, each the same at every level of #20's test plan."""
+    """The five scenarios."""
     good = Scenario("all-good", "all good lines", lambda c, r: "good", lambda c, r: "fiber")
     home = Scenario("home-mix", "a typical home mix", _mix("good", "home", 0.3), _home_access)
 
@@ -176,7 +165,6 @@ def extra():
     """Scenarios outside the default matrix (name them with --scenarios)."""
     geo = Scenario("us-geo", "2 US East Coast (New York, Boston), 1 Central (Chicago), 1 West (Los Angeles)",
                    _mix("good", "home", 0.3), _home_access, region=lambda c: US_GEO[c % 4], region_table=CITY_MS)
-    # R11's 2P A/B (#20, 05:53Z): the MiSTer (player 1) hosts; the Mac Beetle (player 2) is on the modelled modem
     mac = Scenario("mac-mister", "2P: a MiSTer and a Mac Beetle on a ~106 ms 14400-modelled line, one LAN",
                    lambda c, r: "mac106" if c == 1 else "direct", lambda c, r: "fiber",
                    region_table={("e", "e"): 0.5})

@@ -12,11 +12,7 @@ from .session import Config, Session
 
 MODELS = {"host": HostModel, "host+loop": HostLoopModel, "host+loop/wait": HostLoopWaitModel,
           "host+loop+pace": HostPaceModel, "host+loop+floor": HostFloorModel, "edge": EdgeModel}
-VARIANTS = ("host", "edge", "edge@host")    # edge@host: edge-decided at today's model's mean delay (same seed)
-# host+loop: today's, the ask timed over the whole loop; edge@loop: edge-decided at host+loop's mean delay;
-# edge+pp: edge-decided with each seat's own delay (delays.py); edge+pp/med: the same with the median modem budgets.
-# host+loop/wait: host+loop with a sync point still waiting for every watcher (before aether-watcher-detach).
-# host+loop+pace: host+loop with the helper's pace-setter rule (main 85ae3a0); host+loop+floor: aether-lower-rule.
+VARIANTS = ("host", "edge", "edge@host")
 ORDER = ("host", "host+loop", "host+loop/wait", "host+loop+pace", "host+loop+floor", "edge", "edge@host", "edge@loop", "edge+pp", "edge+pp/med")
 LABEL = "synthetic, not measured"
 
@@ -43,8 +39,7 @@ def run_one(scenario, cfg, seed, model, edge_delay=0, keep=None):
 
 
 def players_differ(a, b):
-    """Seconds of the largest difference between two runs' player run times, and whether their decided streams
-    are identical (traces from EdgeModel.players_trace)."""
+    """Seconds of the largest difference between two runs' player run times, and whether their decided streams match."""
     worst = 0.0
     for x, y in zip(a[0], b[0]):
         x, y = array.array("d", x), array.array("d", y)

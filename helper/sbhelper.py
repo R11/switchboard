@@ -4047,8 +4047,7 @@ class EdgeSession:
         self._decide()
 
     def hold(self, frame):
-        """The lockstep host stops every console at frame: no helper releases a frame at or past it (each releases
-        only under the host's horizon, which goes no further now)."""
+        """The lockstep host stops every console at frame: no helper releases a frame at or past it."""
         self.cap = frame if self.cap is None else min(self.cap, frame)
         self.horizon = min(self.horizon, self.cap)
 
@@ -4686,8 +4685,7 @@ class Lockstep:
                      f.run, stop["frame"])
 
     def back_to_room(self):
-        """The game ends with no stop frame (the room's host ended it, or is gone): our console goes back to the room
-        (its hook resets it, or the lobby disc loads) when the session ends, rather than wait for a bundle for good."""
+        """The game ends with no stop frame: our console goes back to the room when the session ends."""
         if self.sid is not None and self.stop is None:
             self.stop = dict(frame=None, game=LOBBY_PICK, t=self.L.clock(), own=True)
 

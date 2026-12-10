@@ -95,8 +95,7 @@ def link_or_copy(src, dst):
 
 
 def cue_sheet(cue):
-    """(lines before the first FILE, files): each file {name, tracks}, each track {no, mode, size (bytes per
-    sector), idx [(n, sector)], other [its other lines: FLAGS, ISRC, PREGAP, ...]}."""
+    """(lines before the first FILE, files): each file {name, tracks}, each track {no, mode, size, idx, other}."""
     head, files = [], []
     for line in Path(cue).read_text(errors="replace").splitlines():
         w = line.strip()
@@ -129,8 +128,7 @@ def cue_sheet(cue):
 
 
 def _cuts(cue, f):
-    """[(track, first byte, end byte)] of each track in file f: from its first INDEX (00 when it has a pregap) to the
-    next track's first INDEX, the way Redump's per-track files cut a disc."""
+    """[(track, first byte, end byte)] of each track in file f, cut the way Redump's per-track files cut a disc."""
     size = (Path(cue).parent / f["name"]).stat().st_size
     out = []
     for k, t in enumerate(f["tracks"]):
@@ -149,8 +147,7 @@ def _cuts(cue, f):
 
 
 def track01(cue):
-    """(path, first byte, length) of Track 01's bytes: the first FILE, or in a FILE holding several tracks (one .bin
-    for the whole disc) its part up to Track 02's first INDEX, the same bytes as Redump's (Track 01).bin."""
+    """(path, first byte, length) of Track 01's bytes, the same as Redump's (Track 01).bin."""
     _, files = cue_sheet(cue)
     t, start, end = _cuts(cue, files[0])[0]
     return Path(cue).parent / files[0]["name"], start, end - start
@@ -176,9 +173,7 @@ def needs_split(cue):
 
 
 def split_cue(cue, outdir):
-    """Write cue's disc to outdir as Redump lays it out: one '<cue stem> (Track N).bin' per track (N two digits
-    from ten tracks up), each from its first INDEX, and a cue of the same name with INDEXes relative to each file.
-    Returns the new cue. Never writes beside cue."""
+    """Write cue's disc to outdir as Redump lays it out (one .bin per track); returns the new cue."""
     head, files = cue_sheet(cue)
     parts = [p for f in files for p in ((f, t, a, b) for t, a, b in _cuts(cue, f))]
     out = Path(outdir)

@@ -18,8 +18,7 @@ class Calib(unittest.TestCase):
         self.assertIn("variation_ms", p["split"])
 
     def test_the_sims_field_rate_is_the_saturns_measured_one(self):
-        """#20 S0FF11EF: both consoles' field clocks run a steady ~1,916 ppm slow of the nominal 59.94 Hz (R11: real
-        hardware); the console-to-console spread stays cfg.ppm."""
+        """Both consoles' field clocks run a steady ~1,916 ppm slow of 59.94 Hz; the spread stays cfg.ppm."""
         from sim import session
         f = calib.load()["console"]["field_hz"]
         self.assertAlmostEqual(session.FIELD_HZ, f["value"], places=3)
@@ -27,8 +26,7 @@ class Calib(unittest.TestCase):
         self.assertLess(session.FIELD_HZ, 59.84)
 
     def test_bs_fixed_15_rows_are_kept_with_their_labels(self):
-        """R11 (05:17Z): B's 4-seat fixed-15 attempts 0 and 2 stay in the calibration, attempt 1 (289 missed, partly
-        drop_bulk) is out."""
+        """B's 4-seat fixed-15 attempts 0 and 2 stay in the calibration, attempt 1 is out."""
         rows = calib.load()["s5_fixed_15_B"]
         four = {r["attempt"]: r for r in rows if r["seats"] == 4}
         self.assertEqual(sorted(four), [0, 2])
@@ -36,9 +34,7 @@ class Calib(unittest.TestCase):
         self.assertFalse(four[2]["paired"])
 
     def test_a_faster_modem_leg_moves_every_home_by_the_same_amount(self):
-        """R11 (#20, 06:56Z): the UART at divisor 4 (28.8k DTE) took A's LINK TEST round trip from 121 to 84 ms. The
-        modem_rtt_ms scenario moves every home's base so A's median round trip is that, half each way; jitter, spikes
-        and the line's 1440 B/s are kept (assumptions)."""
+        """modem_rtt_ms moves every home's base so A's median round trip is that, half each way."""
         from sim import scenarios as S
         sc = calib.scenario(4, modem_rtt_ms=84.0)
         self.assertIn("rtt84", sc.name)

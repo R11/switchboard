@@ -1,6 +1,4 @@
-"""Pad streams: the state of each seat's pad at every run of the game's input step, from a recorded file or from
-synthetic, human-like press statistics. Pads are active high, as on the wire: one byte R L D U St A C B (Saturn
-Bomberman), two bytes R L D U St A C B | R X Y Z L 0 0 0 (Guardian Heroes)."""
+"""Pad streams: each seat's pad state at every run, recorded or synthetic, active high as on the wire."""
 
 import math
 

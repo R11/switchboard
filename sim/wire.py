@@ -1,7 +1,6 @@
-"""Bytes into a Saturn: today's bundles (helper ls_down / ls_span, lsnet.h wire 1) and the change coding #20
-proposes (an assumption until lsnet.h's wire 2 is written: README.md, "Wire")."""
+"""Bytes into a Saturn: today's bundles and the change coding the edge model assumes."""
 
-FIFO = 16                       # the UART FIFO the hook reads (once a field; twice with the read-twice option)
+FIFO = 16                       # the UART FIFO the hook reads
 WINDOW_FIELDS = 1.5             # helper LS_FIFO_WIN_S: never more than FIFO bytes in any 1.5 fields
 SPAN = 4                        # A7 | frame | count | chk: up to 255 bundles equal to the one before
 SPAN_MAX = 255
@@ -24,8 +23,7 @@ def toggles(prev, row, sync=(0xFF, 0xFFFF)):
 
 
 def change_size(changes_now, changes_back):
-    """A change-coded packet: sync | frame | frames | chk, then per frame with changes one byte (offset, count) and
-    one byte per changed button (seat, button). changes_back: the last k frames' changes, repeated for repair."""
+    """A change-coded packet: sync | frame | frames | chk, then the changes per frame; changes_back repeats the last k."""
     n = 4
     for c in (changes_now,) + tuple(changes_back):
         if c:

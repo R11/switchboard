@@ -1,4 +1,4 @@
-"""What a run measures (#20's data list W1-W7, plus the scaling numbers), the same for both models."""
+"""What a run measures, the same for both models."""
 
 import bisect
 import collections
@@ -15,8 +15,7 @@ HIST = 65                                   # bytes per field 0..64 (64: 64 or m
 
 
 class PressBook:
-    """Each seat's presses (a bit going from released to pressed) as its console sent them, matched in order with
-    the presses the decided stream plays: moved (played after the run it was meant for) or lost (never played)."""
+    """Each seat's presses as its console sent them, matched in order with what the decided stream plays."""
 
     def __init__(self, seats, width):
         self.bits = [1 << i for i in range(8 * width)]
@@ -40,10 +39,7 @@ class PressBook:
                     self.src[seat][i].append(run)
 
     def decided(self, seat, run, pad, src):
-        """The decided stream plays pad as the input of `run`, carrying the state its console sent at run `src`
-        (src <= run; earlier when a late change was moved, or a lost up packet was filled from the run before).
-        Each bit that rises is the earliest press of that bit since the last decided state's source; any other
-        press of it in that span, or before it, can never be played: lost."""
+        """The decided stream plays pad as the input of `run`, carrying the state its console sent at run `src`."""
         got = []
         q_all = self.src[seat]
         last = self.last_src[seat]
@@ -82,8 +78,7 @@ class PressBook:
         return got
 
     def _drop_upto(self, q_all, src, seat):
-        """Presses at or before src that this state did not play (two of one button played as one, or pressed and
-        released between two states the decided stream carries) can never be played: lost."""
+        """Presses at or before src that this state did not play can never be played: lost."""
         for q in q_all:
             while q and q[0] <= src:
                 q.popleft()
@@ -246,15 +241,13 @@ class Metrics:
         self.delay_max = max(self.delay_max, d)
 
     def decided(self, frame, seat, run, pad, src):
-        """The decided stream's frame `frame` plays seat's pad as run's input (PressBook.decided); its presses are
-        timed when the seat's own console plays that frame (played)."""
+        """The decided stream's frame plays seat's pad as run's input; presses are timed at its console's play."""
         got = self.book.decided(seat, run, pad, src)
         if got:
             self.pressed.setdefault((frame, seat), []).extend(got)
 
     def played(self, c, frame, t, start):
-        """Console c plays frame at t: each press of its own seat in it, from the start of the step that sampled
-        it (start[run]); waits and pauses included."""
+        """Console c plays frame at t: each press of its own seat in it, timed from its step's start."""
         runs = self.pressed.pop((frame, c), None)
         if runs and t >= self.warm:
             for n in runs:
@@ -378,15 +371,10 @@ def _lag(v):
 
 
 class Downlink:
-    """A helper's bytes to its Saturn: never more than FIFO bytes in any 1.5 fields (helper LS_FIFO_WIN_S; the
-    window halves when the hook reads twice a field), down the modem line, into the 16-byte FIFO the hook empties at
-    each read. Reads fall on the console's own field grid (a wait or a hold lasts whole fields, so the grid holds).
-    Bytes arrive at the line's rate, spread over each packet's last n/rate seconds; more than FIFO bytes between two
-    reads overrun it, and the packet that overran is lost (counted)."""
+    """A helper's bytes to its Saturn: at most FIFO bytes in any window, into the FIFO the hook empties at each read."""
 
     def __init__(self, line, c, metrics, reads=1, phase=0.0, period=T0, win_fields=None, offsets=None):
-        """win_fields: the window in fields (None: the old even split, 1.5 over the reads); offsets: each field's
-        reads as shares of the field (None: evenly spaced). Cfg-driven callers pass Downlink.of(cfg, ...)."""
+        """win_fields: the window in fields (None: the even split); offsets: each field's reads as shares of it."""
         self.line, self.c, self.m = line, c, metrics
         self.cap = wire.FIFO
         self.win_s = (wire.WINDOW_FIELDS / reads if win_fields is None else win_fields) * T0

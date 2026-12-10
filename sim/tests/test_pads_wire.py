@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""sim/pads.py and sim/wire.py: pad streams, and byte counts checked against helper/sbhelper.py's own encoders
-and constants (today's model is read from the code, so the code is the reference).
-  python3 -m unittest -v sim.tests.test_pads_wire"""
+"""sim/pads.py and sim/wire.py: pad streams, and byte counts checked against helper/sbhelper.py's own encoders."""
 
 import os
 import random

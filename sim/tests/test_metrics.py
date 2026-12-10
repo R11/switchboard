@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""sim/metrics.py: the press book, stall episodes, the downlink's FIFO window and reads, digests.
-  python3 -m unittest -v sim.tests.test_metrics"""
+"""sim/metrics.py: the press book, stall episodes, the downlink's FIFO window and reads, digests."""
 
 import unittest
 
@@ -99,9 +98,7 @@ class DownlinkFifo(unittest.TestCase):
         self.assertAlmostEqual(took[0] / took[1], 2.0, delta=0.1)
 
     def test_reads_at_the_vblank_edges_need_the_longer_window(self):
-        """R11 (claude/read2, LS_FIFO_WIN2_S): the second read sits at the other VBlank edge, 39 lines on, so the
-        longer gap between reads is 0.85 field; a window of 1.35 fields (that gap and the send jitter) never overruns
-        a steady line, the old even split's 0.75 does, and a read in mid-field (gap 0.5) holds with 1.0."""
+        """The second read at the other VBlank edge leaves a 0.85 field gap: 1.35 fields never overruns a steady line."""
         def run(win, at):
             s, m = metrics()
             dl = M.Downlink(L.Line(np.full(6000, 0.040), rate=L.MODEM_RATE, fifo=True), 0, m, reads=2,
@@ -116,10 +113,7 @@ class DownlinkFifo(unittest.TestCase):
         self.assertAlmostEqual(run(1.35, vb)[1].win_s, 1.35 * T0)
 
     def test_a_drain_after_a_spike_overruns_the_long_gap_whatever_the_window(self):
-        """The 10-player overruns at 1.35 (#20 window rerun): when the modem leg's delay falls (a spike ends), the bytes
-        the helper spaced by its window arrive back to back at the line's 1440 B/s, about 24 a field. The VBlank-edge
-        reads leave a gap of 0.85 field (about 20 bytes at that rate, more than the FIFO), so no window stops the
-        overrun; a mid-field read's gap of half a field (about 12 bytes) never fills it."""
+        """The 10-player overruns at 1.35: a drain after a spike lands about 20 bytes in the VBlank-edge reads' gap."""
         def run(win, at):
             s, m = metrics()
             d = np.full(6000, 0.040)
@@ -133,8 +127,7 @@ class DownlinkFifo(unittest.TestCase):
         self.assertEqual(run(1.0, 0.5), 0)
 
     def test_the_window_and_reads_follow_the_config(self):
-        """One place decides the window and the reads (session.fifo_window / read_offsets): unset, the old even split
-        (1.5 fields over the reads); set, what the hook and the helper ship."""
+        """One place decides the window and the reads (session.fifo_window / read_offsets)."""
         import dataclasses
         from sim import session as S
         c = util.small()
@@ -148,8 +141,7 @@ class DownlinkFifo(unittest.TestCase):
         self.assertEqual(S.read_offsets(dataclasses.replace(v, reads_per_field=1)), (0.0,))
 
     def test_the_budgets_read_wait_is_a_field_when_the_second_read_only_fills_the_queue(self):
-        """lsnet.h ls_read2 (claude/read2): "it only fills the queue sooner, so a bundle is never played at another
-        run": its bytes wait for the main read, so the budget's read wait stays a field (read2_usable False)."""
+        """ls_read2 only fills the queue sooner, so the budget's read wait stays a field (read2_usable False)."""
         import dataclasses
         from sim import edge_model as E
         c = dataclasses.replace(util.small(), reads_per_field=2, fifo_window_fields=1.35, read2_at=39 / 263.0)

@@ -1,5 +1,4 @@
-"""The #20 lockstep simulator: today's host model against the edge-decided model, in virtual time, on line traces
-(synthetic now; lab mode's measured ones later). README.md says what is modelled and how."""
+"""The lockstep simulator: today's host model against the edge-decided model, in virtual time."""
 
 __version__ = "0.1"
 

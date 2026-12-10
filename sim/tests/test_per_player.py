@@ -60,8 +60,6 @@ class Solver(unittest.TestCase):
 
 class Model(unittest.TestCase):
     def test_off_is_the_shared_delay_model(self):
-        # pinned from the edge model before per-player delay (aether-sim 5aaab7a), same session; re-pinned at the
-        # Saturn's measured field rate (59.825 Hz, S0FF11EF), and again for the path budget with the measured FIFO wait
         r = run.run_one(scenarios.by_name("pathological"), util.small(minutes=1.5, edge_reeval_s=0.0), 1, "edge")
         got = (r["delay_frames"]["fixed"], r["pauses_per_10h"], r["W2_stalls_per_h"], r["W3_presses"],
                r["W3_moved1_per_1000"], r["W3_moved_more_per_1000"], r["overruns"], r["gobacks"], r["repairs"],

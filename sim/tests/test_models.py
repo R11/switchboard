@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Both models on small sessions: identical conditions, determinism, and the behaviour each is meant to have.
-  python3 -m unittest -v sim.tests.test_models      (about half a minute)"""
+"""Both models on small sessions: identical conditions, determinism, and the behaviour each is meant to have."""
 
 import dataclasses
 import os
@@ -168,8 +167,7 @@ class Models(unittest.TestCase):
 
 
     def test_the_pace_rule_and_the_lower_rule(self):
-        """host+loop+pace: a player stalling past 2% of 300 bundles beside one that does not is faster than the
-        session; host+loop+floor: never one whose pad was the last in on more than 5% of them (aether-lower-rule)."""
+        """host+loop+pace: a player stalling past 2% of 300 bundles is faster; host+loop+floor: never one last in on over 5%."""
         from collections import deque
         from sim.host_model import HostFloorModel, HostPaceModel
         stalls = [deque(), deque(range(1000, 1300, 30))]      # player 1 stalled on 10 of the last 300 bundles
@@ -183,9 +181,7 @@ class Models(unittest.TestCase):
                          4)                                     # the floor bounds a lowering; None: not judged
 
     def test_a_lowering_on_a_steady_line_is_never_put_back(self):
-        """R11's LowerRule reference (switchboard claude/adapt-putback a97497e: the real LsRelay, _adapt_delay and LsFeed):
-        a 250 ms line from 19 frames goes 19 -> 18 -> 17 and is never put back. A lowering drops pad frames that have
-        arrived and equal the bundle before, so the consoles lose exactly the k bundles held, and no wait follows."""
+        """The real LowerRule: a 250 ms line from 19 frames goes 19 -> 18 -> 17 and is never put back."""
         import tempfile
         from sim import lines as L
         from sim.session import Session

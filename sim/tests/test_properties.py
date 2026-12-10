@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Properties over many seeded random sessions (bounded: a few simulated minutes each, single process):
-- edge-decided never lets a watcher delay a player: every player's run times and the decided stream are the same
-  with the watchers in, with their lines and drives made worse, and with no watchers at all;
-- no press is ever lost (edge-decided), and none is played that was never pressed (both);
-- every console in a session plays identical inputs (both models): no desync, no frame run before its inputs.
-  python3 -m unittest -v sim.tests.test_properties      (about a minute)"""
+"""Properties over many seeded random sessions: a watcher never delays a player, no press is lost, no desync."""
 
 import random
 import unittest

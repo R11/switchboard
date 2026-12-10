@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""The room host ends a lockstep game with its remote pad's A+B+C+Start (`ctl menu`: PAD_ABCS for PAD_COMBO_FIELDS
-runs on the host's seat; #20 session, 2026-12-10). Every console must stop at the SAME frame and then get the hook's
-reset, host-decided (the control) and --sync edge alike. Simulated net and clock (test_rooms), consoles that play a
-run only once its bundle has come.  /usr/bin/python3 -m unittest -v test_edge_end"""
+"""The room host ends a lockstep game with A+B+C+Start: every console stops at the same frame and gets the reset."""
 
 import unittest
 
@@ -15,8 +12,7 @@ LEAD = sb.LS_LEAD_EVERY | sb.LS_LEAD_RESET
 
 
 class Console:
-    """A Saturn on its helper: it plays run r once bundle r is in, sends that run's pad (A4, LEAD: every run, takes
-    RESET), and stops for good at the hook's RESET."""
+    """A Saturn on its helper: it plays run r once bundle r is in, sends that run's pad, and stops at the hook's RESET."""
 
     def __init__(self, helper, seat, seats):
         self.l, self.seat = helper, seat
@@ -27,7 +23,7 @@ class Console:
         self.reset_at = None            # the run it was at when the RESET came
         self.quiet = False              # it went silent (reset by hand, power cut): it sends nothing more
         self.waited = 0                 # ticks spent waiting for the current run's bundle
-        self.sent = 0                   # runs whose pad went up (a run's packet goes before its wait, as ls_next)
+        self.sent = 0
         helper.ls.deliver = lambda data: self.buf.extend(data) or True
 
     def tick(self, max_runs=2):
@@ -111,8 +107,6 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
         self.assertEqual(played[0], played[1], "both consoles got the same frames before the reset (%s): %s" %
                          (sync, played))
         self.assertEqual(cons[0].frames, cons[1].frames, "and the same bundles (%s)" % sync)
-        # R11 (14:14Z): the seat learns the stop frame from the host's stop message, holds there, and no console
-        # plays a bundle at or past it
         self.assertIn("B", self.stops, "B heard the stop frame (%s)" % sync)
         fa, fb = self.stops["A"][0], self.stops["B"][0]
         self.assertEqual(fa, fb, "one stop frame (%s)" % sync)
@@ -122,8 +116,7 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
             self.assertEqual((self.stops["A"][1], self.stops["B"][1]), (fa, fa), "both edge sessions hold there")
 
     def check_quiet(self, sync):
-        """B's Saturn goes silent mid-game (reset by hand, power cut): its helper leaves the game within LS_QUIET_S,
-        and A plays on, B's port idle: no console waits for good."""
+        """B's Saturn goes silent mid-game: its helper leaves within LS_QUIET_S and A plays on."""
         a, b, cons = self.start(sync)
         cons[1].quiet = True
         for _ in range(int((sb.LS_QUIET_S + sb.LS_LOST_S + 3) / 0.05)):
@@ -138,8 +131,7 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
         self.assertGreater(cons[0].run, run + 30, "A plays on (%s)" % sync)
 
     def check_host_dies(self, sync):
-        """R11 (14:14Z): the HOST's helper dies mid-game: the seat goes solo or leaves (its console reset), but its
-        console never waits for good (RT12 can't be power-cycled)."""
+        """The host's helper dies mid-game: the seat goes solo or leaves, but its console never waits for good."""
         a, b, cons = self.start(sync)
         moved = False
         for i in range(int(60 / 0.05)):
@@ -153,7 +145,7 @@ class HostEndsWithCtlMenu(test_rooms.Rooms):
                             sync, cons[1].run, cons[1].reset_at, b.ls.sid))
 
     def check_companion_end(self, sync):
-        """The host's companion `end` mid-game (R11: it hung both consoles): every console goes back to the room."""
+        """The host's companion `end` mid-game: every console goes back to the room."""
         a, b, cons = self.start(sync)
         self.assertEqual(a.rooms.end_game(), (0, 0))
         for _ in range(int(20 / 0.05)):

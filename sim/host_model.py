@@ -1,17 +1,4 @@
-"""Today's model, from helper/sbhelper.py (Lockstep, LsRelay, LsFeed) and notes/design.md's lockstep section.
-
-One helper (player 0's) hosts. It bundles frame f once every seat's pad for f is in (at a sync point, every
-watching console's too); the delay starts at LS_DELAY and rises to the largest new ask (a console waited: its round
-trip in frames + LS_DELAY_MARGIN) by repeating a bundle, and falls by LEAD (the fewest bundles every hook held over
-LS_LOWER_RUNS runs) by leaving out a pad frame equal to the bundle before it, put back with a backoff when a console
-then waits. Each seat's helper feeds its Saturn under the FIFO window and repairs a lost bundle by going back once it
-was sent max(LS_NAK_S, LS_NAK_RTTS round trips) ago (or at once when the Saturn's rx error count rose), on the hook's
-stall repeat. Up-leg gaps take the pad of the run before (LsFeed.feed).
-
-Simplified, and said so: one ask batch per bundle; no pace-setter exclusion (LS_PACE_STALLS) or floor from quick
-consoles' asks in host, host+loop and host+loop/wait (host+loop+pace has them: the helper as it is; host+loop+floor is
-switchboard aether-lower-rule); hooks send every run (v3 on a line under LS_FAST_RTT); adaptive mode only (no fixed
-or breaks)."""
+"""Today's model, from helper/sbhelper.py (Lockstep, LsRelay, LsFeed): one helper hosts and bundles each frame."""
 
 import heapq
 import math
@@ -33,22 +20,18 @@ LS_DELAY_MIN = 2
 LS_LOWER_RUNS = 300
 LS_LOWER_SPARE = 1
 LS_LOWER_BACKOFF_S = (10.0, 80.0)
-LS_PACE_STALLS = 0.02       # a player stalled on more than this share of the last LS_LOWER_RUNS bundles beside one that
-                            # did not is faster than the session: its LEAD and waits do not move the delay, it asks
-                            # without the margin, and that is its floor (Lockstep._adapt_delay)
-LS_PACE_LAST = 0.05         # aether-lower-rule: never a player whose pad was the last in on more than this share
-LS_FLOOR_RUNS = 1800        # aether-lower-rule: every player's ask is a floor this many bundles after its wait
+LS_PACE_STALLS = 0.02       # a player stalled on more than this share of recent bundles is faster than the session
+LS_PACE_LAST = 0.05         # never a player whose pad was the last in on more than this share
+LS_FLOOR_RUNS = 1800        # every player's ask is a floor this many bundles after its wait
 INF = math.inf
 
 
 class HostModel:
     name = "host"
-    loop = False    # True: the ask covers the whole loop (switchboard aether-delay-ask), not the modem's round trip
-    detach = False  # True: no wait for a watcher at a sync point; one not ready at the release is detached for the rest
-                    # of the session (switchboard aether-watcher-detach)
-    pace = False    # True: the helper's pace-setter rule (LS_PACE_STALLS) and its floor from faster consoles' asks
-    floor = False   # True: aether-lower-rule: a player the host waits on is never faster, and every player's ask is a
-                    # floor under a lowering until LS_FLOOR_RUNS after the wait that measured it
+    loop = False    # the ask covers the whole loop, not the modem's round trip
+    detach = False  # no wait for a watcher at a sync point; one not ready at the release is detached
+    pace = False    # the helper's pace-setter rule and its floor from faster consoles' asks
+    floor = False   # a player the host waits on is never faster; every ask is a floor under a lowering
 
     def __init__(self, sess, keep_players=False):
         self.sess = sess
@@ -72,7 +55,7 @@ class HostModel:
         base_to = [0.0 if c == host else K.med(net[c][host], cal) for c in range(n)]
         base_from = [0.0 if c == host else K.med(net[host][c], cal) for c in range(n)]
         drop_at = sess.drop_at
-        dead_t = [INF] * n          # when the host stops waiting for a dropped console (its helper's LS_END)
+        dead_t = [INF] * n
         for c in range(n):
             if drop_at[c] < INF and c != host:
                 q = drop_at[c] + K.LS_QUIET_S
@@ -393,8 +376,7 @@ class HostModel:
 
     @staticmethod
     def _eff_pad(s, run, sess, syncs, uplost, eff_prev, eff_run, eff_src):
-        """(the pad the host plays for run, the run it came from): the run's own, or (its packet lost) the one
-        before's (LsFeed.feed)."""
+        """(the pad the host plays for run, the run it came from)."""
         while eff_run[s] < run:
             r = eff_run[s] + 1
             if r < len(uplost[s]) and not uplost[s][r]:
@@ -436,9 +418,7 @@ class HostModel:
 
     @staticmethod
     def _goback(c, b, ts, size, start, up, dl, rtt, m, upser, base_dn, drop_at):
-        """A lost bundle: the Saturn stalls on it and repeats its stall packet; its helper goes back once the bundle
-        was sent max(LS_NAK_S, LS_NAK_RTTS round trips) ago, or at once when its rx error count rose (the
-        corrupted bytes show in the next run's aux, which went up before the stall)."""
+        """A lost bundle: the Saturn stalls and repeats; its helper goes back after the NAK wait or an rx error."""
         t_stall = start[c][b]
         nak = max(LS_NAK_S, LS_NAK_RTTS * rtt[c]) if rtt[c] else LS_NAK_S
         rx_known = ts + base_dn[c] + 2.5 * T0 + upser + up[c].eff(ts + base_dn[c] + 2.5 * T0)
@@ -463,8 +443,7 @@ class HostModel:
     @staticmethod
     def _why(c, b, s_t, rdy, eb, syncs, crit, crit_run, start, upa, host, base_up, base_dn, base_to, base_from,
              last_leg, dead_t, now):
-        """Which leg made console c wait for bundle b (W7), and whether another player's line caused it: the first
-        hop along host -> c's helper -> its Saturn that, at its typical delay downstream, still misses the step."""
+        """Which leg made console c wait for bundle b, and whether another player's line caused it."""
         if syncs.in_wait(b):
             return "sync", False
         if rdy + base_dn[c] <= s_t:
@@ -490,38 +469,29 @@ class HostModel:
         return "internet", s != c
 
 
-LS_LOOP_RUNS, LS_LOOP_Q = 600, 0.95     # switchboard aether-delay-ask
+LS_LOOP_RUNS, LS_LOOP_Q = 600, 0.95
 
 
 class HostLoopModel(HostModel):
-    """Today's model with the ask over the whole loop (switchboard aether-delay-ask, #20): the 95th percentile of the
-    console's last 600 bundles' times from its pad reaching its helper to the bundle that plays it coming back, less
-    its lead on the last player's pad in at the host, plus its modem round trip."""
+    """Today's model with the ask over the whole loop: a 95th percentile of the bundle round times."""
     name = "host+loop"
-    loop = True     # and watchers never move the delay (neither their asks nor their LEAD): switchboard #28
-    detach = True   # and never hold a sync point: a late one is detached (switchboard aether-watcher-detach)
+    loop = True
+    detach = True
 
 
 class HostLoopWaitModel(HostLoopModel):
-    """host+loop as it was before switchboard aether-watcher-detach: the same delay ask over the whole loop and no
-    watcher in the delay (#28), but a sync point still waits for every watching console. Paired with host+loop on
-    the same seed, it isolates the detach's effect."""
+    """host+loop with a sync point still waiting for every watching console."""
     name = "host+loop/wait"
     detach = False
 
 
 class HostPaceModel(HostLoopModel):
-    """host+loop with the helper's pace-setter rule (LS_PACE_STALLS): a player that stalls on more than 2% of the last
-    300 bundles beside one that does not is faster than the session, so its LEAD and waits do not move the delay, it
-    asks without the margin, and that ask less the margin is the floor of a lowering. The helper as it is (switchboard
-    main 85ae3a0)."""
+    """host+loop with the helper's pace-setter rule (LS_PACE_STALLS)."""
     name = "host+loop+pace"
     pace = True
 
 
 class HostFloorModel(HostPaceModel):
-    """host+loop+pace with switchboard aether-lower-rule: a player whose pad was the last in at the host on more than
-    5% of those bundles is never faster than the session, and every player's ask is a floor under a lowering until
-    1800 bundles after the wait that measured it."""
+    """host+loop+pace with the lower rule: a player last in on over 5% of bundles is never faster."""
     name = "host+loop+floor"
     floor = True

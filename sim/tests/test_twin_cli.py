@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""sim/twin.py and the command line.
-  python3 -m unittest -v sim.tests.test_twin_cli"""
+"""sim/twin.py and the command line."""
 
 import contextlib
 import io

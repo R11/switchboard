@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""sim/lines.py: trace files, synthetic generators and the Line a model sends on.
-  python3 -m unittest -v sim.tests.test_lines      (from the repo root)"""
+"""sim/lines.py: trace files, synthetic generators and the Line a model sends on."""
 
 import math
 import os

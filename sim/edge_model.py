@@ -1,31 +1,4 @@
-"""The edge-decided model (#20, agreed with R11 at 14:44Z):
-
-- Each seat's own helper is the only authority for that seat. At frame f's deadline it fixes the seat's input:
-  the next change its Saturn sent in time, else the pad it last decided (an idle pad once its Saturn has been
-  silent LS_QUIET_S: a dropped call). A late change takes the next open frame, in order, one change a frame, so no
-  press is lost.
-- The decided value goes from each seat's helper straight to every other helper, repeated in every packet until it
-  gets through. Consoles wait only on that internet leg; a slow modem leg moves only its own player's presses.
-- Pace, don't pause: a player console more than half a field behind the schedule makes every helper hold one frame,
-  at most one a second (W5). Held frames are counted, not called pauses.
-- Watchers are receive-only, play 1-2 s behind, and are never a wait-point: nothing a watcher does reaches a
-  decision, the schedule or a player's bundle.
-
-Choices #20 leaves open, modelled one way and named in README.md's open questions:
-- The deadline is anchored to a schedule every helper shares (NTP-synced), S(f) = S0 + f/FIELD_HZ + holds; deadline
-  D(f) = S(f) - H. Anchoring it to the deciding console's own runs would let its slow modem stall everyone again.
-- At a sync point (a round end and its load) the schedule waits for the slowest player's load: those holds are
-  free, since every player is on a load or wait screen. Watchers never move it; a late watcher skips the wait frames
-  (LS_FREEZE proof pending) to catch up.
-- The fixed delay comes from a calibration window (the first calib_s seconds): d = ceil((P + 1/2 field) / field),
-  P the edge_path_q quantile of a press's whole path (up, internet, down as they happen together; not each leg's
-  tail summed, #20 S0FF11EF). The deadline's lead takes H's share of it, U the modem-up budget, H the internet
-  budget plus the modem-down budget, each the edge_q quantile. The modem
-  budgets are the median seat's (modem_budget "median"): a worse line moves its own player's presses or stalls its
-  own console instead of raising everyone's delay. The internet budget is the worst pair's, since every console
-  waits on it.
-- A down packet repeats the last edge_k frames' changes; a longer burst is repaired by going back on the Saturn's
-  stall report. Loss-driven repair (edge_repair "loss", R11 05:57Z) sends no fixed repeats: every loss goes back."""
+"""The edge-decided model: each seat's helper decides its pads and sends them to every other helper."""
 
 import math
 from array import array
@@ -41,7 +14,7 @@ from .pads import SYNC
 from .session import FIELD_HZ, T0, fifo_window, read_offsets
 
 INF = math.inf
-AHEAD = 60                      # runs past the decision a delay change lands (lab DELAY_AHEAD: every helper hears it)
+AHEAD = 60                      # runs past the decision a delay change lands
 LOWER_QUIET = 300               # runs after a raise before a lowering (helper LS_LOWER_RUNS)
 
 
@@ -56,8 +29,7 @@ def read_wait_max(cfg):
 
 
 def read_waits(cfg, rng, k):
-    """k draws of that wait (an arrival at a uniform phase of the field): up to a field, or with the second read's
-    bytes usable, to the next read. The old even split keeps its one draw."""
+    """k draws of that wait: up to a field, or to the next read with the second read's bytes usable."""
     o = read_offsets(cfg)
     if len(o) == 1 or not cfg.read2_usable:
         return rng.uniform(0.0, T0, k)
@@ -88,8 +60,7 @@ class EdgeModel:
         self.debug = None
 
     def budgets(self, up, down, net, t0=0.0, t1=None):
-        """(U, inet budget, down budgets per console, per-console latest-arrival arrays, their seat), over [t0, t1)
-        (default: the calibration window)."""
+        """(U, inet budget, down budgets per console, latest-arrival arrays, their seat) over [t0, t1)."""
         sess, cfg = self.sess, self.sess.cfg
         N, n = cfg.seats, sess.n
         cal = min(cfg.calib_s, sess.seconds) if t1 is None else t1
@@ -115,16 +86,13 @@ class EdgeModel:
             a = a[np.isfinite(a)]
             if len(a):
                 inet = max(inet, float(np.quantile(a, q)))
-        # down: the line, a full FIFO window's wait (16 bytes in any fifo_window fields), the packet's own bytes, and
-        # the read (the longest gap between reads, or a field when the second read's bytes wait for the main one)
         dn = [down[c].quantile(q, t0, cal) + (fifo_window(cfg) + read_wait_max(cfg)) * T0 +
               wire.FIFO / Lmod.MODEM_RATE for c in range(n)]
         return U, inet, dn, mx, arg, up_q
 
     @staticmethod
     def next_delay(d, want, f, last_raise):
-        """The delay rule's step (B1 point 1, R11 11:33Z): a raise to what the last window asks for at once, a lowering
-        one frame at a time and only LOWER_QUIET runs after the last raise."""
+        """The delay rule's step: a raise at once, a lowering one frame at a time after LOWER_QUIET runs."""
         if want > d:
             return want
         if want < d and f - last_raise >= LOWER_QUIET:
@@ -133,17 +101,13 @@ class EdgeModel:
 
     @staticmethod
     def repeats(cfg):
-        """Frames of changes each down packet repeats: edge_k (fixed repair), none with loss-driven repair (a lost or
-        overrun packet goes back on the hook's report, _goback) or on today's bundles."""
+        """Frames of changes each down packet repeats (none with loss-driven repair)."""
         if cfg.edge_wire != "change" or cfg.edge_repair == "loss":
             return 0
         return max(0, cfg.edge_k)
 
     def fifo_waits(self, seconds=None):
-        """Each frame's wait in the sender's FIFO window over the calibration window, its bytes included: this
-        session's decided rows (its players' pads, one frame a field) sent as run() sends them, through the
-        sender's own window (Downlink: wire.FIFO bytes in any wire.WINDOW_FIELDS) on an otherwise ideal modem leg.
-        The budget's FIFO term (R11 05:17Z: measured, not the window's worst case)."""
+        """Each frame's wait in the sender's FIFO window over the calibration window, bytes included."""
         sess, cfg = self.sess, self.sess.cfg
         N, w = cfg.seats, cfg.width
         frames = int(min(cfg.calib_s, sess.seconds) * FIELD_HZ) if seconds is None else int(seconds * FIELD_HZ)
@@ -174,12 +138,7 @@ class EdgeModel:
         return out
 
     def path_budget(self, up, down, net, t0=0.0, t1=None, fw=None, per_seat=False):
-        """The edge_path_q quantile of a press's whole path, as it happens: its up leg sent at t, the internet leg from
-        when it reaches its helper, the down leg from when it reaches the receiver's helper (#20 S0FF11EF, A1: the sum
-        of each leg's own quantile stacked three independent tails, 55-110 ms over the tail of the sum). Each seat's
-        worst receiver (players only: a watcher never moves the delay, #28), the median seat's (modem_budget), plus
-        the up packet's bytes. The down leg adds the sender's measured FIFO window wait and bytes (fifo_waits) before
-        the line, and the console's read after it (a field's phase, uniform: reads_per_field a field)."""
+        """The edge_path_q quantile of a press's whole path (up, internet, down, the console's read)."""
         sess, cfg = self.sess, self.sess.cfg
         N = cfg.seats
         hz = Lmod.GRID_HZ
@@ -201,9 +160,6 @@ class EdgeModel:
                 if c == s:
                     continue
                 i = np.frombuffer(net[s][c].e, dtype=np.float32).astype(np.float64)
-                # the down leg: the seat's own (B1 point 1: each helper's budget is its own console's legs; a
-                # receiver's slow down leg stalls only that receiver), or the receiver's ("receiver": every seat's
-                # path then runs through the worst line's down leg, and one bad line moves everyone's delay)
                 d = np.frombuffer(down[s if cfg.edge_path_down == "own" else c].d, dtype=np.float32).astype(np.float64)
                 ik = i[t1 % len(i)]
                 ok = ok_u & np.isfinite(ik)
@@ -221,9 +177,7 @@ class EdgeModel:
 
     @staticmethod
     def measured_budget(modem, inet, fifo, phase_s, fixed, q, min_samples=30, bin_s=0.001):
-        """The helper's EdgeDelay.budget (claude/edge 43c8517): the q quantile of the sum of a seat's measured legs, as
-        histograms (modem round trips, half each internet round trip, the FIFO waits, a uniform read phase), plus the
-        up packet's bytes; None (unknown: the delay kept) with fewer than min_samples modem round trips."""
+        """The helper's EdgeDelay.budget: a quantile of the summed measured legs; None with too few samples."""
         if len(modem) < min_samples:
             return None
 
@@ -245,18 +199,13 @@ class EdgeModel:
 
     @staticmethod
     def seat_delays(P, T, theta, up_share, dmin, cap=0, given=None):
-        """Per-seat delay (R11 13:32Z): seat s's own path budget P_s (its up, the internet, its own down) gives it
-        d_s = ceil((P_s + theta) / T), so a seat whose lines are slow takes the extra frames and every other seat keeps
-        its own. Each console c plays offset o_c behind the shared schedule, the least with o_c - o_s >= (P_s + P_c) / 2
-        + theta - d_s T for every pair (seat s's press up its line, across, and down c's: half each path, as round
-        trips give), so a slow receiver's own console is the one that waits, not the others (longest paths, as
-        delays.solve_offsets). Seat s's deadline lead h_s leaves up_share of P_s for its up leg."""
+        """Per-seat delay: each seat's d_s from its own path budget, each console's offset from the pair paths."""
         N = len(P)
         d = [max(dmin, int(math.ceil((P[s] + theta) / T - 1e-9))) for s in range(N)]
-        if given is not None:           # the delay rule's own (a lowering one frame at a time): offsets for those
+        if given is not None:
             d = list(given)
             P = [min(P[s], d[s] * T - theta) for s in range(N)]
-        elif cap:                         # no seat more than `cap` frames over the median seat's: past that its own
+        elif cap:
             top = sorted(d)[N // 2] + cap   # console waits out its line's spikes instead
             d = [min(x, top) for x in d]
             P = [min(P[s], d[s] * T - theta) for s in range(N)]
@@ -296,17 +245,13 @@ class EdgeModel:
             d = max(LAG + 1, int(cfg.edge_delay))
         else:
             d = max(LAG + 1, int(math.ceil((self.path_budget(up, down, net) + theta) / T0)))
-        H = H * max(0.0, d * T0 - theta) / (U + H)      # the up budget and the deadline's lead share the delay in
-                                                        # the proportion they ask for
+        H = H * max(0.0, d * T0 - theta) / (U + H)
         m.notes["edge_budgets_ms"] = {"up": round(U * 1000, 1), "internet": round(inet_q * 1000, 1),
                                       "down": round(dn_b * 1000, 1), "H": round(H * 1000, 1)}
         pp = cfg.edge_per_player and not cfg.edge_delay
         ps = cfg.edge_seat_delay and not cfg.edge_delay and not pp
         live = cfg.edge_reeval_s > 0 and not cfg.edge_delay and not pp and not ps
-        pps = pp or ps                  # every seat its own delay and every console its own offset
-        # per-seat re-evaluation (helper EdgeSeats, R11 13:32Z/15:32Z): every edge_reeval_s each seat's delay from its
-        # own path over the last edge_reeval_s, capped at the median seat's + edge_seat_cap, raised at once, lowered a
-        # frame at a time only LOWER_QUIET runs after that seat's last raise; measured as edge_measure says
+        pps = pp or ps
         seat_live = ps and cfg.edge_seat_reeval and cfg.edge_reeval_s > 0
         fw_all = self.fifo_waits(sess.seconds) if live or seat_live else None
         next_eval = min(cfg.calib_s, sess.seconds) + cfg.edge_reeval_s
@@ -620,8 +565,6 @@ class EdgeModel:
                                 if s != c and Sf - hS[s] + net[s][c].eff(Sf - hS[s]) > rdyA[c][f] + 1e-6:
                                     m.violations += 1
             if lead_on:
-                # a step's LEAD: bundles g.. it held at its poll (lsnet ls_poll: rx_next - run, at most 30); its packet
-                # went right after (ls_offer); the newest held bundle's send to that packet bounds down + up above
                 for c in range(N):
                     q_, i, av = leadq[c], 0, avail[c]
                     while i < len(q_):
@@ -725,8 +668,7 @@ class EdgeModel:
 
     @staticmethod
     def _goback(c, g, s, sent, avail, lostq, dl, up, down, base_dn, upser, m, drop_at, f):
-        """More than edge_k packets in a row lost: the hook sees the bad bytes (a check or an overrun) at its next
-        FIFO read and says so in its next up packet; its helper resends from there at once."""
+        """More than edge_k packets in a row lost: the hook reports it and its helper resends from there."""
         ts = sent[c][g]
         seen = ts + base_dn[c] + 2 * T0
         if seen < s:

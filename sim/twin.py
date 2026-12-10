@@ -1,6 +1,4 @@
-"""The twin check (#20, level 3): a simulated session against the real session it models, metric by metric, before
-the simulator's player-hours are trusted. The real side's numbers come from lab mode's logs; until that format is
-fixed, RealSummary takes them as a plain JSON object keyed by the data-list ids below."""
+"""The twin check: a simulated session against the real one it models, metric by metric."""
 
 import json
 
@@ -21,7 +19,7 @@ FIELDS = {
     "delay_frames": ("delay_frames.mean", "abs", 1.0),
     "overruns": ("overruns", "abs", 2),
 }
-REL_FLOOR = 1.0     # a relative deviation is taken against at least this much (rates near zero)
+REL_FLOOR = 1.0     # a relative deviation is taken against at least this much
 
 
 class RealSummary:
@@ -41,7 +39,7 @@ class RealSummary:
 
     @classmethod
     def from_lab(cls, bundle):
-        """From a lab-mode log bundle. Not written yet: lab mode's log format is still being fixed (#20)."""
+        """From a lab-mode log bundle. Not written yet."""
         raise NotImplementedError("lab mode's log format is not fixed yet (#20): give the real numbers as a JSON "
                                   "object keyed by sim.twin.FIELDS instead")
 
@@ -55,8 +53,7 @@ def _get(d, path):
 
 
 def twin_check(sim, real, tol=None):
-    """{ok, rows: [{id, sim, real, deviation, tolerance, ok}], missing: [ids]}: ok when every field both sides have
-    is within its tolerance. sim: a run's summary (sim.run.run_one)."""
+    """{ok, rows, missing}: ok when every field both sides have is within its tolerance."""
     tol = dict(tol or {})
     rows, missing = [], []
     for fid, (path, kind, t0) in FIELDS.items():

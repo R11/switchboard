@@ -1,5 +1,4 @@
-"""One simulated session's conditions, shared by both models so they face identical lines, pads, clocks, loads and
-sync points: the same seed gives the same Session, and each model takes fresh Line objects from it."""
+"""One simulated session's conditions, shared by both models: the same seed gives the same Session."""
 
 import math
 from dataclasses import dataclass, field
@@ -9,8 +8,7 @@ import numpy as np
 from . import lines as L
 from . import pads as P
 
-FIELD_HZ = 59.825                   # the Saturn's measured field rate (#20 S0FF11EF: ~1,916 ppm slow of the nominal
-                                    # 59.94 Hz on both consoles; sim/calib/0ff11ef.json console.field_hz)
+FIELD_HZ = 59.825                   # the Saturn's measured field rate
 MAX_CONSOLES = 64
 T0 = 1.0 / FIELD_HZ
 
@@ -22,13 +20,9 @@ class Config:
     minutes: float = 20.0
     width: int = 1                      # bytes per pad (1: Saturn Bomberman)
     reads_per_field: int = 1            # the hook reads its FIFO once a field (2: the read-twice option)
-    fifo_window_fields: float = 0.0     # the helper's window: no more than FIFO bytes in any this many fields (0: the
-                                        # old even split, 1.5 over the reads; R11 claude/read2 ships 1.35 for reads at
-                                        # both VBlank edges, LS_FIFO_WIN2_S; a mid-field timer read would take 1.0)
-    read2_at: float = 0.5               # the second read's place, a share of the field after the first (VBlank edges:
-                                        # 39 lines of 263 on, VBLANK_EDGES)
-    read2_usable: bool = True           # the second read's bytes play sooner (the budget's read wait halves); False:
-                                        # ls_read2 only fills the queue sooner, the step still takes it at the main read
+    fifo_window_fields: float = 0.0     # no more than FIFO bytes in any this many fields (0: 1.5 over the reads)
+    read2_at: float = 0.5               # the second read's place, a share of the field after the first
+    read2_usable: bool = True           # the second read's bytes play sooner (False: only the queue fills sooner)
     ppm: float = 50.0                   # each console's field rate is off by up to this many ppm
     round_s: tuple = (90.0, 150.0)      # play between sync points (a round end and its load)
     load_s: tuple = (0.4, 1.5)          # a player's load at a sync point (Satiator)
@@ -36,40 +30,34 @@ class Config:
     pad_stats: dict = field(default_factory=dict)
     pads_file: str = None               # a recorded pad stream (simpads 1) instead of synthetic presses
     pause_ms: float = 100.0             # a stall episode this long or longer counts as a pause
-    warm_s: float = 20.0                # the session's start is not measured (today's delay starts at 4 and climbs)
-    boot_s: float = 0.05                # consoles boot within this much of each other
-    # edge-decided
+    warm_s: float = 20.0
+    boot_s: float = 0.05
     edge_q: float = 0.999               # budgets are this quantile of each leg over the calibration window
-    edge_path_q: float = 0.995          # the delay is this quantile of a press's whole path (#20 S0FF11EF, R11 05:17Z)
+    edge_path_q: float = 0.995
     edge_seat_delay: bool = False       # each seat its own delay from its own path, each console its own offset
     edge_seat_cap: int = 0              # ... at most this many frames over the median seat's (0: no cap)
-    edge_seat_reeval: bool = False      # per-seat: each seat's delay re-evaluated every edge_reeval_s (helper EdgeSeats)
-    edge_measure: str = "oracle"        # ... from: "oracle" (the line traces), "waits" (a wait's round trip only: the
-                                        # helper's modem leg as claude/edge 43c8517 has it), "lead" (waits plus every
-                                        # step's LEAD bracket: the newest bundle held at the step to its packet)
-    edge_lead_phase: bool = True        # ... the read's phase still added to the measured budget (as EdgeDelay does)
-    edge_path_down: str = "receiver"    # a seat's path budget ends on its worst receiver's down leg, or "own" (its own)
-    edge_reeval_s: float = 60.0         # the delay is re-evaluated this often over the last this many seconds (0: fixed)
+    edge_seat_reeval: bool = False      # per-seat: each seat's delay re-evaluated every edge_reeval_s
+    edge_measure: str = "oracle"        # budget from "oracle" (line traces), "waits" or "lead"
+    edge_lead_phase: bool = True
+    edge_path_down: str = "receiver"    # a seat's path ends on its worst receiver's down leg, or "own"
+    edge_reeval_s: float = 60.0
     calib_s: float = 60.0               # ... the session's first calib_s seconds (no oracle over the whole run)
-    modem_budget: str = "median"        # the modem legs' budgets: the median seat's, or "max" (the worst seat's)
+    modem_budget: str = "median"        # the modem legs' budgets: the median seat's, or "max"
     edge_k: int = 2                     # frames each down packet repeats (repair without a go-back)
-    edge_repair: str = "repeat"         # "repeat": edge_k fixed repeats; "loss": none, a lost or overrun packet is
-                                        # resent when the hook's report shows it missing (R11 05:57Z)
-    edge_wire: str = "change"           # "change" (the #20 coding) or "ls1" (today's bundles)
+    edge_repair: str = "repeat"         # "repeat": edge_k fixed repeats; "loss": a missing packet is resent
+    edge_wire: str = "change"           # "change" coding or "ls1" (today's bundles)
     edge_up_repeat: bool = True         # up packets repeat a change until the console sees it in a bundle
     edge_delay: int = 0                 # 0: from the budgets; else this fixed delay (the deadline's H is kept)
-    edge_per_player: bool = False       # each seat its own delay d_i and each console its own offset (delays.py)
-    edge_pp_modem: str = "own"          # per-player: each seat's own modem budgets, or "median" (the median seat's
-                                        # for every seat, so only the internet legs differ between seats)
+    edge_per_player: bool = False       # each seat its own delay and each console its own offset (delays.py)
+    edge_pp_modem: str = "own"          # per-player: each seat's own modem budgets, or "median"
     hold_every_s: float = 1.0           # pacing: at most one held frame this often
     watcher_buffer_s: float = 1.5
-    watcher_skip_waits: bool = True     # a late watcher skips a sync point's wait frames (LS_FREEZE proof pending)
-    # today's host model
+    watcher_skip_waits: bool = True
     host_delay0: int = 4                # LS_DELAY
-    host_delay_cap: int = 0             # 0: what every hook holds (LS_QUEUE2 - 2); else today's delay stops here
+    host_delay_cap: int = 0             # 0: what every hook holds; else today's delay stops here
 
 
-VBLANK_EDGES = 39.0 / 263.0           # R11 (#20): ls_read2 at the other VBlank edge, 39 lines after the first read
+VBLANK_EDGES = 39.0 / 263.0
 
 
 def read_offsets(cfg):
@@ -91,8 +79,7 @@ def fifo_window(cfg):
 
 
 class Session:
-    """Players are consoles 0..seats-1, watchers seats..seats+watchers-1; helper i serves console i. Player 0's
-    helper is today's lockstep host."""
+    """Players are consoles 0..seats-1, watchers the rest; helper i serves console i, player 0's hosts."""
 
     def __init__(self, cfg, scenario, seed):
         self.cfg, self.scenario, self.seed = cfg, scenario, seed

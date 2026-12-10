@@ -1,23 +1,4 @@
-"""Per-player delay (#20, R11 at 19:03Z): each seat i gets its own delay d_i, solved, not assumed.
-
-Seat i's press at its run n plays at frame n + d_i on every console. Console c plays frame f at S(f) + o_c, where S
-is the schedule every helper shares and o_c is that console's own wall-clock offset. Seat s's press, sent at
-S(n) + o_s, has to reach console c (up s's modem, helper s to helper c, down c's modem: the one-way loop L_sc) by the
-time c plays it, S(n) + d_s T + o_c, with a margin theta:
-
-    d_s T + o_c - o_s >= L_sc + theta        for every player pair s != c
-    d_s T            >= U_s + DN_s + theta   (its own press back on its own console)
-
-Adding the two directions of a pair removes the offsets: (d_i + d_j) T >= RTT_ij + 2 theta, RTT the full loop
-(modem + internet + modem, both ways). Only round trips are measurable (the agreed clock rule): the internet leg is
-taken as half the pair's round trip each way, and each modem leg as its own up and down budgets. With that split,
-every cycle's constraint is implied by its pairs', so the offsets always exist once d meets the pair constraints.
-
-The objective: minimise the sum of d_i (the average delay a player feels), then, among those, the largest d_i.
-Minimising the largest alone is degenerate: the farthest pair fixes it and leaves every other seat's d free, so it
-does nothing for the near players. The sum puts the cost on the seats whose paths are long, which is the aim; the
-second stage only splits it evenly where the sum does not care (two seats, or all pairs alike). d is in whole
-frames, so an odd pair need can leave one seat (the solver's pick) a frame below the rest."""
+"""Per-player delay: each seat's own delay d_i, solved from the pair round trips (min sum d, then max d)."""
 
 import math
 
@@ -25,8 +6,7 @@ import numpy as np
 
 
 def pair_needs(U, DN, I, T, theta):
-    """Frames each pair and each seat's own loop needs. U[s], DN[s]: seat s's modem up and down budgets (s);
-    I[a][b]: the internet budget from helper a to helper b (s). Returns (P[i][j] for i < j, own[i], RTT[i][j] in s)."""
+    """Frames each pair and each seat's own loop needs; returns (P[i][j] for i < j, own[i], RTT[i][j] in s)."""
     N = len(U)
     Ib = [[0.0 if a == b else 0.5 * (I[a][b] + I[b][a]) for b in range(N)] for a in range(N)]
     rtt = [[U[a] + DN[a] if a == b else U[a] + Ib[a][b] + DN[b] + U[b] + Ib[b][a] + DN[a] for b in range(N)]
@@ -75,8 +55,7 @@ def solve_d(P, own, N, dmin=0):
 
 
 def solve_offsets(d, U, DN, Ib, T, theta):
-    """The smallest offsets o >= 0 with o_c - o_s >= L_sc + theta - d_s T for every pair (longest paths,
-    Bellman-Ford); L_sc = U_s + Ib[s][c] + DN_c. Raises if the system has no solution (a positive cycle)."""
+    """The smallest offsets o >= 0 meeting every pair's constraint (Bellman-Ford); raises on a positive cycle."""
     N = len(d)
     w = [[None if s == c else U[s] + Ib[s][c] + DN[c] + theta - d[s] * T for c in range(N)] for s in range(N)]
     o = [0.0] * N
