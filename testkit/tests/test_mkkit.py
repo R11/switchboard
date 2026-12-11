@@ -209,6 +209,17 @@ class Kit(unittest.TestCase):
         self.assertEqual((spec["discs"]["SBWH4P"]["match_id"], spec["discs"]["SBBOMBP"]["match_id"]),
                          ("286AC700", "2E52ADD3"))
 
+    def test_the_kits_retail_online_discs_are_the_ones_games_json_publishes(self):
+        """Each retail-made online disc in the kit (by match id) is the FRONT=aether disc games.json lists now."""
+        root = os.path.dirname(os.path.dirname(HERE))
+        with open(os.path.join(os.path.dirname(HERE), "kit.json")) as f:
+            spec = json.load(f)
+        with open(os.path.join(root, "games.json")) as f:
+            pub = {d["match_id"]: d for d in json.load(f)["discs"] if d.get("match_id")}
+        for name, d in spec["discs"].items():
+            if d["match_id"] in pub and d["match_id"] not in ("4C4E4B54",):
+                self.assertEqual(d["track01_md5"], pub[d["match_id"]].get("track01_md5_aether"), name)
+
     def test_a_single_file_discs_bin_is_its_track_01(self):
         link = os.path.join(self.t, "SBLINK")
         self.put(link, "SBLINK.cue", b"cue")
