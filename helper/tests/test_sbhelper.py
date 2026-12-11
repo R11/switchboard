@@ -634,13 +634,18 @@ class DteLines(unittest.TestCase):
             self.assertEqual(d.stats["escapes"], 0)
 
     def test_the_line_from_the_c_side_is_the_line_parsed_here(self):
-        import test_dte
-        test_dte.Dte.setUpClass()
+        cc = shutil.which("cc")
+        if not cc:
+            self.skipTest("no host cc")
+        tmp = tempfile.mkdtemp()
         try:
-            out = test_dte.Dte.run_(test_dte.Pure("test_line"), "line", 4, "F", 2, 0).encode() + b"\r\n"
+            exe = os.path.join(tmp, "csbdte")
+            subprocess.check_call([cc, "-std=gnu99", "-DSBDTE_HOST", "-I", REPO, "-o", exe,
+                                   os.path.join(HERE, "csbdte_main.c"), os.path.join(REPO, "sbdte.c")])
+            out = subprocess.run([exe, "line", "4", "F", "2", "0"], stdout=subprocess.PIPE, check=True).stdout
         finally:
-            test_dte.Dte.tearDownClass()
-        self.assertEqual(sb.DteDiag().feed(out), ["dte: div 4 (file), try 2, pre-dial 0 fields"])
+            shutil.rmtree(tmp)
+        self.assertEqual(sb.DteDiag().feed(out.rstrip(b"\n") + b"\r\n"), ["dte: div 4 (file), try 2, pre-dial 0 fields"])
 
     def test_the_server_logs_the_line_after_hello(self):
         srv = KeepLine("setUp")
