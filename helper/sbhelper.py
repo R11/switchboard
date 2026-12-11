@@ -41,13 +41,14 @@ import types
 import unicodedata
 import zlib
 
-VERSION = 7
+VERSION = 8
 AETHER_COMPAT = 1           # Aether's Card Manager requires this; bump when a change Aether must follow lands
 MIN_SATURN_VERSION = 1
 PICK_SATURN_VERSION = 4     # understands W_SWITCHING in STATE
 LOBBY_SATURN_VERSION = 5    # pages STATE, asks/answers, sends touched in POLL, reads the WELCOME pending start
 LOBBY_HELPER_VERSION = 6    # INFO carries the lobby fields; introductions and game lists between peers
 ROOMS_HELPER_VERSION = 7    # rooms: D_ROOM, D_ROOM_REQ, D_ROOM_NO
+DTE_HELPER_VERSION = 8      # logs the Saturn's SBDTE/SBATI lines (DteDiag); no wire change
 CAP_NAME = 0x01
 CAP_GAME = 0x02
 CAP_PEERS = 0x04

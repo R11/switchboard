@@ -14,7 +14,8 @@ class AetherCompat(unittest.TestCase):
         self.assertEqual(sb.AETHER_COMPAT, 1)
 
     def test_version_floors(self):
-        self.assertGreaterEqual(sb.VERSION, 7)
+        self.assertGreaterEqual(sb.VERSION, sb.DTE_HELPER_VERSION)
+        self.assertEqual(sb.DTE_HELPER_VERSION, 8)        # Aether's per-console divisor updates a DreamPi below it
         self.assertLessEqual(sb.MIN_SATURN_VERSION, 5)
         self.assertLessEqual(sb.LOBBY_SATURN_VERSION, 5)
 
