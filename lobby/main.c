@@ -197,8 +197,8 @@ static void connect(void)
     }
     if (saturn_io_modem_dcd() == 1) {
         if (first) {                        /* a call from before this program: its dialler's divisor */
-            sb_dte_t h;
-            sb_dte_read(&h);
+            sb_dte_t h = { g_dte.div, SB_DTE_SRC_UNLATCHED, 0 };
+            if (sb_dte_latches(saturn_io_get_uart(), g_dte.div)) sb_dte_read(&h);
             g_dte.src = h.src;
             if (h.div != g_dte.div && !link_redivide(h.div)) { down("The modem did not answer", true); return; }
         }
@@ -206,7 +206,7 @@ static void connect(void)
         g_dte.tries = 0;
         if (sb_dte_reattach(hint, link_redivide, reattach_hello, &g_dte.div)) return;
         if (saturn_io_modem_dcd() == 1) hang_up();
-        if (saturn_io_modem_dcd() == 1 && hint != g_dte.div && link_redivide(hint)) hang_up();
+        if (saturn_io_modem_dcd() == 1 && link_redivide(sb_dte_other(g_dte.div))) hang_up();
     }
     g_dte.div = SB_DTE_DEFAULT;
     g_dte.tries = 0;

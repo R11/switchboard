@@ -20,8 +20,9 @@ class Dte(unittest.TestCase):
             raise unittest.SkipTest("no host cc")
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, "csbdte")
-        subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-DSBDTE_HOST", "-I", REPO, "-o",
-                               cls.exe, os.path.join(HERE, "csbdte_main.c"), SBDTE])
+        subprocess.check_call([cc, "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-DSBDTE_HOST", "-I",
+                               os.path.join(HERE, "stub"), "-I", REPO, "-o", cls.exe, os.path.join(HERE, "csbdte_main.c"),
+                               SBDTE])
 
     @classmethod
     def tearDownClass(cls):
@@ -40,6 +41,10 @@ class Pure(Dte):
                  "at_start=0\npop_all=0\nret=1\n": 0}
         for text, want in cases.items():
             self.assertEqual(self.run_("parse", text.encode().hex() or "-"), str(want), repr(text))
+
+    def test_other(self):
+        self.assertEqual(self.run_("other", 4), "8")
+        self.assertEqual(self.run_("other", 8), "4")
 
     def test_reattach_hint_right_is_one_try_no_reopen(self):
         self.assertEqual(self.run_("reattach", 8, 8), "tries 1 used 8 opens -")
@@ -76,6 +81,22 @@ class Pure(Dte):
         self.assertRegex(line, r"^SBDTE 4 F 1 12 [0-9A-F]{2}$")
         self.assertEqual(int(line[-2:], 16), sum(b"SBDTE 4 F 1 12") & 0xFF)
         self.assertFalse(set(line.encode()) & {0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0x7D, 0x2B})
+
+
+class Latch(Dte):
+    def test_a_16550_holds_the_divisor_written(self):
+        self.assertEqual(self.run_("latch", "real", 8, 8), "latches 1 lcr 03 r3=03 w3=83 r0=08 r1=00 w3=03")
+        self.assertTrue(self.run_("latch", "real", 4, 4).startswith("latches 1 "))
+
+    def test_the_mister_cores_fixed_latch_is_not_a_rate(self):
+        self.assertEqual(self.run_("latch", "fixed", 8, 8), "latches 0 lcr 03 r3=03 w3=83 r0=0C r1=00 w3=03")
+        self.assertTrue(self.run_("latch", "fixed", 4, 4).startswith("latches 0 "))
+
+    def test_a_different_divisor_is_not_the_one_written(self):
+        self.assertTrue(self.run_("latch", "real", 4, 8).startswith("latches 0 "))
+
+    def test_no_uart_is_assumed_to_matter(self):
+        self.assertEqual(self.run_("latch", "none", 8, 8), "latches 1 lcr 03")
 
 
 class Read(Dte):

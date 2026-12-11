@@ -7,6 +7,9 @@ uint8_t saturn_uart_reg_read(const saturn_uart16550_t* uart, int reg);
 void saturn_uart_reg_write(const saturn_uart16550_t* uart, int reg, uint8_t val);
 #define SATURN_UART_RBR 0
 #define SATURN_UART_THR 0
+#define SATURN_UART_DLL 0
+#define SATURN_UART_DLM 1
+#define SATURN_UART_LCR 3
 #define SATURN_UART_LSR 5
 #define SATURN_UART_MSR 6
 #define SATURN_UART_LSR_DR   0x01

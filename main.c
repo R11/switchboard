@@ -705,8 +705,8 @@ static bool helper_boot(void)
     if (saturn_io_modem_dcd() == 1) {
         say("Rejoining the helper...");
         if (first) {                        /* a call from before this program: its dialler's divisor */
-            sb_dte_t h;
-            sb_dte_read(&h);
+            sb_dte_t h = { g_dte.div, SB_DTE_SRC_UNLATCHED, 0 };
+            if (sb_dte_latches(saturn_io_get_uart(), g_dte.div)) sb_dte_read(&h);
             g_dte.src = h.src;
             if (h.div != g_dte.div && !link_redivide(h.div)) return false;
         }
@@ -715,7 +715,7 @@ static bool helper_boot(void)
         if (sb_dte_reattach(hint, link_redivide, boot_hello, &g_dte.div)) return true;
         if (saturn_io_modem_dcd() == 1) {
             helper_hang_up();
-            if (saturn_io_modem_dcd() == 1 && hint != g_dte.div && link_redivide(hint)) helper_hang_up();
+            if (saturn_io_modem_dcd() == 1 && link_redivide(sb_dte_other(g_dte.div))) helper_hang_up();
             link_close();
             g_helper_expected = true;
             return false;

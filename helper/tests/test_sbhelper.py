@@ -640,7 +640,7 @@ class DteLines(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         try:
             exe = os.path.join(tmp, "csbdte")
-            subprocess.check_call([cc, "-std=gnu99", "-DSBDTE_HOST", "-I", REPO, "-o", exe,
+            subprocess.check_call([cc, "-std=gnu99", "-DSBDTE_HOST", "-I", os.path.join(HERE, "stub"), "-I", REPO, "-o", exe,
                                    os.path.join(HERE, "csbdte_main.c"), os.path.join(REPO, "sbdte.c")])
             out = subprocess.run([exe, "line", "4", "F", "2", "0"], stdout=subprocess.PIPE, check=True).stdout
         finally:

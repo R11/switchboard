@@ -1,4 +1,5 @@
 /* sbdte.c - see sbdte.h. */
+#include <saturn_io/uart.h>
 #include "sbdte.h"
 #include "satcmd.h"
 
@@ -15,6 +16,8 @@ uint16_t sb_dte_parse(const char *t, int n)
     }
     return 0;
 }
+
+uint16_t sb_dte_other(uint16_t div) { return div == SB_DTE_FAST ? SB_DTE_DEFAULT : SB_DTE_FAST; }
 
 int sb_dte_reattach(uint16_t hint, bool (*open_at)(uint16_t), int (*hello)(void), uint16_t *used)
 {
@@ -74,4 +77,14 @@ void sb_dte_read(sb_dte_t *d)
         (void)satc_call(0xA1, fd, 0, 0, 0);
     }
     satc_cd_mode();                         /* before anything reads the game's files */
+}
+
+bool sb_dte_latches(const struct saturn_uart16550 *u, uint16_t div)
+{
+    if (!u) return true;
+    uint8_t lcr = saturn_uart_reg_read(u, SATURN_UART_LCR);
+    saturn_uart_reg_write(u, SATURN_UART_LCR, (uint8_t)(lcr | 0x80));
+    uint8_t dll = saturn_uart_reg_read(u, SATURN_UART_DLL), dlm = saturn_uart_reg_read(u, SATURN_UART_DLM);
+    saturn_uart_reg_write(u, SATURN_UART_LCR, lcr);
+    return dll == (uint8_t)div && dlm == (uint8_t)(div >> 8);
 }

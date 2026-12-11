@@ -74,7 +74,8 @@ class Divisor(unittest.TestCase):
         for path, head in REATTACH:
             b = body(read(path), head)
             self.assertRegex(b, r"static bool s_later;\n    bool first = !s_later;\n    s_later = true;", path)
-            self.assertRegex(b, r"if \(first\) \{[^}]*sb_dte_read\(&h\);", path)
+            self.assertRegex(b, r"if \(first\) \{[^\n]*\n[^\n]*\n            if \(sb_dte_latches\(saturn_io_get_uart\(\), "
+                                r"g_dte\.div\)\) sb_dte_read\(&h\);", path)
 
     def test_reattach_goes_through_the_policy_and_reopens_without_a_probe(self):
         for path, head in REATTACH:
@@ -85,9 +86,12 @@ class Divisor(unittest.TestCase):
             self.assertNotIn("saturn_io_open()", r, path)
             self.assertIn("saturn_io_get_uart()", r, path)
 
-    def test_a_failed_reattach_hangs_up_at_the_hint_too(self):
+    def test_a_call_left_up_by_a_failed_reattach_is_hung_up_at_the_other_divisor_too(self):
         for path, head in REATTACH:
-            self.assertIn("hint != g_dte.div && link_redivide(hint)", body(read(path), head), path)
+            b = body(read(path), head)
+            i = b.index("saturn_io_modem_dcd() == 1 && link_redivide(sb_dte_other(g_dte.div))")
+            self.assertLess(b.index("sb_dte_reattach("), i, path)
+            self.assertRegex(b[i:], r"^[^\n]*(helper_)?hang_up\(\);", path)
 
     def test_the_dte_line_follows_hello(self):
         for path, head in HELLO:

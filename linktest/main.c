@@ -1177,8 +1177,8 @@ static void connect(void)
         fmt(s_connect, sizeof(s_connect), "call already up: CONNECT unknown");
         uint16_t hint = g_dte.div;
         if (first) {                        /* a call from before this program: its dialler's divisor */
-            sb_dte_t h;
-            sb_dte_read(&h);
+            sb_dte_t h = { g_dte.div, SB_DTE_SRC_UNLATCHED, 0 };
+            if (sb_dte_latches(saturn_io_get_uart(), g_dte.div)) sb_dte_read(&h);
             g_dte.src = h.src;
             hint = h.div;
         }
@@ -1191,7 +1191,7 @@ static void connect(void)
         if (sb_dte_reattach(hint, link_redivide, reattach_test, &g_dte.div)) return;
         if (s_state == ST_CONTROL) return;
         if (saturn_io_modem_dcd() == 1) hang_up();
-        if (saturn_io_modem_dcd() == 1 && hint != g_dte.div && link_redivide(hint)) hang_up();
+        if (saturn_io_modem_dcd() == 1 && link_redivide(sb_dte_other(g_dte.div))) hang_up();
     }
     if (!call_helper() && s_state != ST_CONTROL && s_msg_col != C_RED)
         say(C_RED, "No helper answered on " SB_HELPER_CODE);

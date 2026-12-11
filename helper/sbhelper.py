@@ -555,8 +555,8 @@ def igr_diag_line(m):
 
 
 DTE_RE = re.compile(rb"SB(DTE|ATI) ([\x20-\x2A\x2C-\x7E]{0,48}) ([0-9A-F]{2})\r\n")
-DTE_SRC = {"F": "file", "N": "no file", "B": "bad value", "S": "no Satiator", "D": "default", "M": "manual",
-           "A": "ATI0", "C": "cached"}
+DTE_SRC = {"F": "file", "N": "no file", "B": "bad value", "S": "no Satiator", "D": "default", "U": "divisor not latched",
+           "M": "manual", "A": "ATI0", "C": "cached"}
 
 
 class DteDiag:
