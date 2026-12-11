@@ -12,6 +12,8 @@
    "aether_compat": 1,
    "source": {
     "release": "Saturn Bomberman (USA) (1S)",
+    "product": "MK-81070",
+    "region": "U",
     "tracks": [
      {
       "track": 1,
@@ -179,10 +181,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Daytona USA Circuit Edition (Japan)",
+    "product": "GS-9100",
+    "region": "JTUBKAEL",
     "tracks": [
      {
       "track": 1,
@@ -365,10 +369,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Decathlete for SegaNet (Japan)",
+    "product": "GS-7110",
+    "region": "J",
     "tracks": [
      {
       "track": 1,
@@ -445,6 +451,8 @@
    "aether_compat": 1,
    "source": {
     "release": "Die Hard Arcade (USA)",
+    "product": "MK-81057",
+    "region": "U",
     "tracks": [
      {
       "track": 1,
@@ -677,10 +685,12 @@
    "seats": 6,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Guardian Heroes (USA)",
+    "product": "MK-81035",
+    "region": "UT",
     "tracks": [
      {
       "track": 1,
@@ -818,10 +828,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Fighters Megamix (USA) (RE)",
+    "product": "MK-81073",
+    "region": "U",
     "tracks": [
      {
       "track": 1,
@@ -1049,10 +1061,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Puzzle Bobble 3 for SegaNet (Japan)",
+    "product": "GS-7113",
+    "region": "JTUBKAEL",
     "tracks": [
      {
       "track": 1,
@@ -1150,10 +1164,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Puyo Puyo Sun for SegaNet (Japan)",
+    "product": "GS-7111",
+    "region": "J",
     "tracks": [
      {
       "track": 1,
@@ -1181,10 +1197,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Sega Rally Championship Plus (Japan)",
+    "product": "GS-9116",
+    "region": "JT",
     "tracks": [
      {
       "track": 1,
@@ -1287,10 +1305,12 @@
    "seats": 7,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Duke Nukem 3D (USA) (Death Tank Zwei)",
+    "product": "MK-81071",
+    "region": "U",
     "tracks": [
      {
       "track": 1,
@@ -1423,10 +1443,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Shadows of the Tusk (Japan)",
+    "product": "T-14319G",
+    "region": "JTUBKAEL",
     "tracks": [
      {
       "track": 1,
@@ -1454,10 +1476,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Virtua Fighter Remix for SegaNet (Japan)",
+    "product": "SG-7103",
+    "region": "JT",
     "tracks": [
      {
       "track": 1,
@@ -1570,10 +1594,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Virtual-On for SegaNet (Japan)",
+    "product": "GS-7106",
+    "region": "JTUBKAEL",
     "tracks": [
      {
       "track": 1,
@@ -1730,6 +1756,8 @@
    "aether_compat": 1,
    "source": {
     "release": "Winter Heat (USA)",
+    "product": "MK-81129",
+    "region": "U",
     "tracks": [
      {
       "track": 1,
@@ -1902,10 +1930,12 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": true,
+   "aether_ready": false,
    "aether_compat": 1,
    "source": {
     "release": "Sega Worldwide Soccer 98 (Japan)",
+    "product": "GS-9187",
+    "region": "JTUBKAEL",
     "tracks": [
      {
       "track": 1,

@@ -29,9 +29,17 @@ class Committed(unittest.TestCase):
                                   mk.sb_games(os.path.join(REPO, "games.json")),
                                   mk.aether_compat(os.path.join(REPO, "helper", "sbhelper.py"))), [])
 
+    def test_only_the_ready_list_is_ready(self):
+        feed = mk.load_feed(os.path.join(REPO, "aether", "games.json"))["games"]
+        self.assertEqual({e["disc"] for e in feed if e["aether_ready"] is not False}, set(mk.AETHER_READY))
+
+
+IP = b"SEGA SEGASATURN ".ljust(0x20) + b"T-99999G  ".ljust(0x20) + b"JU".ljust(16)
+
 
 def sector(lba, rnd):
-    return bytes(16) + bytes(rnd.getrandbits(8) for _ in range(2048)) + bytes(288)
+    user = bytes(rnd.getrandbits(8) for _ in range(2048))
+    return bytes(16) + (IP + user[len(IP):] if lba == 0 else user) + bytes(288)
 
 
 class Discs(unittest.TestCase):
@@ -71,10 +79,10 @@ class Discs(unittest.TestCase):
 
     def make(self, **kw):
         return mk.make("SBGAME", self.retail, self.built, kw.pop("hardware", "untested"), games=self.games,
-                       feed=self.feed, patches=self.patches, compat=1, **kw)
+                       feed=self.feed, patches=self.patches, compat=1, ready_set={"SBGAME"}, **kw)
 
-    def check(self, compat=1):
-        return mk.check(self.feed, self.patches, self.games, compat)
+    def check(self, compat=1, ready_set=frozenset({"SBGAME"})):
+        return mk.check(self.feed, self.patches, self.games, compat, ready_set)
 
 
 class Make(Discs):
@@ -84,6 +92,7 @@ class Make(Discs):
         self.assertEqual((e["match_id"], e["seats"], e["min_players"], e["players_per_saturn"]), ("12345678", 2, 2, 1))
         self.assertEqual((e["aether_ready"], e["aether_compat"], e["hardware"], e["notes"]), (True, 1, "proven", "probe build"))
         self.assertEqual(e["source"]["release"], "Game (USA)")          # the retail disc the user brings
+        self.assertEqual((e["source"]["product"], e["source"]["region"]), ("T-99999G", "JU"))
         self.assertEqual([(t["track"], t["md5"], t["size"]) for t in e["source"]["tracks"]],
                          [(1, hashlib.md5(self.t1).hexdigest(), len(self.t1)), (2, hashlib.md5(self.t2).hexdigest(), len(self.t2))])
         self.assertEqual(e["target"]["track01_md5"], hashlib.md5(self.built1).hexdigest())
@@ -135,6 +144,31 @@ class Make(Discs):
         self.games["discs"][0]["source"]["track01_md5"] = "2" * 32
         self.assertTrue(any("source Track 01" in b for b in self.check()), self.check())
 
+    def test_an_unready_disc_marked_ready_fails_check(self):
+        self.make()
+        self.assertEqual(self.check(ready_set=frozenset()),
+                         ["SBGAME: aether_ready True, but it is not in AETHER_READY"])
+        self.make(ready=False)
+        self.assertEqual(self.check(), ["SBGAME: aether_ready False, but it is in AETHER_READY"])
+        mk.set_ready(self.feed, {"SBGAME"})
+        self.assertEqual(self.check(), [])
+
+    def test_source_fields_come_from_the_entry_s_own_retail_disc(self):
+        self.make()
+        doc = mk.load_feed(self.feed)
+        del doc["games"][0]["source"]["product"]
+        mk.save_feed(doc, self.feed)
+        self.assertTrue(any("source product" in b for b in self.check()), self.check())
+        with self.assertRaises(mk.PatchError):
+            mk.set_source("SBGAME", self.built, self.feed)              # not the entry's source Track 01
+        e = mk.set_source("SBGAME", self.retail, self.feed)
+        self.assertEqual(list(e["source"]), ["release", "product", "region", "tracks"])
+        self.assertEqual(self.check(), [])
+
+    def test_a_track_without_ip_bin_is_refused(self):
+        with self.assertRaises(mk.PatchError):
+            mk.ip_bin(bytes(2352))
+
     def test_a_probe_build_is_in_step_when_games_json_lists_it(self):
         self.games["discs"][0]["track01_md5_aether"] = "3" * 32
         self.make()
@@ -159,6 +193,7 @@ def _rec(name, lba, size, is_dir):
 def iso_track(xband_dat, n=40):
     """A Track 01 with ISO 9660: root (LBA 20) -> XBAND/ (21) -> XBAND.DAT (LBA 22, 2 sectors), GAME.BIN (24)."""
     user = [bytearray(2048) for _ in range(n)]
+    user[0][:len(IP)] = IP
     pvd = user[16]
     pvd[0], pvd[1:6], pvd[6] = 1, b"CD001", 1
     pvd[156:156 + 34] = _rec(b"\x00", 20, 2048, True)

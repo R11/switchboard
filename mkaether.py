@@ -2,6 +2,8 @@
 """mkaether.py: the Aether Card Manager's game feed (#20, the patch feed: aether/games.json and aether/patches/<DISC>.bps).
 
     python3 mkaether.py make DISC RETAIL.cue BUILT.cue --hardware proven|untested [--not-ready] [--notes TEXT]
+    python3 mkaether.py source DISC RETAIL.cue    the entry's source.product and source.region from the retail IP.BIN
+    python3 mkaether.py ready                     every entry's aether_ready from AETHER_READY
     python3 mkaether.py check                     every entry against its patch, games.json and sbhelper (also a test)
 
 make: RETAIL.cue is the unmodified Redump dump (split tracks), BUILT.cue the disc mkonline.py made from it. Every track
@@ -9,14 +11,14 @@ after Track 01 must be the retail one byte for byte (the Card Manager copies the
 none of Sega's library data the retail disc lacks (mkdisc.py --zero-unread zeroed it). Track 01's BPS against the
 Redump Track 01 goes to aether/patches/<DISC>.bps, applied back and compared before it is kept, and the entry to
 aether/games.json (replaced if there): disc, title, match_id, seats, min_players, players_per_saturn (games.json's),
-aether_ready, aether_compat (helper/sbhelper.py AETHER_COMPAT), source {release (games.json's source image), tracks:
-[{track, md5, size}]}, target {track01_md5 (the built disc's), bps, bps_sha256}, hardware (proven | untested), notes.
+aether_ready (AETHER_READY), aether_compat (helper/sbhelper.py AETHER_COMPAT), source {release (games.json's source
+image), product and region (the retail IP.BIN's product number and area codes), tracks: [{track, md5, size}]}, target {track01_md5 (the built disc's), bps, bps_sha256}, hardware (proven | untested), notes.
 Deterministic: the same discs make the same files.
 
 check: for each entry, the patch is there with its sha256 and its BPS header says the listed source Track 01 size;
 the source Track 01 md5 is games.json's for that disc; the target Track 01 md5 is one games.json lists for it
 (track01_md5, track01_md5_aether or track01_md5_probe); aether_compat is sbhelper's; the match id and seats are
-games.json's. So a disc rebuilt without its patch, or a patch for a disc that is no longer published, fails.
+games.json's; aether_ready is true exactly for AETHER_READY; source.product and source.region are there. So a disc rebuilt without its patch, or a patch for a disc that is no longer published, fails.
 
 The BPS reader is the Aether Card Manager's (Bps.cs); the writer is its tools/omsat/mkpatches.py plus a match of moved
 source bytes (_literal), so the patches stay standard BPS.
@@ -40,6 +42,10 @@ FEED = os.path.join(HERE, "aether", "games.json")
 PATCHES = os.path.join(HERE, "aether", "patches")
 SECTOR, USER = 2352, 2048
 FORMAT = 1
+AREAS = "JTUBKAEL"
+
+# The discs the Card Manager offers. Ready means the user has passed it; SBMEGA waits on a verified dump.
+AETHER_READY = frozenset({"SBBOMB", "SBDHL", "SBWH4"})
 
 
 class PatchError(Exception):
@@ -339,6 +345,18 @@ def unread_added(source: bytes, target: bytes) -> dict[str, int]:
     return out
 
 
+def ip_bin(track01) -> tuple[str, str]:
+    """(product number, area codes) from a raw Track 01's IP.BIN."""
+    ip = _user(track01, 0)
+    if ip[:16] != b"SEGA SEGASATURN ":
+        raise PatchError("Track 01 does not start with a Saturn IP.BIN")
+    product = ip[0x20:0x2A].decode("ascii").strip()
+    region = ip[0x40:0x50].decode("ascii").strip()
+    if not product or not region or set(region) - set(AREAS):
+        raise PatchError("IP.BIN product %r, area codes %r" % (product, region))
+    return product, region
+
+
 # --- the feed --------------------------------------------------------------------------------------------------------
 
 def md5(b):
@@ -414,8 +432,9 @@ def release(pub):
     return re.sub(r",\s*(Redump|retail)\s*$", "", pub.get("source", {}).get("image") or pub["name"])
 
 
-def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=None, patches=None, compat=None):
-    """The entry and patch for one disc; returns the entry."""
+def make(disc, retail, built, hardware, ready=None, notes="", games=None, feed=None, patches=None, compat=None,
+         ready_set=AETHER_READY):
+    """The entry and patch for one disc; returns the entry. ready None: in ready_set."""
     if hardware not in ("proven", "untested"):
         raise PatchError("hardware is proven or untested")
     games = games if games is not None else sb_games()
@@ -430,6 +449,7 @@ def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=N
             raise PatchError("Track %02d differs from the retail disc's: the Card Manager copies the user's" % n)
         tracks.append({"track": n, "md5": md5(r), "size": len(r)})
     source, built1 = read(rt[0][1]), read(bt[0][1])
+    product, region = ip_bin(source)
     target = built1
     if _user(built1, 16)[1:6] == b"CD001":
         extra = unread_added(source, built1)
@@ -446,8 +466,8 @@ def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=N
         f.write(patch)
     entry = {"disc": disc, "title": pub["disc_title"], "match_id": pub["match_id"], "seats": pub["seats"],
              "min_players": pub["min_players"], "players_per_saturn": pub["players_per_saturn"],
-             "aether_ready": bool(ready), "aether_compat": compat if compat is not None else aether_compat(),
-             "source": {"release": release(pub), "tracks": tracks},
+             "aether_ready": disc in ready_set if ready is None else bool(ready), "aether_compat": compat if compat is not None else aether_compat(),
+             "source": {"release": release(pub), "product": product, "region": region, "tracks": tracks},
              "target": {"track01_md5": md5(target), "bps": "patches/%s.bps" % disc, "bps_sha256": sha256(patch)},
              "hardware": hardware}
     if notes:
@@ -458,8 +478,32 @@ def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=N
     return entry
 
 
-def check(feed=None, patches=None, games=None, compat=None):
-    """[problems]; empty when the feed agrees with its patches, games.json and sbhelper."""
+def set_source(disc, retail, feed=None):
+    """source.product and source.region of disc's entry from the retail Track 01 the entry was made from."""
+    doc = load_feed(feed)
+    e = next((e for e in doc["games"] if e["disc"] == disc), None)
+    if e is None:
+        raise PatchError("%s is not in the feed" % disc)
+    t1 = read(cue_tracks(retail)[0][1])
+    if md5(t1) != e["source"]["tracks"][0]["md5"]:
+        raise PatchError("%s: %s's Track 01 is not the entry's source" % (disc, retail))
+    product, region = ip_bin(t1)
+    src = e["source"]
+    e["source"] = {"release": src["release"], "product": product, "region": region, "tracks": src["tracks"]}
+    save_feed(doc, feed)
+    return e
+
+
+def set_ready(feed=None, ready_set=AETHER_READY):
+    doc = load_feed(feed)
+    for e in doc["games"]:
+        e["aether_ready"] = e["disc"] in ready_set
+    save_feed(doc, feed)
+    return sorted(e["disc"] for e in doc["games"] if e["aether_ready"])
+
+
+def check(feed=None, patches=None, games=None, compat=None, ready_set=AETHER_READY):
+    """[problems]; empty when the feed agrees with its patches, games.json, sbhelper and AETHER_READY."""
     doc = load_feed(feed)
     games = games if games is not None else sb_games()
     compat = compat if compat is not None else aether_compat()
@@ -481,6 +525,12 @@ def check(feed=None, patches=None, games=None, compat=None):
             out.append("%s: aether_compat %r is not sbhelper's %d" % (d, e.get("aether_compat"), compat))
         if e.get("hardware") not in ("proven", "untested"):
             out.append("%s: hardware %r" % (d, e.get("hardware")))
+        if e.get("aether_ready") is not (d in ready_set):
+            out.append("%s: aether_ready %r, but it is %sin AETHER_READY" % (d, e.get("aether_ready"),
+                                                                        "" if d in ready_set else "not "))
+        r = e["source"].get("region")
+        if not e["source"].get("product") or not r or set(r) - set(AREAS):
+            out.append("%s: source product %r, region %r" % (d, e["source"].get("product"), r))
         t1 = e["source"]["tracks"][0]
         if t1["track"] != 1 or t1["md5"] != pub["source"]["track01_md5"]:
             out.append("%s: source Track 01 %s is not games.json's %s" % (d, t1["md5"], pub["source"]["track01_md5"]))
@@ -514,15 +564,26 @@ def main(argv=None):
     m.add_argument("retail")
     m.add_argument("built")
     m.add_argument("--hardware", required=True, choices=("proven", "untested"))
-    m.add_argument("--not-ready", action="store_true", help="listed, but the Card Manager does not offer it")
+    m.add_argument("--not-ready", action="store_true", help="not offered even if in AETHER_READY")
     m.add_argument("--notes", default="")
+    s = sub.add_parser("source")
+    s.add_argument("disc")
+    s.add_argument("retail")
+    sub.add_parser("ready")
     sub.add_parser("check")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "make":
-            e = make(a.disc, a.retail, a.built, a.hardware, not a.not_ready, a.notes)
+            e = make(a.disc, a.retail, a.built, a.hardware, False if a.not_ready else None, a.notes)
             print("%s: %s -> %s, %s" % (e["disc"], e["source"]["tracks"][0]["md5"], e["target"]["track01_md5"],
                                        e["target"]["bps"]))
+            return 0
+        if a.cmd == "source":
+            e = set_source(a.disc, a.retail)
+            print("%s: %s %s" % (e["disc"], e["source"]["product"], e["source"]["region"]))
+            return 0
+        if a.cmd == "ready":
+            print("ready: %s" % " ".join(set_ready()))
             return 0
         if a.cmd == "check":
             bad = check()
