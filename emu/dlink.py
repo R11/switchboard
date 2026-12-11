@@ -407,6 +407,7 @@ class Rig:
         self.div = [8, 0]
         self.dp = DreamPiLine(self, a.drop_on_boot, a.hangup_notice, a.refuse or ()) \
             if a.drop_on_boot is not None else None
+        self.keep_on_reset = a.keep_on_reset
         self.line = None
         if a.line:
             bps, _, ms = a.line.partition(",")
@@ -598,12 +599,14 @@ class Rig:
                 with self.wire.lock:
                     self.wire.from_game += self.dp.offline(data)
             elif self.dp:
-                fwd = self.dp.online_bytes(data)
-                if fwd and self.dp.call_div and list(r.get("div") or []) != self.dp.call_div:
-                    self.dp.garbled += len(fwd)
+                if self.dp.call_div and list(r.get("div") or []) != self.dp.call_div:
+                    self.dp.garbled += len(data)     # before the escape check: the modem never sees a +++ in them
                     self.say("UART divisor %r, the call's %r: %d B garbled (%d in all)" %
-                             (r.get("div"), self.dp.call_div, len(fwd), self.dp.garbled))
-                    fwd = bytes(len(fwd))
+                             (r.get("div"), self.dp.call_div, len(data), self.dp.garbled))
+                    fwd = bytes(len(data))
+                    self.dp.plus, self.dp.last_tx = 0, time.monotonic()
+                else:
+                    fwd = self.dp.online_bytes(data)
                 self.to_daemon(fwd)
             else:
                 self.to_daemon(data)
@@ -667,7 +670,7 @@ class Rig:
                 self.step(1)
             elif "raw" in req:
                 self.say("control %s" % json.dumps(req["raw"]))
-                if self.dp and req["raw"].get("reset"):
+                if self.dp and req["raw"].get("reset") and not self.keep_on_reset:
                     self.cut_line("reset")
                 bad = [p for p in req["raw"].get("peek", []) if not ram_range(int(p[1], 16), int(p[2]))]
                 if bad:     # the worker maps any address into host memory unchecked: the core segfaults
@@ -745,6 +748,8 @@ def main():
     ap.add_argument("--ini", help="netlink.ini with a [helper] section")
     ap.add_argument("--real-lan", action="store_true", help="the helper links and announces on the real network")
     ap.add_argument("--drop-on-boot", type=float, metavar="SECS", help="a real NetLink and DreamPi (see above)")
+    ap.add_argument("--keep-on-reset", action="store_true",
+                    help="with --drop-on-boot: a reset keeps the call, as a Satiator launch did on hardware (2026-12-09)")
     ap.add_argument("--line", metavar="BPS[,MS]", help="the call as a modem line: LAPM frames at BPS, MS one way")
     ap.add_argument("--line-model", choices=MODELS, default="hold",
                     help="with --line: hold (a real NetLink + DreamPi, flow controlled) or drop (the old model, overruns)")
