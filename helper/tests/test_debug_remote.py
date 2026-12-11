@@ -142,6 +142,19 @@ class Ctl(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertTrue(text.startswith("ok pad B+A 8 (seq 1), sent before the reply to 12"), text)
 
+    def test_an_aether_test_card_is_remote_drivable(self):
+        """The orchestrated-test chain (the user's requirement, 2026-12-11): release Aether with DEBUG.INI on a test card
+        HELLOs with CAP_DEBUG and CAP_UNATTENDED (Aether onglue.c; its caps 0x435F), and a helper run with --debug-remote
+        drives it: WELCOME says CAP_DEBUG, ctl status says remote_pad: yes, and a ctl pad reaches the console. The idle
+        rule's bit (#20 item 20) must not take any of that away."""
+        s, d, caps = self.call(0x435F | CAP_DEBUG | sb.CAP_UNATTENDED, title=b"AETHER")
+        self.assertTrue(caps & CAP_DEBUG)
+        self.assertIn("remote_pad: yes", self.ctl("status")[1])
+        th, box = self.ctl_start("pad", "A", "8")
+        s.sendall(sb.encode(sb.T_POLL, 2, b"\x00\x00"))
+        self.assertEqual(self.frames(s, d, 2)[0][0], T_PAD)
+        self.assertEqual(self.ctl_end(th, box)[0], 0)
+
     def test_the_next_pad_waits_for_the_last_ones_hold(self):
         s, d, _ = self.call(0x5F | CAP_DEBUG)
         th, box = self.ctl_start("pad", "START", "50")
