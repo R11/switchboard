@@ -65,6 +65,7 @@ CAP_MENU_RETURN = 0x2000    # HELLO only: a game disc's switchboard that takes L
 CAP_PINGS = 0x4000          # HELLO only: STATE and ROOM add each row's ping, ROOM the Ready mask and the start's ms
 CAP_DEBUG = 0x10000         # WELCOME: --debug-remote, PAD may come; HELLO: the client ORs PAD into its pad
 CAP_KEEP_LINE = 0x20000     # WELCOME only: --keep-line, BYE_KEEP keeps the call for the menu's re-attach
+CAP_UNATTENDED = 0x40000    # HELLO only: nobody is at this Saturn's pads (a test card driven remotely): never idle
 CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE | CAP_LINKTEST
 
 SYNC = 0xA5
@@ -1893,7 +1894,14 @@ class Links:
         name, _ = _lenstr(body, 46, 12)
         if name is None or any(v.token == token for v in self.vouched):
             return
-        if any(q.addr == addr and q.state == "linked" for q in self.peers.values()):
+        owner = next((q for q in self.peers.values() if q.addr == addr and q.state == "linked"), None)
+        if owner is not None:
+            key = ("intro of " + _ascii(name), addr)        # two helpers behind one public address on one port
+            if owner.name != name and now - self.refused.get(key, -1e9) > 300.0:     # (#20 item 19); re-sent: once
+                self.refused[key] = now
+                log.info("introduction of %s at %s:%d ignored: that address is already %s's (two helpers behind one "
+                         "public address on one UDP port? give one its own --udp-port and forward it)",
+                         _ascii(name), addr[0], addr[1], owner.label())
             return
         if self.full():
             log.info("introduction from %s to %s ignored: %d peers already", p.label(), _ascii(name), MAX_PEERS)
@@ -5693,15 +5701,17 @@ class Lockstep:
         if not (L.present and L.local["where"] == W_SWITCHBOARD and L.local["game"] == cfg["game"]) or L.save_due:
             return
         peers = {}
-        edge = L.sync == "edge"
+        plain = []
         for i, name in enumerate(cfg["seats"][1:], 1):
             p = self._peer(name)
             if p is None or p.where != W_SWITCHBOARD or p.game != cfg["game"]:
                 return
             peers[i] = p.hid
-            if edge and not p.xflags & X_EDGE:
-                log.info("lockstep: --sync edge off (no --sync edge on %s): the host bundles", name)
-            edge = edge and bool(p.xflags & X_EDGE)
+            if not p.xflags & X_EDGE:
+                plain.append(name)
+        edge = L.sync == "edge" and not plain
+        if L.sync == "edge" and plain:          # say why, once, at the start (#20: a room start says it the same way)
+            log.info("lockstep: --sync edge off (no --sync edge on %s): the host bundles", ", ".join(plain))
         self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid,
                     cfg["pad"], cfg["seats"], edge=edge)
         self.recv = {h: i for i, h in peers.items()}
@@ -9318,8 +9328,9 @@ class Helper:
             self.shelf.refresh()
             if self.links:
                 L = self.links
-                # a Saturn driven remotely (CAP_DEBUG: a test card's DEBUG.INI, nobody at its pads) is never idle
-                L.touch_counts = ver >= LOBBY_SATURN_VERSION and not caps & CAP_DEBUG
+                # a Saturn nobody sits at (CAP_UNATTENDED: a test card driven remotely) is never idle; not CAP_DEBUG,
+                # which every switchboard disc sends (sbc.h SB_CAPS)
+                L.touch_counts = ver >= LOBBY_SATURN_VERSION and not caps & CAP_UNATTENDED
                 L.touch()
                 L.loading = L.want_launch = L.reset_needed = False
                 if not again:

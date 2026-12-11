@@ -8,6 +8,7 @@ import importlib.util
 import ipaddress
 import os
 import random
+import re
 import select
 import shutil
 import struct
@@ -628,6 +629,24 @@ class OneNat(Lobby):
         for t, _ in sent:
             self.assertLessEqual(len({p for u, p in sent if t <= u < t + sb.LAN_HELLO_S}), sb.LAN_HELLO_TARGETS)
 
+    def test_an_introduction_to_an_address_already_linked_is_dropped_with_a_line(self):
+        """#20 item 19 (household NAT, 2026-12-10 18:23Z): two helpers behind one public address on one UDP port. RT12
+        is introduced to FARKUS2 at the address it already has linked for FARKUS, and drops the introduction with no
+        line, so the only trace is "no link in 30s" on the other helper. The drop is logged, naming both."""
+        v = self.make("V", hid=0x30, pub=self.HOME, lan="10.0.0.60")
+        x = self.make("X", hid=1, pub="73.12.4.9", lan="192.168.1.5")
+        self.until(lambda: self.meshed([v, x]), 40, "V and X linked")
+        taken = v.peers[x.hid].addr                 # X's address as V has it linked
+        about = types.SimpleNamespace(addr=taken, name="FARKUS2", hid=b"w" * 8, ext_port=taken[1], state="linked")
+        with self.assertLogs(sb.log, "INFO") as got:
+            x._send_intro(x.peers[v.hid], about, os.urandom(sb.TOKEN_LEN))
+            self.advance(1.0)
+        line = [m for m in got.output if "FARKUS2" in m and "ignored" in m]
+        self.assertEqual(len(line), 1, got.output)
+        self.assertIn("%s:%d" % taken, line[0])
+        self.assertIn("X", line[0].split("ignored", 1)[1])
+        self.assertEqual(v.vouched, [])
+
     def test_a_pair_that_never_links_stops_broadcasting(self):
         v = self.make("V", hid=0x30, pub=self.HOME, lan="10.0.0.60")
         x = self.make("X", hid=1, pub="73.12.4.9", lan="192.168.1.5")
@@ -785,15 +804,26 @@ class Idle(Lobby):
         return a
 
     def test_a_remote_driven_saturn_is_never_idle(self):
-        """#20 2026-12-10 (FARKUS, 13:27 and 15:15): a test card's Aether (DEBUG.INI: HELLO with CAP_DEBUG, driven by
-        `sbhelper.py ctl`, nobody at its pads) waited in the lobby for its partner and was hung up after 10 minutes
-        ("left the lobby (idle for 10 minutes): hung up on 1"). A Saturn whose HELLO says CAP_DEBUG is never idle."""
-        a = self.hello_then_ten_minutes(0x5F | sb.CAP_DEBUG)
+        """#20 2026-12-10 (FARKUS, 13:27 and 15:15): a test card's Aether (DEBUG.INI, driven by `sbhelper.py ctl`,
+        nobody at its pads) waited in the lobby for its partner and was hung up after 10 minutes ("left the lobby (idle
+        for 10 minutes): hung up on 1"). A Saturn whose HELLO says CAP_UNATTENDED is never idle."""
+        a = self.hello_then_ten_minutes(0x5F | sb.CAP_DEBUG | sb.CAP_UNATTENDED)
         self.assertNotEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
         self.assertEqual(self.linked(a), ["B"])
 
-    def test_a_saturn_without_cap_debug_still_leaves_after_ten_idle_minutes(self):
+    def test_a_saturn_without_cap_unattended_still_leaves_after_ten_idle_minutes(self):
         a = self.hello_then_ten_minutes(0x5F)
+        self.assertEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
+
+    def test_a_switchboard_disc_hello_still_leaves_after_ten_idle_minutes(self):
+        """R11 #20 08:47Z: every switchboard disc HELLOs with CAP_DEBUG (sbc.h SB_CAPS), so CAP_DEBUG cannot mean
+        "nobody at its pads": a disc's HELLO, exactly SB_CAPS, still idles out."""
+        line = re.search(r"#define SB_CAPS.*", open(os.path.join(REPO, "sbc.h")).read()).group(0)
+        caps = int(re.search(r"0x([0-9A-Fa-f]+)u", line).group(1), 16)
+        for name in re.findall(r"SB_CAP_(\w+)", line):
+            caps |= getattr(sb, "CAP_" + name)
+        self.assertTrue(caps & sb.CAP_DEBUG)                     # the premise: a disc's HELLO says CAP_DEBUG
+        a = self.hello_then_ten_minutes(caps)
         self.assertEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
 
     def test_an_old_saturn_is_never_idle(self):

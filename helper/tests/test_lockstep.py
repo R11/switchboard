@@ -583,9 +583,10 @@ class Feed(unittest.TestCase):
         self.assertEqual(sb.game_seats("DEATH TANK ZWEI"), (7, sb.K_LOCKSTEP, 2, 6))
 
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
-        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, 7))    # starts at its fixed delay
-        self.assertEqual(sb.game_seats("", 0x5AD43FB7), (4, sb.K_LOCKSTEP, 2, 7))
-        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x5AD43FB7)), (7, 7))
+        d = sb.ROOM_FIXED_DELAY["WINTER HEAT 4P"]          # the table, not a copy of it (10 -> 8 -> 7 broke the copies)
+        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, d))    # starts at its fixed delay
+        self.assertEqual(sb.game_seats("", 0x5AD43FB7), (4, sb.K_LOCKSTEP, 2, d))
+        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x5AD43FB7)), (d, d))
         self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
         self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
         self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
@@ -2873,6 +2874,36 @@ class EdgeSession(SessionBase):
         for r in range(390):
             want = sb.ls_pad(pad_of(2)(r - 3)) if 3 <= r < x else 0
             self.assertEqual(ref[r][2], want, "frame %d" % r)
+
+    def test_a_session_file_start_that_falls_back_to_host_says_why_once(self):
+        """R11 #20 08:47Z (hole in 16): the session-file start (_try_start) falls back to host-decided when a seat's
+        helper has no --sync edge; the host says so once, naming that helper, as a room start does."""
+        names = ["HOST", "SEAT2", "SEAT3"]
+        path = session_file(self.dir, names, 3)
+        out = []
+        for i, nm in enumerate(names):
+            args = ["--sync", "edge"] if nm != "SEAT2" else []
+            h = test_e2e.HelperProc("p%d" % i, self.dir, self.mm, self.stun, nm, ["--session", path] + self.lan + args,
+                                    udp=self.ports[i])
+            self.helpers.append(h)
+            s = LsSaturn(h)
+            self.saturns.append(s)
+            out.append((h, s))
+        seats = []
+        first = [threading.Thread(target=lambda s=s: seats.append(s.start())) for _, s in out[:2]]
+        for t in first:
+            t.start()
+        time.sleep(3.0)                                          # SEAT3's console comes later: the host waits for it
+        last = threading.Thread(target=lambda: seats.append(out[2][1].start()))
+        last.start()
+        for t in first + [last]:
+            t.join()
+        self.play(out, 60)
+        self.assertEqual(out[0][1].bundles[:60], out[1][1].bundles[:60])
+        off = [l for l in out[0][0].log().splitlines() if "--sync edge off" in l]
+        self.assertEqual(len(off), 1, off)
+        self.assertIn("SEAT2", off[0])
+        self.assertNotIn("SEAT3", off[0].split("--sync edge off", 1)[1])
 
     def test_a_helper_without_sync_edge_keeps_the_session_on_the_host(self):
         names = ["HOST", "SEAT2"]
