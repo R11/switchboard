@@ -1,0 +1,1950 @@
+{
+ "format": 1,
+ "games": [
+  {
+   "disc": "SBBOMB",
+   "title": "SATURN BOMBERMAN",
+   "match_id": "20EB4DDD",
+   "seats": 10,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Saturn Bomberman (USA) (1S)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "b0911243c1b96bdab6ecb5a641e81b4b",
+      "size": 143399088
+     },
+     {
+      "track": 2,
+      "md5": "6cf8694e4652b638a7589a85abdcc118",
+      "size": 4330032
+     },
+     {
+      "track": 3,
+      "md5": "6b2b3eb8ce17075f9daeee2fc07e84bc",
+      "size": 28529760
+     },
+     {
+      "track": 4,
+      "md5": "20c1fec9b6829bf3ae7d767622c4255a",
+      "size": 27269088
+     },
+     {
+      "track": 5,
+      "md5": "6e606b02c71d5ed146b22eeb390ec7cc",
+      "size": 31688496
+     },
+     {
+      "track": 6,
+      "md5": "6d032ac3b587caee6e06bd39d6940128",
+      "size": 32570496
+     },
+     {
+      "track": 7,
+      "md5": "e08aac08551714aeb34327d21c616a49",
+      "size": 27012720
+     },
+     {
+      "track": 8,
+      "md5": "77266e3ff081b460e32002c3cfbd87b9",
+      "size": 21995904
+     },
+     {
+      "track": 9,
+      "md5": "da4a316ecbd0f40369068428acb6d9cc",
+      "size": 20086080
+     },
+     {
+      "track": 10,
+      "md5": "02e5d88b2811a1b52ab9114ff83c3d2e",
+      "size": 2721264
+     },
+     {
+      "track": 11,
+      "md5": "b1b207e910bc376fe08a1a036fd27613",
+      "size": 31410960
+     },
+     {
+      "track": 12,
+      "md5": "16c0278181f291b0344cab622744f9b1",
+      "size": 14984592
+     },
+     {
+      "track": 13,
+      "md5": "bd3e63820bf9b89d7d9f5e632cf51c5e",
+      "size": 29270640
+     },
+     {
+      "track": 14,
+      "md5": "d56f59d81d3ff83e9f5cd4dd8d901853",
+      "size": 21878304
+     },
+     {
+      "track": 15,
+      "md5": "7ff08e356f405cbb00ffd9c667f51c00",
+      "size": 7552272
+     },
+     {
+      "track": 16,
+      "md5": "9e658089097a78dcd571b276a3b6ed90",
+      "size": 30726528
+     },
+     {
+      "track": 17,
+      "md5": "8fb23367009b06a9d82a9ae39aa84648",
+      "size": 27527808
+     },
+     {
+      "track": 18,
+      "md5": "40ed58f5ae75c7d14493ca4c8cf7e72e",
+      "size": 5482512
+     },
+     {
+      "track": 19,
+      "md5": "83d37b18e5cf3eebf6044ff3975cd1d4",
+      "size": 2389632
+     },
+     {
+      "track": 20,
+      "md5": "9b0ca5975c7699d2c6b01b66c4fccffe",
+      "size": 1458240
+     },
+     {
+      "track": 21,
+      "md5": "2116ccf63c4022f3c37e2d4ffe093de3",
+      "size": 1587600
+     },
+     {
+      "track": 22,
+      "md5": "b9e689a59d62ecd5f87eb9c78c513efa",
+      "size": 7371168
+     },
+     {
+      "track": 23,
+      "md5": "8c898915a2710f8f1afae1ac8417f738",
+      "size": 6616176
+     },
+     {
+      "track": 24,
+      "md5": "491e67f1eaa1e692281a64889297902f",
+      "size": 7206528
+     },
+     {
+      "track": 25,
+      "md5": "8d11a241e5c17525a64a9a6371eae195",
+      "size": 7989744
+     },
+     {
+      "track": 26,
+      "md5": "2ffbdedb0b364bbeda8356a8b9cb8270",
+      "size": 7448784
+     },
+     {
+      "track": 27,
+      "md5": "041aabba52e7fd68b625f81127f3f546",
+      "size": 1378272
+     },
+     {
+      "track": 28,
+      "md5": "7386690ad7b5ad780b4acd1a381c4994",
+      "size": 1427664
+     },
+     {
+      "track": 29,
+      "md5": "fd51153abbdfb9ccbc0129ce5e8d7fcd",
+      "size": 26913936
+     },
+     {
+      "track": 30,
+      "md5": "a57f7cabe10c8341008ee48a780b896d",
+      "size": 1237152
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "73bb09f15975300625b17f7fa1c8f169",
+    "bps": "patches/SBBOMB.bps",
+    "bps_sha256": "b74bec234e1aa6e80fe986edb96b08a78a921cbdb2cceb33a2358eba1a752938"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBDAY",
+   "title": "DAYTONA USA CIRCUIT EDITION",
+   "match_id": "3E91E365",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Daytona USA Circuit Edition (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "e6809cf3f2feb49d7ca59a2a5ee651e4",
+      "size": 29395296
+     },
+     {
+      "track": 2,
+      "md5": "b202c6adf76e2ad6513b20420e83e09b",
+      "size": 50492736
+     },
+     {
+      "track": 3,
+      "md5": "32684eab13cc0f44b33f81149cf43d82",
+      "size": 44236416
+     },
+     {
+      "track": 4,
+      "md5": "5b2a63ffe86601bf31f4894aa54ab167",
+      "size": 55994064
+     },
+     {
+      "track": 5,
+      "md5": "0d130d01f61b540ea1dda07ce91d57c8",
+      "size": 48655824
+     },
+     {
+      "track": 6,
+      "md5": "3fb948853001ba8152d37a20856d6859",
+      "size": 54437040
+     },
+     {
+      "track": 7,
+      "md5": "1f58f82560471e53e4b21ed13fb4d32f",
+      "size": 64388352
+     },
+     {
+      "track": 8,
+      "md5": "a240def7166c29d958b3a093e0dc6e65",
+      "size": 1942752
+     },
+     {
+      "track": 9,
+      "md5": "a6004db793f3e2b6afbe94548ba48f48",
+      "size": 2086224
+     },
+     {
+      "track": 10,
+      "md5": "d70cf88ec72bfe28a1410719fe61f7d2",
+      "size": 1477056
+     },
+     {
+      "track": 11,
+      "md5": "1d19b9070b7c34ce335c08cc9b0f4430",
+      "size": 1735776
+     },
+     {
+      "track": 12,
+      "md5": "2f2f4282f0121047daaef1e4841c00c5",
+      "size": 2295552
+     },
+     {
+      "track": 13,
+      "md5": "3f3e1e40b0b65504eac20f81a3891ee6",
+      "size": 7117152
+     },
+     {
+      "track": 14,
+      "md5": "f688019435c4575e39ccd91857e1b1ae",
+      "size": 6352752
+     },
+     {
+      "track": 15,
+      "md5": "262a367d6a5021467dbe29f7fb5631ea",
+      "size": 6077568
+     },
+     {
+      "track": 16,
+      "md5": "ded42aa4f8c0469be0cfe9d9cdd2be7a",
+      "size": 5854128
+     },
+     {
+      "track": 17,
+      "md5": "e908cb4bdcc821cf07645f5462bae267",
+      "size": 6867840
+     },
+     {
+      "track": 18,
+      "md5": "02830b3a2fbbdcc0f9e9db5065fc3168",
+      "size": 16607472
+     },
+     {
+      "track": 19,
+      "md5": "5635a544f443ee16fdeb773fcf4f90fb",
+      "size": 48629952
+     },
+     {
+      "track": 20,
+      "md5": "5fb3ac4adab65ab518c36935a205ebf1",
+      "size": 1714608
+     },
+     {
+      "track": 21,
+      "md5": "847b1b9996fbee203570e56ea00ca023",
+      "size": 11571840
+     },
+     {
+      "track": 22,
+      "md5": "808de83a04ee3e966bbaed45cec62046",
+      "size": 19112352
+     },
+     {
+      "track": 23,
+      "md5": "57947d3fcda75049312025557469065a",
+      "size": 47983152
+     },
+     {
+      "track": 24,
+      "md5": "aeefc5ca1288f794ad98ca87890a1699",
+      "size": 45337152
+     },
+     {
+      "track": 25,
+      "md5": "d44894cd62fb1ebeef6c7123dc12cd88",
+      "size": 47717376
+     },
+     {
+      "track": 26,
+      "md5": "41b246d9edd122bbf25e5259d5a69059",
+      "size": 1726368
+     },
+     {
+      "track": 27,
+      "md5": "9f11ba36b1a03b432395248cbca696f6",
+      "size": 1940400
+     },
+     {
+      "track": 28,
+      "md5": "5fc1fad606d41814676e5cc0c87ceaa9",
+      "size": 1766352
+     },
+     {
+      "track": 29,
+      "md5": "fa143e805672c36d2eb7b2c33219e78d",
+      "size": 6174000
+     },
+     {
+      "track": 30,
+      "md5": "6cd5cfa4bf4c3020c07f10b783a31063",
+      "size": 6176352
+     },
+     {
+      "track": 31,
+      "md5": "09e29c1e363df54259f86733ce08e83b",
+      "size": 6108144
+     },
+     {
+      "track": 32,
+      "md5": "03a1cdc567e45e9c5165163711ba7d39",
+      "size": 44222304
+     },
+     {
+      "track": 33,
+      "md5": "a30e9badd0af6c30ebbc205ffb76f731",
+      "size": 64374240
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "e0897984b47b0cbcf3054061a3b655c7",
+    "bps": "patches/SBDAY.bps",
+    "bps_sha256": "db49d30e4c1c98abb0e316b21def0a74534ee9d66df4ce5f90d3a8010397df80"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBDEC",
+   "title": "DECATHLETE XBAND",
+   "match_id": "1A0BE2FF",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Decathlete for SegaNet (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "1a0b6e9a5e8214b6b3b390fda106e06a",
+      "size": 37810752
+     },
+     {
+      "track": 2,
+      "md5": "c50ce7f502124d21fa1d77b396efa39f",
+      "size": 10097136
+     },
+     {
+      "track": 3,
+      "md5": "f7fe3f9c45e998d7c2e7634c41b45b12",
+      "size": 46061568
+     },
+     {
+      "track": 4,
+      "md5": "5f8135034af502906594710037f2efcc",
+      "size": 1648752
+     },
+     {
+      "track": 5,
+      "md5": "241e79aa29adbf64b84bdde002636bd1",
+      "size": 1862784
+     },
+     {
+      "track": 6,
+      "md5": "79d1840e366beed9836472264849561c",
+      "size": 2116800
+     },
+     {
+      "track": 7,
+      "md5": "8de212636e45cab6aa4181c29efb3e92",
+      "size": 15191568
+     },
+     {
+      "track": 8,
+      "md5": "351f983b163a2be8a0f5ade8a92fc537",
+      "size": 985488
+     },
+     {
+      "track": 9,
+      "md5": "ebfb780706bae48db2b2aa605f5fd3cd",
+      "size": 1150128
+     },
+     {
+      "track": 10,
+      "md5": "2b83535cbc0225a2e6da3e0d92b269ee",
+      "size": 1048992
+     },
+     {
+      "track": 11,
+      "md5": "7fccb1b7a2214c4b1f3759f9bdb65495",
+      "size": 29193024
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "cb9102f3dad4cf9cdb8b3405b4f802e9",
+    "bps": "patches/SBDEC.bps",
+    "bps_sha256": "45b93218c80333ac964c768136334313ebf1df31ee4031032151c0f1755f2ae6"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBDHL",
+   "title": "DIE HARD ARCADE 2P",
+   "match_id": "FE60B651",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Die Hard Arcade (USA)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "cf92e7e4283e4b00a74855d5ec98a35f",
+      "size": 66081792
+     },
+     {
+      "track": 2,
+      "md5": "c2d71bde84fc9af8dd1e5720cbcc3af0",
+      "size": 2601312
+     },
+     {
+      "track": 3,
+      "md5": "85df3b50609c53f754f171481b6273f5",
+      "size": 1161888
+     },
+     {
+      "track": 4,
+      "md5": "efe0ac794c1167d2bad32421ca450a41",
+      "size": 5872944
+     },
+     {
+      "track": 5,
+      "md5": "f191dd6dffa56742196ec720daffa21e",
+      "size": 1766352
+     },
+     {
+      "track": 6,
+      "md5": "42c75ad1416238292c55e17afc7cd2bb",
+      "size": 1070160
+     },
+     {
+      "track": 7,
+      "md5": "83266fde7c247aca8a0de1f9ca0ffc56",
+      "size": 2133264
+     },
+     {
+      "track": 8,
+      "md5": "e4888f84e10e2206d9914f1fa22e8876",
+      "size": 2081520
+     },
+     {
+      "track": 9,
+      "md5": "760b3dfe7376aa75071b782e03c81a3b",
+      "size": 1872192
+     },
+     {
+      "track": 10,
+      "md5": "915b5b0c16e5ddd11816f4eab3f34df0",
+      "size": 1154832
+     },
+     {
+      "track": 11,
+      "md5": "ed32b7793cf2f74765ce814b6fe3d3d2",
+      "size": 1319472
+     },
+     {
+      "track": 12,
+      "md5": "801bfcd8ca34fd51444c04b89cdd75da",
+      "size": 1227744
+     },
+     {
+      "track": 13,
+      "md5": "a177e9db04f414be9519d0cf356015dd",
+      "size": 1387680
+     },
+     {
+      "track": 14,
+      "md5": "8a010cffd204dbfaa31c84dd1ec2c1a0",
+      "size": 5915280
+     },
+     {
+      "track": 15,
+      "md5": "e59846ba890da8aa8d03ee345f48b943",
+      "size": 2304960
+     },
+     {
+      "track": 16,
+      "md5": "c80ff8299b8f24140228b95bb2003ab3",
+      "size": 6239856
+     },
+     {
+      "track": 17,
+      "md5": "a6015a00814e8418d9c7233b1253c615",
+      "size": 20166048
+     },
+     {
+      "track": 18,
+      "md5": "5c95d6bc835b2df1e1c4fd7fd7f57b06",
+      "size": 21518448
+     },
+     {
+      "track": 19,
+      "md5": "669f91ad5650b94fa8b211adf7378c8a",
+      "size": 20024928
+     },
+     {
+      "track": 20,
+      "md5": "4e62971b79237e157a207c94ea174616",
+      "size": 19533360
+     },
+     {
+      "track": 21,
+      "md5": "669f1ab98d792a473abb576febbf2065",
+      "size": 23468256
+     },
+     {
+      "track": 22,
+      "md5": "fa9f5496649f28e895f8921fefaf4849",
+      "size": 21657216
+     },
+     {
+      "track": 23,
+      "md5": "4432301817be08432aa7e4169e9d48a7",
+      "size": 33857040
+     },
+     {
+      "track": 24,
+      "md5": "f788f19b083ad42d06085d6c75878a45",
+      "size": 38488128
+     },
+     {
+      "track": 25,
+      "md5": "d3edbe3b038b04cafd133b6714fe2e3c",
+      "size": 23051952
+     },
+     {
+      "track": 26,
+      "md5": "ab61e186221e8f210b362d0e3b69f4b1",
+      "size": 20930448
+     },
+     {
+      "track": 27,
+      "md5": "009f3924c7ec74f180ef9fe50ad98540",
+      "size": 5447232
+     },
+     {
+      "track": 28,
+      "md5": "af737b95ea9a1e9181876f27692dae96",
+      "size": 7441728
+     },
+     {
+      "track": 29,
+      "md5": "4c7392849760b0a476deca423e02ecc5",
+      "size": 25947264
+     },
+     {
+      "track": 30,
+      "md5": "f0bbc4d53e59dd1a6492681c16a084ee",
+      "size": 2359056
+     },
+     {
+      "track": 31,
+      "md5": "fc766b3de52a54f18107bed9271485d6",
+      "size": 10019520
+     },
+     {
+      "track": 32,
+      "md5": "09fd4045daaa583a757279c92179d00f",
+      "size": 20474160
+     },
+     {
+      "track": 33,
+      "md5": "3a55d63133d10821d74c971ea71d32ba",
+      "size": 18333840
+     },
+     {
+      "track": 34,
+      "md5": "f52a9c4daff92f891f1393816f51a317",
+      "size": 21064512
+     },
+     {
+      "track": 35,
+      "md5": "296c5a824ad51e4cb7d93a78f5a65ecd",
+      "size": 22969632
+     },
+     {
+      "track": 36,
+      "md5": "6f5158c870fec789f80931eedeef7861",
+      "size": 21095088
+     },
+     {
+      "track": 37,
+      "md5": "67d2f535294cdf5092793c707e5d9db9",
+      "size": 32796288
+     },
+     {
+      "track": 38,
+      "md5": "7a1701e66b18e350944309a9e9cd28cf",
+      "size": 19582752
+     },
+     {
+      "track": 39,
+      "md5": "d3ca0aaffa6c787a28ea138a6fec690e",
+      "size": 22259328
+     },
+     {
+      "track": 40,
+      "md5": "62f3f6700131e7a9f16744b802986d09",
+      "size": 21151536
+     },
+     {
+      "track": 41,
+      "md5": "8412a5dea9daef44d52da36ab1cac417",
+      "size": 10758048
+     },
+     {
+      "track": 42,
+      "md5": "520459bda4d9c8ca6eea1cd4829da56d",
+      "size": 13462848
+     },
+     {
+      "track": 43,
+      "md5": "5ca41784e1b12e5eeea18664c4798920",
+      "size": 1952160
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "4d46276e765f136e57c85c5f640d7b95",
+    "bps": "patches/SBDHL.bps",
+    "bps_sha256": "c2ced8207522c84b1f830e4818e655fad05731a72278ff2fdb57b3f38cbe8296"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBGH",
+   "title": "GUARDIAN HEROES",
+   "match_id": "E7558C56",
+   "seats": 6,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Guardian Heroes (USA)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "bfd0671f56d4580627f3a607cf1044a8",
+      "size": 77460768
+     },
+     {
+      "track": 2,
+      "md5": "0349ab9b396e6c6e843e5b84f1c30c20",
+      "size": 24378480
+     },
+     {
+      "track": 3,
+      "md5": "946c8607ddc063dd5daa1249e0f2ae07",
+      "size": 38904432
+     },
+     {
+      "track": 4,
+      "md5": "5d1884ff397b715cfb297c39192427f9",
+      "size": 15048096
+     },
+     {
+      "track": 5,
+      "md5": "2d175bb7f138fc7bbf3e2573a0636c1c",
+      "size": 19070016
+     },
+     {
+      "track": 6,
+      "md5": "727089391f56fd849995fbfbe8a779e8",
+      "size": 17209584
+     },
+     {
+      "track": 7,
+      "md5": "f9c830a15898c6727fcc760917f9c56d",
+      "size": 19563936
+     },
+     {
+      "track": 8,
+      "md5": "fe8f23e5c76539ddba5f47dc649bd06a",
+      "size": 15339744
+     },
+     {
+      "track": 9,
+      "md5": "90906e2af2a8d0d773a6f045edf417ca",
+      "size": 21817152
+     },
+     {
+      "track": 10,
+      "md5": "ec2d268bf93b862b1efa18993fbc697c",
+      "size": 14326032
+     },
+     {
+      "track": 11,
+      "md5": "e1f4514f41a0ff85caf607eb224ab0d3",
+      "size": 33414864
+     },
+     {
+      "track": 12,
+      "md5": "4e91fba92ad4ee7c8c33cafd4bf1b62c",
+      "size": 20511792
+     },
+     {
+      "track": 13,
+      "md5": "efb39330978d37862c92e0c86e65c916",
+      "size": 18310320
+     },
+     {
+      "track": 14,
+      "md5": "35819acbfd29980fffc4f8d48dbf07e4",
+      "size": 35541072
+     },
+     {
+      "track": 15,
+      "md5": "b91f16314bf6eca68b2e5b28df743c40",
+      "size": 22360464
+     },
+     {
+      "track": 16,
+      "md5": "402ad6e1a122e2436979549c737e03cf",
+      "size": 21073920
+     },
+     {
+      "track": 17,
+      "md5": "f81b0a3a5e02d9f40a3f52f7038c5662",
+      "size": 13749792
+     },
+     {
+      "track": 18,
+      "md5": "73dadd8933ae9165590b8320535f0260",
+      "size": 12726672
+     },
+     {
+      "track": 19,
+      "md5": "fa6c2b8732a86526f1b53bd28ef8b555",
+      "size": 18359712
+     },
+     {
+      "track": 20,
+      "md5": "9b1f976df76ac2075bfe4fdff0e0fd24",
+      "size": 14504784
+     },
+     {
+      "track": 21,
+      "md5": "5dab092ac553ce9b863bc8884f6d461b",
+      "size": 22045296
+     },
+     {
+      "track": 22,
+      "md5": "4d40bc1bbe9b4475e6b1dfaad5593e03",
+      "size": 27981744
+     },
+     {
+      "track": 23,
+      "md5": "e1878abf0847f36eec7737247edb22f6",
+      "size": 16085328
+     },
+     {
+      "track": 24,
+      "md5": "0ac3f2b99273859b5a16f158fd29f38a",
+      "size": 17049648
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "41a28b2b2e0f76d804d81080f516ce3f",
+    "bps": "patches/SBGH.bps",
+    "bps_sha256": "2eba43459e4891f20a7694382de101041675a9e3f1875ed6fce43888e5fa394a"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBMEGA",
+   "title": "FIGHTERS MEGAMIX",
+   "match_id": "99C1ECA1",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Fighters Megamix (USA) (RE)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "ce4bfcd83a6efdba045d0ced146b9fa4",
+      "size": 59397408
+     },
+     {
+      "track": 2,
+      "md5": "e0fdd0ec04b47f3aadab2ed902052737",
+      "size": 1427664
+     },
+     {
+      "track": 3,
+      "md5": "f0c2bdb7561da91d3a3dd47e7608d1cb",
+      "size": 1437072
+     },
+     {
+      "track": 4,
+      "md5": "8b1a85548ce0d3ded44947b6fca4a240",
+      "size": 1432368
+     },
+     {
+      "track": 5,
+      "md5": "61c4e79b0ce606f012da437a1ab6bf72",
+      "size": 1716960
+     },
+     {
+      "track": 6,
+      "md5": "e560446ff5c1200839192e286ec5d545",
+      "size": 2053296
+     },
+     {
+      "track": 7,
+      "md5": "97a1795762fb4caac60c9a54b120489e",
+      "size": 2798880
+     },
+     {
+      "track": 8,
+      "md5": "c65c59b980afaf35810fab548f74ad4b",
+      "size": 11353104
+     },
+     {
+      "track": 9,
+      "md5": "0519eaad3e8aba74c4c7f049ac0eafef",
+      "size": 15652560
+     },
+     {
+      "track": 10,
+      "md5": "2c88bad807824aea24b2d46445d46793",
+      "size": 8650656
+     },
+     {
+      "track": 11,
+      "md5": "7fc2181abd83bd4e0e6d0d4095511c0b",
+      "size": 16579248
+     },
+     {
+      "track": 12,
+      "md5": "caa999b9c77ce93e0120d3b81e6dbd3c",
+      "size": 16593360
+     },
+     {
+      "track": 13,
+      "md5": "9773de7c12a4214c8f2c2f9426f343e4",
+      "size": 16591008
+     },
+     {
+      "track": 14,
+      "md5": "8dd0c5b8d85e7d47d8968d584ba0bc57",
+      "size": 16583952
+     },
+     {
+      "track": 15,
+      "md5": "8c27b0a151afce97f30f1525067c93e0",
+      "size": 16591008
+     },
+     {
+      "track": 16,
+      "md5": "4e96b935ee2adefcec7b5cc5ffae202c",
+      "size": 16579248
+     },
+     {
+      "track": 17,
+      "md5": "829b150a8fbe1eb9f7c7223f4a258221",
+      "size": 16588656
+     },
+     {
+      "track": 18,
+      "md5": "2348ef7641f545cf45b33ded508842aa",
+      "size": 13933248
+     },
+     {
+      "track": 19,
+      "md5": "e0486f69f6d585b4f3edce0c7a69a073",
+      "size": 16588656
+     },
+     {
+      "track": 20,
+      "md5": "cecbd9d8521034a65824bbc59fbe4bbc",
+      "size": 16588656
+     },
+     {
+      "track": 21,
+      "md5": "b76ac0b1223eaf59a716b53a74f2e621",
+      "size": 16579248
+     },
+     {
+      "track": 22,
+      "md5": "99cf053fe4e0643a0f0103beb591b080",
+      "size": 16591008
+     },
+     {
+      "track": 23,
+      "md5": "ba79751cfa531d6d45ce4c062f18b9bf",
+      "size": 13933248
+     },
+     {
+      "track": 24,
+      "md5": "a23596da3d5b017e867f324ba85009f5",
+      "size": 13942656
+     },
+     {
+      "track": 25,
+      "md5": "72a37d3d27dd27d09a7dad0f4aeec81b",
+      "size": 13933248
+     },
+     {
+      "track": 26,
+      "md5": "6e72a22603365ae4b052138d1ab53d5f",
+      "size": 13942656
+     },
+     {
+      "track": 27,
+      "md5": "0e57ed8e8bd330c32cb11f4a56c1bbe0",
+      "size": 13937952
+     },
+     {
+      "track": 28,
+      "md5": "a128ac66deebefc44a59862e0725e0bf",
+      "size": 13933248
+     },
+     {
+      "track": 29,
+      "md5": "f1345a069f77b14b8e6dc4f3fe5881a5",
+      "size": 13942656
+     },
+     {
+      "track": 30,
+      "md5": "315fac39265b3101633a4efdca72ee63",
+      "size": 13940304
+     },
+     {
+      "track": 31,
+      "md5": "2651f732ad2ca42d03b8f720743b7c1f",
+      "size": 13937952
+     },
+     {
+      "track": 32,
+      "md5": "28fba07325bc6f9dac7ca3d8ee29f747",
+      "size": 14140224
+     },
+     {
+      "track": 33,
+      "md5": "20829b5a307ef1c071be8c442d14f11d",
+      "size": 13940304
+     },
+     {
+      "track": 34,
+      "md5": "4372b50f7adf1738315096bac4a6ee31",
+      "size": 13935600
+     },
+     {
+      "track": 35,
+      "md5": "07bec0f6e3e71a7388d74c1baa69b37c",
+      "size": 13942656
+     },
+     {
+      "track": 36,
+      "md5": "022ec5b37a6db459c28893979608e1f8",
+      "size": 17176656
+     },
+     {
+      "track": 37,
+      "md5": "15822fb9a2c1ba9f05cdfc5097e33aa0",
+      "size": 13933248
+     },
+     {
+      "track": 38,
+      "md5": "95d68eca9d7add7c9034518b4097cdac",
+      "size": 13942656
+     },
+     {
+      "track": 39,
+      "md5": "469c9d6ca1d40d09fb4e91e37a81282a",
+      "size": 13933248
+     },
+     {
+      "track": 40,
+      "md5": "f0c6cf926fe469cee3bad9cbcd246fc9",
+      "size": 13942656
+     },
+     {
+      "track": 41,
+      "md5": "7a9384742ebf13c31a8840b50d05e9fd",
+      "size": 13937952
+     },
+     {
+      "track": 42,
+      "md5": "fededb9876f1197db64a27b7db340eb8",
+      "size": 41566896
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "0653bb9c11fddade203668a98675cb47",
+    "bps": "patches/SBMEGA.bps",
+    "bps_sha256": "a0cb88ccb4b295960153e4e1bc57a7887625027aab228465defa5142b9582811"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBPB3",
+   "title": "PUZZLE BOBBLE3 FOR SEGANET",
+   "match_id": "F32C55BD",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Puzzle Bobble 3 for SegaNet (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "bcb5eaa2fa33c83582e711bb05f67b14",
+      "size": 27386688
+     },
+     {
+      "track": 2,
+      "md5": "8b735dd362597f288697ab818e494329",
+      "size": 1058400
+     },
+     {
+      "track": 3,
+      "md5": "421b775df4faf40d5257b3b6b11aecac",
+      "size": 13013616
+     },
+     {
+      "track": 4,
+      "md5": "d825d6a67665b9285720ec6a293724ae",
+      "size": 16238208
+     },
+     {
+      "track": 5,
+      "md5": "57865a455ad15b24e2dc2710bcba14a9",
+      "size": 16261728
+     },
+     {
+      "track": 6,
+      "md5": "39ceafd5aba5da3897fa6e4dd8ae48df",
+      "size": 5026224
+     },
+     {
+      "track": 7,
+      "md5": "345b66c0ea8d8a35e1496b437649a545",
+      "size": 8295504
+     },
+     {
+      "track": 8,
+      "md5": "6cb81efb20ac62872655fe3a4b40bce2",
+      "size": 46249728
+     },
+     {
+      "track": 9,
+      "md5": "16587842b549b2176eea55c61ceed24a",
+      "size": 48298320
+     },
+     {
+      "track": 10,
+      "md5": "c5eec32f43a5f50a333426e3bafc318e",
+      "size": 46781280
+     },
+     {
+      "track": 11,
+      "md5": "bc5820f9d47bc6601e830aad3f95c356",
+      "size": 45878112
+     },
+     {
+      "track": 12,
+      "md5": "eab05e23b3e3c17f2b8091373d6b1ff8",
+      "size": 1578192
+     },
+     {
+      "track": 13,
+      "md5": "70c15b550b7160dabbe49a82523f634a",
+      "size": 9212784
+     },
+     {
+      "track": 14,
+      "md5": "c3cd83596c44828016d3a12905d002ec",
+      "size": 1234800
+     },
+     {
+      "track": 15,
+      "md5": "df7abc680072467c193dfc1cc3b7133d",
+      "size": 1778112
+     },
+     {
+      "track": 16,
+      "md5": "a1799a7c4f4fff752463775321c7527e",
+      "size": 24961776
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "1b0d88f4438aec2dfd79f3a1e52874df",
+    "bps": "patches/SBPB3.bps",
+    "bps_sha256": "469b895572ba8fd499848826b52d807c8a46cfe71a078a59a46bd81bc9ab4359"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBPUYO",
+   "title": "PUYO PUYO SUN",
+   "match_id": "871472C4",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Puyo Puyo Sun for SegaNet (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "9e6bf1712a802ead8d2d1d87cbe37a5d",
+      "size": 467615232
+     },
+     {
+      "track": 2,
+      "md5": "f03beaa40fae873db474a2712013943a",
+      "size": 5774160
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "7d18e5c6a4063d1eed717d067c780936",
+    "bps": "patches/SBPUYO.bps",
+    "bps_sha256": "819bce12dec1dd98888a2b005cdfe28c2e476064853570de12074e5f0920daf8"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBRALJ",
+   "title": "SEGA RALLY CHAMPIONSHIPPLUS",
+   "match_id": "F78CFE65",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Sega Rally Championship Plus (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "18ef32c494da9957aea796ce04e2abf5",
+      "size": 32643408
+     },
+     {
+      "track": 2,
+      "md5": "8b07d6dfb82fe38554f3b870193b4a84",
+      "size": 9847824
+     },
+     {
+      "track": 3,
+      "md5": "36c4f4f7c0a0e9ace0cdc39c1f3a64fc",
+      "size": 40821312
+     },
+     {
+      "track": 4,
+      "md5": "8d60d3d84b00817a2eb0b7bb5a343f86",
+      "size": 35214144
+     },
+     {
+      "track": 5,
+      "md5": "975ab74d143c08942bcc81ef0114f547",
+      "size": 26953920
+     },
+     {
+      "track": 6,
+      "md5": "2e1dd47d1284a53e5a8c6e113a7064e4",
+      "size": 31928400
+     },
+     {
+      "track": 7,
+      "md5": "598565f20d3bc803feb65265a2a54ec1",
+      "size": 27995856
+     },
+     {
+      "track": 8,
+      "md5": "0fb60a090727a065d5a9be66b7c89d51",
+      "size": 47705616
+     },
+     {
+      "track": 9,
+      "md5": "e12c2131105b7600f7c45714559f2e1d",
+      "size": 44339904
+     },
+     {
+      "track": 10,
+      "md5": "9f326ef2c85c01e5e9e6ae95696a6026",
+      "size": 49883568
+     },
+     {
+      "track": 11,
+      "md5": "476678413757228720ca3013313973ca",
+      "size": 52578960
+     },
+     {
+      "track": 12,
+      "md5": "28de29b514c6813163bb0b306ef0523e",
+      "size": 45243072
+     },
+     {
+      "track": 13,
+      "md5": "95a6961999ddb2ede0e1fdc18d8e268b",
+      "size": 11136720
+     },
+     {
+      "track": 14,
+      "md5": "20ac93e3c8c9a5edc7e97dab90b733fa",
+      "size": 1778112
+     },
+     {
+      "track": 15,
+      "md5": "585338a12714e2f12f6f2c14fb09cbce",
+      "size": 1862784
+     },
+     {
+      "track": 16,
+      "md5": "9f54837b8862242fa5293e8a3fdfc0f4",
+      "size": 1639344
+     },
+     {
+      "track": 17,
+      "md5": "dc370c03381691320326d8683ea93d82",
+      "size": 2300256
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "20c6b2109277019812083a4eed9efe25",
+    "bps": "patches/SBRALJ.bps",
+    "bps_sha256": "9987da3020605f7552eee58cec15e7434c7a74e7efeacbd9e458b2058f511d2c"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBTANK",
+   "title": "DEATH TANK ZWEI",
+   "match_id": "F3088D4F",
+   "seats": 7,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Duke Nukem 3D (USA) (Death Tank Zwei)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "653f4d65c053e2f5b44ab1bd09ceb69a",
+      "size": 70153104
+     },
+     {
+      "track": 2,
+      "md5": "a63c5fac1d54338a6096faac064ca451",
+      "size": 1105440
+     },
+     {
+      "track": 3,
+      "md5": "991e447203c1e56dc18150b83c3040ae",
+      "size": 1058400
+     },
+     {
+      "track": 4,
+      "md5": "1f0732bc7a5bebfb2b9c33fb4339ae08",
+      "size": 1058400
+     },
+     {
+      "track": 5,
+      "md5": "1e27c041004893ae69c5f298c248ee70",
+      "size": 1185408
+     },
+     {
+      "track": 6,
+      "md5": "b664f72c076a161f49f9bf9c266405ae",
+      "size": 1152480
+     },
+     {
+      "track": 7,
+      "md5": "93dc624d7cffecbd0880ba78a5118e98",
+      "size": 22167600
+     },
+     {
+      "track": 8,
+      "md5": "a7e96f95d2581886a6a2184e7a04d45a",
+      "size": 29315328
+     },
+     {
+      "track": 9,
+      "md5": "632f939db1b45ab250ef34c483d3df11",
+      "size": 46292064
+     },
+     {
+      "track": 10,
+      "md5": "b2d3f29bab7472c69766f7cdbe819f6b",
+      "size": 37236864
+     },
+     {
+      "track": 11,
+      "md5": "e171cebd19781d82ed5c4ef1bf572dd9",
+      "size": 36996960
+     },
+     {
+      "track": 12,
+      "md5": "145e8e9cb7082500290f3168b7a99475",
+      "size": 49961184
+     },
+     {
+      "track": 13,
+      "md5": "ebc7353d6ce3c82a9e890f54fe73eec7",
+      "size": 16783872
+     },
+     {
+      "track": 14,
+      "md5": "680495c688f8934a0b326e9483511210",
+      "size": 31450944
+     },
+     {
+      "track": 15,
+      "md5": "1e20c37dbab6e3490c1a6c3e3772b7c9",
+      "size": 26532912
+     },
+     {
+      "track": 16,
+      "md5": "8e9bed84973225c6588c1a6edad02850",
+      "size": 28214592
+     },
+     {
+      "track": 17,
+      "md5": "f9e2552d91c4ccd188c03cbd0f58fdf4",
+      "size": 38676288
+     },
+     {
+      "track": 18,
+      "md5": "8300664521d2f92f4dd4339b49d7dda4",
+      "size": 39271344
+     },
+     {
+      "track": 19,
+      "md5": "3ab1b84634cf110803cda204cd310cd7",
+      "size": 32650464
+     },
+     {
+      "track": 20,
+      "md5": "5f6b74f692d235058c2918754f2ade37",
+      "size": 46484928
+     },
+     {
+      "track": 21,
+      "md5": "da0bdb55f6c916032c629d53f077d5b7",
+      "size": 1832208
+     },
+     {
+      "track": 22,
+      "md5": "b25fcb487235f5e21787ed1684eaea0f",
+      "size": 1768704
+     },
+     {
+      "track": 23,
+      "md5": "30dfb49edecca0409b10cca14cb715c1",
+      "size": 2991744
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "7627a41b7de6c5c8a6c9ef70e176895b",
+    "bps": "patches/SBTANK.bps",
+    "bps_sha256": "07f3028194b06ba35f7975551390efbec6dc44faf43c43788d3d338284967dd6"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBTUSK",
+   "title": "TUSK GAME",
+   "match_id": "708F32FA",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Shadows of the Tusk (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "f474b0c3418a7516a77ad05ab7ee6ba2",
+      "size": 66561600
+     },
+     {
+      "track": 2,
+      "md5": "e206cde27e2f4d67f3552b53658a4090",
+      "size": 25573296
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "7240ac94d651a24310429a97fb99211c",
+    "bps": "patches/SBTUSK.bps",
+    "bps_sha256": "7761c8710efca1471f2eebedc6a5332dfcd5fd8eeb308c551f6bdfa4c2f8ba94"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBVFR",
+   "title": "VIRTUA FIGHTER REMIX",
+   "match_id": "267FF9B3",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Virtua Fighter Remix for SegaNet (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "f205e50169703a8a00adc8d54717f73c",
+      "size": 16097088
+     },
+     {
+      "track": 2,
+      "md5": "34491c9b795c17e58df517a4a47fda36",
+      "size": 1970976
+     },
+     {
+      "track": 3,
+      "md5": "1f230c5ff766b12a0174e9a78fe2deb4",
+      "size": 1698144
+     },
+     {
+      "track": 4,
+      "md5": "5e2dc8ad39e7175969fd8f0ee1aeb903",
+      "size": 1237152
+     },
+     {
+      "track": 5,
+      "md5": "b892c69303c4e17129653813e207e9dd",
+      "size": 3539760
+     },
+     {
+      "track": 6,
+      "md5": "befe00179e11857b71bb56622c7728d3",
+      "size": 54051312
+     },
+     {
+      "track": 7,
+      "md5": "6d2c105471e7fa98257f1676ee7bb3be",
+      "size": 55095600
+     },
+     {
+      "track": 8,
+      "md5": "f9e769efb7080f09b14e2fe5fa29a47b",
+      "size": 54103056
+     },
+     {
+      "track": 9,
+      "md5": "0745c43853d30e3c13c8aed45a031e4e",
+      "size": 54905088
+     },
+     {
+      "track": 10,
+      "md5": "aa5ba71cdd1e65b45804ba137a4da0c6",
+      "size": 54413520
+     },
+     {
+      "track": 11,
+      "md5": "ac04472eb4cc9f936136b8c2efe911df",
+      "size": 54444096
+     },
+     {
+      "track": 12,
+      "md5": "a1288388e9465c641bed9580f66a473c",
+      "size": 52320240
+     },
+     {
+      "track": 13,
+      "md5": "35feca1b28e3267806faec51a6fda215",
+      "size": 55232016
+     },
+     {
+      "track": 14,
+      "md5": "60d35cfbe86dca918c9e441be0591aa6",
+      "size": 55403712
+     },
+     {
+      "track": 15,
+      "md5": "befe00179e11857b71bb56622c7728d3",
+      "size": 54051312
+     },
+     {
+      "track": 16,
+      "md5": "aa19fd9f44c61d83d1630dd73ee45f32",
+      "size": 9102240
+     },
+     {
+      "track": 17,
+      "md5": "8ee16cc3f6384c463f4e854ec7d24917",
+      "size": 1994496
+     },
+     {
+      "track": 18,
+      "md5": "4f2985a9c6d7362c93f393f19c40294c",
+      "size": 1940400
+     },
+     {
+      "track": 19,
+      "md5": "910f293600cd26d0ac9ef4bc5b948db8",
+      "size": 2542512
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "e80ee60d91834d42170c6ef41a327fbc",
+    "bps": "patches/SBVFR.bps",
+    "bps_sha256": "bc54e036ff3c01e152829f8ca9d1ff610710fb1dbf2e3000a774d02d0b1210ab"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBVON",
+   "title": "VIRTUAL-ON",
+   "match_id": "EFE3800B",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Virtual-On for SegaNet (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "9a7754533f9ff9fe8715b0e57655a04e",
+      "size": 41345808
+     },
+     {
+      "track": 2,
+      "md5": "a26c1038873da39b1a78ad026f824e67",
+      "size": 21523152
+     },
+     {
+      "track": 3,
+      "md5": "544832947dc5953c1e9b74688a1e75f8",
+      "size": 21523152
+     },
+     {
+      "track": 4,
+      "md5": "cae9a099fc351a625e17d1cf97549a30",
+      "size": 21523152
+     },
+     {
+      "track": 5,
+      "md5": "d4f10cfb647ac2485ffbb091ecc1d105",
+      "size": 21523152
+     },
+     {
+      "track": 6,
+      "md5": "8653b51f8d8b4e9f11077ba6d8352462",
+      "size": 21523152
+     },
+     {
+      "track": 7,
+      "md5": "9c5620755f37a07d760ab39457dbdb02",
+      "size": 21523152
+     },
+     {
+      "track": 8,
+      "md5": "ad27084b3ba6d339ac9a24af8eb2b023",
+      "size": 21523152
+     },
+     {
+      "track": 9,
+      "md5": "b4d54ea134ffd347ac2ff82fa8fb93d3",
+      "size": 21523152
+     },
+     {
+      "track": 10,
+      "md5": "f2a4de54a1b66705b98b194fa2d6c9f0",
+      "size": 21523152
+     },
+     {
+      "track": 11,
+      "md5": "9db0d93a3580b0277a37bd3dcbf3d677",
+      "size": 21523152
+     },
+     {
+      "track": 12,
+      "md5": "f857858e3220366b7bb418629d67f010",
+      "size": 1058400
+     },
+     {
+      "track": 13,
+      "md5": "e89e80d2539b2eb0b270def168fc7f51",
+      "size": 1060752
+     },
+     {
+      "track": 14,
+      "md5": "a180cd00e2e50038b8a53635ec3e0654",
+      "size": 1060752
+     },
+     {
+      "track": 15,
+      "md5": "c53f02d9aa0e737d98334e2b4ff4357e",
+      "size": 10057152
+     },
+     {
+      "track": 16,
+      "md5": "4167572e29f07c44c66e8aab7c94e869",
+      "size": 15701952
+     },
+     {
+      "track": 17,
+      "md5": "66dc84b44013b80a5c7225e75b32a122",
+      "size": 16760352
+     },
+     {
+      "track": 18,
+      "md5": "bf623831e2e5ebfc9adf2f95e51b9d35",
+      "size": 16583952
+     },
+     {
+      "track": 19,
+      "md5": "6e7a53e13d9e7d96efe4b3f0ddceb84a",
+      "size": 4412352
+     },
+     {
+      "track": 20,
+      "md5": "cb718acea4f43bdf1bbffc2a0ef83245",
+      "size": 8293152
+     },
+     {
+      "track": 21,
+      "md5": "5246d392b899817673391f868b12f228",
+      "size": 4059552
+     },
+     {
+      "track": 22,
+      "md5": "9ede777e68119b45a9cd85b293d183f4",
+      "size": 4765152
+     },
+     {
+      "track": 23,
+      "md5": "2cf3a6e4bfe93593a30a9c5b747fd2c3",
+      "size": 1766352
+     },
+     {
+      "track": 24,
+      "md5": "b6f5fa8998da9de3007143620b510ed2",
+      "size": 5470752
+     },
+     {
+      "track": 25,
+      "md5": "211b3a1a13b01aa20677d87eafa21dc7",
+      "size": 9175152
+     },
+     {
+      "track": 26,
+      "md5": "777af65d8b9ac07155338036775d3eeb",
+      "size": 1237152
+     },
+     {
+      "track": 27,
+      "md5": "35aa3d10d1bbd43545055dc43422c35a",
+      "size": 1237152
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "55438fdf48be42fd927af27136c725ff",
+    "bps": "patches/SBVON.bps",
+    "bps_sha256": "b6219c8278a87b0b0869aee3c5e7e4884ca9b4c069e8b9be5f92a3f260e07053"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBWH4",
+   "title": "WINTER HEAT 4P",
+   "match_id": "5AD43FB7",
+   "seats": 4,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Winter Heat (USA)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "3a10f37b8fec880a0981868242809b28",
+      "size": 57442896
+     },
+     {
+      "track": 2,
+      "md5": "6bdfd24de8ff94dd53bd4c9071481dc6",
+      "size": 2413152
+     },
+     {
+      "track": 3,
+      "md5": "961d8a26b6e2d5bf42fdfbba7612776c",
+      "size": 26989200
+     },
+     {
+      "track": 4,
+      "md5": "34124675ed0837fe4ffe608a0d7d898d",
+      "size": 33685344
+     },
+     {
+      "track": 5,
+      "md5": "779432a42a992b0a62bd0cbebafbce39",
+      "size": 13154736
+     },
+     {
+      "track": 6,
+      "md5": "b3d03f8196fa72b4ad24125a70ff17ea",
+      "size": 1208928
+     },
+     {
+      "track": 7,
+      "md5": "6f163017919e6bb1f6e50f25ef74297e",
+      "size": 1625232
+     },
+     {
+      "track": 8,
+      "md5": "d6ec02dd4ee2d4a1f1bb23fbfed3ee68",
+      "size": 1239504
+     },
+     {
+      "track": 9,
+      "md5": "359105b1d0cfda37d7788503d685d5f7",
+      "size": 2961168
+     },
+     {
+      "track": 10,
+      "md5": "af7266984164aaf63d15de0f747209fd",
+      "size": 37573200
+     },
+     {
+      "track": 11,
+      "md5": "519a360b0ee33b11cc2944a0e6577521",
+      "size": 13444032
+     },
+     {
+      "track": 12,
+      "md5": "abbae54ce1893ab00b9868c99010a7d6",
+      "size": 1531152
+     },
+     {
+      "track": 13,
+      "md5": "7fbce41874c9cc4be835e3e0faf78ea9",
+      "size": 34254528
+     },
+     {
+      "track": 14,
+      "md5": "cc1ac7e5b8399b64e7f7ca98a108c9e4",
+      "size": 34209840
+     },
+     {
+      "track": 15,
+      "md5": "2bb38ed482f8e6b1688ef56b2b01e6d6",
+      "size": 59545584
+     },
+     {
+      "track": 16,
+      "md5": "2db65ccff73288c38e01649ae568dbd6",
+      "size": 14756448
+     },
+     {
+      "track": 17,
+      "md5": "7a0b7035851d17e365f66df60b724efd",
+      "size": 17284848
+     },
+     {
+      "track": 18,
+      "md5": "952cc0f90eb2311071a9834440742ec0",
+      "size": 20949264
+     },
+     {
+      "track": 19,
+      "md5": "0eb8ca27d8ee8c2960322b3a993c5620",
+      "size": 1714608
+     },
+     {
+      "track": 20,
+      "md5": "fd2150d4defc95ec367fc70905820eed",
+      "size": 2309664
+     },
+     {
+      "track": 21,
+      "md5": "a6a909b5cb49c3ad7413aa1d62c4acaa",
+      "size": 1208928
+     },
+     {
+      "track": 22,
+      "md5": "cc8abed659f43d8c9de91d9bf151b882",
+      "size": 1208928
+     },
+     {
+      "track": 23,
+      "md5": "56c948c8ca29804631bf5dc2ccdf5c06",
+      "size": 1208928
+     },
+     {
+      "track": 24,
+      "md5": "9beeafcc51cdbe7c583ab1cc10367a74",
+      "size": 1208928
+     },
+     {
+      "track": 25,
+      "md5": "de1f80edd19ac03e63cb993129300bfe",
+      "size": 1208928
+     },
+     {
+      "track": 26,
+      "md5": "488f420821d07b318d00608ed399f89e",
+      "size": 1208928
+     },
+     {
+      "track": 27,
+      "md5": "69f729dac3b98ddc0ba06fd84a4240f7",
+      "size": 1208928
+     },
+     {
+      "track": 28,
+      "md5": "9a473c6ff7826c9b24e0bc9fe195ef83",
+      "size": 1208928
+     },
+     {
+      "track": 29,
+      "md5": "b9b0a7ed3131bce70c9977c4d0ceae84",
+      "size": 1208928
+     },
+     {
+      "track": 30,
+      "md5": "d5575ac4f777fd0e8f50902b6b641273",
+      "size": 1208928
+     },
+     {
+      "track": 31,
+      "md5": "5383dad509f006ffecb2e375c072fd61",
+      "size": 1208928
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "fbb30ce722da2f63a9d8c4bf8ccf97a7",
+    "bps": "patches/SBWH4.bps",
+    "bps_sha256": "de399e59af9621ae3dc75c63839bb1f854b229d386e07caf24e291c1ee934341"
+   },
+   "hardware": "untested"
+  },
+  {
+   "disc": "SBWWS",
+   "title": "SEGA WORLD WIDE SOCCER 98",
+   "match_id": "A456ABB8",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": true,
+   "aether_compat": 1,
+   "source": {
+    "release": "Sega Worldwide Soccer 98 (Japan)",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "764ac185df0074cf9e38235f1a0d7505",
+      "size": 266112336
+     },
+     {
+      "track": 2,
+      "md5": "2c17326a8263c3eec83193a424949c16",
+      "size": 35665728
+     },
+     {
+      "track": 3,
+      "md5": "7894afbe0a853e824b630f79e5ba20b3",
+      "size": 33224352
+     },
+     {
+      "track": 4,
+      "md5": "c5222c02101fec3b3258c022b0acd83a",
+      "size": 52223808
+     },
+     {
+      "track": 5,
+      "md5": "a63fe92d8cedbf418f9d87f7dc73ec3e",
+      "size": 17407152
+     },
+     {
+      "track": 6,
+      "md5": "ce8d79e4875693e6934a8cbabe204b3f",
+      "size": 3440976
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "296ce2a29bc493a8a7fd7efab6258129",
+    "bps": "patches/SBWWS.bps",
+    "bps_sha256": "4e3e47972b3d379d2668d45c0e5f6aef7e4256fcedd7cc63b4192d127553644f"
+   },
+   "hardware": "untested"
+  }
+ ]
+}
