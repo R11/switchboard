@@ -28,6 +28,12 @@ SERIAL_FILES = ["sbdte.h", "sbc.h", "main.c", "lobby/main.c", "linktest/main.c",
     ["patches/%s/hook.c" % h for h in ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank")]
 
 MUTATIONS = [
+    (PY, "wrongrate: a plus in garbage is not counted", "                self.plus_run = self.plus_run + 1 if b == PLUS else 0\n",
+     "                self.plus_run = self.plus_run + 1\n"),
+    (PY, "dtediag: no check sum", "            if sum(m.group(0)[:-5]) & 0xFF != int(m.group(3), 16):\n                continue\n            body",
+     "            body"),
+    (PY, "dtediag: not logged", "        for line in c.setdefault(\"dte\", DteDiag()).feed(data):\n            log.info(",
+     "        for line in []:\n            log.info("),
     (os.path.join(REPO, "sbdte.h"), "serial: the default is 28800", "#define SB_DTE_DEFAULT 8 ", "#define SB_DTE_DEFAULT 4 "),
     (MAINC, "serial: the helper dial at the call's divisor", "fixed_baud_divisor = g_dte.div = SB_DTE_DEFAULT;",
      "fixed_baud_divisor = g_dte.div;"),
@@ -999,6 +1005,10 @@ def main():
                 mods = ["test_dte"]
             elif what.startswith("serial:"):
                 mods = ["test_serial"]
+            elif what.startswith("wrongrate:"):
+                mods = ["test_sbhelper.WrongRate", "test_sbhelper.KeepLineWrongRate", "test_sbhelper.KeepReturnWrongRate"]
+            elif what.startswith("dtediag:"):
+                mods = ["test_sbhelper.DteLines"]
             elif what.startswith("switch:"):
                 mods = ["test_switch"]
             elif what.startswith("ls:"):

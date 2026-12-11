@@ -722,6 +722,22 @@ class Play(E2E):
                 self.assertIn('path="%s"' % os.path.join(root, "online", "SBLOBBY", "SBLOBBY.cue"), f.read())
             self.assertRegex(h.log(), r"game A007FED9 over \(%s\): back to the lobby disc" % why)
 
+    def test_a_wrong_rate_reattach_try_in_relay_mode_reaches_the_partner(self):
+        from wrongrate import rate_change
+        ha, a, hb, b = self.linked()
+        self.start_both(a, b)
+        self.relay_round(a, b, 7)
+        time.sleep(1.2)
+        hello = b"\xA5" * 8 + sb.encode(sb.T_HELLO, 1, bytes([a.ver]) + struct.pack(">II", a.caps, a.game) +
+                                        bytes([len(a.title)]) + a.title)
+        junk = rate_change(hello * 4, 4, 8)
+        a.raw(junk)
+        leaked = b.read_raw(len(junk), secs=2.0)
+        a.reattach()
+        self.assertEqual(a.patch_was(), DIE_HARD)
+        self.assertEqual(ha.log().count("re-attach (HELLO after"), 1)
+        self.assertEqual(leaked, junk)          # the relay hold releases it: the partner's game gets the noise
+
     def test_game_bytes_after_a_silence_still_reach_the_peer(self):
         ha, a, hb, b = self.linked()
         self.start_both(a, b)

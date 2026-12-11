@@ -554,6 +554,39 @@ def igr_diag_line(m):
     return "IGR diag: leave execdmp=%s stub sum=%s first=%08X last=%08X" % (guard(v[0]), seal(v[1]), v[2], v[3])
 
 
+DTE_RE = re.compile(rb"SB(DTE|ATI) ([\x20-\x2A\x2C-\x7E]{0,48}) ([0-9A-F]{2})\r\n")
+DTE_SRC = {"F": "file", "N": "no file", "B": "bad value", "S": "no Satiator", "D": "default", "M": "manual",
+           "A": "ATI0", "C": "cached"}
+
+
+class DteDiag:
+    """The Saturn's UART divisor reports (sbdte.h SBDTE, Aether's SBATI), raw text in any mode; feed() returns each
+    checked one as a log line."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def feed(self, data):
+        self.buf += data
+        out, end = [], 0
+        for m in DTE_RE.finditer(self.buf):
+            end = m.end()
+            if sum(m.group(0)[:-5]) & 0xFF != int(m.group(3), 16):
+                continue
+            body = m.group(2).decode("ascii")
+            if m.group(1) == b"ATI":
+                out.append("ati: %r" % body)
+                continue
+            f = body.split(" ")
+            if len(f) == 4 and f[0].isdigit() and len(f[1]) == 1 and f[2].isdigit() and f[3].isdigit():
+                how = "try %s" % f[2] if f[2] != "0" else "dialled here"
+                out.append("dte: div %s (%s), %s, pre-dial %s fields" % (f[0], DTE_SRC.get(f[1], f[1]), how, f[3]))
+        del self.buf[:end]
+        if len(self.buf) > 128:
+            del self.buf[:-64]
+        return out
+
+
 def _lenstr(body, off, limit):
     """(bytes, next offset) for a len+bytes field, or (None, off) if it does not fit."""
     if off >= len(body) or body[off] > limit or off + 1 + body[off] > len(body):
@@ -11295,6 +11328,8 @@ class Server:
             self._close("hung up")
             return
         for line in c.setdefault("igr", IgrDiag()).feed(data):
+            log.info("call %d: %s", c["n"], line)
+        for line in c.setdefault("dte", DteDiag()).feed(data):
             log.info("call %d: %s", c["n"], line)
         if c["mode"] == "relay":
             self._relay_in(c, data)
