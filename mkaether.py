@@ -5,17 +5,17 @@
     python3 mkaether.py check                     every entry against its patch, games.json and sbhelper (also a test)
 
 make: RETAIL.cue is the unmodified Redump dump (split tracks), BUILT.cue the disc mkonline.py made from it. Every track
-after Track 01 must be the retail one byte for byte (the Card Manager copies the user's own); Track 01's BPS (against
-the Redump Track 01; Sega's XBAND OS files, XBAND/XBAND.DAT, DRAMDB.BIN, THEME and the old XBAND OS past
-XBAND.BIN's end, zeroed first so no patch carries them: target is that disc, built_track01_md5 mkonline.py's) goes to aether/patches/<DISC>.bps, applied back and compared before it is kept, and the entry to
+after Track 01 must be the retail one byte for byte (the Card Manager copies the user's own), and Track 01 must carry
+none of Sega's library data the retail disc lacks (mkdisc.py --zero-unread zeroed it). Track 01's BPS against the
+Redump Track 01 goes to aether/patches/<DISC>.bps, applied back and compared before it is kept, and the entry to
 aether/games.json (replaced if there): disc, title, match_id, seats, min_players, players_per_saturn (games.json's),
 aether_ready, aether_compat (helper/sbhelper.py AETHER_COMPAT), source {release (games.json's source image), tracks:
-[{track, md5, size}]}, target {track01_md5, built_track01_md5, bps, bps_sha256}, hardware (proven | untested; proven
-carries hardware_md5, the disc that ran, and check refuses it unless that is the target), notes. Deterministic: the same discs make the same files.
+[{track, md5, size}]}, target {track01_md5 (the built disc's), bps, bps_sha256}, hardware (proven | untested), notes.
+Deterministic: the same discs make the same files.
 
-check: for each entry, the patch is there with its sha256 and its BPS header says the listed source and target
-Track 01 sizes; the source Track 01 md5 is games.json's for that disc; the target Track 01 md5 is one games.json lists
-for it (track01_md5, track01_md5_aether or track01_md5_probe); aether_compat is sbhelper's; the match id and seats are
+check: for each entry, the patch is there with its sha256 and its BPS header says the listed source Track 01 size;
+the source Track 01 md5 is games.json's for that disc; the target Track 01 md5 is one games.json lists for it
+(track01_md5, track01_md5_aether or track01_md5_probe); aether_compat is sbhelper's; the match id and seats are
 games.json's. So a disc rebuilt without its patch, or a patch for a disc that is no longer published, fails.
 
 The BPS reader is the Aether Card Manager's (Bps.cs); the writer is its tools/omsat/mkpatches.py plus a match of moved
@@ -32,13 +32,14 @@ import struct
 import sys
 import zlib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mkdisc import unread_sectors  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FEED = os.path.join(HERE, "aether", "games.json")
 PATCHES = os.path.join(HERE, "aether", "patches")
 SECTOR, USER = 2352, 2048
 FORMAT = 1
-INTERFACE = ("XBAND/XBAND.DAT", "XBAND/DRAMDB.BIN")                                     # XBAND OS screens, sounds, text
-INTERFACE_DIRS = ("XBAND/THEME",)
 
 
 class PatchError(Exception):
@@ -321,178 +322,21 @@ def apply(source: bytes, patch: bytes) -> bytes:
     return bytes(target)
 
 
-# --- Mode 1 sectors (EDC/ECC: ECM's tables, the CD-ROM standard's polynomials) ---------------------------------------
-
-_ECC_F = [0] * 256
-_ECC_B = [0] * 256
-_EDC = [0] * 256
-for _i in range(256):
-    _j = ((_i << 1) ^ (0x11D if _i & 0x80 else 0)) & 0xFF
-    _ECC_F[_i] = _j
-    _ECC_B[_i ^ _j] = _i
-    _e = _i
-    for _ in range(8):
-        _e = (_e >> 1) ^ (0xD8018001 if _e & 1 else 0)
-    _EDC[_i] = _e
-
-
-
-
-def _edc(data) -> int:
-    e = 0
-    for b in data:
-        e = (e >> 8) ^ _EDC[(e ^ b) & 0xFF]
-    return e
-
-
-def _ecc(sec, major_count, minor_count, major_mult, minor_inc, dst):
-    size = major_count * minor_count
-    for major in range(major_count):
-        index = (major >> 1) * major_mult + (major & 1)
-        a = b = 0
-        for _ in range(minor_count):
-            t = sec[12 + index]
-            index += minor_inc
-            if index >= size:
-                index -= size
-            a ^= t
-            b ^= t
-            a = _ECC_F[a]
-        a = _ECC_B[_ECC_F[a] ^ b]
-        sec[dst + major] = a
-        sec[dst + major + major_count] = a ^ b
-
-
-def mode1_sector(lba: int, user: bytes) -> bytes:
-    def bcd(v):
-        return ((v // 10) << 4) | (v % 10)
-    sec = bytearray(SECTOR)
-    sec[0:12] = b"\x00" + b"\xff" * 10 + b"\x00"
-    f = lba + 150
-    sec[12:16] = bytes([bcd(f // 4500), bcd((f // 75) % 60), bcd(f % 75), 1])
-    sec[16:16 + USER] = user
-    sec[2064:2068] = struct.pack("<I", _edc(sec[0:2064]))
-    _ecc(sec, 86, 24, 2, 86, 0x81C)
-    _ecc(sec, 52, 43, 86, 88, 0x8C8)
-    return bytes(sec)
-
-
-# --- ISO 9660 --------------------------------------------------------------------------------------------------------
+# --- Track 01 --------------------------------------------------------------------------------------------------------
 
 def _user(t, lba: int) -> bytes:
     return bytes(t[lba * SECTOR + 16:lba * SECTOR + 16 + USER])
 
 
-def _extent(t, lba: int, size: int) -> bytes:
-    return b"".join(_user(t, lba + k) for k in range(-(-size // USER)))[:size]
-
-
-def iso_extents(t) -> tuple[dict[str, tuple[int, int]], set[int]]:
-    """Every file's (lba, size) by path ('XBAND/XBAND.BIN'), and every sector the volume uses: the system area,
-    the volume descriptors, the path tables, the directories and the files."""
-    pvd = _user(t, 16)
-    if pvd[1:6] != b"CD001":
-        raise PatchError("Track 01 is not ISO 9660")
-    used = set(range(16))
-    lba = 16
-    while lba < len(t) // SECTOR:
-        used.add(lba)
-        if _user(t, lba)[0] == 255:
-            break
-        lba += 1
-    pt_size = struct.unpack_from("<I", pvd, 132)[0]
-    for at, fmt in ((140, "<I"), (144, "<I"), (148, ">I"), (152, ">I")):
-        p = struct.unpack_from(fmt, pvd, at)[0]
-        if p:
-            used.update(range(p, p + -(-pt_size // USER)))
-    files: dict[str, tuple[int, int]] = {}
-
-    def walk(lba, size, path, depth):
-        if depth > 16:
-            return
-        used.update(range(lba, lba + -(-size // USER)))
-        raw = _extent(t, lba, size)
-        i = 0
-        while i < len(raw):
-            n = raw[i]
-            if n == 0:
-                i = (i // USER + 1) * USER
-                continue
-            e = raw[i:i + n]
-            i += n
-            name = e[33:33 + e[32]]
-            if name in (b"\x00", b"\x01") or n < 34:
-                continue
-            name = name.decode("latin-1").split(";")[0].upper()
-            el, es = struct.unpack_from("<I", e, 2)[0], struct.unpack_from("<I", e, 10)[0]
-            if e[25] & 2:
-                walk(el, es, path + name + "/", depth + 1)
-            else:
-                files[path + name] = (el, es)
-                used.update(range(el, el + -(-es // USER)))
-
-    walk(struct.unpack_from("<I", pvd, 158)[0], struct.unpack_from("<I", pvd, 166)[0], "", 0)
-    return files, used
-
-
-def interface_sectors(t) -> dict[int, str]:
-    """The sectors of XBAND OS's interface files, and every sector the volume does not use, by what they are."""
-    files, used = iso_extents(t)
-    out: dict[int, str] = {}
-    other: set[int] = set()                 # a sector another file also names is that file's (mkbomb.py puts the
-    for path, (lba, size) in files.items():  # library and hook in XBAND/THEME00/XBANDSET.BMP's extent)
-        mine = range(lba, lba + -(-size // USER))
-        if path in INTERFACE or any(path.startswith(d) for d in INTERFACE_DIRS):
-            for k in mine:
-                out[k] = path
-        else:
-            other.update(mine)
-    for k in other:
-        out.pop(k, None)
-    # The old XBAND OS left past XBAND/XBAND.BIN's new end (mkdisc.py writes the front end over its start and
-    # shortens the record): the unused sectors right after it.
-    if "XBAND/XBAND.BIN" in files:
-        lba, size = files["XBAND/XBAND.BIN"]
-        k = lba + -(-size // USER)
-        while k < len(t) // SECTOR and k not in used:
-            out.setdefault(k, "(no file)")
-            k += 1
-    return out
-
-
-def interface_added(source: bytes, target: bytes) -> dict[str, int]:
-    """Interface sectors of the target that are not zero and whose user data the source does not have: by file."""
-    have = {_key(source[k * SECTOR + 16:k * SECTOR + 16 + USER]) for k in range(len(source) // SECTOR)}
-    zero = bytes(USER)
+def unread_added(source: bytes, target: bytes) -> dict[str, int]:
+    """The target's unread sectors that are not zero and not in the source, counted by file."""
+    have = {_key(_user(source, k)) for k in range(len(source) // SECTOR)}
     out: dict[str, int] = {}
-    for lba, what in sorted(interface_sectors(target).items()):
+    for lba, what in sorted(unread_sectors(target).items()):
         u = _user(target, lba)
-        if u != zero and _key(u) not in have:
+        if any(u) and _key(u) not in have:
             out[what] = out.get(what, 0) + 1
     return out
-
-
-def scrub(source: bytes, target: bytes) -> tuple[bytes, dict[str, int]]:
-    """The target with every added interface sector's user data zeroed (fresh EDC/ECC)."""
-    have = {_key(source[k * SECTOR + 16:k * SECTOR + 16 + USER]) for k in range(len(source) // SECTOR)}
-    zero = bytes(USER)
-    t = bytearray(target)
-    done: dict[str, int] = {}
-    for lba, what in sorted(interface_sectors(target).items()):
-        u = _user(target, lba)
-        if u != zero and _key(u) not in have:
-            t[lba * SECTOR:(lba + 1) * SECTOR] = mode1_sector(lba, zero)
-            done[what] = done.get(what, 0) + 1
-    return bytes(t), done
-
-
-# --- cues and DATs ---------------------------------------------------------------------------------------------------
-
-_FILE = re.compile(r'^\s*FILE\s+"([^"]+)"', re.I)
-_TRACK = re.compile(r"^\s*TRACK\s+(\d+)\s+(\S+)", re.I)
-_INDEX = re.compile(r"^\s*INDEX\s+(\d+)\s+(\d+):(\d+):(\d+)", re.I)
-
-
 
 
 # --- the feed --------------------------------------------------------------------------------------------------------
@@ -587,8 +431,12 @@ def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=N
         tracks.append({"track": n, "md5": md5(r), "size": len(r)})
     source, built1 = read(rt[0][1]), read(bt[0][1])
     target = built1
-    if _user(built1, 16)[1:6] == b"CD001":     # Sega's XBAND OS files are never carried by a patch: zeroed
-        target, _ = scrub(source, built1)
+    if _user(built1, 16)[1:6] == b"CD001":
+        extra = unread_added(source, built1)
+        if extra:
+            raise PatchError("the built Track 01 carries library data the retail disc lacks (%s): build it with "
+                             "mkonline.py, whose mkdisc.py --zero-unread zeroes it" % ", ".join(
+                                 "%s %d sectors" % kv for kv in sorted(extra.items())))
     patch = encode(source, target)
     if apply(source, patch) != target:
         raise PatchError("the patch does not make the built Track 01")
@@ -600,11 +448,8 @@ def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=N
              "min_players": pub["min_players"], "players_per_saturn": pub["players_per_saturn"],
              "aether_ready": bool(ready), "aether_compat": compat if compat is not None else aether_compat(),
              "source": {"release": release(pub), "tracks": tracks},
-             "target": {"track01_md5": md5(target), "built_track01_md5": md5(built1), "bps": "patches/%s.bps" % disc,
-                        "bps_sha256": sha256(patch)},
+             "target": {"track01_md5": md5(target), "bps": "patches/%s.bps" % disc, "bps_sha256": sha256(patch)},
              "hardware": hardware}
-    if hardware == "proven":
-        entry["hardware_md5"] = md5(built1)     # the disc that ran: check refuses it unless it is the target
     if notes:
         entry["notes"] = notes
     doc = load_feed(feed)
@@ -636,17 +481,13 @@ def check(feed=None, patches=None, games=None, compat=None):
             out.append("%s: aether_compat %r is not sbhelper's %d" % (d, e.get("aether_compat"), compat))
         if e.get("hardware") not in ("proven", "untested"):
             out.append("%s: hardware %r" % (d, e.get("hardware")))
-        elif e["hardware"] == "proven" and e.get("hardware_md5") != e["target"]["track01_md5"]:
-            out.append("%s: proven on %s, but the patch makes %s: prove that disc, or say untested" % (
-                d, e.get("hardware_md5"), e["target"]["track01_md5"]))
         t1 = e["source"]["tracks"][0]
         if t1["track"] != 1 or t1["md5"] != pub["source"]["track01_md5"]:
             out.append("%s: source Track 01 %s is not games.json's %s" % (d, t1["md5"], pub["source"]["track01_md5"]))
         ok = {pub.get(k) for k in ("track01_md5", "track01_md5_aether", "track01_md5_probe")} - {None}
-        built = e["target"].get("built_track01_md5", e["target"]["track01_md5"])
-        if built not in ok:
-            out.append("%s: built Track 01 %s is no disc games.json publishes (a stale patch: run make again)" % (
-                d, built))
+        if e["target"]["track01_md5"] not in ok:
+            out.append("%s: target Track 01 %s is no disc games.json publishes (a stale patch: run make again)" % (
+                d, e["target"]["track01_md5"]))
         p = os.path.join(pdir, os.path.basename(e["target"]["bps"]))
         if e["target"]["bps"] != "patches/%s.bps" % d or not os.path.isfile(p):
             out.append("%s: no patch at %s" % (d, e["target"]["bps"]))

@@ -8,6 +8,7 @@ import json
 import os
 import random
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -17,6 +18,9 @@ _spec = importlib.util.spec_from_file_location("mkaether", os.environ.get("MKAET
                                                os.path.join(REPO, "mkaether.py"))
 mk = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mk)
+sys.path.insert(0, REPO)
+import mkdisc  # noqa: E402
+from mkcue import mode1_sector  # noqa: E402
 
 
 class Committed(unittest.TestCase):
@@ -166,41 +170,42 @@ def iso_track(xband_dat, n=40):
     user[22][:] = xband_dat[:2048]
     user[23][:] = xband_dat[2048:4096]
     user[24][:] = b"G" * 2048
-    return b"".join(mk.mode1_sector(i, bytes(u)) for i, u in enumerate(user))
+    return b"".join(mode1_sector(i, bytes(u)) for i, u in enumerate(user))
 
 
-class XbandFiles(Discs):
-    """Sega's XBAND OS files (XBAND/XBAND.DAT, DRAMDB.BIN, THEME) are never carried by a patch: the target's interface
-    sectors the retail disc does not have are zeroed (switchboard replaces XBAND OS), so the feed's target is that
-    disc, and built_track01_md5 is the disc mkonline.py made (what games.json publishes)."""
+class LibraryData(Discs):
+    """A disc laid out from retail gets Sega's XBAND/XBAND.DAT from lib/; mkdisc.py --zero-unread zeroes it, so the
+    built disc games.json publishes is the one the patch makes, and a disc still carrying it is refused."""
 
     def setUp(self):
         super().setUp()
         rnd = random.Random(9)
         self.t1 = iso_track(bytes(4096))
-        self.built1 = iso_track(bytes(rnd.getrandbits(8) for _ in range(4096)))   # Sega's XBAND.DAT
         self.retail = self.disc("retail2", "Game (USA)", self.t1, self.t2)
-        self.built = self.disc("built2", "SBGAME", self.built1, self.t2)
         self.games["discs"][0]["source"]["track01_md5"] = hashlib.md5(self.t1).hexdigest()
-        self.games["discs"][0]["track01_md5_aether"] = hashlib.md5(self.built1).hexdigest()
+        self.carrying = iso_track(bytes(rnd.getrandbits(8) for _ in range(4096)))
 
-    def test_the_xband_files_are_not_in_the_patch(self):
-        e = self.make()
-        with open(os.path.join(self.patches, "SBGAME.bps"), "rb") as f:
-            made = mk.apply(self.t1, f.read())
-        self.assertEqual(made, iso_track(bytes(4096)))                 # XBAND.DAT zeroed, the rest the built disc's
-        self.assertEqual(e["target"]["track01_md5"], hashlib.md5(made).hexdigest())
-        self.assertEqual(e["target"]["built_track01_md5"], hashlib.md5(self.built1).hexdigest())
-        self.assertEqual(self.check(), [])
+    def built_as(self, t1):
+        self.built = self.disc("built-%d" % len(os.listdir(self.d)), "SBGAME", t1, self.t2)
+        self.games["discs"][0]["track01_md5_aether"] = hashlib.md5(t1).hexdigest()
 
-    def test_proven_on_another_disc_than_the_patch_makes_is_refused(self):
-        """WH's probe disc ran on hardware as mkonline built it (XBAND OS files in); the patch makes the zeroed one. A
-        proven label names the md5 that ran, and check refuses it on a target that differs."""
+    def test_the_unread_sectors_are_the_library_data(self):
+        self.assertEqual(mkdisc.unread_sectors(self.carrying), {22: "XBAND/XBAND.DAT", 23: "XBAND/XBAND.DAT"})
+
+    def test_a_built_disc_carrying_library_data_is_refused(self):
+        self.built_as(self.carrying)
+        with self.assertRaises(mk.PatchError):
+            self.make()
+
+    def test_the_zeroed_disc_is_the_target(self):
+        zeroed = bytearray(self.carrying)
+        for lba in mkdisc.unread_sectors(self.carrying):
+            zeroed[lba * 2352:(lba + 1) * 2352] = mode1_sector(lba, bytes(2048))
+        self.built_as(bytes(zeroed))
         e = self.make(hardware="proven")
-        self.assertEqual(e["hardware_md5"], hashlib.md5(self.built1).hexdigest())
-        self.assertNotEqual(e["target"]["track01_md5"], e["hardware_md5"])
-        self.assertTrue(any("proven on" in b for b in self.check()), self.check())
-        self.assertEqual(self.make(hardware="untested")["hardware"], "untested")
+        with open(os.path.join(self.patches, "SBGAME.bps"), "rb") as f:
+            self.assertEqual(mk.apply(self.t1, f.read()), bytes(zeroed))
+        self.assertEqual(e["target"]["track01_md5"], hashlib.md5(zeroed).hexdigest())
         self.assertEqual(self.check(), [])
 
 

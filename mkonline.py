@@ -187,7 +187,8 @@ def make(name, cue, out, force=False):
                 *[e.format(lib=H2H_LIB) for e in extra])
             src = Path(tmp) / "p" / (name + ".cue")
         pin = ["--game-id", MATCH_IDS[name]] if name in MATCH_IDS and not PROBE else []
-        run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args, *pin)
+        zero = ["--zero-unread"] if patch and "--lib" in patch[2] else []     # laid out from retail with lib/'s files
+        run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args, *pin, *zero)
         made = next((Path(tmp) / "d").glob("* SWITCHBOARD.cue"))
         made.rename(made.with_name(name + ".cue"))
         dest.parent.mkdir(parents=True, exist_ok=True)

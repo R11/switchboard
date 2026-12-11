@@ -76,6 +76,84 @@ def find(track, dlba, dsize, name):
     raise SystemExit("not found on disc: %s" % name)
 
 
+# Library data only Sega's own front end reads; the switchboard replaces it, so a disc built from retail need not carry it.
+UNREAD = ("XBAND/XBAND.DAT", "XBAND/DRAMDB.BIN")
+UNREAD_DIRS = ("XBAND/THEME",)
+
+
+def _user(t, lba):
+    return bytes(t[lba * SECTOR + 16:lba * SECTOR + 16 + USER])
+
+
+def iso_extents(t):
+    """({path: (lba, size)} of every file, {every sector the volume uses}) of a Track 01's bytes."""
+    pvd = _user(t, 16)
+    if pvd[1:6] != b"CD001":
+        raise SystemExit("Track 01 is not ISO 9660")
+    used = set(range(16))
+    lba = 16
+    while lba < len(t) // SECTOR:
+        used.add(lba)
+        if _user(t, lba)[0] == 255:
+            break
+        lba += 1
+    pt_size = struct.unpack_from("<I", pvd, 132)[0]
+    for at, fmt in ((140, "<I"), (144, "<I"), (148, ">I"), (152, ">I")):
+        p = struct.unpack_from(fmt, pvd, at)[0]
+        if p:
+            used.update(range(p, p + -(-pt_size // USER)))
+    files = {}
+
+    def walk(lba, size, path, depth):
+        if depth > 16:
+            return
+        used.update(range(lba, lba + -(-size // USER)))
+        raw = b"".join(_user(t, lba + k) for k in range(-(-size // USER)))[:size]
+        i = 0
+        while i < len(raw):
+            n = raw[i]
+            if n == 0:
+                i = (i // USER + 1) * USER
+                continue
+            e = raw[i:i + n]
+            i += n
+            name = e[33:33 + e[32]]
+            if name in (b"\x00", b"\x01") or n < 34:
+                continue
+            name = name.decode("latin-1").split(";")[0].upper()
+            el, es = struct.unpack_from("<I", e, 2)[0], struct.unpack_from("<I", e, 10)[0]
+            if e[25] & 2:
+                walk(el, es, path + name + "/", depth + 1)
+            else:
+                files[path + name] = (el, es)
+                used.update(range(el, el + -(-es // USER)))
+
+    walk(struct.unpack_from("<I", pvd, 158)[0], struct.unpack_from("<I", pvd, 166)[0], "", 0)
+    return files, used
+
+
+def unread_sectors(t):
+    """{lba: what} of the sectors nothing on a switchboard disc reads: UNREAD's files and the old XBAND.BIN contents
+    left past its record, never a sector another file also names (mkbomb.py moves H2HLIBUS.BIN into a THEME file)."""
+    files, used = iso_extents(t)
+    out, other = {}, set()
+    for path, (lba, size) in files.items():
+        mine = range(lba, lba + -(-size // USER))
+        if path in UNREAD or any(path.startswith(d) for d in UNREAD_DIRS):
+            out.update((k, path) for k in mine)
+        else:
+            other.update(mine)
+    for k in other:
+        out.pop(k, None)
+    if "XBAND/XBAND.BIN" in files:
+        lba, size = files["XBAND/XBAND.BIN"]
+        k = lba + -(-size // USER)
+        while k < len(t) // SECTOR and k not in used:
+            out.setdefault(k, "(past XBAND.BIN)")
+            k += 1
+    return out
+
+
 def cstr(b):
     return b.split(b"\x00", 1)[0].decode("ascii")
 
@@ -219,6 +297,8 @@ def main():
     ap.add_argument("--image", default=str(HERE / "build" / "switchboard.bin"))
     ap.add_argument("--mailbox", help="hex address where a lockstep launch leaves START's seed for the game's hook "
                                       "(default 06005FFC; the session seed goes in the word before it)")
+    ap.add_argument("--zero-unread", action="store_true", help="zero the sectors nothing reads (unread_sectors): for a "
+                                                                  "disc laid out from retail with lib/'s files")
     ap.add_argument("--save", help="NAME:ADDR:MAX (hex): a lockstep session shares the host's backup RAM save NAME; "
                                    "the switchboard leaves it at ADDR for the game's hook, at most MAX data bytes "
                                    "(needs --mailbox)")
@@ -307,6 +387,13 @@ def main():
     sec[xb_rec_off + 10:xb_rec_off + 18] = struct.pack("<I", len(blob)) + struct.pack(">I", len(blob))
     t1.write_user(xb_rec_sector, bytes(sec))
 
+    zeroed = 0
+    if a.zero_unread:
+        for lba in sorted(unread_sectors(t1.data)):
+            if any(t1.user(lba)):
+                t1.write_user(lba, bytes(USER))
+                zeroed += 1
+
     out = Path(a.outdir)
     out.mkdir(parents=True, exist_ok=True)
     stem = src_cue.stem + " SWITCHBOARD"
@@ -332,6 +419,8 @@ def main():
         print("save     %s" % a.save)
     print("files    %s %d B, %s %d B, FLD_KNL.BIN %d B" % (lib_name, len(lib), ip_name, len(ip), len(fld)))
     print("XBAND.BIN lba %d: %d -> %d bytes" % (xb_lba, xb_size, len(blob)))
+    if a.zero_unread:
+        print("zeroed   %d sectors nothing reads" % zeroed)
     print("wrote    %s" % (out / (stem + ".cue")))
     print("track01  md5 %s" % hashlib.md5(t1.data).hexdigest())
 
