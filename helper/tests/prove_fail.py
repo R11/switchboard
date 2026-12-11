@@ -19,8 +19,15 @@ LTC = os.path.join(REPO, "linktest", "lt.c")
 LAB = {n: os.path.join(REPO, "linktest", n + ".c") for n in ("lab", "labsd", "labprobe", "labseat", "labwire")}
 SATRET = os.path.join(REPO, "satret.c")
 IGRKEEP = os.path.join(REPO, "igrkeep.c")
+SBDTE = os.path.join(REPO, "sbdte.c")
 
 MUTATIONS = [
+    (SBDTE, "dte: second try at the same divisor", "for (int i = 0; i < 2; i++, d = sb_dte_other(d))",
+     "for (int i = 0; i < 2; i++)"),
+    (SBDTE, "dte: any digit accepted", "(c == '4' || c == '8')", "(c >= '0')"),
+    (SBDTE, "dte: CD-ROM mode not restored",
+     "    satc_cd_mode();                         /* R11 Q2", "    /* R11 Q2"),
+    (SBDTE, "dte: a call that ended is tried again", "        if (r < 0) return 0;\n", ""),
     (PY, "switch: no stop frame", "        self.relay.hold = f if self.relay.hold is None else min(self.relay.hold, f)\n", ""),
     (PY, "switch: no run in LS_IN", "                self.runs[seat] = -1 if run == 0xFFFFFFFF else run", "                pass"),
     (PY, "switch: no reset sent", "            for _ in range(3):\n                self.deliver(ls_reset())", "            pass"),
@@ -934,6 +941,7 @@ LAB_ENV = {LW: "LABWIRE_UNDER_TEST", NLC: "NLC_UNDER_TEST", LTC: "LTC_UNDER_TEST
 LAB_ENV.update({v: "LABC_UNDER_TEST" for v in LAB.values()})
 LAB_ENV[SATRET] = "SATRET_UNDER_TEST"
 LAB_ENV[IGRKEEP] = "IGRKEEP_UNDER_TEST"
+LAB_ENV[SBDTE] = "SBDTE_UNDER_TEST"
 
 
 def main():
@@ -955,7 +963,9 @@ def main():
             env[dict({PY: "SBHELPER_UNDER_TEST", C: "SBFRAME_UNDER_TEST", SBC: "SBC_UNDER_TEST"}, **LAB_ENV)[path]] = dst
             mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e", "test_lockstep", "test_rooms"],
                     C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}.get(path, ["test_lab"])
-            if what.startswith("switch:"):
+            if what.startswith("dte:"):
+                mods = ["test_dte"]
+            elif what.startswith("switch:"):
                 mods = ["test_switch"]
             elif what.startswith("ls:"):
                 mods = ["test_lockstep"]
