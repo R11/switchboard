@@ -386,6 +386,8 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
 ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 7}
+# how long the host waits for a seat's first run, for a game whose intro runs past LS_NO_SHOW_S (keyed as above)
+ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}     # its ~2 minute intro movie plays unless its player presses Start
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
                  0xFE60B651: "DIE HARD ARCADE 2P", 0xF3088D4F: "DEATH TANK ZWEI", 0x5AD43FB7: "WINTER HEAT 4P"}
@@ -3119,6 +3121,7 @@ class LsRelay:
         self.arrived = {}               # pad frame -> when each source's pad for it came in
         self.leads = {}                 # pad frame bundled -> each source's lead, s, on the last played pad in
         self.dead = set()               # sources given up on (they never hold a frame)
+        self.no_show = LS_NO_SHOW_S     # the session game's wait for a source's first run (game_no_show_s)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
         self.hashes = {}                # frame -> {source: hash}
         self.consoles = set()           # sources a game console plays: they send state hashes
@@ -3333,9 +3336,9 @@ class LsRelay:
         return gone
 
     def check_no_show(self, own):
-        """Sources newly given up on before bundle 0: no pad for their first run LS_NO_SHOW_S into the session while
+        """Sources newly given up on before bundle 0: no pad for their first run self.no_show into the session while
         another seat's is in (a game that never booted). Never once bundle 0 is out, and never our own."""
-        if self.lined_up or self.clock() - self.t_start < LS_NO_SHOW_S:
+        if self.lined_up or self.clock() - self.t_start < self.no_show:
             return []
         gone = self.missing()
         if len(gone) == len(self._played()):
@@ -4582,6 +4585,8 @@ class Lockstep:
         if self.L.lag_probe:
             self.probe = LagProbe(self.L.lag_probe, width)
         self.relay = LsRelay(seats, delay, self.L.clock, width, len(self.srcs)) if self.host else None
+        if self.relay is not None:
+            self.relay.no_show = self.no_show_s()
         if edge:
             now = self.L.clock()
             self.edge = EdgeSession(src, seats, delay, host=self.host, host_seat=host_seat, width=width, now=now)
@@ -4654,6 +4659,11 @@ class Lockstep:
         log.info("lockstep %08X: our Saturn said GO", self.sid)
         self.L.set_local(where=W_PLAYING, partner=self.host_hid if not self.host else self.L.hid)
         return True
+
+    def no_show_s(self):
+        """The session game's wait for a seat's first run (game_no_show_s), by the room's title when it plays it."""
+        r = self.L.rooms.room()
+        return game_no_show_s(r.title if r is not None and r.game == self.game else "", self.game)
 
     def _boot_check(self, now):
         """Our Saturn said GO LS_BOOT_RETRY_S ago and its game has sent no run: load its disc again, once."""
@@ -5219,7 +5229,7 @@ class Lockstep:
                          "unknown" if budgets[s] is None else "%.0f ms" % (budgets[s] * 1000))
         for s in range(e.seats):
             heard = e.heard.get(s)
-            if s == e.seat or e.gone(s) or now - (e.t0 + LS_NO_SHOW_S if heard is None else heard) < LS_LOST_S:
+            if s == e.seat or e.gone(s) or now - (e.t0 + self.no_show_s() if heard is None else heard) < LS_LOST_S:
                 continue
             x = e.drop(s)
             name = self._src_name(s)
@@ -5732,7 +5742,7 @@ class Lockstep:
         if self.sid is None:
             return
         # After the boot retry the console reloads or is reset and calls back: wait as long as the host's no-show rule.
-        since, limit = (self.t0, LS_PENDING_S) if self.boot_retry is None else (self.boot_retry, LS_NO_SHOW_S)
+        since, limit = (self.t0, LS_PENDING_S) if self.boot_retry is None else (self.boot_retry, self.no_show_s())
         if self.pending and now - since >= limit:
             self.end("our Saturn did not take the START in %.0f s" % limit)
             return
@@ -5767,7 +5777,7 @@ class Lockstep:
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
             for src in self.relay.check_no_show(self.src):
-                self.seat_left(src, "no pad for its first run in %.0f s" % LS_NO_SHOW_S,
+                self.seat_left(src, "no pad for its first run in %.0f s" % self.relay.no_show,
                                ("%s didn't load - playing on without them", "%s didn't load: playing on"))
             self._adapt_delay()
             self._emit()
@@ -5875,6 +5885,12 @@ def game_fixed_delay(title, game=0):
     """The input delay this game always plays at, or None: the room's delay mode decides."""
     g = _room_game(title, game)
     return ROOM_FIXED_DELAY.get(g[0]) if g else None
+
+
+def game_no_show_s(title, game=0):
+    """How long the host waits for a seat's first run in this game before it plays as an idle pad."""
+    g = _room_game(title, game)
+    return ROOM_NO_SHOW_S.get(g[0], LS_NO_SHOW_S) if g else LS_NO_SHOW_S
 
 
 class Room:
