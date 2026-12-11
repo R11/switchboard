@@ -18,7 +18,8 @@ Track 01 sizes; the source Track 01 md5 is games.json's for that disc; the targe
 for it (track01_md5, track01_md5_aether or track01_md5_probe); aether_compat is sbhelper's; the match id and seats are
 games.json's. So a disc rebuilt without its patch, or a patch for a disc that is no longer published, fails.
 
-The BPS writer and reader are the Aether Card Manager's (tools/omsat/mkpatches.py, Bps.cs), ported unchanged.
+The BPS reader is the Aether Card Manager's (Bps.cs); the writer is its tools/omsat/mkpatches.py plus a match of moved
+source bytes (_literal), so the patches stay standard BPS.
 """
 from __future__ import annotations
 
@@ -124,7 +125,46 @@ class _Ops:
         self.o += n
 
 
-def _diff_into(ops: _Ops, t, t0: int, n: int, s, s0: int | None, tprev_zero: bool):
+BLOCK = 64
+
+
+def _bkey(b) -> bytes:
+    return hashlib.blake2b(b, digest_size=8).digest()
+
+
+def _blocks(source) -> dict:
+    """The source's user data in 64-byte blocks at 64-byte offsets, by content (uniform blocks left out)."""
+    out: dict = {}
+    for k in range(len(source) // SECTOR):
+        for at in range(k * SECTOR + 16, k * SECTOR + 16 + USER, BLOCK):
+            b = source[at:at + BLOCK]
+            if b.count(b[0]) != BLOCK:
+                out.setdefault(_bkey(b), at)
+    return out
+
+
+def _literal(ops: _Ops, t, a: int, b: int, s, blocks):
+    """t[a:b] from the patch, except runs the source holds anywhere (a 64-byte block of it, extended), which are
+    copied: so a file the source has, moved or embedded, is not carried as data."""
+    i = lit = a
+    while blocks is not None and i + BLOCK <= b:
+        so = blocks.get(_bkey(t[i:i + BLOCK]))
+        if so is None or s[so:so + BLOCK] != t[i:i + BLOCK]:
+            i += 1
+            continue
+        x, y = i, so
+        while x > lit and y > 0 and t[x - 1] == s[y - 1]:
+            x, y = x - 1, y - 1
+        e, z = i + BLOCK, so + BLOCK
+        while e < b and z < len(s) and t[e] == s[z]:
+            e, z = e + 1, z + 1
+        ops.literal(bytes(t[lit:x]))
+        ops.source(y, e - x)
+        i = lit = e
+    ops.literal(bytes(t[lit:b]))
+
+
+def _diff_into(ops: _Ops, t, t0: int, n: int, s, s0: int | None, tprev_zero: bool, blocks=None):
     """t[t0:t0+n] against s[s0:s0+n] (None: nothing to compare): equal runs of 8 bytes or more are copied, zero runs of
     16 or more repeated, the rest read from the patch."""
     i = 0
@@ -135,7 +175,7 @@ def _diff_into(ops: _Ops, t, t0: int, n: int, s, s0: int | None, tprev_zero: boo
             while j < n and t[t0 + j] == s[s0 + j]:
                 j += 1
             if j - i >= 8:
-                ops.literal(bytes(t[t0 + lit_from:t0 + i]))
+                _literal(ops, t, t0 + lit_from, t0 + i, s, blocks)
                 ops.source(s0 + i, j - i)
                 i = lit_from = j
                 continue
@@ -146,7 +186,7 @@ def _diff_into(ops: _Ops, t, t0: int, n: int, s, s0: int | None, tprev_zero: boo
             while j < n and t[t0 + j] == 0:
                 j += 1
             if j - i >= 16:
-                ops.literal(bytes(t[t0 + lit_from:t0 + i]))
+                _literal(ops, t, t0 + lit_from, t0 + i, s, blocks)
                 before = t[t0 + i - 1] == 0 if t0 + i > 0 else False
                 ops.zeros(j - i, before)
                 i = lit_from = j
@@ -154,7 +194,7 @@ def _diff_into(ops: _Ops, t, t0: int, n: int, s, s0: int | None, tprev_zero: boo
             i = j
             continue
         i += 1
-    ops.literal(bytes(t[t0 + lit_from:t0 + n]))
+    _literal(ops, t, t0 + lit_from, t0 + n, s, blocks)
 
 
 def _key(user) -> bytes:
@@ -165,6 +205,7 @@ def encode(source: bytes, target: bytes, metadata: bytes = b"") -> bytes:
     index: dict[bytes, int] = {}
     for k in range(len(source) // SECTOR):
         index.setdefault(_key(source[k * SECTOR + 16:k * SECTOR + 16 + USER]), k)
+    blocks = _blocks(source)
     ops = _Ops()
     zero = bytes(SECTOR)
     o = 0
@@ -181,7 +222,7 @@ def encode(source: bytes, target: bytes, metadata: bytes = b"") -> bytes:
                 k = index.get(_key(target[o + 16:o + 16 + USER]))
                 if k is not None and source[k * SECTOR + 16:k * SECTOR + 16 + USER] == target[o + 16:o + 16 + USER]:
                     ref = k * SECTOR
-            _diff_into(ops, target, o, n, source, ref, o > 0 and target[o - 1] == 0)
+            _diff_into(ops, target, o, n, source, ref, o > 0 and target[o - 1] == 0, blocks)
         o += n
     assert ops.o == len(target)
 

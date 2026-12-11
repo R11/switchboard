@@ -93,6 +93,13 @@ class Make(Discs):
             self.assertEqual(json.load(f)["games"], [e])
         self.assertEqual(self.check(), [])
 
+    def test_source_bytes_moved_off_their_sector_are_copied_not_carried(self):
+        built = bytearray(self.t1)
+        built[2352 * 30 + 19:2352 * 30 + 19 + 1500] = self.t1[2352 * 5 + 116:2352 * 5 + 116 + 1500]
+        p = mk.encode(self.t1, bytes(built))
+        self.assertEqual(mk.apply(self.t1, p), bytes(built))
+        self.assertNotIn(self.t1[2352 * 5 + 300:2352 * 5 + 364], p)
+
     def test_deterministic_and_replaced_not_duplicated(self):
         self.make()
         with open(self.feed, "rb") as f:
