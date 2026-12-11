@@ -386,8 +386,9 @@ class Split(Lobby):
 
     def test_helpers_that_join_in_one_tick_are_one_lobby(self):
         """The cold start, by the measured rules alone (no wall): helpers whose looks and heal looks fall in the same
-        tick pop their own entries (FIFO, oldest first), the heal ends on "nobody", and nothing looks again until the
-        refresh. Which seeds split is chance; none may."""
+        tick pop their own entries. The heal ladder merges most such starts within MERGE_S, not all: over seeds 0-99
+        for 2, 3 and 6 helpers, 291 of 300 merged within 120 s and every one by 348 s (main: about half over 120 s, the
+        rest at the 300-420 s refresh). These seeds (0-9) are pinned, each within 120 s."""
         split = []
         for n in (2, 3, 6):
             for seed in range(10):
@@ -646,6 +647,21 @@ class OneNat(Lobby):
         self.assertIn("%s:%d" % taken, line[0])
         self.assertIn("X", line[0].split("ignored", 1)[1])
         self.assertEqual(v.vouched, [])
+
+    def test_a_reintroduction_of_the_same_helper_says_nothing(self):
+        """The drop line names a different helper only: one introduced again at its own address (its name, or its shown
+        name with a -suffix) is not two helpers behind one address."""
+        v = self.make("V", hid=0x30, pub=self.HOME, lan="10.0.0.60")
+        x = self.make("X", hid=1, pub="73.12.4.9", lan="192.168.1.5")
+        self.until(lambda: self.meshed([v, x]), 40, "V and X linked")
+        taken = v.peers[x.hid].addr
+        for shown in ("X", "X-01"):
+            about = types.SimpleNamespace(addr=taken, name=shown, hid=x.hid, ext_port=taken[1], state="linked")
+            with self.assertLogs(sb.log, "INFO") as got:
+                x._send_intro(x.peers[v.hid], about, os.urandom(sb.TOKEN_LEN))
+                self.advance(1.0)
+                sb.log.info("end")
+            self.assertFalse([m for m in got.output if "ignored" in m and "already" in m], (shown, got.output))
 
     def test_a_pair_that_never_links_stops_broadcasting(self):
         v = self.make("V", hid=0x30, pub=self.HOME, lan="10.0.0.60")

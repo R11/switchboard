@@ -1897,7 +1897,9 @@ class Links:
         owner = next((q for q in self.peers.values() if q.addr == addr and q.state == "linked"), None)
         if owner is not None:
             key = ("intro of " + _ascii(name), addr)        # two helpers behind one public address on one port
-            if owner.name != name and now - self.refused.get(key, -1e9) > 300.0:     # (#20 item 19); re-sent: once
+            shown = _ascii(name).upper()
+            same = owner.name and (shown == owner.name.upper() or shown.startswith(owner.name.upper() + "-"))
+            if not same and now - self.refused.get(key, -1e9) > 300.0:           # re-sent: once
                 self.refused[key] = now
                 log.info("introduction of %s at %s:%d ignored: that address is already %s's (two helpers behind one "
                          "public address on one UDP port? give one its own --udp-port and forward it)",
@@ -2704,16 +2706,8 @@ class Links:
         self.cands = [c for c in self.cands if not (c.lobby and (c.addr == p.addr or (c.lan_target and
                                                                                       c.lan_target == p.ext_port)))]
         if self.phase == "look" and self.look_cand is not None:
-            if self.look_kind == "heal" and self._in_clique(p):
-                self.look_cand, self.look_next = None, self.clock()   # one of ours: a heal looks past its clique
-                return
             self.look_out = True
             self._end_look()
-
-    def _in_clique(self, p):
-        """p (just linked) was already in our clique: a member of a lobby peer we were linked to before it."""
-        return any(q.hid != p.hid and q.state == "linked" and q.members is not None and p.hid in q.members
-                   for q in self.peers.values())
 
     def _lobby_tick(self, now):
         if self.ls and self.ls.active:
