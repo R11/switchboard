@@ -26,7 +26,7 @@ MUTATIONS = [
      "for (int i = 0; i < 2; i++)"),
     (SBDTE, "dte: any digit accepted", "(c == '4' || c == '8')", "(c >= '0')"),
     (SBDTE, "dte: CD-ROM mode not restored",
-     "    satc_cd_mode();                         /* R11 Q2", "    /* R11 Q2"),
+     "    satc_cd_mode();                         /* before", "    /* before"),
     (SBDTE, "dte: a call that ended is tried again", "        if (r < 0) return 0;\n", ""),
     (PY, "switch: no stop frame", "        self.relay.hold = f if self.relay.hold is None else min(self.relay.hold, f)\n", ""),
     (PY, "switch: no run in LS_IN", "                self.runs[seat] = -1 if run == 0xFFFFFFFF else run", "                pass"),

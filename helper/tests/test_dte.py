@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""sbdte.c on the host (#20, per-console divisor): the dte= hint Aether writes to /aether/ONLINE.INI before it dials,
-the other divisor, the re-attach policy (the hint, then the other divisor), the SBDTE line, and the card read (Satiator
-API mode, read, close, back to CD-ROM mode). /usr/bin/python3 -m unittest -v test_dte"""
+"""sbdte.c on the host: the dte= hint, the re-attach policy, the SBDTE line and the card read.
+/usr/bin/python3 -m unittest -v test_dte"""
 import os
 import shutil
 import subprocess

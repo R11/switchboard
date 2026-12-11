@@ -2,7 +2,7 @@
 #include "sbdte.h"
 #include "satcmd.h"
 
-#define SB_DTE_MAX 96u                      /* the whole of Aether's file (54 B) and room to grow */
+#define SB_DTE_MAX 96u
 
 uint16_t sb_dte_parse(const char *t, int n)
 {
@@ -59,10 +59,10 @@ int sb_dte_line(char *out, const sb_dte_t *d, uint16_t pre_fields)
 }
 
 void sb_dte_read(sb_dte_t *d)
-{   /* labsd.c card_facts' calls (hardware-proven from a disc Aether booted): API mode, read, close, CD-ROM mode */
+{
     uint32_t w[SB_DTE_MAX / 4u], h = 0, got = 0;
     d->div = SB_DTE_DEFAULT; d->src = SB_DTE_SRC_NOSAT; d->tries = 0;
-    if (!satc_api()) return;                /* no Satiator: satc_api put the CD block back in CD-ROM mode itself */
+    if (!satc_api()) return;                /* satc_api left the CD block in CD-ROM mode */
     d->src = SB_DTE_SRC_NOFILE;
     if (!satc_str_call(0xA0, SB_DTE_INI, 0x01 /* FA_READ */, &h)) {
         uint8_t fd = (uint8_t)h;
@@ -73,5 +73,5 @@ void sb_dte_read(sb_dte_t *d)
         } else d->src = SB_DTE_SRC_BAD;
         (void)satc_call(0xA1, fd, 0, 0, 0);
     }
-    satc_cd_mode();                         /* R11 Q2: back to CD-ROM mode before anything reads the game's files */
+    satc_cd_mode();                         /* before anything reads the game's files */
 }
