@@ -14,9 +14,8 @@ enum { SB_DTE_SRC_DEFAULT = 'D', SB_DTE_SRC_FILE = 'F', SB_DTE_SRC_NOFILE = 'N',
 typedef struct { uint16_t div; char src; uint8_t tries; } sb_dte_t;
 
 uint16_t sb_dte_parse(const char *t, int n);              /* 4 or 8; 0: no dte= line, or another value */
-uint16_t sb_dte_other(uint16_t div);
-/* The UART is open at the hint. hello(): 1 answered, 0 not, -1 the call ended. Returns the winning try (1, 2) or 0;
- * *used is the divisor last tried. */
+/* The UART is open at the hint. Try 2 is always at SB_DTE_DEFAULT: never a faster rate than the hint names.
+ * hello(): 1 answered, 0 not, -1 the call ended. Returns the winning try (1, 2) or 0; *used: the divisor last tried. */
 int sb_dte_reattach(uint16_t hint, bool (*open_at)(uint16_t), int (*hello)(void), uint16_t *used);
 /* "SBDTE <div> <src> <tries> <pre> <sum>\r\n", sum: the bytes before its space mod 256 in hex. Returns its length. */
 int sb_dte_line(char *out, const sb_dte_t *d, uint16_t pre_fields);

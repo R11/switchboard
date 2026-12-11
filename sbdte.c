@@ -16,14 +16,15 @@ uint16_t sb_dte_parse(const char *t, int n)
     return 0;
 }
 
-uint16_t sb_dte_other(uint16_t div) { return div == SB_DTE_FAST ? SB_DTE_DEFAULT : SB_DTE_FAST; }
-
 int sb_dte_reattach(uint16_t hint, bool (*open_at)(uint16_t), int (*hello)(void), uint16_t *used)
 {
     uint16_t d = hint == SB_DTE_FAST ? SB_DTE_FAST : SB_DTE_DEFAULT;
-    for (int i = 0; i < 2; i++, d = sb_dte_other(d)) {
+    for (int i = 0; i < 2; i++) {
+        if (i && d != SB_DTE_DEFAULT) {
+            *used = d = SB_DTE_DEFAULT;
+            if (!open_at(d)) return 0;
+        }
         *used = d;
-        if (i && !open_at(d)) return 0;
         int r = hello();
         if (r > 0) return i + 1;
         if (r < 0) return 0;

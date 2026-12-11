@@ -41,27 +41,31 @@ class Pure(Dte):
         for text, want in cases.items():
             self.assertEqual(self.run_("parse", text.encode().hex() or "-"), str(want), repr(text))
 
-    def test_other(self):
-        self.assertEqual(self.run_("other", 4), "8")
-        self.assertEqual(self.run_("other", 8), "4")
-
     def test_reattach_hint_right_is_one_try_no_reopen(self):
         self.assertEqual(self.run_("reattach", 8, 8), "tries 1 used 8 opens -")
         self.assertEqual(self.run_("reattach", 4, 4), "tries 1 used 4 opens -")
 
-    def test_reattach_second_try_uses_the_other_divisor(self):
-        self.assertEqual(self.run_("reattach", 8, 4), "tries 2 used 4 opens 4")
+    def test_a_fast_hint_falls_back_to_the_default(self):
         self.assertEqual(self.run_("reattach", 4, 8), "tries 2 used 8 opens 8")
+
+    def test_the_default_never_tries_a_faster_rate(self):
+        self.assertEqual(self.run_("reattach", 8, 4), "tries 0 used 8 opens -")
+
+    def test_the_default_retries_at_the_default(self):
+        self.assertEqual(self.run_("reattach_slow", 8, 8), "tries 2 used 8 opens -")
+        self.assertEqual(self.run_("reattach_slow", 4, 4), "tries 0 used 8 opens 8")
 
     def test_reattach_a_bad_hint_is_the_default(self):
         self.assertEqual(self.run_("reattach", 0, 8), "tries 1 used 8 opens -")
-        self.assertEqual(self.run_("reattach", 6, 4), "tries 2 used 4 opens 4")
+        self.assertEqual(self.run_("reattach", 6, 4), "tries 0 used 8 opens -")
 
     def test_reattach_call_ended_is_not_retried(self):
         self.assertEqual(self.run_("reattach_ended", 8, 4), "tries 0 used 8 opens -")
+        self.assertEqual(self.run_("reattach_ended", 4, 8), "tries 0 used 4 opens -")
 
     def test_reattach_no_helper_at_either_rate(self):
-        self.assertEqual(self.run_("reattach", 8, 0), "tries 0 used 4 opens 4")
+        self.assertEqual(self.run_("reattach", 4, 0), "tries 0 used 8 opens 8")
+        self.assertEqual(self.run_("reattach", 8, 0), "tries 0 used 8 opens -")
 
     def test_line(self):
         line = self.run_("line", 4, "F", 1, 12)

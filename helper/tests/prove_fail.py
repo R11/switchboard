@@ -22,8 +22,9 @@ IGRKEEP = os.path.join(REPO, "igrkeep.c")
 SBDTE = os.path.join(REPO, "sbdte.c")
 
 MUTATIONS = [
-    (SBDTE, "dte: second try at the same divisor", "for (int i = 0; i < 2; i++, d = sb_dte_other(d))",
-     "for (int i = 0; i < 2; i++)"),
+    (SBDTE, "dte: no fall back from a fast hint", "        if (i && d != SB_DTE_DEFAULT) {", "        if (0) {"),
+    (SBDTE, "dte: the second try at the other divisor", "        if (i && d != SB_DTE_DEFAULT) {\n            *used = d = SB_DTE_DEFAULT;",
+     "        if (i) {\n            *used = d = d == SB_DTE_FAST ? SB_DTE_DEFAULT : SB_DTE_FAST;"),
     (SBDTE, "dte: any digit accepted", "(c == '4' || c == '8')", "(c >= '0')"),
     (SBDTE, "dte: CD-ROM mode not restored",
      "    satc_cd_mode();                         /* before", "    /* before"),

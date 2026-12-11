@@ -7,7 +7,7 @@
 #include "satcmd.h"
 
 static uint16_t s_lock, s_cur;
-static int s_ended;
+static int s_ended, s_slow;
 static char s_opens[32] = "";
 
 static bool fake_open(uint16_t d)
@@ -20,6 +20,7 @@ static bool fake_open(uint16_t d)
 static int fake_hello(void)
 {
     if (s_ended) return -1;
+    if (s_slow) { s_slow--; return 0; }
     return s_lock && s_cur == s_lock ? 1 : 0;
 }
 
@@ -63,13 +64,13 @@ int main(int argc, char **argv)
         char t[256];
         int n = unhex(argv[2], t);
         printf("%u\n", (unsigned)sb_dte_parse(t, n));
-    } else if (argc >= 3 && !strcmp(argv[1], "other")) {
-        printf("%u\n", (unsigned)sb_dte_other((uint16_t)atoi(argv[2])));
-    } else if (argc >= 4 && (!strcmp(argv[1], "reattach") || !strcmp(argv[1], "reattach_ended"))) {
+    } else if (argc >= 4 && (!strcmp(argv[1], "reattach") || !strcmp(argv[1], "reattach_ended") ||
+                             !strcmp(argv[1], "reattach_slow"))) {
         uint16_t used = 0, hint = (uint16_t)atoi(argv[2]);
         int t;
         s_lock = (uint16_t)atoi(argv[3]);
         s_ended = !strcmp(argv[1], "reattach_ended");
+        s_slow = !strcmp(argv[1], "reattach_slow");
         s_cur = hint == SB_DTE_FAST ? SB_DTE_FAST : SB_DTE_DEFAULT;
         t = sb_dte_reattach(hint, fake_open, fake_hello, &used);
         printf("tries %d used %u opens %s\n", t, (unsigned)used, s_opens[0] ? s_opens : "-");
