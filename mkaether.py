@@ -2,6 +2,7 @@
 """mkaether.py: the Aether Card Manager's game feed (#20, the patch feed: aether/games.json and aether/patches/<DISC>.bps).
 
     python3 mkaether.py make DISC RETAIL.cue BUILT.cue --hardware proven|untested [--not-ready] [--notes TEXT]
+                             [--version vN.N --changes TEXT]   (needed when the disc changed; asked on a terminal)
     python3 mkaether.py source DISC RETAIL.cue    the entry's source.product and source.region from the retail IP.BIN
     python3 mkaether.py ready                     every entry's aether_ready from AETHER_READY
     python3 mkaether.py check                     every entry against its patch, games.json and sbhelper (also a test)
@@ -12,13 +13,15 @@ none of Sega's library data the retail disc lacks (mkdisc.py --zero-unread zeroe
 Redump Track 01 goes to aether/patches/<DISC>.bps, applied back and compared before it is kept, and the entry to
 aether/games.json (replaced if there): disc, title, match_id, seats, min_players, players_per_saturn (games.json's),
 aether_ready (AETHER_READY), aether_compat (helper/sbhelper.py AETHER_COMPAT), source {release (games.json's source
-image), product and region (the retail IP.BIN's product number and area codes), tracks: [{track, md5, size}]}, target {track01_md5 (the built disc's), bps, bps_sha256}, hardware (proven | untested), notes.
+image), product and region (the retail IP.BIN's product number and area codes), tracks: [{track, md5, size}]}, target {track01_md5 (the built disc's), bps, bps_sha256}, hardware (proven | untested), notes, version and changes (mandatory: a new entry is v0.1,
+"Initial Release"; a changed disc needs a higher version and what changed).
 Deterministic: the same discs make the same files.
 
 check: for each entry, the patch is there with its sha256 and its BPS header says the listed source Track 01 size;
 the source Track 01 md5 is games.json's for that disc; the target Track 01 md5 is one games.json lists for it
 (track01_md5, track01_md5_aether or track01_md5_probe); aether_compat is sbhelper's; the match id and seats are
-games.json's; aether_ready is true exactly for AETHER_READY; source.product and source.region are there. So a disc rebuilt without its patch, or a patch for a disc that is no longer published, fails.
+games.json's; aether_ready is true exactly for AETHER_READY; source.product and source.region are there; version and changes are there,
+and an entry whose target md5 differs from the committed feed's (git HEAD) has a higher version. So a disc rebuilt without its patch, or a patch for a disc that is no longer published, fails.
 
 The BPS reader is the Aether Card Manager's (Bps.cs); the writer is its tools/omsat/mkpatches.py plus a match of moved
 source bytes (_literal), so the patches stay standard BPS.
@@ -31,6 +34,7 @@ import json
 import os
 import re
 import struct
+import subprocess
 import sys
 import zlib
 
@@ -45,7 +49,18 @@ FORMAT = 1
 AREAS = "JTUBKAEL"
 
 # The discs the Card Manager offers. Ready means the user has passed it; SBMEGA waits on a verified dump.
-AETHER_READY = frozenset({"SBBOMB", "SBDHL", "SBWH4"})
+AETHER_READY = frozenset({"SBBOMB", "SBDHL", "SBWH4", "SBGH"})
+FIRST_VERSION, FIRST_CHANGES = "v0.1", "Initial Release"     # a new entry's version and changes (both mandatory)
+VERSION_RE = re.compile(r"^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
+
+
+def version_key(v):
+    m = VERSION_RE.match(v or "")
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def _tty_ask(prompt):
+    return input(prompt) if sys.stdin.isatty() else None
 
 
 class PatchError(Exception):
@@ -433,8 +448,10 @@ def release(pub):
 
 
 def make(disc, retail, built, hardware, ready=None, notes="", games=None, feed=None, patches=None, compat=None,
-         ready_set=AETHER_READY):
-    """The entry and patch for one disc; returns the entry. ready None: in ready_set."""
+         ready_set=AETHER_READY, version=None, changes=None, ask=_tty_ask):
+    """The entry and patch for one disc; returns the entry. ready None: in ready_set. A new entry is FIRST_VERSION /
+    FIRST_CHANGES (unless given); an entry whose target md5 changes needs a higher version and its changes: given, or
+    asked (ask(prompt), on a terminal), else PatchError; an unchanged one keeps its own."""
     if hardware not in ("proven", "untested"):
         raise PatchError("hardware is proven or untested")
     games = games if games is not None else sb_games()
@@ -470,9 +487,29 @@ def make(disc, retail, built, hardware, ready=None, notes="", games=None, feed=N
              "source": {"release": release(pub), "product": product, "region": region, "tracks": tracks},
              "target": {"track01_md5": md5(target), "bps": "patches/%s.bps" % disc, "bps_sha256": sha256(patch)},
              "hardware": hardware}
+    doc = load_feed(feed)
+    old = next((e for e in doc["games"] if e["disc"] == disc), None)
+    if old is None:
+        version, changes = version or FIRST_VERSION, changes or FIRST_CHANGES
+    elif old["target"]["track01_md5"] == entry["target"]["track01_md5"]:
+        version, changes = version or old.get("version", FIRST_VERSION), changes or old.get("changes", FIRST_CHANGES)
+    else:
+        was = old.get("version", FIRST_VERSION)
+        while version_key(version) is None or version_key(version) <= version_key(was):
+            if version is not None and ask is None:
+                raise PatchError("%s: version %r is not higher than %s" % (disc, version, was))
+            got = ask("%s changed: its new version (higher than %s): " % (disc, was)) if ask else None
+            if got is None:
+                raise PatchError("%s's disc changed: give --version (higher than %s) and --changes" % (disc, was))
+            version = got.strip()
+        while not changes:
+            got = ask("%s %s: what changed? " % (disc, version)) if ask else None
+            if got is None:
+                raise PatchError("%s's disc changed: give --changes" % disc)
+            changes = got.strip()
+    entry["version"], entry["changes"] = version, changes
     if notes:
         entry["notes"] = notes
-    doc = load_feed(feed)
     doc["games"] = [e for e in doc["games"] if e["disc"] != disc] + [entry]
     save_feed(doc, feed)
     return entry
@@ -502,9 +539,26 @@ def set_ready(feed=None, ready_set=AETHER_READY):
     return sorted(e["disc"] for e in doc["games"] if e["aether_ready"])
 
 
-def check(feed=None, patches=None, games=None, compat=None, ready_set=AETHER_READY):
-    """[problems]; empty when the feed agrees with its patches, games.json, sbhelper and AETHER_READY."""
+def _committed(feed=None):
+    """The feed as last committed (git HEAD), or None outside a repository."""
+    path = os.path.abspath(feed or FEED)
+    try:
+        rel = os.path.relpath(path, os.path.dirname(os.path.abspath(__file__))).replace(os.sep, "/")
+        out = subprocess.run(["git", "show", "HEAD:" + rel], cwd=os.path.dirname(os.path.abspath(__file__)),
+                             capture_output=True, timeout=30)
+        return json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def check(feed=None, patches=None, games=None, compat=None, ready_set=AETHER_READY, before="git"):
+    """[problems]; empty when the feed agrees with its patches, games.json, sbhelper and AETHER_READY, every entry has a
+    version (vN[.N[.N]]) and its changes, and an entry whose target md5 differs from `before` (default: the feed as
+    committed) has a higher version."""
     doc = load_feed(feed)
+    if before == "git":
+        before = _committed(feed) if feed is None else None
+    was = {e.get("disc"): e for e in (before or {}).get("games", [])}
     games = games if games is not None else sb_games()
     compat = compat if compat is not None else aether_compat()
     pdir = patches or PATCHES
@@ -523,6 +577,13 @@ def check(feed=None, patches=None, games=None, compat=None, ready_set=AETHER_REA
                 out.append("%s: %s %r is not games.json's %r" % (d, k, e.get(k), pub.get(k)))
         if e.get("aether_compat") != compat:
             out.append("%s: aether_compat %r is not sbhelper's %d" % (d, e.get("aether_compat"), compat))
+        if version_key(e.get("version")) is None:
+            out.append("%s: version %r (vN, vN.N or vN.N.N)" % (d, e.get("version")))
+        if not e.get("changes"):
+            out.append("%s: no changes" % d)
+        p0 = was.get(d)
+        if p0 and p0["target"]["track01_md5"] != e["target"]["track01_md5"] and                 (version_key(e.get("version")) or ()) <= (version_key(p0.get("version", FIRST_VERSION)) or ()):
+            out.append("%s: the disc changed without a version bump (still %s)" % (d, e.get("version")))
         if e.get("hardware") not in ("proven", "untested"):
             out.append("%s: hardware %r" % (d, e.get("hardware")))
         if e.get("aether_ready") is not (d in ready_set):
@@ -566,6 +627,8 @@ def main(argv=None):
     m.add_argument("--hardware", required=True, choices=("proven", "untested"))
     m.add_argument("--not-ready", action="store_true", help="not offered even if in AETHER_READY")
     m.add_argument("--notes", default="")
+    m.add_argument("--version", help="the new version when the disc changed (higher than the entry's)")
+    m.add_argument("--changes", help="what changed, when the disc changed")
     s = sub.add_parser("source")
     s.add_argument("disc")
     s.add_argument("retail")
@@ -574,7 +637,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "make":
-            e = make(a.disc, a.retail, a.built, a.hardware, False if a.not_ready else None, a.notes)
+            e = make(a.disc, a.retail, a.built, a.hardware, False if a.not_ready else None, a.notes,
+                     version=a.version, changes=a.changes)
             print("%s: %s -> %s, %s" % (e["disc"], e["source"]["tracks"][0]["md5"], e["target"]["track01_md5"],
                                        e["target"]["bps"]))
             return 0

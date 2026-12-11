@@ -106,6 +106,57 @@ class Make(Discs):
             self.assertEqual(json.load(f)["games"], [e])
         self.assertEqual(self.check(), [])
 
+    def test_a_new_entry_is_v0_1_initial_release_and_check_wants_both_fields(self):
+        e = self.make()
+        self.assertEqual((e["version"], e["changes"]), ("v0.1", "Initial Release"))
+        doc = mk.load_feed(self.feed)
+        del doc["games"][0]["changes"]
+        mk.save_feed(doc, self.feed)
+        self.assertTrue(any("changes" in b for b in self.check()), self.check())
+        doc["games"][0]["changes"], doc["games"][0]["version"] = "x", "1.0"          # not vN.N
+        mk.save_feed(doc, self.feed)
+        self.assertTrue(any("version" in b for b in self.check()), self.check())
+
+    def rebuild(self):
+        """A new build of the disc: another target md5 for the same game."""
+        built = bytearray(self.built1)
+        built[2352 * 4 + 200:2352 * 4 + 210] = b"NEW BUILD!"
+        self.built1 = bytes(built)
+        with open(self.built.replace(".cue", " (Track 01).bin"), "wb") as f:
+            f.write(self.built1)
+        self.games["discs"][0]["track01_md5_aether"] = hashlib.md5(self.built1).hexdigest()
+
+    def test_a_changed_disc_needs_a_higher_version_and_its_changes(self):
+        self.make()
+        self.rebuild()
+        with self.assertRaises(mk.PatchError) as x:                                   # not a TTY: the flags are needed
+            self.make(ask=None)
+        self.assertIn("--version", str(x.exception))
+        with self.assertRaises(mk.PatchError):
+            self.make(version="v0.1", changes="Same version")                          # not higher
+        e = self.make(version="v0.2", changes="Faster start")
+        self.assertEqual((e["version"], e["changes"]), ("v0.2", "Faster start"))
+        e = self.make()                                                                # unchanged since: kept
+        self.assertEqual((e["version"], e["changes"]), ("v0.2", "Faster start"))
+
+    def test_on_a_tty_make_asks_for_the_version_and_changes(self):
+        self.make()
+        self.rebuild()
+        answers = iter(["v0.1", "v0.3", "A fix"])                                      # a lower one is asked again
+        e = self.make(ask=lambda prompt: next(answers))
+        self.assertEqual((e["version"], e["changes"]), ("v0.3", "A fix"))
+
+    def test_check_catches_a_changed_md5_without_a_version_bump(self):
+        self.make()
+        before = mk.load_feed(self.feed)
+        self.rebuild()
+        self.make(version="v0.2", changes="Faster start")
+        self.assertEqual(mk.check(self.feed, self.patches, self.games, 1, {"SBGAME"}, before=before), [])
+        doc = mk.load_feed(self.feed)
+        doc["games"][0]["version"] = "v0.1"                                            # changed, not bumped
+        mk.save_feed(doc, self.feed)
+        self.assertTrue(any("bump" in b for b in mk.check(self.feed, self.patches, self.games, 1, {"SBGAME"}, before=before)))
+
     def test_source_bytes_moved_off_their_sector_are_copied_not_carried(self):
         built = bytearray(self.t1)
         built[2352 * 30 + 19:2352 * 30 + 19 + 1500] = self.t1[2352 * 5 + 116:2352 * 5 + 116 + 1500]

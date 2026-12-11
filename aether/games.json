@@ -172,7 +172,9 @@
     "bps": "patches/SBBOMB.bps",
     "bps_sha256": "b74bec234e1aa6e80fe986edb96b08a78a921cbdb2cceb33a2358eba1a752938"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBDAY",
@@ -360,7 +362,9 @@
     "bps": "patches/SBDAY.bps",
     "bps_sha256": "db49d30e4c1c98abb0e316b21def0a74534ee9d66df4ce5f90d3a8010397df80"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBDEC",
@@ -438,7 +442,9 @@
     "bps": "patches/SBDEC.bps",
     "bps_sha256": "45b93218c80333ac964c768136334313ebf1df31ee4031032151c0f1755f2ae6"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBDHL",
@@ -676,7 +682,9 @@
     "bps": "patches/SBDHL.bps",
     "bps_sha256": "c2ced8207522c84b1f830e4818e655fad05731a72278ff2fdb57b3f38cbe8296"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBGH",
@@ -685,7 +693,7 @@
    "seats": 6,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "Guardian Heroes (USA)",
@@ -819,7 +827,9 @@
     "bps": "patches/SBGH.bps",
     "bps_sha256": "2eba43459e4891f20a7694382de101041675a9e3f1875ed6fce43888e5fa394a"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBMEGA",
@@ -1052,7 +1062,9 @@
     "bps": "patches/SBMEGA.bps",
     "bps_sha256": "a0cb88ccb4b295960153e4e1bc57a7887625027aab228465defa5142b9582811"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBPB3",
@@ -1155,7 +1167,9 @@
     "bps": "patches/SBPB3.bps",
     "bps_sha256": "469b895572ba8fd499848826b52d807c8a46cfe71a078a59a46bd81bc9ab4359"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBPUYO",
@@ -1188,7 +1202,9 @@
     "bps": "patches/SBPUYO.bps",
     "bps_sha256": "819bce12dec1dd98888a2b005cdfe28c2e476064853570de12074e5f0920daf8"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBRALJ",
@@ -1296,7 +1312,9 @@
     "bps": "patches/SBRALJ.bps",
     "bps_sha256": "9987da3020605f7552eee58cec15e7434c7a74e7efeacbd9e458b2058f511d2c"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBTANK",
@@ -1434,7 +1452,9 @@
     "bps": "patches/SBTANK.bps",
     "bps_sha256": "07f3028194b06ba35f7975551390efbec6dc44faf43c43788d3d338284967dd6"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBTUSK",
@@ -1467,7 +1487,9 @@
     "bps": "patches/SBTUSK.bps",
     "bps_sha256": "7761c8710efca1471f2eebedc6a5332dfcd5fd8eeb308c551f6bdfa4c2f8ba94"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBVFR",
@@ -1585,7 +1607,9 @@
     "bps": "patches/SBVFR.bps",
     "bps_sha256": "bc54e036ff3c01e152829f8ca9d1ff610710fb1dbf2e3000a774d02d0b1210ab"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBVON",
@@ -1743,7 +1767,9 @@
     "bps": "patches/SBVON.bps",
     "bps_sha256": "b6219c8278a87b0b0869aee3c5e7e4884ca9b4c069e8b9be5f92a3f260e07053"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBWH4",
@@ -1921,7 +1947,9 @@
     "bps": "patches/SBWH4.bps",
     "bps_sha256": "de399e59af9621ae3dc75c63839bb1f854b229d386e07caf24e291c1ee934341"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBWWS",
@@ -1974,7 +2002,9 @@
     "bps": "patches/SBWWS.bps",
     "bps_sha256": "4e3e47972b3d379d2668d45c0e5f6aef7e4256fcedd7cc63b4192d127553644f"
    },
-   "hardware": "untested"
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   }
  ]
 }
