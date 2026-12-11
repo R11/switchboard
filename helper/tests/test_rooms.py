@@ -716,6 +716,39 @@ class Start(Rooms):
             want = [sb.ls_pad(pad_of(s)(f - BM_DELAY)) for s in range(3)]
             self.assertEqual(list(frames["A"][f]), want, "frame %d" % f)
 
+    def test_with_sync_edge_every_helper_logs_the_10_s_report(self):
+        """#20 item 17 (2026-12-10): edge sessions logged no 10 s report line (frames/s, the Saturn link's bytes, the
+        summary with its stalls), on the host or the seats: both edge branches of Lockstep.tick return before it, so
+        edge's higher stall rate could not be attributed to a window or a seat. Every helper in an edge game logs it."""
+        a, b = self.group("A", "B")
+        for l in (a, b):
+            l.sync = "edge"
+            l._info_all()
+            l.ls = sb.Lockstep(l)
+            l.ls.deliver = lambda data: True
+        self.advance(2.0)
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "joined")
+        self.assertEqual(a.rooms.start(), (0, 2))
+        self.advance(1.0)
+        for l in (a, b):
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD)
+        self.advance(2.0)
+        for l in (a, b):
+            self.assertTrue(l.ls.go(BM), l.name)
+            self.assertIsNotNone(l.ls.edge, l.name)
+        with self.assertLogs(sb.log, "INFO") as logs:
+            for run in range(260):                              # 13 s of play
+                for l, seat in ((a, 0), (b, 1)):
+                    l.ls.from_saturn(sb.ls_up(run, pad_of(seat)(run)))
+                self.advance(0.05, dt=0.05)
+        reports = [m for m in logs.output if "frames/s, Saturn link" in m]
+        self.assertGreaterEqual(len(reports), 2, logs.output[-5:])     # one per helper at least
+        self.assertTrue(any(" 0 frames/s" not in m for m in reports), reports)
+
     def test_with_sync_edge_a_room_that_falls_back_to_host_says_why(self):
         """#20 2026-12-10 (117F8FDD, F234483D): --sync edge fell back to host-decided with no log line when a seat's helper
         did not take edge, a seat was empty or a console was not on the disc; the host names the reason."""

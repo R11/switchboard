@@ -5748,6 +5748,7 @@ class Lockstep:
                         self._send_save(p)
             if self.edge is not None:
                 self._edge_tick(now)
+                self._window_report(now)        # #20 item 17: edge games reported nothing before
                 if self.stop is not None:
                     self._stop_tick(now)
                     if self.sid is None:
@@ -5778,6 +5779,7 @@ class Lockstep:
         else:
             if self.edge is not None:
                 self._edge_tick(now)
+                self._window_report(now)
                 if self._saturn_quiet(now):
                     self._seat_quiet_end(now)
                     return
@@ -5800,10 +5802,15 @@ class Lockstep:
                 self._go_solo("the host's helper is lost")
         if self.active and self.feed.v2:
             self.pump()                 # an A6 hook's budget refills by time
+        self._window_report(now)
+
+    def _window_report(self, now):
+        """Every LS_REPORT_S: frames/s, the Saturn link's bytes and the summary (its stalls), host and seats, edge or
+        not (edge's frame: our console's run, its relay is not fed)."""
         if self.active and now >= self.next_report:
             self.next_report = now + LS_REPORT_S
             f, (t, up, down, fr) = self.feed, self.mark
-            frame = self.relay.next if self.relay else self.host_next
+            frame = f.run if self.edge is not None else self.relay.next if self.relay else self.host_next
             dt = max(now - t, 1e-6)
             log.info("lockstep %08X: %.0f frames/s, Saturn link %.0f B/s up %.0f B/s down; %s", self.sid,
                      (frame - fr) / dt, (f.up_bytes - up) / dt, (f.down_bytes - down) / dt, self.summary())
