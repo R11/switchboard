@@ -173,8 +173,8 @@ static const char* const k_mod_cmd[][2] = { { 0, 0 }, { "AT+MS=V22B", "AT+MS=2" 
 static const char* const k_rep[] = { "W2 (default)", "\\V1 one line" };
 #ifdef LT_FAST_DTE
 /* Test build only (SBLINKF): the UART divisor in the Report row; the first is every disc's. */
-static const char* const k_dte[] = { "28800 (div 4)", "14400 (div 8)", "38400 (div 3)", "57600 (div 2)" };
-static const uint16_t k_dte_div[] = { SB_UART_DIVISOR, 8, 3, 2 };
+static const char* const k_dte[] = { "14400 (div 8)", "28800 (div 4)", "38400 (div 3)", "57600 (div 2)" };
+static const uint16_t k_dte_div[] = { SB_UART_DIVISOR, 4, 3, 2 };
 static uint8_t s_dte, s_dte_dialled;
 #endif
 

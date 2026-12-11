@@ -49,6 +49,8 @@ SOURCE_MUTATIONS = [
      "KP(0x0602260C, 4, 0x06012274, KV_G5RAND)"),
     ("R1Fix", "the asm without the flag", "Makefile", "HOOK_ASFLAGS = -DKER_ATAN2_FIX -DKER_R1_FIX",
      "HOOK_ASFLAGS = -DKER_ATAN2_FIX"),
+    ("Link", "the link check by the ISR, not the base", "mkker4.py", 'if sym["_hook_start"] != gdst',
+     'if sym["_ker_vbl_isr"] != gdst'),
 ]
 
 

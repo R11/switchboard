@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every disc opens the NetLink's UART at one divisor, sbc.h's SB_UART_DIVISOR (4: 28800), and the lockstep hooks keep
+"""Every disc opens the NetLink's UART at one divisor, sbc.h's SB_UART_DIVISOR (8: 14400), and the lockstep hooks keep
 the UART the switchboard left. /usr/bin/python3 -m unittest -v test_serial"""
 
 import os
@@ -23,10 +23,10 @@ def configs(src):
 
 
 class Divisor(unittest.TestCase):
-    def test_the_shared_divisor_is_28800(self):
+    def test_the_shared_divisor_is_14400(self):
         m = re.search(r"^#define SB_UART_DIVISOR (\d+)\b", read("sbc.h"), re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(int(m.group(1)), 4)
+        self.assertEqual(int(m.group(1)), 8)
 
     def test_every_config_pins_the_shared_divisor(self):
         n = 0
@@ -39,8 +39,10 @@ class Divisor(unittest.TestCase):
         self.assertEqual(n, 5)          # main.c's own call, link open, helper dial; the lobby's; the link test's
 
     def test_the_link_tests_serial_row_starts_at_the_shared_divisor(self):
-        m = re.search(r"k_dte_div\[\] = \{ (\w+),", read("linktest/main.c"))
-        self.assertEqual(m.group(1), "SB_UART_DIVISOR")
+        src = read("linktest/main.c")
+        m = re.search(r"k_dte_div\[\] = \{ (\w+), (\d+), (\d+),", src)
+        self.assertEqual(m.groups(), ("SB_UART_DIVISOR", "4", "3"))       # 28800 and 38400 stay for the lab
+        self.assertRegex(src, r'k_dte\[\] = \{ "14400 \(div 8\)", "28800 \(div 4\)", "38400 \(div 3\)"')
 
     def test_no_lockstep_hook_sets_a_divisor(self):
         for path in ["patches/common/lsnet.h"] + ["patches/%s/hook.c" % h for h in HOOKS]:

@@ -277,6 +277,52 @@ def mkker4():
     return mk
 
 
+def k10a_like_keri0(mk):
+    """A /KERI/0 with K10a's stub words and tables and its kernel hook words, zeros elsewhere."""
+    gsrc, gsize = mk.K10A_COPY[mk.GLUE_ENTRY][1:]
+    b = bytearray(gsrc - mk.LOAD + gsize)
+    for off, v in mk.K10A_STUB.items():
+        mk.put32(b, off, v)
+    for i, (a, n) in enumerate(mk.K10A_ZERO):
+        mk.put32(b, mk.STUB_ZERO + 8 * i, a)
+        mk.put32(b, mk.STUB_ZERO + 8 * i + 4, n)
+    for i, row in enumerate(mk.K10A_COPY):
+        for j, v in enumerate(row):
+            mk.put32(b, mk.STUB_COPY + 12 * i + 4 * j, v)
+    kdst, ksrc, _ = mk.K10A_COPY[mk.KERNEL_ENTRY]
+    for site, old, _ in mk.HOOKS:
+        mk.put32(b, ksrc - mk.LOAD + site - kdst, old)
+    return bytes(b)
+
+
+class Link(unittest.TestCase):
+    """mkker4.py takes a hook linked at the glue's copy address, whatever its first symbol (the stub copies the image
+    there; the kernel words and the VBL chain address the hook by symbol)."""
+
+    def sym(self, start, first):
+        s = {name: 0x060F7000 + 4 * i for i, (_, _, name) in enumerate(mkker4().HOOKS)}
+        s.update({"_hook_start": start, "_hook_end": start + 0x100, first: start, "_ker_vbl_isr": start + 0x58})
+        return s
+
+    def test_any_first_symbol_at_the_glue_address(self):
+        mk = mkker4()
+        gdst = mk.K10A_COPY[mk.GLUE_ENTRY][0]
+        new = mk.patch_keri0(k10a_like_keri0(mk), b"\x09\x00" * 8, self.sym(gdst, "_ls_vbl_isr"))
+        o = mk.K10A_COPY[mk.GLUE_ENTRY][1] - mk.LOAD
+        self.assertEqual(new[o:o + 16], b"\x09\x00" * 8)
+
+    def test_another_link_address_refused(self):
+        mk = mkker4()
+        gdst = mk.K10A_COPY[mk.GLUE_ENTRY][0]
+        with self.assertRaises(SystemExit):
+            mk.patch_keri0(k10a_like_keri0(mk), b"\x09\x00" * 8, self.sym(gdst + 0x58, "_ker_vbl_isr"))
+
+    @unittest.skipUnless((BUILD / "hook.sym").exists(), "needs build/")
+    def test_the_built_hook(self):
+        mk = mkker4()
+        mk.patch_keri0(k10a_like_keri0(mk), (BUILD / "hook.bin").read_bytes(), mk.symbols(BUILD / "hook.sym"))
+
+
 @unittest.skipUnless(DISC and (BUILD / "hook.sym").exists(),
                      "needs KER4_DISC (the SBKER4 cue mkonline.py made) and build/")
 class Layout(unittest.TestCase):

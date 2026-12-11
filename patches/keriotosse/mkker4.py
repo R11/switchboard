@@ -81,7 +81,7 @@ def patch_keri0(k0, hook, sym):
         put32(b, o, sym[name])
     gdst, gsrc, gsize = copy[GLUE_ENTRY]
     end = sym["_hook_end"]
-    if sym["_ker_vbl_isr"] != gdst or end > gdst + gsize:
+    if sym["_hook_start"] != gdst or end > gdst + gsize:
         raise SystemExit("hook.bin is not linked for %08X..%08X (ends %08X)" % (gdst, gdst + gsize, end))
     if len(hook) > end - gdst:
         raise SystemExit("hook.bin longer than its own link map")
