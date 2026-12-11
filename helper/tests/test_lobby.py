@@ -335,10 +335,8 @@ class SplitMM(LocalMM):
 
 
 class Split(Lobby):
-    """test_e2e.LobbyDistinct.test_twenty_links failed about 1 run in 6 (#20 bug agent, 2026-12-10): the 21 helpers
-    formed two full cliques (7 + 14) that never met. Each cluster's heal looks popped its own members, every look then
-    ended "linked", and the next look was the refresh REWAIT_S (300-420 s) away: no matchmaker match for minutes while
-    two halves of one room could not see each other. A lobby split in two must become one well before the refresh."""
+    """Two cliques that each look complete (their looks popped only their own members) merge through the heal ladder,
+    not only at the REWAIT_S refresh."""
 
     MERGE_S = 120.0
 
@@ -631,9 +629,8 @@ class OneNat(Lobby):
             self.assertLessEqual(len({p for u, p in sent if t <= u < t + sb.LAN_HELLO_S}), sb.LAN_HELLO_TARGETS)
 
     def test_an_introduction_to_an_address_already_linked_is_dropped_with_a_line(self):
-        """#20 item 19 (household NAT, 2026-12-10 18:23Z): two helpers behind one public address on one UDP port. RT12
-        is introduced to FARKUS2 at the address it already has linked for FARKUS, and drops the introduction with no
-        line, so the only trace is "no link in 30s" on the other helper. The drop is logged, naming both."""
+        """An introduction to an address already linked to another helper (two helpers behind one public address on one
+        UDP port) is dropped with one line naming both."""
         v = self.make("V", hid=0x30, pub=self.HOME, lan="10.0.0.60")
         x = self.make("X", hid=1, pub="73.12.4.9", lan="192.168.1.5")
         self.until(lambda: self.meshed([v, x]), 40, "V and X linked")
@@ -820,9 +817,7 @@ class Idle(Lobby):
         return a
 
     def test_a_remote_driven_saturn_is_never_idle(self):
-        """#20 2026-12-10 (FARKUS, 13:27 and 15:15): a test card's Aether (DEBUG.INI, driven by `sbhelper.py ctl`,
-        nobody at its pads) waited in the lobby for its partner and was hung up after 10 minutes ("left the lobby (idle
-        for 10 minutes): hung up on 1"). A Saturn whose HELLO says CAP_UNATTENDED is never idle."""
+        """A Saturn whose HELLO says CAP_UNATTENDED (nobody at its pads) never idles out of the lobby."""
         a = self.hello_then_ten_minutes(0x5F | sb.CAP_DEBUG | sb.CAP_UNATTENDED)
         self.assertNotEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
         self.assertEqual(self.linked(a), ["B"])
@@ -832,8 +827,7 @@ class Idle(Lobby):
         self.assertEqual(a.lobby_state(), sb.LB_IDLE_LEFT)
 
     def test_a_switchboard_disc_hello_still_leaves_after_ten_idle_minutes(self):
-        """R11 #20 08:47Z: every switchboard disc HELLOs with CAP_DEBUG (sbc.h SB_CAPS), so CAP_DEBUG cannot mean
-        "nobody at its pads": a disc's HELLO, exactly SB_CAPS, still idles out."""
+        """Every switchboard disc HELLOs with CAP_DEBUG (sbc.h SB_CAPS): a disc's HELLO, exactly SB_CAPS, still idles out."""
         line = re.search(r"#define SB_CAPS.*", open(os.path.join(REPO, "sbc.h")).read()).group(0)
         caps = int(re.search(r"0x([0-9A-Fa-f]+)u", line).group(1), 16)
         for name in re.findall(r"SB_CAP_(\w+)", line):

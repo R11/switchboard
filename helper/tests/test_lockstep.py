@@ -2876,8 +2876,8 @@ class EdgeSession(SessionBase):
             self.assertEqual(ref[r][2], want, "frame %d" % r)
 
     def test_a_session_file_start_that_falls_back_to_host_says_why_once(self):
-        """R11 #20 08:47Z (hole in 16): the session-file start (_try_start) falls back to host-decided when a seat's
-        helper has no --sync edge; the host says so once, naming that helper, as a room start does."""
+        """A session-file start that falls back to host-decided (a seat's helper without --sync edge) says so once, at the
+        start, naming that helper, as a room start does."""
         names = ["HOST", "SEAT2", "SEAT3"]
         path = session_file(self.dir, names, 3)
         out = []

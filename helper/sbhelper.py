@@ -5660,7 +5660,7 @@ class Lockstep:
         # decides a pad); else the host bundles, as ever
         edge = L.sync == "edge" and not waiting and all(h is not None for h in c["plays"]) and \
             all(bool(L.peers[h].xflags & X_EDGE) for h in ready)
-        if L.sync == "edge" and not edge:             # say why (#20: 117F8FDD, F234483D fell back with no line)
+        if L.sync == "edge" and not edge:             # say why
             why = []
             if waiting:
                 why.append("not on the disc: " + ", ".join(L.rooms.name_of(h) for h in waiting))
@@ -5704,7 +5704,7 @@ class Lockstep:
             if not p.xflags & X_EDGE:
                 plain.append(name)
         edge = L.sync == "edge" and not plain
-        if L.sync == "edge" and plain:          # say why, once, at the start (#20: a room start says it the same way)
+        if L.sync == "edge" and plain:          # say why, once, at the start, as a room start does
             log.info("lockstep: --sync edge off (no --sync edge on %s): the host bundles", ", ".join(plain))
         self._begin(struct.unpack(">I", os.urandom(4))[0] | 1, cfg["game"], len(cfg["seats"]), cfg["delay"], 0, L.hid,
                     cfg["pad"], cfg["seats"], edge=edge)
@@ -5752,7 +5752,7 @@ class Lockstep:
                         self._send_save(p)
             if self.edge is not None:
                 self._edge_tick(now)
-                self._window_report(now)        # #20 item 17: edge games reported nothing before
+                self._window_report(now)
                 if self.stop is not None:
                     self._stop_tick(now)
                     if self.sid is None:

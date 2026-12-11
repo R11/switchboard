@@ -61,7 +61,7 @@ class Rooms(test_lobby.Lobby):
 
 class Basics(Rooms):
     def test_a_game_with_fewer_seats_puts_the_extras_next_up_and_keeps_watchers_watching(self):
-        """Aether's room screen (2026-12-11): picking a game with fewer seats than are taken keeps everyone seated in
+        """Picking a game with fewer seats than are taken keeps everyone seated in
         order; the seats past the game's (used()) are the NEXT UP line, and a member watching by choice stays a watcher."""
         games = {BM: "SATURN BOMBERMAN", DHL: "DIE HARD ARCADE 2P"}
         a, b, c, d = self.group("A", "B", "C", "D", games=games)
@@ -740,9 +740,8 @@ class Start(Rooms):
             self.assertEqual(list(frames["A"][f]), want, "frame %d" % f)
 
     def test_with_sync_edge_every_helper_logs_the_10_s_report(self):
-        """#20 item 17 (2026-12-10): edge sessions logged no 10 s report line (frames/s, the Saturn link's bytes, the
-        summary with its stalls), on the host or the seats: both edge branches of Lockstep.tick return before it, so
-        edge's higher stall rate could not be attributed to a window or a seat. Every helper in an edge game logs it."""
+        """Every helper in an edge game logs the 10 s report line (frames/s, the Saturn link's bytes, the summary with its
+        stalls), host and seats alike."""
         a, b = self.group("A", "B")
         for l in (a, b):
             l.sync = "edge"
@@ -773,8 +772,8 @@ class Start(Rooms):
         self.assertTrue(any(" 0 frames/s" not in m for m in reports), reports)
 
     def test_with_sync_edge_a_room_that_falls_back_to_host_says_why(self):
-        """#20 2026-12-10 (117F8FDD, F234483D): --sync edge fell back to host-decided with no log line when a seat's helper
-        did not take edge, a seat was empty or a console was not on the disc; the host names the reason."""
+        """When --sync edge falls back to host-decided (a seat's helper without edge, an empty seat, a console not on the
+        disc), the host names the reason."""
         a, b = self.group("A", "B")
         for l in (a, b):
             l.sync = "edge" if l is a else None                 # B's helper does not take --sync edge

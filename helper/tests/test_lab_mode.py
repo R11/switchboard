@@ -1900,7 +1900,7 @@ class Peers(LabCase):
             self.assertIsNotNone(st, x.name)
             self.assertGreater(st["next_run"], 200, x.name)
         # the work a pass does stays a slice (WARM_SLICE_S); wall time only bounds a blocking read: a busy host's
-        # scheduler can hold a pass for longer than 0.06 s (measured: 4 of 10 runs at 36 busy loops on 12 CPUs)
+        # scheduler can hold a pass for longer than 0.06 s
         self.assertLess(max(longest.values()), 0.06, (longest, wall))
         self.assertLess(max(wall.values()), 0.5, (longest, wall))
 
