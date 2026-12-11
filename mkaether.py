@@ -9,8 +9,9 @@ after Track 01 must be the retail one byte for byte (the Card Manager copies the
 the Redump Track 01; Sega's XBAND OS files, XBAND/XBAND.DAT, DRAMDB.BIN, THEME and the old XBAND OS past
 XBAND.BIN's end, zeroed first so no patch carries them: target is that disc, built_track01_md5 mkonline.py's) goes to aether/patches/<DISC>.bps, applied back and compared before it is kept, and the entry to
 aether/games.json (replaced if there): disc, title, match_id, seats, min_players, players_per_saturn (games.json's),
-aether_ready, aether_compat (helper/sbhelper.py AETHER_COMPAT), source {release, tracks: [{track, md5, size}]}, target
-{track01_md5, bps, bps_sha256}, hardware (proven | untested), notes. Deterministic: the same discs make the same files.
+aether_ready, aether_compat (helper/sbhelper.py AETHER_COMPAT), source {release (games.json's source image), tracks:
+[{track, md5, size}]}, target {track01_md5, built_track01_md5, bps, bps_sha256}, hardware (proven | untested; proven
+carries hardware_md5, the disc that ran, and check refuses it unless that is the target), notes. Deterministic: the same discs make the same files.
 
 check: for each entry, the patch is there with its sha256 and its BPS header says the listed source and target
 Track 01 sizes; the source Track 01 md5 is games.json's for that disc; the target Track 01 md5 is one games.json lists
@@ -523,6 +524,11 @@ def published(games, disc):
     raise PatchError("%s is not in games.json" % disc)
 
 
+def release(pub):
+    """The retail disc the user brings: games.json's source image without its ", Redump" / ", retail" tag."""
+    return re.sub(r",\s*(Redump|retail)\s*$", "", pub.get("source", {}).get("image") or pub["name"])
+
+
 def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=None, patches=None, compat=None):
     """The entry and patch for one disc; returns the entry."""
     if hardware not in ("proven", "untested"):
@@ -552,10 +558,12 @@ def make(disc, retail, built, hardware, ready=True, notes="", games=None, feed=N
     entry = {"disc": disc, "title": pub["disc_title"], "match_id": pub["match_id"], "seats": pub["seats"],
              "min_players": pub["min_players"], "players_per_saturn": pub["players_per_saturn"],
              "aether_ready": bool(ready), "aether_compat": compat if compat is not None else aether_compat(),
-             "source": {"release": pub["name"], "tracks": tracks},
+             "source": {"release": release(pub), "tracks": tracks},
              "target": {"track01_md5": md5(target), "built_track01_md5": md5(built1), "bps": "patches/%s.bps" % disc,
                         "bps_sha256": sha256(patch)},
              "hardware": hardware}
+    if hardware == "proven":
+        entry["hardware_md5"] = md5(built1)     # the disc that ran: check refuses it unless it is the target
     if notes:
         entry["notes"] = notes
     doc = load_feed(feed)
@@ -587,6 +595,9 @@ def check(feed=None, patches=None, games=None, compat=None):
             out.append("%s: aether_compat %r is not sbhelper's %d" % (d, e.get("aether_compat"), compat))
         if e.get("hardware") not in ("proven", "untested"):
             out.append("%s: hardware %r" % (d, e.get("hardware")))
+        elif e["hardware"] == "proven" and e.get("hardware_md5") != e["target"]["track01_md5"]:
+            out.append("%s: proven on %s, but the patch makes %s: prove that disc, or say untested" % (
+                d, e.get("hardware_md5"), e["target"]["track01_md5"]))
         t1 = e["source"]["tracks"][0]
         if t1["track"] != 1 or t1["md5"] != pub["source"]["track01_md5"]:
             out.append("%s: source Track 01 %s is not games.json's %s" % (d, t1["md5"], pub["source"]["track01_md5"]))

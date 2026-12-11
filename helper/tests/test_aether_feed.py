@@ -79,7 +79,7 @@ class Make(Discs):
         self.assertEqual(e["disc"], "SBGAME")
         self.assertEqual((e["match_id"], e["seats"], e["min_players"], e["players_per_saturn"]), ("12345678", 2, 2, 1))
         self.assertEqual((e["aether_ready"], e["aether_compat"], e["hardware"], e["notes"]), (True, 1, "proven", "probe build"))
-        self.assertEqual(e["source"]["release"], "Game 2P (USA)")
+        self.assertEqual(e["source"]["release"], "Game (USA)")          # the retail disc the user brings
         self.assertEqual([(t["track"], t["md5"], t["size"]) for t in e["source"]["tracks"]],
                          [(1, hashlib.md5(self.t1).hexdigest(), len(self.t1)), (2, hashlib.md5(self.t2).hexdigest(), len(self.t2))])
         self.assertEqual(e["target"]["track01_md5"], hashlib.md5(self.built1).hexdigest())
@@ -184,6 +184,16 @@ class XbandFiles(Discs):
         self.assertEqual(made, iso_track(bytes(4096)))                 # XBAND.DAT zeroed, the rest the built disc's
         self.assertEqual(e["target"]["track01_md5"], hashlib.md5(made).hexdigest())
         self.assertEqual(e["target"]["built_track01_md5"], hashlib.md5(self.built1).hexdigest())
+        self.assertEqual(self.check(), [])
+
+    def test_proven_on_another_disc_than_the_patch_makes_is_refused(self):
+        """WH's probe disc ran on hardware as mkonline built it (XBAND OS files in); the patch makes the zeroed one. A
+        proven label names the md5 that ran, and check refuses it on a target that differs."""
+        e = self.make(hardware="proven")
+        self.assertEqual(e["hardware_md5"], hashlib.md5(self.built1).hexdigest())
+        self.assertNotEqual(e["target"]["track01_md5"], e["hardware_md5"])
+        self.assertTrue(any("proven on" in b for b in self.check()), self.check())
+        self.assertEqual(self.make(hardware="untested")["hardware"], "untested")
         self.assertEqual(self.check(), [])
 
 
