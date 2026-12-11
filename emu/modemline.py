@@ -15,8 +15,8 @@ import re
 import threading
 
 UART_CLOCK = 115200             # the NetLink UART's rate at divisor 1
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sbc.h")) as _f:
-    SB_DIV = int(re.search(r"^#define SB_UART_DIVISOR (\d+)", _f.read(), re.M).group(1))   # every disc's divisor
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sbdte.h")) as _f:
+    SB_DIV = int(re.search(r"^#define SB_DTE_DEFAULT (\d+)", _f.read(), re.M).group(1))   # a disc's own dial
 RING = 767                      # the NetLink modem's line->host ring (firmware decomp, data_line_to_host): the hard bound
 XOFF, XON = 361, 150            # its V.42 flow control asserts once the ring holds this much received and not handed on,
                                 # and releases under XON (R11's decomp, FUN_bank2__13d9 / $71.2: unverified)

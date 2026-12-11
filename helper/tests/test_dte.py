@@ -55,9 +55,13 @@ class Pure(Dte):
         self.assertEqual(self.run_("reattach_slow", 8, 8), "tries 2 used 8 opens -")
         self.assertEqual(self.run_("reattach_slow", 4, 4), "tries 0 used 8 opens 8")
 
-    def test_reattach_a_bad_hint_is_the_default(self):
+    def test_no_hint_is_the_default(self):
         self.assertEqual(self.run_("reattach", 0, 8), "tries 1 used 8 opens -")
-        self.assertEqual(self.run_("reattach", 6, 4), "tries 0 used 8 opens -")
+        self.assertEqual(self.run_("reattach", 0, 4), "tries 0 used 8 opens -")
+
+    def test_a_lab_divisor_is_tried_as_opened_then_the_default(self):
+        self.assertEqual(self.run_("reattach", 3, 3), "tries 1 used 3 opens -")
+        self.assertEqual(self.run_("reattach", 3, 8), "tries 2 used 8 opens 8")
 
     def test_reattach_call_ended_is_not_retried(self):
         self.assertEqual(self.run_("reattach_ended", 8, 4), "tries 0 used 8 opens -")

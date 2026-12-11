@@ -49,19 +49,19 @@ endif
 
 OBJS = $(BUILDDIR)/crt0.o $(FRONT_MAIN) $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
        $(BUILDDIR)/xos_launch.o $(BUILDDIR)/igrkeep.o $(BUILDDIR)/bupraw.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/satret.o $(FRONT_SATCMD) \
-       $(BUILDDIR)/satlaunch.o $(BUILDDIR)/satboot.o $(BUILDDIR)/net.o \
+       $(BUILDDIR)/satlaunch.o $(BUILDDIR)/satboot.o $(BUILDDIR)/sbdte.o $(BUILDDIR)/net.o \
        $(FRONT_PANEL) $(FRONT_SCREEN) $(VDP1_OBJS)
 
 # The lobby disc's program (lobby/): the helper call and the shared panel, drawn with saturn-vdp1 text.
 LOBBY_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/lobby/,main.o screen.o) $(BUILDDIR)/panel.o $(BUILDDIR)/satret.o \
-       $(BUILDDIR)/satcmd.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
-       $(VDP1_OBJS)
+       $(BUILDDIR)/satcmd.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/sbdte.o \
+       $(BUILDDIR)/net.o $(VDP1_OBJS)
 
 # The link test disc's program (linktest/): the helper call as a measured link, on VDP2 text.
 LINKTEST_OBJS = $(BUILDDIR)/crt0.o $(addprefix $(BUILDDIR)/linktest/,main.o lt.o screen.o lab.o labclk.o labwire.o \
        labsd.o labprobe.o labseat.o) $(BUILDDIR)/satret.o \
-       $(BUILDDIR)/satcmd.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/net.o \
-       $(BUILDDIR)/font_8x8.o
+       $(BUILDDIR)/satcmd.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o $(BUILDDIR)/sbdte.o \
+       $(BUILDDIR)/net.o $(BUILDDIR)/font_8x8.o
 
 .PHONY: all clean
 all: $(BUILDDIR)/$(NAME).bin $(BUILDDIR)/$(NAME).lst $(BUILDDIR)/lobby.bin $(BUILDDIR)/linktest.bin
@@ -71,7 +71,7 @@ $(BUILDDIR):
 
 $(BUILDDIR)/crt0.o: crt0.S | $(BUILDDIR)
 	$(CC) -m2 -c $< -o $@
-$(BUILDDIR)/%.o: %.c xos_launch.h igrkeep.h patches/common/igrdiag.h bupraw.h nlc.h sbc.h sbframe.h smpcpad.h satret.h satcmd.h satlaunch.h panel/panel.h lobby/screen.h | $(BUILDDIR)
+$(BUILDDIR)/%.o: %.c xos_launch.h igrkeep.h patches/common/igrdiag.h bupraw.h nlc.h sbc.h sbdte.h sbframe.h smpcpad.h satret.h satcmd.h satlaunch.h panel/panel.h lobby/screen.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
 # satboot.o runs from low RAM alone (switchboard.ld .low): no calls out, so no library memset for its loops.
 $(BUILDDIR)/satboot.o: satboot.c satlaunch.h | $(BUILDDIR)
@@ -80,7 +80,7 @@ $(BUILDDIR)/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 # FRONT=aether: its own main, panel and satcmd objects (SB_FRONT_AETHER), and aether/
 AETHER_HDRS = aether/screen.h aether/aether_mark.h panel/panel.h sbc.h
-$(BUILDDIR)/aether/main.o: main.c xos_launch.h igrkeep.h patches/common/igrdiag.h bupraw.h nlc.h sbc.h sbframe.h smpcpad.h satret.h satcmd.h satlaunch.h $(AETHER_HDRS) | $(BUILDDIR)
+$(BUILDDIR)/aether/main.o: main.c xos_launch.h igrkeep.h patches/common/igrdiag.h bupraw.h nlc.h sbc.h sbdte.h sbframe.h smpcpad.h satret.h satcmd.h satlaunch.h $(AETHER_HDRS) | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(FRONT_CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
 $(BUILDDIR)/aether/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
@@ -92,10 +92,10 @@ $(BUILDDIR)/aether/satcmd.o: satcmd.c satcmd.h aether/screen.h | $(BUILDDIR)
 $(BUILDDIR)/aether/%.o: aether/%.c $(AETHER_HDRS) | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(FRONT_CFLAGS) -c $< -o $@
-$(BUILDDIR)/lobby/%.o: lobby/%.c lobby/screen.h panel/panel.h sbc.h nlc.h smpcpad.h | $(BUILDDIR)
+$(BUILDDIR)/lobby/%.o: lobby/%.c lobby/screen.h panel/panel.h sbc.h sbdte.h nlc.h smpcpad.h | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@
-LT_HDRS = $(wildcard linktest/*.h) sbc.h sbframe.h nlc.h smpcpad.h satret.h satcmd.h patches/common/lsnet.h
+LT_HDRS = $(wildcard linktest/*.h) sbc.h sbdte.h sbframe.h nlc.h smpcpad.h satret.h satcmd.h patches/common/lsnet.h
 # Lab mode at the hooks' own flags (patches/common/hook.mk): labseat.c times lsnet.h as they build it.
 $(BUILDDIR)/linktest/lab%.o: linktest/lab%.c $(LT_HDRS) | $(BUILDDIR)
 	@mkdir -p $(dir $@)

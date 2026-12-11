@@ -6,10 +6,12 @@
 #include <string.h>
 
 #include <saturn_io/net.h>
+#include <saturn_io/uart.h>
 
 #include "nlc.h"
 #include "panel.h"
 #include "sbc.h"
+#include "sbdte.h"
 #include "screen.h"
 #include "smpcpad.h"
 #include "satret.h"
@@ -97,6 +99,7 @@ static const panel_host_t k_host = { 0, 0, 0, 0, " None in the online folder", "
 static bool g_open, g_on;
 static int g_misses, g_retries;
 static uint32_t g_retry_at, g_next_poll, g_loading_until;
+static sb_dte_t g_dte = { SB_DTE_DEFAULT, SB_DTE_SRC_DEFAULT, 0 };   /* div: the UART's, the call's once answered */
 
 static void on_frame(const uint8_t* p, uint16_t len, void* user) { (void)p; (void)len; (void)user; }
 
@@ -116,10 +119,22 @@ static bool link_init(saturn_io_mode_t mode, const char* number)
     cfg.dial_number = number;
     cfg.dial_timeout_secs = 30;
     cfg.advanced.use_irq = false;
-    cfg.advanced.fixed_baud_divisor = SB_UART_DIVISOR;
+    cfg.advanced.fixed_baud_divisor = g_dte.div;
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
     g_open = true;
     return true;
+}
+
+/* The same call at another divisor: the UART's own window, so no probe and no SMPC command. */
+static bool link_redivide(uint16_t div)
+{
+    const saturn_uart16550_t* u = g_open ? saturn_io_get_uart() : 0;
+    if (!u) return false;
+    saturn_io_uart_addr_t a = { u->base, u->stride };
+    g_dte.div = div;
+    if (link_init(SATURN_IO_MODE_ANSWER, 0) && saturn_io_open_at(&a) == SATURN_IO_OK) return true;
+    link_close();
+    return false;
 }
 
 static void hang_up(void)
@@ -143,8 +158,9 @@ static void down(const char* why, bool retry)
 
 static bool hello(int tries)
 {
-    char name[13];
+    char name[13], dl[SB_DTE_LINE_MAX];
     if (!sbc_hello_as(SB_CAPS | PANEL_CAPS, tries, 0, TITLE, name)) return false;
+    saturn_io_write_raw((const uint8_t*)dl, sb_dte_line(dl, &g_dte, 0));
     if (!(sbc_helper_caps & SB_CAP_LOBBY)) {
         sbc_bye(0);
         hang_up();
@@ -159,9 +175,20 @@ static bool hello(int tries)
     return true;
 }
 
+static int reattach_hello(void)
+{
+    g_dte.tries++;
+    sbc_reattach_marker();
+    if (hello(2)) return 1;
+    return sbc_error == SB_E_CALL_ENDED ? -1 : 0;
+}
+
 /* Re-attaches to a helper call left up (the MiSTer keeps it across a disc change), else dials the helper. */
 static void connect(void)
 {
+    static bool s_later;
+    bool first = !s_later;
+    s_later = true;
     panel_busy(&P, "Connecting...");
     show();
     if (!link_init(SATURN_IO_MODE_ANSWER, 0) || saturn_io_open() != SATURN_IO_OK) {
@@ -169,13 +196,20 @@ static void connect(void)
         return;
     }
     if (saturn_io_modem_dcd() == 1) {
-        for (int i = 0; i < 2; i++) {
-            sbc_reattach_marker();
-            if (hello(2)) return;
-            if (sbc_error == SB_E_CALL_ENDED) break;
+        if (first) {                        /* a call from before this program: its dialler's divisor */
+            sb_dte_t h;
+            sb_dte_read(&h);
+            g_dte.src = h.src;
+            if (h.div != g_dte.div && !link_redivide(h.div)) { down("The modem did not answer", true); return; }
         }
+        uint16_t hint = g_dte.div;
+        g_dte.tries = 0;
+        if (sb_dte_reattach(hint, link_redivide, reattach_hello, &g_dte.div)) return;
         if (saturn_io_modem_dcd() == 1) hang_up();
+        if (saturn_io_modem_dcd() == 1 && hint != g_dte.div && link_redivide(hint)) hang_up();
     }
+    g_dte.div = SB_DTE_DEFAULT;
+    g_dte.tries = 0;
     if (!link_init(SATURN_IO_MODE_DIAL, SB_HELPER_CODE) || saturn_io_open() != SATURN_IO_OK) {
         down("The modem did not answer", true);
         return;

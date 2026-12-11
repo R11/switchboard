@@ -16,12 +16,34 @@ SBC = os.path.join(REPO, "sbc.c")
 LW = os.path.join(REPO, "helper", "labwire.py")
 NLC = os.path.join(REPO, "nlc.c")
 LTC = os.path.join(REPO, "linktest", "lt.c")
+MAINC = os.path.join(REPO, "main.c")
+LOBBYC = os.path.join(REPO, "lobby", "main.c")
+LINKC = os.path.join(REPO, "linktest", "main.c")
 LAB = {n: os.path.join(REPO, "linktest", n + ".c") for n in ("lab", "labsd", "labprobe", "labseat", "labwire")}
 SATRET = os.path.join(REPO, "satret.c")
 IGRKEEP = os.path.join(REPO, "igrkeep.c")
 SBDTE = os.path.join(REPO, "sbdte.c")
+# test_serial reads these from SB_REPO: a "serial:" mutation runs it on a copy of them.
+SERIAL_FILES = ["sbdte.h", "sbc.h", "main.c", "lobby/main.c", "linktest/main.c", "patches/common/lsnet.h"] + \
+    ["patches/%s/hook.c" % h for h in ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank")]
 
 MUTATIONS = [
+    (os.path.join(REPO, "sbdte.h"), "serial: the default is 28800", "#define SB_DTE_DEFAULT 8 ", "#define SB_DTE_DEFAULT 4 "),
+    (MAINC, "serial: the helper dial at the call's divisor", "fixed_baud_divisor = g_dte.div = SB_DTE_DEFAULT;",
+     "fixed_baud_divisor = g_dte.div;"),
+    (MAINC, "serial: no SBDTE line after HELLO", "        saturn_io_write_raw((const uint8_t*)dl, sb_dte_line(dl, &g_dte, 0));\n",
+     ""),
+    (MAINC, "serial: the hint read on every call", "        if (first) {                        /* a call from",
+     "        if (1) {                        /* a call from"),
+    (LOBBYC, "serial: the lobby re-opens with a probe",
+     "if (link_init(SATURN_IO_MODE_ANSWER, 0) && saturn_io_open_at(&a) == SATURN_IO_OK) return true;",
+     "if (link_init(SATURN_IO_MODE_ANSWER, 0) && saturn_io_open() == SATURN_IO_OK) return true;"),
+    (LOBBYC, "serial: the lobby reads the hint before the call is known",
+     "    if (saturn_io_modem_dcd() == 1) {\n        if (first) {", "    sb_dte_t h0; sb_dte_read(&h0);\n    if (saturn_io_modem_dcd() == 1) {\n        if (first) {"),
+    (LINKC, "serial: the link test's failed fast try is not hung up at its rate",
+     "        if (saturn_io_modem_dcd() == 1 && hint != g_dte.div && link_redivide(hint)) hang_up();\n", ""),
+    (LINKC, "serial: the link test re-attaches with its own loop", "if (sb_dte_reattach(hint, link_redivide, reattach_test, &g_dte.div)) return;",
+     "if (reattach_test() > 0) return;"),
     (SBDTE, "dte: no fall back from a fast hint", "        if (i && d != SB_DTE_DEFAULT) {", "        if (0) {"),
     (SBDTE, "dte: the second try at the other divisor", "        if (i && d != SB_DTE_DEFAULT) {\n            *used = d = SB_DTE_DEFAULT;",
      "        if (i) {\n            *used = d = d == SB_DTE_FAST ? SB_DTE_DEFAULT : SB_DTE_FAST;"),
@@ -957,15 +979,26 @@ def main():
             if src.count(old) != 1:
                 print("STALE  %s: pattern found %d times" % (what, src.count(old)))
                 continue
-            dst = os.path.join(tmp, os.path.basename(path))
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+            if what.startswith("serial:"):
+                root = os.path.join(tmp, "serial")
+                shutil.rmtree(root, ignore_errors=True)
+                for rel in SERIAL_FILES:
+                    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                    shutil.copy(os.path.join(REPO, rel), os.path.join(root, rel))
+                dst = os.path.join(root, os.path.relpath(path, REPO))
+                env["SB_REPO"] = root
+            else:
+                dst = os.path.join(tmp, os.path.basename(path))
+                env[dict({PY: "SBHELPER_UNDER_TEST", C: "SBFRAME_UNDER_TEST", SBC: "SBC_UNDER_TEST"}, **LAB_ENV)[path]] = dst
             with open(dst, "w") as f:
                 f.write(src.replace(old, new))
-            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-            env[dict({PY: "SBHELPER_UNDER_TEST", C: "SBFRAME_UNDER_TEST", SBC: "SBC_UNDER_TEST"}, **LAB_ENV)[path]] = dst
             mods = {PY: ["test_sbhelper", "test_lobby", "test_games", "test_links", "test_e2e", "test_lockstep", "test_rooms"],
                     C: ["test_sbhelper"], SBC: ["test_lobby.MenuClientC"]}.get(path, ["test_lab"])
             if what.startswith("dte:"):
                 mods = ["test_dte"]
+            elif what.startswith("serial:"):
+                mods = ["test_serial"]
             elif what.startswith("switch:"):
                 mods = ["test_switch"]
             elif what.startswith("ls:"):

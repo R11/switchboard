@@ -18,7 +18,7 @@ uint16_t sb_dte_parse(const char *t, int n)
 
 int sb_dte_reattach(uint16_t hint, bool (*open_at)(uint16_t), int (*hello)(void), uint16_t *used)
 {
-    uint16_t d = hint == SB_DTE_FAST ? SB_DTE_FAST : SB_DTE_DEFAULT;
+    uint16_t d = hint ? hint : SB_DTE_DEFAULT;
     for (int i = 0; i < 2; i++) {
         if (i && d != SB_DTE_DEFAULT) {
             *used = d = SB_DTE_DEFAULT;
@@ -32,31 +32,30 @@ int sb_dte_reattach(uint16_t hint, bool (*open_at)(uint16_t), int (*hello)(void)
     return 0;
 }
 
-static int put_u(char *o, unsigned v)
+static __attribute__((noinline)) char *put_u(char *o, unsigned v)
 {
     char b[6];
-    int n = 0, k = 0;
+    int n = 0;
     do b[n++] = (char)('0' + v % 10u); while ((v /= 10u) && n < 5);
-    while (n) o[k++] = b[--n];
-    return k;
+    while (n) *o++ = b[--n];
+    return o;
 }
 
 int sb_dte_line(char *out, const sb_dte_t *d, uint16_t pre_fields)
 {
     static const char hx[] = "0123456789ABCDEF";
-    const char *p = "SBDTE ";
     unsigned sum = 0;
-    int o = 0;
-    while (*p) out[o++] = *p++;
-    o += put_u(out + o, d->div);
-    out[o++] = ' '; out[o++] = d->src; out[o++] = ' ';
-    o += put_u(out + o, d->tries);
-    out[o++] = ' ';
-    o += put_u(out + o, pre_fields);
-    for (int i = 0; i < o; i++) sum += (uint8_t)out[i];
-    out[o++] = ' '; out[o++] = hx[(sum >> 4) & 15u]; out[o++] = hx[sum & 15u];
-    out[o++] = '\r'; out[o++] = '\n';
-    return o;
+    char *o = out;
+    for (const char *p = "SBDTE "; *p;) *o++ = *p++;
+    o = put_u(o, d->div);
+    *o++ = ' '; *o++ = d->src; *o++ = ' ';
+    o = put_u(o, d->tries);
+    *o++ = ' ';
+    o = put_u(o, pre_fields);
+    for (const char *q = out; q < o; q++) sum += (uint8_t)*q;
+    *o++ = ' '; *o++ = hx[(sum >> 4) & 15u]; *o++ = hx[sum & 15u];
+    *o++ = '\r'; *o++ = '\n';
+    return (int)(o - out);
 }
 
 void sb_dte_read(sb_dte_t *d)

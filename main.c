@@ -8,6 +8,7 @@
 
 #include <saturn_io/at.h>
 #include <saturn_io/net.h>
+#include <saturn_io/uart.h>
 
 #ifdef SB_FRONT_AETHER                 /* FRONT=aether: Aether's look (aether/README.md) */
 #include "aether/screen.h"
@@ -26,6 +27,7 @@
 #include "nlc.h"
 #include "panel.h"
 #include "sbc.h"
+#include "sbdte.h"
 #include "smpcpad.h"
 #include "xos_launch.h"
 #include "bupraw.h"
@@ -531,7 +533,7 @@ static void own_call(bool master, const char* number, const char* caption)
     cfg.dial_number = number;
     cfg.dial_timeout_secs = master ? 40 : 150;
     cfg.advanced.use_irq = false;
-    cfg.advanced.fixed_baud_divisor = SB_UART_DIVISOR;
+    cfg.advanced.fixed_baud_divisor = SB_DTE_DEFAULT;
     if (saturn_io_init(&cfg) != SATURN_IO_OK) { set_result("The modem did not start", 0); return; }
     saturn_io_status_t st = saturn_io_connect();
     if (st != SATURN_IO_OK) {
@@ -563,8 +565,9 @@ static const char* g_why = "No helper answered on " SB_HELPER_CODE;   /* the pan
 static bool        g_helper_expected;
 static int8_t      g_sat;             /* a Satiator answered (1), did not (-1), not asked yet (0) */
 static bool        g_named;           /* g_me is the helper's name, not the payload's default */
+static sb_dte_t    g_dte = { SB_DTE_DEFAULT, SB_DTE_SRC_DEFAULT, 0 };   /* div: the UART's, the call's once answered */
 
-static bool link_open(void)
+static bool link_open_at(const saturn_io_uart_addr_t* at)
 {
     if (g_open) return true;
     saturn_io_config_t cfg = SATURN_IO_DEFAULTS;
@@ -572,17 +575,30 @@ static bool link_open(void)
     cfg.on_frame = on_frame;
     cfg.mode = SATURN_IO_MODE_ANSWER;
     cfg.advanced.use_irq = false;
-    cfg.advanced.fixed_baud_divisor = SB_UART_DIVISOR;
+    cfg.advanced.fixed_baud_divisor = g_dte.div;
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
-    if (saturn_io_open() != SATURN_IO_OK) { saturn_io_release(); return false; }
+    if (saturn_io_open_at(at) != SATURN_IO_OK) { saturn_io_release(); return false; }
     g_open = true;
     return true;
 }
+
+static bool link_open(void) { return link_open_at(0); }
 
 static void link_close(void)
 {
     if (g_open) saturn_io_release();
     g_open = false;
+}
+
+/* The same call at another divisor: the UART's own window, so no probe and no SMPC command. */
+static bool link_redivide(uint16_t div)
+{
+    const saturn_uart16550_t* u = g_open ? saturn_io_get_uart() : 0;
+    if (!u) return false;
+    saturn_io_uart_addr_t a = { u->base, u->stride };
+    link_close();
+    g_dte.div = div;
+    return link_open_at(&a);
 }
 
 static uint32_t hello_caps(void)
@@ -599,6 +615,8 @@ static bool helper_hello(void)
     {
         char line[IGR_DIAG_MAX];
         saturn_io_write_raw((const uint8_t*)line, igr_diag_keep_line(line, IGR_FRONT));
+        char dl[SB_DTE_LINE_MAX];
+        saturn_io_write_raw((const uint8_t*)dl, sb_dte_line(dl, &g_dte, 0));
     }
     /* a helper that cannot load discs here (no MiSTer): a Satiator can, so say so in a second HELLO */
     if (!g_sat && !(sbc_helper_caps & SB_CAP_LAUNCH)) {
@@ -648,7 +666,7 @@ static bool helper_dial(void)
     cfg.dial_number = SB_HELPER_CODE;
     cfg.dial_timeout_secs = 30;
     cfg.advanced.use_irq = false;
-    cfg.advanced.fixed_baud_divisor = SB_UART_DIVISOR;
+    cfg.advanced.fixed_baud_divisor = g_dte.div = SB_DTE_DEFAULT;
     cfg.advanced.clock_ms = dial_clock;
     if (saturn_io_init(&cfg) != SATURN_IO_OK) return false;
     g_open = true;
@@ -662,25 +680,42 @@ static bool helper_dial(void)
         link_close();
         return false;
     }
+    g_dte.tries = 0;
     if (helper_hello()) return true;
     if (saturn_io_modem_dcd() == 1) helper_hang_up();
     link_close();
     return false;
 }
 
+static int boot_hello(void)
+{
+    g_dte.tries++;
+    sbc_reattach_marker();
+    if (helper_hello()) return 1;
+    return sbc_error == SB_E_CALL_ENDED ? -1 : 0;
+}
+
 /* Re-attach to a helper call left up, or dial one. A call left up that is not the helper's is ended first. */
 static bool helper_boot(void)
 {
+    static bool s_later;
+    bool first = !s_later;
+    s_later = true;
     if (!link_open()) return false;
     if (saturn_io_modem_dcd() == 1) {
         say("Rejoining the helper...");
-        for (int i = 0; i < 2; i++) {
-            sbc_reattach_marker();
-            if (helper_hello()) return true;
-            if (sbc_error == SB_E_CALL_ENDED) break;
+        if (first) {                        /* a call from before this program: its dialler's divisor */
+            sb_dte_t h;
+            sb_dte_read(&h);
+            g_dte.src = h.src;
+            if (h.div != g_dte.div && !link_redivide(h.div)) return false;
         }
+        uint16_t hint = g_dte.div;
+        g_dte.tries = 0;
+        if (sb_dte_reattach(hint, link_redivide, boot_hello, &g_dte.div)) return true;
         if (saturn_io_modem_dcd() == 1) {
             helper_hang_up();
+            if (saturn_io_modem_dcd() == 1 && hint != g_dte.div && link_redivide(hint)) helper_hang_up();
             link_close();
             g_helper_expected = true;
             return false;

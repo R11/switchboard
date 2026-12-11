@@ -34,7 +34,7 @@ seeds go in the hook's mailbox once the hook is in RAM, as `rig/lsharness.py` do
 and gets the hook, START's seed and the two 0KRNL literals put in RAM once 0KRNL is in (`patches/bomberman/harness.py`'s
 way, with the UART hook), the modem's scratch register reading open bus until then so the US disc's NetLink launcher
 boots the game instead of its menu. Both hooks built here are byte-identical to the ones in the installed SBTANK and
-SBBOMB. The UART is left as the switchboard leaves it: sbc.h's SB_UART_DIVISOR, DCD up.
+SBBOMB. The UART is left as the switchboard leaves it: sbdte.h's SB_DTE_DEFAULT, DCD up.
 
 Drivers: Death Tank's Beetle seats play `rig/dtplay.py`'s pattern by field from the hook's arrival (as `lsroom.py`
 runs it), bots `botround.py`'s tank mode; measured from GO. Bomberman's SAT1 taps `bomb10.py`'s MENU and AFTER_SELECT

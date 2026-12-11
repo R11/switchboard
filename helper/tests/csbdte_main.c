@@ -71,7 +71,7 @@ int main(int argc, char **argv)
         s_lock = (uint16_t)atoi(argv[3]);
         s_ended = !strcmp(argv[1], "reattach_ended");
         s_slow = !strcmp(argv[1], "reattach_slow");
-        s_cur = hint == SB_DTE_FAST ? SB_DTE_FAST : SB_DTE_DEFAULT;
+        s_cur = hint ? hint : SB_DTE_DEFAULT;
         t = sb_dte_reattach(hint, fake_open, fake_hello, &used);
         printf("tries %d used %u opens %s\n", t, (unsigned)used, s_opens[0] ? s_opens : "-");
     } else if (argc >= 6 && !strcmp(argv[1], "line")) {
