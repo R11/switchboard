@@ -60,6 +60,29 @@ class Rooms(test_lobby.Lobby):
 
 
 class Basics(Rooms):
+    def test_a_game_with_fewer_seats_puts_the_extras_next_up_and_keeps_watchers_watching(self):
+        """Aether's room screen (2026-12-11): picking a game with fewer seats than are taken keeps everyone seated in
+        order; the seats past the game's (used()) are the NEXT UP line, and a member watching by choice stays a watcher."""
+        games = {BM: "SATURN BOMBERMAN", DHL: "DIE HARD ARCADE 2P"}
+        a, b, c, d = self.group("A", "B", "C", "D", games=games)
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        rid = self.room_of(b, a).rid
+        for l in (b, c):
+            l.rooms.join(rid)
+            self.advance(1.0)
+        d.rooms.join(rid, watch=True)
+        self.until(lambda: len(a.rooms.room().members) == 4, 5, "all four in the room")
+        self.assertEqual(self.seats(a)[:4], ["A", "B", "C", None])
+        self.assertEqual(self.watching(a), ["D"])
+        a.rooms.set_game(DHL)                                       # 2 seats
+        self.advance(1.0)
+        r = a.rooms.room()
+        self.assertEqual(a.rooms.used(r), 2)
+        self.assertEqual(self.seats(a)[:3], ["A", "B", "C"])       # C past used(): NEXT UP
+        self.assertEqual(self.watching(a), ["D"])                    # D watches still
+
     def test_create_join_leave_and_the_lobby_lists_it(self):
         a, b, c = self.group("A", "B", "C")
         err, handle = a.rooms.create()
