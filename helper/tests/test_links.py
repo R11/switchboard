@@ -1087,6 +1087,22 @@ class FirstContactGuard(Security):
             a.on_readable(a.udp)
         self.assertEqual(seen, [b"first", b"second"])
 
+    def test_a_datagram_that_raises_is_a_strike_and_logged_once_in_a_while(self):
+        """A crashing input repeated: one traceback per DGRAM_ERROR_LOG_S (the log is on the helper's disk), every
+        one counted, and the address struck out."""
+        a = self.make("ALICE")
+
+        def boom(data, addr):
+            raise ValueError("a parser bug")
+        a._datagram = boom
+        for _ in range(20):
+            self.evil.sendto(b"x", self.addr(a))
+        time.sleep(0.05)
+        with self.assertLogs("sbhelper", "ERROR") as got:
+            a.on_readable(a.udp)
+        self.assertEqual((len(got.records), a.stats["dgram_errors"]), (1, 20))
+        self.assertTrue(a._blocked(self.evil.getsockname(), self.clock()))
+
     def test_fuzz_first_contact_and_introductions(self):
         """Random and mutated datagrams into HELLO, first contact and INTRO handling: nothing raises, and the link
         still carries a change afterwards."""

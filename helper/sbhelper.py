@@ -159,6 +159,7 @@ DH_LEN = 256
 # and that address is ignored for STRIKE_BLOCK_S. A link's own datagrams never look at this (only the failure paths).
 STRIKES_MAX, STRIKE_WINDOW_S, STRIKE_BLOCK_S = 5, 60.0, 600.0
 STRIKE_ADDRS_MAX = 4096     # addresses tracked at once; expired ones go first, then the oldest
+DGRAM_ERROR_LOG_S = 10.0    # a datagram that raises is logged with its traceback at most this often
 
 DEFAULT_UDP_PORT = 20011
 LAN_PORTS = tuple(range(20011, 20020))     # where a LAN announce is broadcast: several helpers on one host
@@ -847,6 +848,7 @@ class Links:
         self.refused = {}               # (why, address) -> when last logged
         self.strikes = {}               # address -> [strikes, first strike, ignored until]: addresses with no link
         self.dh_starts = collections.deque()    # (when, address): first-contact key agreements in DH_WINDOW_S
+        self.dgram_error_log = 0.0      # when the next datagram error may be logged with its traceback
         self.room = room
         self.matchmaker = matchmaker        # an object, or a callable returning one (lazy import)
         self.stun_host = stun
@@ -1606,7 +1608,13 @@ class Links:
                 return
             except Exception:                   # one datagram's bug must not stop the helper
                 self.stats["dgram_errors"] += 1
-                log.exception("datagram from %s ignored after an error", addr)
+                now = self.clock()
+                if now >= self.dgram_error_log:     # the log is on our disk: a traceback now and then
+                    self.dgram_error_log = now + DGRAM_ERROR_LOG_S
+                    log.exception("datagram from %s ignored after an error (%d so far)", addr,
+                                  self.stats["dgram_errors"])
+                if addr is not None:
+                    self._strike(addr, now, "a datagram that raised")
 
     def _datagram(self, data, addr):
         now = self.clock()
