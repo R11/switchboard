@@ -156,12 +156,13 @@ class Bomberman:
         self.sbdisc = Path(os.environ.get("SIMTIME_SBBOMB", "/tmp/sbonline-wh4/SBBOMB/SBBOMB.cue"))
         sym = _sym(self.d)
         assert sym["_hook_getper"] == self.HOOK_BASE
-        self.hook, self.hook_step, self.S = _hook(self.d), sym["_hook_step"], sym["_S"]
+        self.hook, self.hook_step, self.S, self.started = _hook(self.d), sym["_hook_step"], sym["_S"], sym["_started"]
         self.mode, self.mode_t = "idle", 0.0
         self.script, self.wait_to, self.tap, self.after = None, None, None, None
 
     def peeks(self):
-        return [["g", "%08X" % self.GETPER_LIT, 4], ["t", "%08X" % self.STEP_LIT, 4], ["s", "%08X" % self.S, 4]]
+        return [["g", "%08X" % self.GETPER_LIT, 4], ["t", "%08X" % self.STEP_LIT, 4], ["s", "%08X" % self.S, 4],
+                ["go", "%08X" % (self.started & ~3), 4]]
 
     def arm(self, mem, seeds):
         if mem.get("g") != "%08x" % self.GETPER or mem.get("t") != "%08x" % self.STEP:
@@ -174,7 +175,9 @@ class Bomberman:
         return self.sim.sb.ls_start_seed(seats, self.width).to_bytes(4, "big")
 
     def run_of(self, mem):
-        return int(mem.get("s", "ffffffff"), 16)
+        """The hook's run; its state (in the IP's security code) holds IP bytes until the hook starts."""
+        go = bytes.fromhex(mem.get("go", "00000000"))[self.started & 3]
+        return int(mem.get("s", "ffffffff"), 16) if go else 0
 
     def set_mode(self, mode):
         self.mode, self.mode_t = mode, self.sim.clock()

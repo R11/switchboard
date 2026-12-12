@@ -22,8 +22,8 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 #define BATTLE_STEP (*(volatile unsigned short *)0x060C0630) /* counts the battle's steps */
 #define BATTLE_CLK  (*(volatile unsigned short *)0x060C1002)
 #define STM_STATE   (*(volatile unsigned char *)0x060B2E84)   /* the stream task's state: differs by drive, a hint */
-/* Code a session changes (row 0) and restores (row 1): waits on the clock or the CD drive would split the consoles. */
-#define NPATCH     15
+/* Code a session changes: waits on the clock or the CD drive would split the consoles. */
+#define NPATCH     9
 static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x0600B494,     /* the movie player: rts */
     (const unsigned short *)0x0600B496,     /* mov #0,r0 */
@@ -32,27 +32,22 @@ static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x06009F04,     /* jmp @r0 */
     (const unsigned short *)0x06009F06,     /* nop, then the literal (STREAM_LIT) */
     (const unsigned short *)0x06052EB6,     /* the title's countdown to the attract demo: nop */
-    (const unsigned short *)0x060522E4,     /* the call before the title's logo fly-in (literal): hook_title */
-    (const unsigned short *)0x060522E6,
-    (const unsigned short *)0x06052F78,     /* the title loop's edge pointer literal: hook_title_stub */
-    (const unsigned short *)0x06052F7A,
-    (const unsigned short *)0x060390D0,     /* BUP_Init's device list (literal): G.bup, so no device is ever seen */
-    (const unsigned short *)0x060390D2,
     (const unsigned short *)0x060071EE,     /* the vblank pad read's A+B+C+Start reset (literal): an rts */
     (const unsigned short *)0x0600627C,     /* the main loop's A+B+C+Start soft reset: tst r0,r0 -> sett */
 };
-static const unsigned short patch_val[][NPATCH] = {
-    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0, 0, 0, 0, 0, 0, 0x9380, 0x0018 },
-    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x0605, 0x3C60, 0x2600, 0x60B0, 0x060C, 0x16A0, 0x93A4, 0x2008 },
-};
+static const unsigned short patch_val[NPATCH] = { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0x9380, 0x0018 };
+/* Literals a session points at the hook: the call before the title's logo fly-in, the title loop's edge pointer, the
+   game's BUP_Init vector. */
+#define LIT_FLYIN   (*(volatile unsigned long *)0x060522E4)
+#define LIT_EDGES   (*(volatile unsigned long *)0x06052F78)
+#define LIT_BUPINIT (*(volatile unsigned long *)0x060390CC)
 /* The title loop reads its edges through the pointer at 0x06052F78: in a session, jsr to it instead (r4 = edges). */
-#define TITLE_READ  ((volatile unsigned short *)0x06052E9C)
-static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0x644D } };    /* jsr @r4; nop */
+#define TITLE_READ  ((volatile unsigned long *)0x06052E9C)
+#define TITLE_JSR   0x440B0009      /* jsr @r4; nop */
 #define FLYIN       ((void (*)(void))0x06053C60)
 #define P1_EDGES    (*(volatile unsigned short *)0x260060B0)
 #define START_BIT   0x08
 #define STREAM_LIT  (*(volatile unsigned long *)0x06009F08)
-#define STREAM_OLD  0xA0020009      /* bra, nop */
 #define STREAM_BUSY ((int (*)(void))0x06009EDA)
 #define STM_HANDLE  (*(volatile unsigned long *)0x060BF4E4)
 #define STM_SERVER  ((void (*)(unsigned long))0x060A476C)
@@ -76,7 +71,7 @@ static const unsigned short title_read[2][2] = { { 0x440B, 0x0009 }, { 0x6441, 0
 #define LS_NO_GUARD                 /* no room beside the probe: a RESET or lost call is SMPC SYSRES */
 #endif
 #ifdef HARNESS
-volatile unsigned char mb[0xD0];    /* harness.py's mailbox: it finds _mb in hook.sym */
+volatile unsigned char mb[0xD0] __attribute__((aligned(4)));    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
 #define LS_QN    8                  /* harness.py's feed holds 8 too */
 #endif
@@ -93,7 +88,9 @@ static struct {
     unsigned long vbin_off;
     per_rec recs[12];
     unsigned char ports[4];
-    unsigned short bup[6];          /* what BUP_Init reports in a session: each console's own saves stay unread */
+    unsigned short bup[6];          /* where BUP_Init reports this console's devices in a session: never the game */
+    unsigned char save;             /* the session plays its backup RAM against SAVE */
+    unsigned long real;             /* the BIOS's BUP table from the last BUP_Init */
 } G;
 
 static unsigned long ls_hash(void)
@@ -121,6 +118,7 @@ static void set_rec(int i, int pad)
 }
 
 static void hook_streamwait(void);
+extern void (*const hook_bup_init_ptr)(long, long, unsigned short *);
 void hook_title(void);
 void hook_title_stub(void);
 
@@ -137,20 +135,117 @@ static int stream_done(void)
     return s == 5 || s == -1;
 }
 
-static void patch(int stock)
+/* The session's save, left by the switchboard in the IP's tail (own: this console is the host, whose save it is). */
+#define SAVE_MAGIC 0x53415631       /* "SAV1" */
+#define SAVE_MAX   12
+struct shared_save {
+    unsigned long magic;
+    unsigned short len, own;
+    unsigned char dir[36];          /* SBL BupDir: name 12, comment 11, language, date, datasize, blocksize */
+    unsigned char data[SAVE_MAX];
+};
+#define SAVE ((struct shared_save *)0x06002EB0)
+#define BUP_TBL (*(volatile unsigned long *)0x06000354)
+#define BIOS_BUP_INIT (*(void (**)(long, long, unsigned short *))0x06000358)
+#define BUP_NOT_FOUND 5
+enum { B_STAT = 3, B_WRITE, B_READ, B_DELETE, B_DIR };
+typedef long (*bup4)(long, long, long, long);
+/* BUP_Stat of a 32 KB internal device with 0x1F0 blocks free, as the BIOS counts; datanum for the game's largest file */
+static const unsigned long BUP_STAT[6] = { 0x8000, 0x200, 0x40, 58 * 0x1F0 - 30, 0x1F0, (58 * 0x1F0 - 30 - 0x2A0) >> 6 };
+
+/* A host with no online save yet: Normal Game slots at stages 3-1, 4-1 and 5-1 (mkbomb.py renames the files). */
+static const unsigned char DEFAULT_NAME[11] = "BOMBERSO_01";      /* the rest of the BupDir stays 0 */
+static const unsigned char DEFAULT_DATA[SAVE_MAX] = { 2, 0, 3, 0, 4, 0, 0x09, 0x07, 0x00, 0xFA, 4, 0 };
+
+static void copy(volatile unsigned char *d, const volatile unsigned char *s, int n)
+{
+    while (n--)
+        *d++ = *s++;
+}
+
+static int named(const unsigned char *want)
 {
     int i;
 
-    STREAM_LIT = stock ? STREAM_OLD : (unsigned long)hook_streamwait;
-    for (i = 0; i < NPATCH; i++)
-        *(volatile unsigned short *)patch_at[i] = patch_val[stock][i];
-    if (!stock) {
-        *(volatile unsigned long *)patch_at[7] = (unsigned long)hook_title;
-        *(volatile unsigned long *)patch_at[9] = (unsigned long)hook_title_stub;
-        *(volatile unsigned long *)patch_at[11] = (unsigned long)G.bup;
+    for (i = 0; i < 11; i++)
+        if (want[i] != SAVE->dir[i])
+            return 0;
+    return 1;
+}
+
+extern const unsigned long bup_fake[11];
+
+/* BUP Stat, Write, Read, Delete and Dir in a session (bup_fake). Every console sees the same device and bytes; only
+   the host's console also writes the shared file to its own backup RAM, and nothing else is written anywhere. */
+long hook_bup(long dev __attribute__((unused)), long b, long c, long d, long op)
+{
+    unsigned long *tb = (unsigned long *)c;
+    const unsigned char *dir = (const unsigned char *)b;
+    int i;
+
+    if (op == B_STAT) {
+        for (i = 0; i < 6; i++)
+            tb[i] = BUP_STAT[i];
+        return 0;
     }
-    TITLE_READ[0] = title_read[stock][0];
-    TITLE_READ[1] = title_read[stock][1];
+    if (!named(dir))                        /* another file: kept by nobody, and none found */
+        return op == B_READ ? BUP_NOT_FOUND : 0;
+    if (op == B_WRITE) {                    /* the game writes this file at SAVE_MAX bytes */
+        copy(SAVE->dir, dir, 36);
+        copy(SAVE->data, (const unsigned char *)c, SAVE_MAX);
+        if (SAVE->own) {                    /* its result is not the game's: every console answers 0 */
+            BUP_TBL = G.real;
+            ((bup4)((unsigned long *)G.real)[B_WRITE])(0, b, c, d);
+            BUP_TBL = (unsigned long)bup_fake;
+        }
+    } else if (op == B_READ)
+        copy((unsigned char *)c, SAVE->data, SAVE_MAX);
+    else if (op == B_DIR) {
+        if (c < 1)                          /* BIOS: -(files found) when the table cannot hold them */
+            return -1;
+        copy((unsigned char *)d, SAVE->dir, 36);
+        return 1;
+    }
+    return 0;
+}
+
+/* The BIOS table's 11 entries: SelPart, Format, Verify and GetDate answer 0; SetDate the shared save's date stamp. */
+__asm__(".text\n"
+        ".global _bup_fake\n"
+        "_bup_zero: rts\n mov #0,r0\n"
+        "_bup_date: mov.l 3f,r0\n rts\n mov.l @r0,r0\n"
+        "_bup_e3: bra 1f\n mov #3,r0\n_bup_e4: bra 1f\n mov #4,r0\n_bup_e5: bra 1f\n mov #5,r0\n"
+        "_bup_e6: bra 1f\n mov #6,r0\n_bup_e7: mov #7,r0\n"
+        "1:\n  sts.l pr,@-r15\n  mov.l r0,@-r15\n  mov.l 2f,r0\n  jsr @r0\n  nop\n"
+        "  add #4,r15\n  lds.l @r15+,pr\n  rts\n  nop\n"
+        "  .align 2\n2: .long _hook_bup\n3: .long 0x06002ED0\n"
+        "_bup_fake: .long _bup_zero,_bup_zero,_bup_zero,_bup_e3,_bup_e4,_bup_e5,_bup_e6,_bup_e7,_bup_zero,_bup_zero,"
+        "_bup_date\n");
+
+/* In place of BUP_Init (the game reads the vector through its literal 0x060390CC): the console's own devices are
+   reported to G.bup only; with a session save, the game's list shows one internal device and the table is ours. */
+static void hook_bup_init(long lib, long work, unsigned short *cfg)
+{
+    BIOS_BUP_INIT(lib, work, G.bup);
+    G.real = BUP_TBL;
+    if (G.save) {
+        BUP_TBL = (unsigned long)bup_fake;
+        cfg[0] = cfg[1] = 1;
+    }
+}
+void (*const hook_bup_init_ptr)(long, long, unsigned short *) = hook_bup_init;
+
+static void patch(void)
+{
+    int i;
+
+    STREAM_LIT = (unsigned long)hook_streamwait;
+    for (i = 0; i < NPATCH; i++)
+        *(volatile unsigned short *)patch_at[i] = patch_val[i];
+    LIT_FLYIN = (unsigned long)hook_title;
+    LIT_EDGES = (unsigned long)hook_title_stub;
+    LIT_BUPINIT = (unsigned long)&hook_bup_init_ptr;
+    *TITLE_READ = TITLE_JSR;
 }
 
 static void start(void)
@@ -165,10 +260,22 @@ static void start(void)
         *p = 0;
     for (p = (unsigned long *)&G; p < (unsigned long *)(&G + 1); p++)
         *p = 0;
+#ifdef HARNESS
+    for (p = (unsigned long *)mb; p < (unsigned long *)(mb + sizeof(mb)); p++)
+        *p = 0;
+#endif
     if (!ls_take_seed(seed))
         return;
+    if (SAVE->magic == SAVE_MAGIC) {
+        SAVE->magic = 0;            /* a later launch without a save must not find this one */
+        G.save = 1;
+        if (!SAVE->len) {                   /* the host has no online save yet */
+            copy(SAVE->dir, DEFAULT_NAME, 11);
+            copy(SAVE->data, DEFAULT_DATA, SAVE_MAX);
+        }
+    }
     G.vbin_off = VBIN - TICKS;
-    patch(0);
+    patch();
     for (i = 0; i < 12; i++)
         set_rec(i, i < S.seats);
     G.ports[0] = G.ports[2] = TAP6;

@@ -4,11 +4,15 @@
 rig/botround.py bots behind --line (rig/hookbot.py) on realsat's local matchmaker. SAT1 hosts; the game's driver plays
 every Beetle console; after --secs the --mixed seats move to --line2 for --secs2.
 
-  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle [--players 2] [--bots 5]
-                                 [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60] [--secs 600] [--secs2 480]
-                                 [--helper PY] [--media DIR]
+  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]
+                                 [--players 2] [--bots 5] [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60]
+                                 [--secs 600] [--secs2 480] [--helper PY] [--media DIR] [--bup1 FILE --bup2 FILE ...]
   /usr/bin/python3 rig/lsroom.py report OUT [--sid SID]
   /usr/bin/python3 rig/lsroom.py stop OUT
+
+bomb-save: each console's internal backup RAM is --bupN (32 KB) at power on; SAT1 loads LOAD GAME's slot 1, plays
+1 PLAYER GAME to GAME OVER and saves to slot 2 (bomb-save-full: slot 2 holds a stage, YES to overwrite it); every
+console's backup RAM is then dumped (OUT/SATn/mac/sat/bup0.bin).
 
 report: per seat and phase from each helper's own 10 s lines (frames/s, bytes/s into its Saturn, delay, the hook's
 stalls, rx errors, go-backs), the host's desyncs, every helper's bundle digests, and dlink's UART overrun count."""
@@ -50,9 +54,16 @@ GAMES = {
     "gh-versus": dict(disc="SBGH", title="GUARDIAN HEROES", hook="guardian-heroes", bots="idle"),
     "bomb-story": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
     "bomb-battle": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
+    "bomb-save": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
+    "bomb-save-full": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
 }
 # Bomberman, by SAT1's hook run: Normal Game's 2 PLAYER GAME (P2 is SAT2), or bomb10.py's menus to a Wide battle
 BOMB_STORY = [("START", 200, "gamemode"), ("A", 200, "modes"), ("A", 200, "players"), ("DOWN", 30), ("A", 700, "stage")]
+# LOAD GAME's slot 1, 1 PLAYER GAME; five bombs at SAT1's feet, a death's invincibility apart, to GAME OVER; SAVE GAME
+# into slot 2 (empty: no overwrite question)
+BOMB_SAVE = [("START", 200, "gamemode"), ("A", 200, "modes"), ("A", 600, "newload"), ("DOWN", 30), ("A", 300, "slots"),
+             ("DOWN", 30), ("A", 300, "players"), ("A", 1500, "stage")] + [("C", 900)] * 5 + \
+    [("DOWN", 30, "gameover"), ("A", 300, "saveslots"), ("DOWN", 30), ("DOWN", 30), ("A", 700, "saved")]
 
 
 def say(out, *a):
@@ -96,6 +107,11 @@ def hlog(out, name):
 def start(out, a, g):
     rs.start(out, a.menu, a.media, 22, None, g["disc"], dict((n, a.line) for n in range(1, a.players + 1)), a.helper,
              a.players)
+    for n in range(1, a.players + 1):             # before the disc's switchboard reads it
+        bup = getattr(a, "bup%d" % n, None)
+        if bup:
+            until(lambda: _sram(n, bup), 60, "SAT%d's backup RAM" % n, out)
+            say(out, "SAT%d backup RAM %s" % (n, bup))
     names = ["BOT%d" % (a.players + 1 + k) for k in range(a.bots)]
     if names:
         subprocess.run(["/usr/bin/python3", str(HERE / "botround.py"), "start", "--dir", str(Path(out) / "bots"),
@@ -108,6 +124,14 @@ def start(out, a, g):
     (Path(out) / "seats.json").write_text(json.dumps(dict(players=a.players, bots=names, line=a.line, game=a.game,
                                                           line2=a.line2, mixed=a.mixed)))
     return names
+
+
+def _sram(n, path):
+    try:
+        rs.ctl(n, dict(raw=dict(sram=str(Path(path).resolve()))))
+        return True
+    except OSError:
+        return False
 
 
 def room_up(out, a, g, names):
@@ -202,6 +226,11 @@ def bomb_play(out, a, g, ctls, stop):
                                            for i, c in enumerate(ctls)))
     if a.game == "bomb-story":
         taps(BOMB_STORY)
+    elif a.game.startswith("bomb-save"):         # -full: slot 2 holds a stage, so YES to overwriting it
+        taps(BOMB_SAVE + ([("A", 700, "overwritten")] if a.game == "bomb-save-full" else []))
+        for i, c in enumerate(ctls):
+            c(raw={"dump": "bup"})
+        say(out, "backup RAM dumped")
     else:
         taps(bomb10.MENU)
         picked = threading.Event()
@@ -397,6 +426,8 @@ def main():
     ap.add_argument("--media", default="/tmp/sbonline-wh4")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--sid")
+    for n in range(1, 6):
+        ap.add_argument("--bup%d" % n, help="SAT%d's internal backup RAM at power on (32 KB)" % n)
     a = ap.parse_args()
     if a.cmd == "run":
         run(a)

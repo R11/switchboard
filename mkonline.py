@@ -89,7 +89,7 @@ GAMES = {
                    "e40f6b1ddaaa5563d407ec0fa1b9a055"),
     "SBBOMB": Game("Saturn Bomberman (USA)", "Saturn Bomberman (USA) (1S), Redump",
                    "b0911243c1b96bdab6ecb5a641e81b4b", ("bomberman/mkbomb.py", "bomb", ["--loader", "{lib}/LOADER.BIN"]),
-                   SB, "b8de9ac86991163daf07eea43262c1dd"),
+                   SB + ["--mailbox", "06005FFC", "--save", "BOMBERSO_01:06002EB0:C"], "b8de9ac86991163daf07eea43262c1dd"),
     "SBGH": Game("Guardian Heroes (USA)", "Guardian Heroes (USA), Redump",
                  "bfd0671f56d4580627f3a607cf1044a8", ("guardian-heroes/mkgh.py", "gh", ["--lib", "{lib}"]),
                  SB + ["--mailbox", "060033FC"], "1dc88c5ed25b6b072da9f8b9679d532b"),

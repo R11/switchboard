@@ -360,6 +360,14 @@ class LagProbe(unittest.TestCase):
         self.assertEqual(list(f.probe_runs), [])
         self.assertEqual(f.aux["drops"], 4)
 
+    def test_bombermans_preset_takes_the_menus_to_which_mode(self):
+        """START, GAME MODE (A), down to BATTLE GAME, A: the presses then move BOMBER STADIUM's Which Mode? cursor
+        (harness.py: the cursor 0x060C122C answers down from run 1900)."""
+        p = sb.LagProbe("bomb", 1)
+        self.assertEqual([p.bits(r, 0) for r in (1300, 1500, 1700, 1730, 1733)], [0x08, 0x04, 0x20, 0x04, 0])
+        self.assertEqual(p.bits(1500, 1), 0)
+        self.assertEqual(p.presses[0][:3], (2400, 0, 0x20))
+
     def test_presses_by_seat_and_R_minus_F(self):
         p = sb.LagProbe("wh,start=10,first=100,n=4,gap=50,seats=12", 2)
         self.assertEqual([x[:2] for x in p.presses], [(100, 0), (150, 1), (207, 0), (271, 1)])
@@ -2957,6 +2965,7 @@ class SaveSaturn(LsSaturn):
             assert t == sb.T_SAVE, t
             if not b[0]:
                 return None
+            self.has = b[0]
             total, at = struct.unpack(">HH", b[1:5])
             assert at == off
             out += b[5:]
@@ -2984,6 +2993,7 @@ class SharedSave(SessionBase):
         self.start_all(out)
         for _, s in out:
             self.assertEqual(s.shared, host)
+        self.assertEqual([s.has for _, s in out], [sb.SAVE_OWN, 1, 1])     # only the host's game writes it back
         self.play(out, 20)
         self.assertIn("the host's save is here (1284 bytes)", out[1][0].log())
 
@@ -2992,6 +3002,7 @@ class SharedSave(SessionBase):
         self.start_all(out)
         for _, s in out:
             self.assertEqual(s.shared, b"")
+        self.assertEqual([s.has for _, s in out], [sb.SAVE_OWN, 1])
 
 
 if __name__ == "__main__":

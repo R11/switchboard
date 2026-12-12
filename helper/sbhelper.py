@@ -83,6 +83,7 @@ T_READY, T_UNREADY, T_START, T_GO, T_GO_ACK = 0x30, 0x31, 0x32, 0x33, 0x34
 T_ASK, T_ANSWER, T_ONLINE, T_LOAD = 0x35, 0x36, 0x37, 0x38
 T_ROOMS_Q, T_ROOMS, T_ROOM_Q, T_ROOM, T_ROOM_DO = 0x40, 0x41, 0x42, 0x43, 0x44
 T_SAVE_PUT, T_SAVE_Q, T_SAVE = 0x45, 0x46, 0x47
+SAVE_OWN = 2                # SAVE's has: the shared save is the asking Saturn's own (1: another's)
 T_LT_GO = 0x50              # the link test disc: switch the call to its stream (GO_ACK answers)
 T_PAD = 0x60                # --debug-remote, unasked, frame seq 0: seq u8, pad u16, fields u8 (pad_body)
 T_OK, T_ERROR = 0x7E, 0x7F
@@ -4227,9 +4228,10 @@ class EdgeSession:
 
 
 LP_KEYS = {"right": 0x80, "left": 0x40, "down": 0x20, "up": 0x10, "start": 0x08, "a": 0x04, "c": 0x02, "b": 0x01}
-LP_PRESETS = {      # runs from lockstep's start: START (seat 1) into the menu, then the presses
+LP_PRESETS = {      # runs from lockstep's start: seat 1's way into the menu (RUN, or RUN:KEY; START by default), then the presses
     "wh": dict(start="60", first=400, n=200, gap=60, hold=3, keys="down/up", seats="1"),
-    "bomb": dict(start="1300", first=1900, n=200, gap=60, hold=3, keys="down/up", seats="1"),
+    # Bomberman: START, GAME MODE, down to BATTLE GAME, A: the presses move BOMBER STADIUM's Which Mode? cursor
+    "bomb": dict(start="1300/1500:a/1700:down/1730:a", first=2400, n=200, gap=60, hold=3, keys="down/up", seats="1"),
 }
 
 
@@ -4252,8 +4254,8 @@ class LagProbe:
         shift = 8 if width == 2 else 0
         keys = [LP_KEYS[k] << shift for k in o["keys"].split("/")]
         seats = [int(c) - 1 for c in o["seats"]]
-        self.starts = [int(x) for x in o["start"].split("/") if x]
-        self.start_bit = LP_KEYS["start"] << shift
+        self.starts = [(int(r), LP_KEYS[k or "start"] << shift)
+                       for r, _, k in (x.partition(":") for x in o["start"].split("/") if x)]
         self.presses = []               # (F: the run it is pressed at, seat, bits)
         t = o["first"]
         for i in range(o["n"]):
@@ -4269,8 +4271,9 @@ class LagProbe:
     def bits(self, run, seat):
         """What the scenario holds on this seat's pad at this run."""
         v = 0
-        if seat == 0 and any(s <= run < s + self.o["hold"] for s in self.starts):
-            v |= self.start_bit
+        for s, b in self.starts if seat == 0 else ():
+            if s <= run < s + self.o["hold"]:
+                v |= b
         for F, s, b in self.presses:
             if F > run:
                 break
@@ -9293,7 +9296,8 @@ class Helper:
         return self._ok(seq)
 
     def _save_q(self, seq, body):
-        """SAVE? off u16 -> SAVE has u8 (0: no shared save in this session), total u16, off u16, piece."""
+        """SAVE? off u16 -> SAVE has u8 (0: no shared save in this session; SAVE_OWN: it is our Saturn's own, the
+        host's, so its game writes it back), total u16, off u16, piece."""
         if len(body) < 2:
             return self._error(seq, E_BAD_BODY)
         off = struct.unpack(">H", body[:2])[0]
@@ -9301,7 +9305,8 @@ class Helper:
         blob = ls.shared if ls is not None and ls.sid is not None and not ls.save_wait else None
         if blob is None:
             return encode(T_SAVE, seq, struct.pack(">BHH", 0, 0, 0))
-        return encode(T_SAVE, seq, struct.pack(">BHH", 1, len(blob), off) + blob[off:off + SAVE_PIECE])
+        has = SAVE_OWN if ls.host else 1
+        return encode(T_SAVE, seq, struct.pack(">BHH", has, len(blob), off) + blob[off:off + SAVE_PIECE])
 
     def handle(self, call, ftype, seq, body):
         """Reply bytes for one request, or None."""

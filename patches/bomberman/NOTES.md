@@ -8,7 +8,8 @@ has a modified XBAND/XBAND.BIN; its 0KRNL.BIN is the same file.
 ```sh
 ./build.sh                                                  # build/hook.bin (lobby-saturn-build image)
 /usr/bin/python3 -I mkbomb.py "SRC.cue" OUT                 # OUT/BM8.cue: hook, LOADER, untouched audio tracks
-/usr/bin/python3 -I ../../mkdisc.py OUT/BM8.cue SB --dial '#199#' --wait '#099#'   # the switchboard in XBAND.BIN
+/usr/bin/python3 -I ../../mkdisc.py OUT/BM8.cue SB --dial '#199#' --wait '#099#' --mailbox 06005FFC \
+    --save BOMBERSO_01:06002EB0:C                                                    # the switchboard in XBAND.BIN
 $RIG/.venv/bin/python run8.py OUT/BM8.cue SHOTS             # Beetle, no modem: stock offline play
 HARNESS=1 ./build.sh && BOMB_CUE=SRC.cue /usr/bin/python3 -m unittest test_hook          # the hook in Beetle, no switchboard
 ```
@@ -28,9 +29,11 @@ file names it.
   modem the LOADER boots XBAND/XBAND.BIN, the switchboard; without one it shows XBAND's "hit any button" screen.
 - Hook code is appended to `XBAND/H2HLIBUS.BIN` (loaded at 0x06002F00, 8850 bytes) at 0x06005194, and the file
   moves to the extent of `XBAND/THEME00/XBANDSET.BMP` (36 sectors; an XBAND OS screen the switchboard never shows),
-  since its own 5 sectors end at 0x06005700. The switchboard copies the whole file to 0x06002F00; the hook's state
-  (`S`) follows its code, below the seed: RAM the game never wrote from cold boot through battles (RAM dumps of
-  both consoles, 0x060057A0-0x06005FF7 all zero); the seed is at 0x06005FF8-0x06005FFF.
+  since its own 5 sectors end at 0x06005700. The switchboard copies the whole file to 0x06002F00; the code runs to
+  the seeds at 0x06005FF8-0x06005FFF. Its state (`S`, `G`) is at 0x06002300-0x060024D8, in the IP's security code:
+  dead once 0KRNL.BIN runs (Beetle: a pattern written there at the title survived Story and Battle; of
+  0x06002100-0x06002EFF the game writes only 0x06002D80-0x06002D83), below Aether's in-game-reset stub (0x06002800).
+  The session's save is in the IP's zero tail, 0x06002EB0-0x06002EE7 (SAMPLEIP.BIN's code ends at 0x06002EAB).
 - Two 0KRNL.BIN literals (loaded at 0x06006000) point at the hook:
   - 0x06007514, SBL's per-get, called from the vblank-out pad read 0x06007454 (installed as vector 0x41 at
     0x06006486). The hook reads the real pad (this console's), drains the UART into its parser, and reports a
@@ -84,10 +87,21 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
 - The title waits for START: its countdown to the attract demo (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at
   0x06052F54) becomes a nop. Every menu after it is the stock game's, answered by P1's pad: GAME MODE / OPTION, then
   NORMAL / BATTLE / MASTER GAME. Normal Game's 2 PLAYER GAME makes seat 2 player 2; Master Game has one player.
-- No backup memory: BUP_Init's device list goes to the hook (the literal at 0x060390D0, read by 0x06038FF6, which every
-  BUP use in the game goes through), so the game's own copy at 0x060C16A0 says nothing is connected (status 0xFF at
-  0x060C16F4) and it reads and writes no saves (stock, it looks up BOMBERSS_01 as the title starts; BOMBER_NRM and
-  BOMBER_MST are its other file names). Every console then starts from the same defaults, whatever its memory holds.
+- The online disc's own saves: mkbomb.py renames every save file (the `%s%02d` prefix at 0x060B6B58) from
+  BOMBERSS_ to BOMBERSO_, so it never reads or writes a retail save. BOMBERSO_01 (comment NORMAL, 12 bytes) is Normal
+  Game's: three slots of (world, stage), 0-based, FF for empty; four checks of those 6 bytes (sum, or, 0, FF xor);
+  the last stage saved. BOMBERSO_02 (MASTER, 0xF0) and BOMBERSO_03.. (BATTLE, 0x2A0) are the other modes'.
+- The host's save (user decision 2026-12-12): a session plays BOMBERSO_01 as the host has it (mkdisc --save; the
+  switchboard leaves it at 0x06002EB0 with `own` set on the host's console). BUP_Init's vector literal (0x060390CC,
+  read by 0x06038FF6, which every BUP use goes through) points at the hook: the BIOS's BUP_Init still runs, with this
+  console's devices reported to the hook only; the game's device list shows one internal device and the BIOS's table
+  pointer (0x06000354) is the hook's: Stat answers a 32 KB device with 0x1F0 blocks free, Read and Dir find only
+  BOMBERSO_01 (the shared copy), Write of it updates the copy on every console and, on the host's console only, calls
+  the BIOS's own Write too (its answer is not the game's: every console sees 0). Other files are neither found nor
+  kept; Delete does nothing; SetDate is the shared save's date. A host with no BOMBERSO_01 shares none, and every
+  console plays the built-in default: slots at stages 3-1, 4-1 and 5-1 (the save holds no other unlocks: Master and
+  Battle are open on a fresh save). A session with no save block (a helper without the shared save) sees no device
+  at all and saves nothing, as before. Sharing saves with guests later: `own` is the switch.
 - A START P1 presses while the title's logo flies in counts. The game's main loop calls 0x06053C60 (literal
   0x060522E4) and then the title's dispatcher (0x06052A7A), which plays the logo animation, a fade and a 120-tick sleep
   before the title loop starts; the animation reads START only to skip itself, so the press was gone when the loop

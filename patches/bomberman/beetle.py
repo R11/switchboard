@@ -167,6 +167,14 @@ class Saturn:
         b[0::2], b[1::2] = raw[1::2], raw[0::2]
         return bytes(b)
 
+    def bup(self):
+        """The internal backup RAM, 32 KB of logical bytes."""
+        return C.string_at(self.core.retro_get_memory_data(0), self.core.retro_get_memory_size(0))
+
+    def set_bup(self, data):
+        assert len(data) == self.core.retro_get_memory_size(0)
+        C.memmove(self.core.retro_get_memory_data(0), data, len(data))
+
     def shot(self, name):
         b, w, h, pitch, pf = self.frame
         im = Image.frombytes("RGB", (w, h), b, "raw", "BGRX" if pf == 1 else "BGR;16", pitch)

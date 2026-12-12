@@ -39,6 +39,7 @@ enum { SB_T_HELLO = 0x01, SB_T_WELCOME = 0x02, SB_T_BYE = 0x03, SB_T_SET_NAME = 
        SB_T_LOAD = 0x38, SB_T_ROOMS_Q = 0x40, SB_T_ROOMS = 0x41, SB_T_ROOM_Q = 0x42, SB_T_ROOM = 0x43,
        SB_T_ROOM_DO = 0x44, SB_T_SAVE_PUT = 0x45, SB_T_SAVE_Q = 0x46, SB_T_SAVE = 0x47, SB_T_PAD = 0x60,
        SB_T_OK = 0x7E, SB_T_ERROR = 0x7F };
+enum { SB_SAVE_OWN = 2 };   /* SAVE's has: the shared save is this console's (1: another's) */
 
 enum { SB_E_NONE = 0, SB_E_VERSION = 1, SB_E_BAD_NAME = 2, SB_E_NEED_HELLO = 3, SB_E_BAD_BODY = 4,
        SB_E_STORE = 5, SB_E_NO_PEER = 6, SB_E_NO_LINKS = 7, SB_E_FULL = 8, SB_E_OTHER_GAME = 9, SB_E_BUSY = 10,
@@ -237,8 +238,9 @@ int  sbc_room_do(uint8_t op, uint8_t a, uint32_t b);     /* -1: refused (sbc_err
 int  sbc_room_wait(bool yes);                  /* join (or leave) the wait line: SB_RO_WAIT / SB_RO_UNWAIT */
 /* Our save for this disc, in pieces (n 0: there is none). Helpers with SB_CAP_SAVE. */
 bool sbc_save_put(const uint8_t* save, int n);
-/* The session's shared save into out: its length, or -1 when the session has none (or no answer). */
-int  sbc_save_get(uint8_t* out, int max);
+/* The session's shared save into out: its length, or -1 when the session has none (or no answer); *own: it is this
+ * console's own (we are the lockstep host). */
+int  sbc_save_get(uint8_t* out, int max, bool* own);
 /* PAD's body (seq u8, pad u16 in smpcpad.h's bit order, fields u8), from a control frame or the link test's LT_CTRL:
  * held for that many fields, only while the helper's WELCOME said SB_CAP_DEBUG; a repeated seq is ignored. */
 void sbc_pad_in(const uint8_t* body, int n);
