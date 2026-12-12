@@ -168,13 +168,13 @@
     ]
    },
    "target": {
-    "track01_md5": "73bb09f15975300625b17f7fa1c8f169",
+    "track01_md5": "65eda091cecc477409f2e3d79b7d56a8",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "b74bec234e1aa6e80fe986edb96b08a78a921cbdb2cceb33a2358eba1a752938"
+    "bps_sha256": "72ca30f956d8fa92894b12ee0a5eb13d82d8652f88affcd695810d8b66abf960"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "Story and Master modes; online saves (host's save, host-only write)"
   },
   {
    "disc": "SBDAY",
