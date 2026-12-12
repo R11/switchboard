@@ -943,6 +943,191 @@ class Security(LinkTest):
         self.assertEqual(a.stats["replayed"], 1)
 
 
+class FirstContactGuard(Security):
+    """Strikes, the Diffie-Hellman cap and fuzzing: only packets from addresses without a link are ever judged."""
+
+    EVIL2 = ("203.0.113.9", 40000)
+
+    def first(self, hid=None, pub=None, n=None):
+        pub = pub if pub is not None else pow(2, random.getrandbits(64) | 2, sb.DH_P).to_bytes(sb.DH_LEN, "big")
+        return self.hello(hid or os.urandom(8), sb.HELLO_FIRST, n=n or os.urandom(8), extra=pub,
+                          mac=bytes(sb.HELLO_MAC))
+
+    def dh_counter(self, l):
+        calls = []
+        real = l._pair_key
+        l._pair_key = lambda pub, hid: (calls.append(pub), real(pub, hid))[1]
+        return calls
+
+    def test_strikes_ignore_an_address_then_forgive_it(self):
+        a = self.make("ALICE")
+        for _ in range(sb.STRIKES_MAX):                                       # forged HELLOs: no token, a bad MAC
+            a._datagram(self.hello(os.urandom(8)), self.EVIL2)
+        refused = a.stats["refused"]
+        self.assertEqual(refused, sb.STRIKES_MAX)
+        a._datagram(self.hello(os.urandom(8)), self.EVIL2)                    # now ignored outright
+        a._datagram(sb.DGRAM + bytes(3), self.EVIL2)
+        self.assertEqual((a.stats["refused"], a.stats["blocked"]), (refused, 2))
+        self.clock.t += sb.STRIKE_BLOCK_S + 1                                 # not for ever
+        a._datagram(self.hello(os.urandom(8)), self.EVIL2)
+        self.assertEqual(a.stats["refused"], refused + 1)
+
+    def test_malformed_packets_are_strikes(self):
+        a = self.make("ALICE")
+        bad = [sb.DGRAM + bytes(4),                                           # too short for a header
+               sb.DGRAM + bytes([sb.D_HELLO]) + os.urandom(8) + bytes(5),     # a HELLO too short to parse
+               self.hello(os.urandom(8), n=sb.NO_NONCE),                      # a HELLO with no nonce
+               self.hello(os.urandom(8), extra=b"x"),                         # a HELLO of the wrong length
+               self.hello(os.urandom(8))]                                     # no token: an HMAC failure
+        for d in bad:
+            a._datagram(d, self.EVIL2)
+        self.assertTrue(a._blocked(self.EVIL2, self.clock()))
+
+    def test_a_late_or_lan_hello_is_not_a_strike(self):
+        """First contact from a helper our find is not reaching (a late answer, a LAN neighbour) is refused, never
+        held against its address; nor is a LAN broadcast meant for another helper."""
+        a = self.make("ALICE")
+        for _ in range(sb.STRIKES_MAX * 4):
+            a._datagram(self.first(), self.EVIL2)
+        self.assertFalse(a._blocked(self.EVIL2, self.clock()))
+        self.assertEqual(a.stats["blocked"], 0)
+
+    def test_an_established_link_cannot_be_blocked(self):
+        a, b = self.make("ALICE"), self.make("BOB")
+        self.link(a, b)
+        p = a.peers[b.hid]
+        for _ in range(sb.STRIKES_MAX * 4):                                   # forged as BOB, from BOB's address
+            d = bytearray(sb.DGRAM + bytes([sb.D_INFO]) + b.hid + os.urandom(4 + 20 + sb.TAG_LEN))
+            a._datagram(bytes(d), p.addr)
+            a._datagram(self.hello(b.hid), p.addr)
+            a._datagram(sb.DGRAM + bytes(2), p.addr)
+        self.assertFalse(a._blocked(p.addr, self.clock()))
+        b.set_local(name="BOB2")
+        self.pump(rounds=2)
+        self.assertIn("BOB2", rows(a)[1])
+
+    def test_a_blocked_address_still_carries_an_established_peer(self):
+        """The per-packet path of a link never looks at the strikes: BOB's genuine datagrams from an address
+        that is blocked still land (it moved there)."""
+        a, b = self.make("ALICE"), self.make("BOB")
+        self.link(a, b)
+        evil = self.evil.getsockname()
+        for _ in range(sb.STRIKES_MAX):
+            a._datagram(self.hello(os.urandom(8)), evil)
+        self.assertTrue(a._blocked(evil, self.clock()))
+        heard = []
+        real = b._sendto
+        b._sendto = lambda data, addr: (heard.append(data), real(data, addr))
+        b.set_local(name="BOBBY")
+        b._sendto = real
+        a._datagram([d for d in heard if d[4] == sb.D_INFO][-1], evil)
+        self.assertIn("BOBBY", rows(a)[1])
+        self.assertEqual(a.peers[b.hid].addr, evil)
+
+    def test_a_find_reaches_an_address_once_blocked(self):
+        a, c = self.make("ALICE"), self.make("CAROL")
+        for _ in range(sb.STRIKES_MAX):
+            a._datagram(self.hello(os.urandom(8)), self.addr(c))
+        self.assertTrue(a._blocked(self.addr(c), self.clock()))
+        self.link(a, c)
+        self.assertIn("CAROL", rows(a)[1])
+
+    def test_strike_table_is_bounded(self):
+        a = self.make("ALICE")
+        for i in range(sb.STRIKE_ADDRS_MAX + 50):
+            a._datagram(sb.DGRAM + bytes(4), ("198.51.%d.%d" % (i >> 8 & 255, i & 255), 1000 + i))
+        self.assertLessEqual(len(a.strikes), sb.STRIKE_ADDRS_MAX)
+
+    def test_dh_starts_are_capped_per_address(self):
+        a = self.make("ALICE")
+        self.finding(a)
+        a.cands.append(sb.Candidate(self.EVIL2, self.clock()))
+        calls = self.dh_counter(a)
+        for _ in range(sb.DH_ADDR_MAX * 5):                                   # a new key each time: a flood
+            a._datagram(self.first(), self.EVIL2)
+        self.assertEqual(len(calls), sb.DH_ADDR_MAX)
+        self.clock.t += sb.DH_WINDOW_S + 0.1
+        a._datagram(self.first(), self.EVIL2)
+        self.assertEqual(len(calls), sb.DH_ADDR_MAX + 1)
+
+    def test_a_repeated_first_contact_costs_one_key(self):
+        """A real candidate says the same first-contact HELLO every HELLO_S: one Diffie-Hellman, never capped."""
+        a = self.make("ALICE")
+        self.finding(a)
+        a.cands.append(sb.Candidate(self.EVIL2, self.clock()))
+        calls = self.dh_counter(a)
+        hid, pub = os.urandom(8), pow(2, 99991, sb.DH_P).to_bytes(sb.DH_LEN, "big")
+        for _ in range(sb.DH_ADDR_MAX * 5):
+            a._datagram(self.first(hid=hid, pub=pub), self.EVIL2)
+        self.assertEqual(len(calls), 1)
+
+    def test_dh_starts_are_capped_overall(self):
+        a = self.make("ALICE")
+        self.finding(a)
+        calls = self.dh_counter(a)
+        for i in range(sb.DH_GLOBAL_MAX * 3):
+            addr = ("203.0.113.%d" % (i + 1), 40000)
+            a.cands.append(sb.Candidate(addr, self.clock()))
+            a._datagram(self.first(), addr)
+        self.assertEqual(len(calls), sb.DH_GLOBAL_MAX)
+
+    def test_a_bad_datagram_does_not_stop_the_loop(self):
+        a = self.make("ALICE")
+        seen = []
+
+        def boom(data, addr):
+            seen.append(data)
+            if len(seen) == 1:
+                raise ValueError("a parser bug")
+        a._datagram = boom
+        self.evil.sendto(b"first", self.addr(a))
+        self.evil.sendto(b"second", self.addr(a))
+        time.sleep(0.05)
+        with self.assertLogs("sbhelper", "ERROR"):
+            a.on_readable(a.udp)
+        self.assertEqual(seen, [b"first", b"second"])
+
+    def test_fuzz_first_contact_and_introductions(self):
+        """Random and mutated datagrams into HELLO, first contact and INTRO handling: nothing raises, and the link
+        still carries a change afterwards."""
+        rnd = random.Random(2026_12_12)
+        a, b = self.make("ALICE"), self.make("BOB")
+        heard = []
+        real = b._sendto
+        b._sendto = lambda data, addr: (heard.append(data), real(data, addr))
+        self.link(a, b)
+        b._sendto = real
+        self.finding(a)
+        a.cands.append(sb.Candidate(self.EVIL2, self.clock()))
+        seeds = [d for d in heard if d[4] == sb.D_HELLO] + [self.first(), self.hello(os.urandom(8)),
+                                                             self.hello(b.hid), sb.DGRAM + bytes(13)]
+        p = b.peers[a.hid]
+        kinds = [t for t in range(256) if t not in (sb.D_BYE, sb.D_HANGUP, sb.D_DECLINE)]   # those end it, rightly
+        for i in range(4000):
+            d = bytearray(rnd.choice(seeds))
+            for _ in range(rnd.randint(1, 6)):
+                k = rnd.randrange(4)
+                if k == 0 and d:
+                    d[rnd.randrange(len(d))] ^= 1 << rnd.randrange(8)
+                elif k == 1:
+                    del d[rnd.randrange(len(d) + 1):]
+                elif k == 2:
+                    d += os.urandom(rnd.randint(1, 300))
+                else:
+                    d[4:5] = bytes([rnd.choice((sb.D_HELLO, sb.D_INTRO, rnd.randrange(256)))])
+            src = rnd.choice((self.EVIL2, ("127.0.0.1", 5), ("10.0.0.%d" % rnd.randint(1, 254), 20011)))
+            a._datagram(bytes(d), src)
+            if i % 4 == 0:                                                     # INTRO bodies from a real peer
+                b._send(sb.D_INTRO, os.urandom(rnd.randint(0, 120)), p)
+                b._send(rnd.choice(kinds), os.urandom(rnd.randint(0, 120)), p)
+            if i % 200 == 0:
+                self.pump(a, b, rounds=1)
+        self.pump(rounds=2)
+        b.set_local(name="BOB2")
+        self.pump(rounds=3)
+        self.assertIn("BOB2", rows(a)[1])
+
+
 class Wire(unittest.TestCase):
     def test_stun_xor_and_plain(self):
         tx = b"123456789012"

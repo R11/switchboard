@@ -155,6 +155,10 @@ DH_P = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020B
            "7096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6"
            "955817183995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF", 16)
 DH_LEN = 256
+# Packets from an address with no link: malformed ones and failed MACs are strikes; STRIKES_MAX in STRIKE_WINDOW_S
+# and that address is ignored for STRIKE_BLOCK_S. A link's own datagrams never look at this (only the failure paths).
+STRIKES_MAX, STRIKE_WINDOW_S, STRIKE_BLOCK_S = 5, 60.0, 600.0
+STRIKE_ADDRS_MAX = 4096     # addresses tracked at once; expired ones go first, then the oldest
 
 DEFAULT_UDP_PORT = 20011
 LAN_PORTS = tuple(range(20011, 20020))     # where a LAN announce is broadcast: several helpers on one host
@@ -170,6 +174,9 @@ STUN_S = 5.0
 LOST_KEEP_S = 60.0
 GONE_KEEP_S = 30.0
 MAX_PEERS = 20
+# first-contact Diffie-Hellman (one 2048-bit pow each): at most this many per address, and in all, per DH_WINDOW_S
+# (in all: a full set of peers at once, and a few more)
+DH_ADDR_MAX, DH_GLOBAL_MAX, DH_WINDOW_S = 3, MAX_PEERS + 4, 10.0
 OLD_STATE_ROWS = 6          # STATE to a Saturn before version 5: one page, 6 x 20 bytes
 STATE_PAGE = 5              # rows per STATE page to a lobby Saturn, with the trailer
 STUN_MAGIC = 0x2112A442
@@ -838,6 +845,8 @@ class Links:
         self.hs = {}                    # helper id -> Handshake
         self.vouched = []
         self.refused = {}               # (why, address) -> when last logged
+        self.strikes = {}               # address -> [strikes, first strike, ignored until]: addresses with no link
+        self.dh_starts = collections.deque()    # (when, address): first-contact key agreements in DH_WINDOW_S
         self.room = room
         self.matchmaker = matchmaker        # an object, or a callable returning one (lazy import)
         self.stun_host = stun
@@ -867,7 +876,8 @@ class Links:
         self.stun_wait = {}
         self.notes = Notes(self)
         self.stats = dict(tx=0, rx=0, info_tx=0, info_rx=0, hello_tx=0, bye_tx=0, ignored=0, go_tx=0, data_tx=0,
-                          data_rx=0, relinks=0, refused=0, bad_tag=0, replayed=0, intro_tx=0, intro_rx=0, mm=0)
+                          data_rx=0, relinks=0, refused=0, bad_tag=0, replayed=0, intro_tx=0, intro_rx=0, mm=0,
+                          struck=0, blocked=0, dh_capped=0, dgram_errors=0)
         # the lobby
         self.lobby_on = lobby
         self.online = True              # the player's ONLINE choice
@@ -1584,15 +1594,19 @@ class Links:
         if sock is self.wake_r:
             self._events()
             return
+        addr = None
         while True:
             try:
                 data, addr = self.udp.recvfrom(2048)
+                self._datagram(data, addr)
             except (BlockingIOError, InterruptedError):
                 return
             except OSError as e:
                 log.debug("recv: %s", e)
                 return
-            self._datagram(data, addr)
+            except Exception:                   # one datagram's bug must not stop the helper
+                self.stats["dgram_errors"] += 1
+                log.exception("datagram from %s ignored after an error", addr)
 
     def _datagram(self, data, addr):
         now = self.clock()
@@ -1606,7 +1620,9 @@ class Links:
                 self.stats["ignored"] += 1
             return
         if len(data) < 13:
-            self.stats["ignored"] += 1
+            if not self._ignoring(addr, now):
+                self.stats["ignored"] += 1
+                self._strike(addr, now, "a datagram too short")
             return
         dtype, hid = data[4], bytes(data[5:13])
         if hid == self.hid:
@@ -1619,7 +1635,9 @@ class Links:
             self.stats["ignored"] += 1
             return
         if not hmac.compare_digest(_mac(p.sess, data[:-TAG_LEN])[:TAG_LEN], data[-TAG_LEN:]):
-            self.stats["bad_tag"] += 1
+            if not self._ignoring(addr, now):
+                self.stats["bad_tag"] += 1
+                self._strike(addr, now, "a datagram whose tag does not match")
             return
         if not self._fresh(p, struct.unpack(">I", data[13:17])[0]):
             self.stats["replayed"] += 1
@@ -1693,6 +1711,57 @@ class Links:
         p.rx_mask |= 1 << d
         return True
 
+    # -- strikes and the first-contact cap: packets from addresses with no link only --
+
+    def _known(self, addr):
+        """An address we hold a link to, recently held one, or are reaching (a find, an introduction): never struck."""
+        return (any(p.addr == addr and p.state != "gone" for p in self.peers.values()) or
+                any(c.addr == addr for c in self.cands) or any(v.addr == addr for v in self.vouched) or
+                any(r.get("addr") == addr for r in self.recent.values()))
+
+    def _blocked(self, addr, now):
+        e = self.strikes.get(addr)
+        return e is not None and now < e[2]
+
+    def _ignoring(self, addr, now):
+        """True (and counted) when addr struck out and is not one we know now."""
+        if not self.strikes or not self._blocked(addr, now):
+            return False
+        if self._known(addr):
+            del self.strikes[addr]
+            return False
+        self.stats["blocked"] += 1
+        return True
+
+    def _strike(self, addr, now, why):
+        if self._known(addr):
+            return
+        e = self.strikes.get(addr)
+        if e is None or (now - e[1] > STRIKE_WINDOW_S and now >= e[2]):
+            if e is None and len(self.strikes) >= STRIKE_ADDRS_MAX:
+                for a in [a for a, x in self.strikes.items() if now - x[1] > STRIKE_WINDOW_S and now >= x[2]]:
+                    del self.strikes[a]
+                while len(self.strikes) >= STRIKE_ADDRS_MAX:
+                    del self.strikes[next(iter(self.strikes))]     # the oldest
+            self.strikes.pop(addr, None)
+            e = self.strikes[addr] = [0, now, 0.0]
+        e[0] += 1
+        self.stats["struck"] += 1
+        if e[0] >= STRIKES_MAX and now >= e[2]:
+            e[0], e[1], e[2] = 0, now, now + STRIKE_BLOCK_S
+            log.info("%s:%d ignored for %.0f s: %d bad packets (last: %s)", addr[0], addr[1], STRIKE_BLOCK_S,
+                     STRIKES_MAX, why)
+
+    def _dh_ok(self, addr, now):
+        """Room for one more first-contact key agreement from addr (DH_ADDR_MAX each, DH_GLOBAL_MAX in all)."""
+        q = self.dh_starts
+        while q and now - q[0][0] >= DH_WINDOW_S:
+            q.popleft()
+        if len(q) >= DH_GLOBAL_MAX or sum(1 for _, a in q if a == addr) >= DH_ADDR_MAX:
+            return False
+        q.append((now, addr))
+        return True
+
     # -- HELLO: first contact (Diffie-Hellman, only to our find's candidate) or proof of a token we hold --
 
     def _first_candidate(self, addr, ext_port):
@@ -1718,6 +1787,8 @@ class Links:
 
     def _on_hello(self, hid, addr, body, now):
         if len(body) < 22:
+            if not self._ignoring(addr, now):
+                self._strike(addr, now, "a HELLO too short")
             return
         ver, flags, target, ext_port = struct.unpack(">BBHH", body[:6])
         if target and (self.ext is None or target != self.ext[1]):
@@ -1726,6 +1797,8 @@ class Links:
         n, echo = body[6:14], body[14:22]
         off = 22 + (DH_LEN if first else 0)
         if len(body) != off + HELLO_MAC or n == NO_NONCE:
+            if not self._ignoring(addr, now):
+                self._strike(addr, now, "a malformed HELLO")
             return
         head, mac = body[:off], body[off:]
         p = self.peers.get(hid)
@@ -1741,6 +1814,8 @@ class Links:
                 if cand is not None:
                     self._resolve(live)     # the find reached a player already linked: no second link
                 return
+            if cand is None and self._ignoring(addr, now):
+                return                      # struck out; a find of ours to it still gets through (cand)
             if cand is None and self._lan_ok(addr, flags, echo):
                 cand = Candidate(addr, now, lobby=True)
                 if echo == self.lan_n:
@@ -1752,19 +1827,27 @@ class Links:
             pub = int.from_bytes(body[22:22 + DH_LEN], "big")
             if not 1 < pub < DH_P - 1:
                 self._refuse("bad first-contact key", addr)
+                self._strike(addr, now, "a bad first-contact key")
                 return
             if h is None or h.pub != pub:
+                if not self._dh_ok(addr, now):
+                    self.stats["dh_capped"] += 1
+                    self._refuse("first contacts arriving too fast", addr)
+                    return
                 h = self.hs[hid] = Handshake(self._pair_key(pub, hid), cand.n, pub=pub, until=now + PENDING_S)
                 h.lan = cand.addr != addr
             key = h.key
             authed = self._verify_hello(key, hid, head, mac)
             if echo != NO_NONCE and not authed:
                 self._refuse("first-contact reply that does not match", addr)
+                self._strike(addr, now, "a first-contact reply that does not match")
                 return
         elif not authed and key is None:
             v = self._vouch_for(hid, head, mac)
             if v is None:
-                self._refuse("no token we issued or were vouched", addr)
+                if not self._ignoring(addr, now):
+                    self._refuse("no token we issued or were vouched", addr)
+                    self._strike(addr, now, "a HELLO with no token of ours")
                 return
             if self.clock() < self.hung_up.get(hid, 0):
                 self._refuse("introduced, but we hung up on it", addr)
@@ -1773,7 +1856,9 @@ class Links:
             if h is None or h.key != key:
                 h = self.hs[hid] = Handshake(key, v.n, vouch=v, until=v.until)
         elif not authed:
-            self._refuse("wrong token for %s" % hid.hex()[:8], addr)
+            if not self._ignoring(addr, now):
+                self._refuse("wrong token for %s" % hid.hex()[:8], addr)
+                self._strike(addr, now, "a HELLO with the wrong token")
             return
         if h is None or h.key != key:
             h = self.hs[hid] = Handshake(key)
