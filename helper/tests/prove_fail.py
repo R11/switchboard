@@ -37,6 +37,13 @@ MUTATIONS = [
     (PY, "switch: no switch op on the page", "\"decide\", \"end\", \"kick\", \"lt_set\", \"switch\", \"restart\")",
      "\"decide\", \"end\", \"kick\", \"lt_set\")"),
     (PY, "leave: LEAD's leave bit ignored", "        if lead & LS_LEAD_LEAVE and not self.leaving:", "        if False:"),
+    (PY, "keep-line bytes: none logged", "                self._kb_in(c, data, now)", "                pass"),
+    (PY, "keep-line bytes: logged without the flag", "            if self.keep_line_bytes and \"keep_t\" in c:\n"
+     "                self._kb_in", "            if \"keep_t\" in c:\n                self._kb_in"),
+    (PY, "keep-line bytes: no A5 run seen", "kb[\"a5\"] = b\"\\xA5\\xA5\" in kb[\"tail\"] + data", "kb[\"a5\"] = False"),
+    (PY, "keep-line bytes: the hex not capped per wait", "KEEP_BYTES_MAX - kb[\"shown\"]))]", "KEEP_BYTES_LINE))]"),
+    (PY, "keep-line bytes: the call ended without its last byte", "%.1f s after %s\" % (last, what) if last > 0 else",
+     "%.1f s after %s\" % (last, what) if False else"),
     (PY, "leave: the leave pad passed on", "            if self.leaving:\n                pad = 0\n", ""),
     (PY, "leave: acted on the press", "        if f is not None and f.leave_held(self.L.clock()):\n            return\n", ""),
     (PY, "leave: no cap on the hold", "now - self.leave_t < LS_LEAVE_HOLD_S", "True"),
@@ -983,6 +990,8 @@ def main():
                 mods = ["test_status"]
             elif what.startswith("igr server:"):
                 mods = ["test_sbhelper.KeepLine"]
+            elif what.startswith("keep-line bytes:"):
+                mods = ["test_sbhelper.KeepLineBytes", "test_sbhelper.KeepReturn"]
             elif what.startswith("igrkeep:"):
                 mods = ["test_igrkeep"]
             elif what.startswith("satret:"):

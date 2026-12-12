@@ -232,6 +232,9 @@ GONE_LEAVE_S = 120.0        # the Saturn has not been back on the helper call fo
 PRESENT_S = 4.0             # a Saturn in control mode that sends nothing for this long is not in the switchboard
 BYE_LINGER_S = 5.0          # after the Saturn's BYE its hang-up, not our close, ends a DreamPi's session
 LOADING_DROP_S = 3.0        # silent this long after LOADING: it is booting the disc, and a real modem's line is gone
+KEEP_BYTES_WIN_S = 0.1      # --debug-keep-line-bytes: bytes this close to a line's first share its log line
+KEEP_BYTES_LINE = 64        # bytes shown in hex per line
+KEEP_BYTES_MAX = 4096       # bytes shown in hex per keep-line wait; the rest are counted
 LOAD_HOLD_S = 240.0         # a Saturn that said LOADING keeps its room, seat and start this long while it calls back in
 RECONNECT_SAY_S = 8.0       # a held Saturn is said to be reconnecting only once silent this long (PRESENT_S and a margin)
 HOUSE_BLOCK_S = 150.0       # a household member whose Saturn left this recently may be in a stock wait (120 s)
@@ -11154,6 +11157,7 @@ class Server:
         self.ncall = 0
         self.status_file, self.status = None, None     # STATUS_FILE's path (main), what it says
         self._keep_line_s = 0.0         # --keep-line: after LOADING or a return keep the call this long (0: off)
+        self.keep_line_bytes = False    # --debug-keep-line-bytes: log our Saturn's bytes during a keep-line wait
         self.debug = None               # --debug-remote: a DebugRemote
         self.web = None
         if web is not None and self.links:      # (host, port, udp host)
@@ -11175,9 +11179,14 @@ class Server:
             return
         sock, dec = c["sock"], c["dec"]
         if "keep_t" in c:
-            log.info("keep-line: %sthe call ended %.1f s after %s, before a reattach (%s)",
-                     "return: " if c.get("keep_return") else "", self.clock() - c["keep_t"],
-                     "the return" if c.get("keep_return") else "LOADING", why)
+            what = "the return" if c.get("keep_return") else "LOADING"
+            last = c["last_rx"] - c["keep_t"]
+            n = self._kb_end(c, why) if self.keep_line_bytes else None
+            log.info("keep-line: %sthe call ended %.1f s after %s, before a reattach (%s; %s%s)",
+                     "return: " if c.get("keep_return") else "", self.clock() - c["keep_t"], what, why,
+                     "last byte from the Saturn %.1f s after %s" % (last, what) if last > 0 else
+                     "no byte from the Saturn since %s" % what,
+                     "" if n is None else "; %d bytes during the wait" % n)
         self.sel.unregister(sock)
         if linger:
             self.sel.register(sock, selectors.EVENT_READ, ("linger",))
@@ -11216,6 +11225,8 @@ class Server:
     def _keep_line_frame(self, c, ftype):
         now = self.clock()
         if ftype == T_HELLO and "keep_t" in c:
+            if self.keep_line_bytes:
+                self._kb_end(c, "reattached")
             log.info("keep-line: %sreattached after %.1f s (HELLO)", "return: " if c.get("keep_return") else "",
                      now - c.pop("keep_t"))
             c["call"]["loading"] = False
@@ -11236,6 +11247,8 @@ class Server:
         if now - t >= self.keep_line_s:
             log.info("keep-line: no reattach after %.1f s: hanging up (last byte from the Saturn %.1f s after LOADING)",
                      now - t, c["last_rx"] - t)
+            if self.keep_line_bytes:
+                self._kb_end(c, "no reattach")
             del c["keep_t"]
             self._close("keep-line: no reattach")
 
@@ -11243,6 +11256,8 @@ class Server:
         """--keep-line: our Saturn goes back to its menu (BYE_KEEP, or a reset): its call ends for the helper as on a
         hang-up, but the line stays up keep_line_s for the menu's HELLO on it."""
         log.info("keep-line: return (%s); the call is kept up to %.0f s for the menu to reattach", why, self.keep_line_s)
+        if self.keep_line_bytes and "keep_t" in c:
+            self._kb_end(c, "another return")
         self.helper.call_ended(c["call"])
         now = self.clock()
         c.update(call=self.helper.new_call(), mode="control", dec=Decoder(), hold=None, last_rx=now, keep_t=now,
@@ -11253,8 +11268,56 @@ class Server:
         if now - c["keep_t"] >= self.keep_line_s:
             log.info("keep-line: return: no reattach after %.1f s: hanging up (last byte from the Saturn %.1f s after "
                      "the return)", now - c["keep_t"], c["last_rx"] - c["keep_t"])
+            if self.keep_line_bytes:
+                self._kb_end(c, "no reattach")
             del c["keep_t"]
             self._close("keep-line: no reattach after the return")
+
+    def _kb_in(self, c, data, now):
+        """--debug-keep-line-bytes: our Saturn's bytes during a keep-line wait; a line per KEEP_BYTES_WIN_S."""
+        kb = c.get("kb")
+        if kb is None:
+            kb = c["kb"] = dict(t0=c["keep_t"], pre="return: " if c.get("keep_return") else "", n=0, first=now,
+                                last=now, tail=b"", a5=False, shown=0, line=None)
+        kb["n"] += len(data)
+        kb["last"] = now
+        if not kb["a5"]:
+            kb["a5"] = b"\xA5\xA5" in kb["tail"] + data
+            kb["tail"] = data[-1:]
+        if kb["line"] and now - kb["line"][0] >= KEEP_BYTES_WIN_S:
+            self._kb_flush(kb)
+        if kb["line"] is None:
+            kb["line"] = [now, 0, bytearray()]
+        line = kb["line"]
+        line[1] += len(data)
+        take = data[:max(0, min(KEEP_BYTES_LINE - len(line[2]), KEEP_BYTES_MAX - kb["shown"]))]
+        line[2] += take
+        kb["shown"] += len(take)
+
+    @staticmethod
+    def _kb_flush(kb):
+        line, kb["line"] = kb["line"], None
+        if line and line[2]:
+            more = line[1] - len(line[2])
+            log.info("keep-line bytes: %s+%.2f s: %d bytes: %s%s", kb["pre"], line[0] - kb["t0"], line[1],
+                     " ".join("%02X" % b for b in line[2]), " ... (+%d)" % more if more else "")
+            if kb["shown"] >= KEEP_BYTES_MAX:
+                log.info("keep-line bytes: %s%d bytes shown: the rest of this wait is counted, not shown", kb["pre"],
+                         kb["shown"])
+
+    def _kb_end(self, c, how):
+        """The keep-line wait is over: its summary. Returns the bytes counted."""
+        kb = c.pop("kb", None)
+        if kb is None:
+            log.info("keep-line bytes: %swait over (%s): no bytes from the Saturn",
+                     "return: " if c.get("keep_return") else "", how)
+            return 0
+        self._kb_flush(kb)
+        log.info("keep-line bytes: %swait over (%s): %d bytes, first +%.2f s, last +%.2f s, %s%s", kb["pre"], how,
+                 kb["n"], kb["first"] - kb["t0"], kb["last"] - kb["t0"],
+                 "an A5 A5 run seen" if kb["a5"] else "no A5 A5 run",
+                 "; ... %d more bytes not shown" % (kb["n"] - kb["shown"]) if kb["n"] > kb["shown"] else "")
+        return kb["n"]
 
     def _keep_line_due(self, c):
         now, t = self.clock(), c.get("keep_t", self.clock())
@@ -11378,6 +11441,8 @@ class Server:
             self._linktest_in(c, data)
         else:
             now = self.clock()
+            if self.keep_line_bytes and "keep_t" in c:
+                self._kb_in(c, data, now)
             if c.get("keep_wait") and not c.get("keep_rx"):
                 c["keep_rx"] = True
                 log.info("keep-line: bytes from the Saturn again, %.1f s after LOADING (silent %.1f s)",
@@ -11520,6 +11585,9 @@ class Server:
         due = self.debug.next_due() if self.debug else None
         if due is not None:
             timeout = due if timeout is None else min(timeout, due)
+        if self.keep_line_bytes and c and c.get("kb") and c["kb"]["line"]:
+            due = max(0.0, c["kb"]["line"][0] + KEEP_BYTES_WIN_S - self.clock())
+            timeout = due if timeout is None else min(timeout, due)
         for key, mask in self.sel.select(timeout):
             if key.data and key.data[0] == "linger":
                 self._linger_read(key.fileobj)
@@ -11542,6 +11610,10 @@ class Server:
         c = self.conn
         if c and c["hold"] is not None and self.clock() >= c["hold_until"]:
             self._release(c)
+        c = self.conn
+        if self.keep_line_bytes and c and c.get("kb") and c["kb"]["line"] and \
+                self.clock() - c["kb"]["line"][0] >= KEEP_BYTES_WIN_S:
+            self._kb_flush(c["kb"])
         c = self.conn
         if c and c.get("keep_return") and "keep_t" in c:
             self._keep_return_check(c)
@@ -11651,6 +11723,11 @@ def build_parser():
                     help="hardware probe: after LOADING keep the call up to SECS for the booted disc to reattach, "
                          "instead of hanging up after %.0f s of silence; likewise for the menu after a disc's return "
                          "or a game's reset (default 0: off)" % LOADING_DROP_S)
+    ap.add_argument("--debug-keep-line-bytes", action="store_true",
+                    default=os.environ.get("SBHELPER_DEBUG_KEEP_LINE_BYTES") == "1",
+                    help="debug, with --keep-line: during a keep-line wait (after LOADING or a return) log every byte "
+                         "from our Saturn in hex, a line per %.0f ms (%d bytes shown per line, %d per wait), and a "
+                         "summary when the wait ends" % (KEEP_BYTES_WIN_S * 1000, KEEP_BYTES_LINE, KEEP_BYTES_MAX))
     ap.add_argument("--debug-remote", action="store_true", default=os.environ.get("SBHELPER_DEBUG_REMOTE") == "1",
                     help="unattended testing: `sbhelper.py ctl status|pad|load|menu` on %s beside the state file "
                          "drives the Saturn (pads to switchboard discs, loads to its menu)" % CTL_SOCK)
@@ -11746,6 +11823,11 @@ def main(argv=None):
     if srv.keep_line_s:
         log.info("keep-line: on, %.0f s: after LOADING the call waits for the disc to reattach, after a return to the "
                  "menu for the menu", srv.keep_line_s)
+    if a.debug_keep_line_bytes and srv.keep_line_s:
+        srv.keep_line_bytes = True
+        log.info("keep-line bytes: on (debug): our Saturn's bytes during a keep-line wait are logged in hex")
+    elif a.debug_keep_line_bytes:
+        log.warning("--debug-keep-line-bytes needs --keep-line (there is no keep-line wait without it): ignored")
     srv.helper.attach_agent_notes(os.path.dirname(os.path.abspath(state)))
     if a.lab:  # lab mode hook (helper/lab_mode.py)
         sys.path.insert(0, here)

@@ -511,6 +511,157 @@ class KeepReturn(unittest.TestCase):
         self.assertIsNone(self.srv.conn)
         s.close()
 
+    def test_a_hang_up_during_the_wait_says_when_the_last_byte_came(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            self.t += 1.5
+            s.sendall(b"+++")
+            self.step()
+            self.advance(1.5)
+            s.close()
+            self.step()
+        self.assertIsNone(self.srv.conn)
+        self.assertIn("keep-line: return: the call ended 3.0 s after the return, before a reattach (hung up; last "
+                      "byte from the Saturn 1.5 s after the return)", "\n".join(logs.output))
+
+    def test_a_hang_up_with_no_byte_during_the_wait_says_so(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            self.advance(2)
+            s.close()
+            self.step()
+        self.assertIsNone(self.srv.conn)
+        text = "\n".join(logs.output)
+        self.assertIn("keep-line: return: the call ended 2.0 s after the return, before a reattach (hung up; no byte "
+                      "from the Saturn since the return)", text)
+        self.assertNotIn("keep-line bytes", text)
+
+
+class KeepLineBytes(unittest.TestCase):
+    """--debug-keep-line-bytes: every byte from our Saturn during a keep-line wait, in hex, and a summary at its end."""
+    step, frame, advance, loading = KeepLine.step, KeepLine.frame, KeepLine.advance, KeepLine.loading
+    hello, bye = KeepReturn.hello, KeepReturn.bye
+
+    def setUp(self):
+        KeepLine.setUp(self)
+        self.srv.keep_line_bytes = True
+
+    def tearDown(self):
+        KeepLine.tearDown(self)
+
+    def send_at(self, secs, data, s):
+        self.t += secs
+        s.sendall(data)
+        self.step()
+
+    def test_bytes_after_a_return_are_logged_in_hex_with_a_summary(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            self.send_at(1.2, b"\xA5" * 8 + b"\x01\x02", s)
+            self.send_at(0.5, b"+++", s)
+            self.advance(1.0)
+            s.close()
+            self.step()
+        text = "\n".join(logs.output)
+        self.assertIn("keep-line bytes: return: +1.20 s: 10 bytes: A5 A5 A5 A5 A5 A5 A5 A5 01 02", text)
+        self.assertIn("keep-line bytes: return: +1.70 s: 3 bytes: 2B 2B 2B", text)
+        self.assertIn("keep-line bytes: return: wait over (hung up): 13 bytes, first +1.20 s, last +1.70 s, "
+                      "an A5 A5 run seen", text)
+        self.assertIn("(hung up; last byte from the Saturn 1.7 s after the return; 13 bytes during the wait)", text)
+
+    def test_bytes_within_100_ms_share_a_line_and_a_line_shows_64(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            self.send_at(1.0, bytes(range(50)), s)
+            self.send_at(0.05, bytes(range(50, 100)), s)
+            self.advance(1.0)
+            s.close()
+            self.step()
+        text = "\n".join(logs.output)
+        shown = " ".join("%02X" % b for b in range(64))
+        self.assertIn("keep-line bytes: return: +1.00 s: 100 bytes: %s ... (+36)" % shown, text)
+        self.assertIn("100 bytes, first +1.00 s, last +1.05 s, no A5 A5 run", text)
+
+    def test_a_pending_line_is_logged_once_its_100_ms_are_up(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            self.send_at(1.0, b"\x41", s)
+            self.advance(0.2)
+            self.assertIn("keep-line bytes: return: +1.00 s: 1 bytes: 41", "\n".join(logs.output))
+            s.close()
+            self.step()
+
+    def test_the_hex_shown_per_wait_is_capped(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            for _ in range(sb.KEEP_BYTES_MAX // 64 + 10):
+                self.send_at(0.2, b"\x55" * 64, s)
+            s.close()
+            self.step()
+        text = "\n".join(logs.output)
+        lines = [l for l in logs.output if ": 64 bytes: 55" in l]
+        self.assertEqual(len(lines), sb.KEEP_BYTES_MAX // 64)
+        self.assertIn("keep-line bytes: return: %d bytes shown: the rest of this wait is counted, not shown"
+                      % sb.KEEP_BYTES_MAX, text)
+        self.assertIn("%d bytes, first" % (sb.KEEP_BYTES_MAX + 640), text)
+        self.assertIn("... 640 more bytes not shown", text)
+
+    def test_the_wait_after_loading_ends_at_the_reattach(self):
+        s, d = self.loading()
+        with self.assertLogs(sb.log, "INFO") as logs:
+            self.advance(sb.LOADING_DROP_S + 1)
+            self.t += 1.0
+            hello = b"\xA5" * 8 + sb.encode(0x01, 1, hello_body(ver=5))
+            s.sendall(hello)
+            self.assertEqual(self.frame(s, d)[0], sb.T_WELCOME)
+        text = "\n".join(logs.output)
+        self.assertIn("keep-line bytes: +%.2f s: %d bytes: A5 A5 A5" % (sb.LOADING_DROP_S + 2, len(hello)), text)
+        self.assertIn("keep-line bytes: wait over (reattached): %d bytes, first +%.2f s" %
+                      (len(hello), sb.LOADING_DROP_S + 2), text)
+        self.assertIn("an A5 A5 run seen", text)
+        self.assertNotIn("kb", self.srv.conn)
+        s.close()
+
+    def test_no_byte_until_the_bound_says_none(self):
+        s, d = self.bye()
+        with self.assertLogs(sb.log, "INFO") as logs:
+            self.advance(65)
+        self.assertIsNone(self.srv.conn)
+        self.assertIn("keep-line bytes: return: wait over (no reattach): no bytes from the Saturn",
+                      "\n".join(logs.output))
+        s.close()
+
+    def test_off_by_default_and_nothing_kept(self):
+        other = sb.Server(sb.Helper(os.path.join(self.dir, "q.txt")), "127.0.0.1", 0)
+        self.assertFalse(other.keep_line_bytes)
+        other.close()
+        self.assertFalse(sb.build_parser().parse_args([]).debug_keep_line_bytes)
+        self.assertTrue(sb.build_parser().parse_args(["--debug-keep-line-bytes"]).debug_keep_line_bytes)
+        os.environ["SBHELPER_DEBUG_KEEP_LINE_BYTES"] = "1"
+        try:
+            self.assertTrue(sb.build_parser().parse_args([]).debug_keep_line_bytes)
+        finally:
+            del os.environ["SBHELPER_DEBUG_KEEP_LINE_BYTES"]
+        self.srv.keep_line_bytes = False
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s, d = self.bye()
+            self.send_at(1.0, b"\xA5" * 8, s)
+            self.assertNotIn("kb", self.srv.conn)
+            s.close()
+            self.step()
+        self.assertNotIn("keep-line bytes", "\n".join(logs.output))
+
+    def test_bytes_outside_a_wait_are_not_logged(self):
+        with self.assertLogs(sb.log, "INFO") as logs:
+            s = socket.create_connection(self.srv.addr, timeout=2)
+            d = sb.Decoder()
+            self.hello(s, d)
+            s.sendall(b"\x41\x42")
+            self.step()
+            s.close()
+            self.step()
+        self.assertNotIn("keep-line bytes", "\n".join(logs.output))
+
 
 class Process(unittest.TestCase):
     def test_launch_contract_env(self):
