@@ -46,12 +46,12 @@ GAMES = {
                rtc=((0x0600FA94, 0x0600FAB4), (0x06060200, 0x06061500))),     # SGL's RTC copy; dated records
     # Bomberman (patches/bomberman/harness.py: the hook put in RAM on the stock disc). F: SBL's port-1 record (active
     # low); G: the input task's logical set; cursor: BOMBER STADIUM's Which Mode? (Match 1, Series 2, Quit 3). Stock:
-    # START skips the movie, START at the title, GAME MODE, BATTLE GAME; a session's title goes straight to it.
+    # START skips the movie, START at the title, GAME MODE, BATTLE GAME; a session skips the movie.
     "bomb": dict(bits={"down": 0x20, "up": 0x10, "start": 0x08, "a": 0x04}, F=(0x060BBF2E, 0xFF), G=(0x06006070, 0),
                  cursor=(0x060C122C, 1), press=("down", "up"), rtc=(),
                  script=dict(stock=((3400, "start"), (4400, "start"), (5760, "a"), (5884, "down"), (5948, "a")),
-                             session=((3400, "start"),)),
-                 first=dict(stock=6600, session=4000)),
+                             session=((3400, "start"), (3600, "a"), (3800, "down"), (3830, "a"))),
+                 first=dict(stock=6600, session=4600)),
 }
 
 

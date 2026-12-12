@@ -40,8 +40,8 @@ PRO = "0003:057E:2009"
 HOOK_SYM = SWB / "patches" / "bomberman" / "build" / "hook.sym"    # the build the NAS SBBOMB was made with
 UDP = (20011, 20012, 20013, 20014, 20015, 20016, 20017, 20018, 20019)    # the LAN announce range (sbhelper LAN_PORTS)
 TITLE = "BOMBERMAN"
-# from the title (P1's START goes to Battle) to a Wide battle: (tap, then runs to wait, a screenshot label)
-MENU = [("START", 700, "stadium"), ("A", 150), ("A", 120), ("RIGHT", 30, "wide"), ("A", 90, "players"), ("A", 60),
+# from the title (START, GAME MODE, BATTLE GAME) to a Wide battle: (tap, then runs to wait, a screenshot label)
+MENU = [("START", 200), ("A", 200), ("DOWN", 30), ("A", 700, "stadium"), ("A", 150), ("A", 120), ("RIGHT", 30, "wide"), ("A", 90, "players"), ("A", 60),
         ("A", 60), ("A", 90), ("A", 90), ("A", 90), ("A", 90), ("A", 90), ("A", 180), ("A", 90, "select")]
 AFTER_SELECT = [("A", 600, "picked"), ("A", 120), ("A", 640, "stage"), ("A", 600, "battle")]
 
