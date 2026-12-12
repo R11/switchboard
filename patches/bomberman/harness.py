@@ -33,8 +33,8 @@ COUNT, TYPES = 0x0600606E, 0x06006062
 DIRS = (0x80, 0x20, 0x40, 0x10)     # R D L U in the game's high byte
 PAD_B, PAD_C, PAD_A, START_BIT = 0x01, 0x02, 0x04, 0x08
 
-# From the title (the hook's title waits for START; START goes to Battle) to a Wide-stage battle with every pad.
-PROG = ("w:600 s:title p:start w:700 s:stadium p:a w:150 p:a w:120 p:a w:90 p:right w:30 s:players peek:060C1235:1 p:a w:60 p:a w:60 "
+# From the title (the hook's title waits for START) through GAME MODE and BATTLE GAME to a Wide-stage battle.
+PROG = ("w:600 s:title p:start w:200 p:a w:200 p:down w:30 p:a w:700 s:stadium p:a w:150 p:a w:120 p:right w:30 s:players peek:060C1235:1 p:a w:60 p:a w:60 "
         "p:a w:90 p:a w:90 p:a w:90 p:a w:90 p:a w:90 p:a w:180 p:a w:90 s:select m:select p:a w:600 s:picked m:idle "
         "p:a w:120 p:a w:640 s:stage p:a w:600 s:battle m:play w:600 s:battle10 w:600 s:battle20")
 

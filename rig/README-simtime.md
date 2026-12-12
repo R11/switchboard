@@ -39,7 +39,12 @@ SBBOMB. The UART is left as the switchboard leaves it: sbc.h's SB_UART_DIVISOR, 
 Drivers: Death Tank's Beetle seats play `rig/dtplay.py`'s pattern by field from the hook's arrival (as `lsroom.py`
 runs it), bots `botround.py`'s tank mode; measured from GO. Bomberman's SAT1 taps `bomb10.py`'s MENU and AFTER_SELECT
 by its hook's run, the others take its select and idle modes, then every pad is busy (`lsbots.busy_pad`, `macemu.py`'s
-2-field step on Beetle seats) and the measuring starts, as `bomb10.py`'s p1.
+2-field step on Beetle seats) and the measuring starts, as `bomb10.py`'s p1. `SIMTIME_BOMB_FLOW=story`: SAT1 takes
+Normal Game's 2 PLAYER GAME instead (`Bomberman.STORY`), and every pad is busy in stage 1-1.
+
+`SIMTIME_SHOT_RUNS=R,...` takes a screenshot on every Beetle when its hook's run first reaches each R
+(`<seat>/beetle/sat/rNNNNNN.png`), and `SIMTIME_RUN_PEEK=ADDR:N,...` reads that RAM in the same field (meta.json,
+`run_log`), so consoles can be compared at the same run.
 
 The numbers come from each helper's own 10 s lines, parsed by `rig/bomb10.py`'s parser, so the sim and the real-time
 rigs are read by the same code.

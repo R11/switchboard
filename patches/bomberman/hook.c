@@ -32,18 +32,18 @@ static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x06009F04,     /* jmp @r0 */
     (const unsigned short *)0x06009F06,     /* nop, then the literal (STREAM_LIT) */
     (const unsigned short *)0x06052EB6,     /* the title's countdown to the attract demo: nop */
-    (const unsigned short *)0x06053078,     /* GAME MODE / OPTION: mov #1,r0 (GAME MODE) */
-    (const unsigned short *)0x0605324A,     /* NORMAL / BATTLE / MASTER: mov #2,r0 (BATTLE) */
     (const unsigned short *)0x060522E4,     /* the call before the title's logo fly-in (literal): hook_title */
     (const unsigned short *)0x060522E6,
     (const unsigned short *)0x06052F78,     /* the title loop's edge pointer literal: hook_title_stub */
     (const unsigned short *)0x06052F7A,
+    (const unsigned short *)0x060390D0,     /* BUP_Init's device list (literal): G.bup, so no device is ever seen */
+    (const unsigned short *)0x060390D2,
     (const unsigned short *)0x060071EE,     /* the vblank pad read's A+B+C+Start reset (literal): an rts */
     (const unsigned short *)0x0600627C,     /* the main loop's A+B+C+Start soft reset: tst r0,r0 -> sett */
 };
 static const unsigned short patch_val[][NPATCH] = {
-    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0xE001, 0xE002, 0, 0, 0, 0, 0x9380, 0x0018 },
-    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x420B, 0x420B, 0x0605, 0x3C60, 0x2600, 0x60B0, 0x93A4, 0x2008 },
+    { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0, 0, 0, 0, 0, 0, 0x9380, 0x0018 },
+    { 0x2FE6, 0x6053, 0xBFB0, 0x2FE6, 0x4F22, 0xDE10, 0x7EFF, 0x0605, 0x3C60, 0x2600, 0x60B0, 0x060C, 0x16A0, 0x93A4, 0x2008 },
 };
 /* The title loop reads its edges through the pointer at 0x06052F78: in a session, jsr to it instead (r4 = edges). */
 #define TITLE_READ  ((volatile unsigned short *)0x06052E9C)
@@ -93,6 +93,7 @@ static struct {
     unsigned long vbin_off;
     per_rec recs[12];
     unsigned char ports[4];
+    unsigned short bup[6];          /* what BUP_Init reports in a session: each console's own saves stay unread */
 } G;
 
 static unsigned long ls_hash(void)
@@ -139,16 +140,14 @@ static int stream_done(void)
 static void patch(int stock)
 {
     int i;
-    unsigned long t = (unsigned long)hook_title, e = (unsigned long)hook_title_stub;
 
     STREAM_LIT = stock ? STREAM_OLD : (unsigned long)hook_streamwait;
     for (i = 0; i < NPATCH; i++)
         *(volatile unsigned short *)patch_at[i] = patch_val[stock][i];
     if (!stock) {
-        *(volatile unsigned short *)patch_at[9] = t >> 16;
-        *(volatile unsigned short *)patch_at[10] = t;
-        *(volatile unsigned short *)patch_at[11] = e >> 16;
-        *(volatile unsigned short *)patch_at[12] = e;
+        *(volatile unsigned long *)patch_at[7] = (unsigned long)hook_title;
+        *(volatile unsigned long *)patch_at[9] = (unsigned long)hook_title_stub;
+        *(volatile unsigned long *)patch_at[11] = (unsigned long)G.bup;
     }
     TITLE_READ[0] = title_read[stock][0];
     TITLE_READ[1] = title_read[stock][1];

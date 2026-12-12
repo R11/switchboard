@@ -81,11 +81,13 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   it reads hold A+B+C and START; in a session they are every console's, so its literal 0x060071EC points at an rts
   (0x06029380) instead. A+B+C+START on this console's own pad is the leave (notes/design.md, *Leaving a game*); the
   CD tray's call of 0x060293A4 (0x06007264) stays.
-- The title waits for START and START goes straight to Battle: the title's countdown to the attract demo
-  (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at 0x06052F54) becomes a nop, and the two menus after it return
-  without asking: GAME MODE / OPTION (0x06031D9E called at 0x06053078) returns 1, NORMAL / BATTLE / MASTER (called at
-  0x0605324A) returns 2. Quit in Battle goes back to the title as on the stock disc. Story and Master mode are not
-  reachable online.
+- The title waits for START: its countdown to the attract demo (`add #-1,r14` at 0x06052EB6, 900 ticks from 0x384 at
+  0x06052F54) becomes a nop. Every menu after it is the stock game's, answered by P1's pad: GAME MODE / OPTION, then
+  NORMAL / BATTLE / MASTER GAME. Normal Game's 2 PLAYER GAME makes seat 2 player 2; Master Game has one player.
+- No backup memory: BUP_Init's device list goes to the hook (the literal at 0x060390D0, read by 0x06038FF6, which every
+  BUP use in the game goes through), so the game's own copy at 0x060C16A0 says nothing is connected (status 0xFF at
+  0x060C16F4) and it reads and writes no saves (stock, it looks up BOMBERSS_01 as the title starts; BOMBER_NRM and
+  BOMBER_MST are its other file names). Every console then starts from the same defaults, whatever its memory holds.
 - A START P1 presses while the title's logo flies in counts. The game's main loop calls 0x06053C60 (literal
   0x060522E4) and then the title's dispatcher (0x06052A7A), which plays the logo animation, a fade and a 120-tick sleep
   before the title loop starts; the animation reads START only to skip itself, so the press was gone when the loop
@@ -129,8 +131,9 @@ frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, locali
   run 241 with 1; with `-mhitachi` every seat count from 1 to 10 runs 2420 runs to the same point.
 - Title and setup menus answer pad 1 only; in character select each player picks with their own pad.
 - Title loop (0x06052E9A): polls the edges at 0x260060B0 every 2 ticks; any button reloads the countdown, START
-  (0x0800) leaves; at 0 the attract demo runs. The next scene is the function pointer at 0x060C0FE8 (0x06052FFA: GAME
-  MODE / OPTION; then 0x060531D0: NORMAL / BATTLE / MASTER, its cursor kept at 0x060C1048).
+  (0x0800) leaves; at 0 the attract demo runs (a recorded Normal Game stage, loaded from the disc). The next scene is the function pointer at 0x060C0FE8 (0x06052FFA: GAME
+  MODE / OPTION; then 0x060531D0: NORMAL / BATTLE / MASTER, its cursor kept at 0x060C1048). 0x060C17DC is the mode
+  being played (1 Normal, 2 Battle, 3 Master), 0x060C17DB Normal Game's player count.
 - Pad bits used: D-pad, A/C confirm, B cancel, Start pause, C drops a bomb (A did not, in the first battle
   test). The game keeps a full 16-bit word per pad; the buttons it reads in play fit in a byte.
 - RNG: 55-entry subtractive generator, state 0x060BF4F8, index 0x060BF4F4, reset with the constant 1234 at
@@ -269,8 +272,9 @@ with a frame longer than a field, overlapping; the rest are the next frame's sha
 - Real hardware: a room start on a real Saturn (Satiator, NetLink, DreamPi) reaches GO; before the fix above the
   call then dropped in the game's boot. With the fix: not yet run.
 - Other real-time waits not yet behind a sync point: 0x06009EDA (stream busy) polled directly at 0x06056830,
-  0x0605689A, 0x0608C018, 0x06090068; the ending's CD status poll (0x0606492C). Story mode (Normal Game) split once
-  at a stage start before the sync point existed; it has not been run since.
+  0x0605689A, 0x0608C018, 0x06090068; the ending's CD status poll (0x0606492C). None of them ran in Normal Game's
+  stage 1-1 (2 players) or a Wide battle (counted with a stub on each literal); later stages, bosses and the ending are
+  not run.
 - Instruments: `DIAG=1 ./build.sh` builds a hook that, held at one run for about 2 s, sends the console's work RAM
   high up the call; rig/sbdiag.py (in place of the helper) logs every state hash, holds the session at the first
   desync and writes those dumps.
