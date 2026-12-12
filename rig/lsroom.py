@@ -4,7 +4,7 @@
 rig/botround.py bots behind --line (rig/hookbot.py) on realsat's local matchmaker. SAT1 hosts; the game's driver plays
 every Beetle console; after --secs the --mixed seats move to --line2 for --secs2.
 
-  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus [--players 2] [--bots 5]
+  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle [--players 2] [--bots 5]
                                  [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60] [--secs 600] [--secs2 480]
                                  [--helper PY] [--media DIR]
   /usr/bin/python3 rig/lsroom.py report OUT [--sid SID]
@@ -36,6 +36,7 @@ import bomb10  # noqa: E402
 import dh2  # noqa: E402
 import dtplay  # noqa: E402
 import whplay  # noqa: E402
+import lsbots  # noqa: E402
 
 MENU = rs.MENU
 BOT_CTL = 7894
@@ -47,7 +48,11 @@ GAMES = {
     "fm": dict(disc="SBMEGA", title="FIGHTERS MEGAMIX", hook="megamix", bots="idle"),
     "gh-story": dict(disc="SBGH", title="GUARDIAN HEROES", hook="guardian-heroes", bots="idle"),
     "gh-versus": dict(disc="SBGH", title="GUARDIAN HEROES", hook="guardian-heroes", bots="idle"),
+    "bomb-story": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
+    "bomb-battle": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
 }
+# Bomberman, by SAT1's hook run: Normal Game's 2 PLAYER GAME (P2 is SAT2), or bomb10.py's menus to a Wide battle
+BOMB_STORY = [("START", 200, "gamemode"), ("A", 200, "modes"), ("A", 200, "players"), ("DOWN", 30), ("A", 700, "stage")]
 
 
 def say(out, *a):
@@ -144,7 +149,11 @@ def drive(out, a, g, stop):
     """The game's driver on every Beetle console (threads or a child process); returns what to stop."""
     ports = [rs.PLAYERS[n]["ctl"] for n in range(1, a.players + 1)]
     procs, ts = [], []
-    if a.game in ("dt", "wh", "dh"):
+    if a.game.startswith("bomb"):
+        t = threading.Thread(target=bomb_play, args=(out, a, g, [Ctl(p) for p in ports], stop), daemon=True)
+        t.start()
+        ts.append(t)
+    elif a.game in ("dt", "wh", "dh"):
         ctls = [Ctl(p) for p in ports]
 
         class A:
@@ -176,6 +185,52 @@ def drive(out, a, g, stop):
         procs.append(subprocess.Popen(cmd, stdout=open(Path(out) / "driver.log", "w"), stderr=subprocess.STDOUT,
                                       start_new_session=True))
     return ts, procs
+
+
+def bomb_play(out, a, g, ctls, stop):
+    """SAT1 takes the menus by its hook's run (the other seats pick at character select), then every pad is busy."""
+    until(lambda: all(900 < (run_of(n, g) or 0) < 100000 for n in range(1, a.players + 1)), 600, "every console at the title",
+          out)
+
+    def taps(seq):
+        for btn, n, *shot in seq:
+            ctls[0](frames=4, buttons=[rs.BTN[b] for b in btn.split("+")])
+            r0 = run_of(1, g) or 0
+            until(lambda: (run_of(1, g) or 0) >= r0 + n, 900, "SAT1 run +%d" % n, out)
+            if shot:
+                say(out, shot[0], " ".join("SAT%d %s" % (i + 1, c(frames=1, shot="%s.png" % shot[0]).get("shot"))
+                                           for i, c in enumerate(ctls)))
+    if a.game == "bomb-story":
+        taps(BOMB_STORY)
+    else:
+        taps(bomb10.MENU)
+        picked = threading.Event()
+
+        def pick(c):
+            while not picked.is_set():
+                c(frames=6, buttons=[rs.BTN["C"]])
+                c(frames=54)
+        pickers = [threading.Thread(target=pick, args=(c,), daemon=True) for c in ctls[1:]]
+        [p.start() for p in pickers]
+        taps(bomb10.AFTER_SELECT[:1])
+        picked.set()
+        [p.join() for p in pickers]
+        taps(bomb10.AFTER_SELECT[1:])
+    say(out, "menus done; every pad busy")
+
+    def busy(i, c):
+        k = 0
+        while not stop.is_set():
+            v = lsbots.busy_pad(i, k)
+            try:
+                c(frames=2, buttons=[rs.BTN[b] for bit, b in ((0x80, "RIGHT"), (0x20, "DOWN"), (0x40, "LEFT"),
+                                                              (0x10, "UP"), (0x02, "C")) if v & bit])
+            except (OSError, ValueError):       # the rig stopping under a pad call
+                return
+            k += 2
+    for i, c in enumerate(ctls[1:], 1):
+        threading.Thread(target=busy, args=(i, c), daemon=True).start()
+    busy(0, ctls[0])
 
 
 def gh_boot(ctl, s):
