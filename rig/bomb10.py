@@ -388,7 +388,7 @@ def stop(out):
 
 LINE = re.compile(r"^(\S+ \S+) sbhelper INFO lockstep (\w{8}): (\d+) frames/s, Saturn link (\d+) B/s up (\d+) B/s down; "
                   r"frame (\d+), delay (\d+); our Saturn: run (-?\d+), .*?(\d+) go-backs \((\d+) bundles resent\).*?"
-                  r"round trip (\S+)(?: ms)?, hook (.*?); its counts: stalls (\d+), drops (\d+), rx errors (\d+)(.*)$")
+                  r"round trip (\S+)(?: ms)?, (?:loop \S+(?: ms)?, )?hook (.*?); its counts: stalls (\d+), drops (\d+), rx errors (\d+)(.*)$")
 
 
 def parse(text, sid=None):
