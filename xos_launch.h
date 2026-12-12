@@ -33,6 +33,7 @@ typedef struct {
     uint32_t    save_addr;                    /* local_game: the shared save block for the hook (0: none) */
     const uint8_t* save;                      /* BupDir then data; NULL: this session has no shared save */
     int         save_len;
+    bool        save_own;                     /* the save is this console's own: the host's, which its game writes */
 } xos_launch_t;
 
 /* Builds the 0x80-byte session record into rec (exactly what lands at 0x06002F00). */

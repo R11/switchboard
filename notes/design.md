@@ -271,7 +271,7 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 44 | S->H | ROOM_DO | op u8, a u8, b u32 -> OK arg or ERROR |
 | 45 | S->H | SAVE_PUT | total u16, off u16, piece (at most 100): this disc's save from our backup RAM, BupDir (36) then data, in order after WELCOME (total 0: none) -> OK |
 | 46 | S->H | SAVE? | off u16 -> SAVE |
-| 47 | H->S | SAVE | has u8 (0: this session shares no save), total u16, off u16, piece (at most 100): the session's shared save |
+| 47 | H->S | SAVE | has u8 (0: this session shares no save; 1: the host's; 2: the host's, and this Saturn is the host), total u16, off u16, piece (at most 100): the session's shared save |
 | 50 | S->H | LT_GO | the link test disc: see *Link test* |
 | 60 | H->S | PAD | unasked, frame seq 0, just before the reply to a request: seq u8, pad u16 (smpcpad.h PAD_* bits, 1 = held), fields u8 (0: release). Only from a helper run with `--debug-remote` to a client that said caps 10000 |
 | 7E | H->S | OK / 7F ERROR | code u8, arg u8 (9 other game, 10 busy, 11 no such start, 13 no partner, 14 not playable; rooms: 15 not the host, 16 no room, 17 private, 18 playing, 19 no game, 20 nobody can play it, 21 seat taken or out of range) |
@@ -807,8 +807,9 @@ A disc whose payload names a save (mkdisc.py --save NAME:ADDR:MAX, payload FDP4)
 reads NAME from the internal backup RAM block by block (bupraw.c, never writing it) and sends it with SAVE_PUT after
 WELCOME; the lockstep host's helper starts only once its Saturn's has come, and sends it with LS_START and LS_SAVE;
 a seat's helper holds its Saturn's START until the whole save is in and checks; the switchboard asks SAVE? after
-START and before GO and leaves `"SAV1"`, data length u16, 0 u16, BupDir, data at ADDR for the game's hook, which
-plays every backup RAM call of the session against that copy (patches/megamix/NOTES.md).
+START and before GO and leaves `"SAV1"`, data length u16, own u16 (1 on the host's console: SAVE's has 2), BupDir,
+data at ADDR for the game's hook, which plays every backup RAM call of the session against that copy
+(patches/megamix/NOTES.md); Bomberman's hook also writes the game's saves to the real backup RAM where own is 1.
 
 For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
 every console stops at the same run (each waits for that bundle) until the file goes.

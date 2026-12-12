@@ -24,7 +24,7 @@ from mkdisc import SECTOR, USER, Track, find, link_or_copy, mode1_sector, parse_
 
 LIB_BASE = 0x06002F00
 HOOK_BASE = 0x06005194
-LIB_END = 0x06005E34             # hook.ld's _hook_max; the bss follows, below the switchboard's seed (0x06005FFC)
+LIB_END = 0x06005FF8             # hook.ld's _hook_max: the switchboard's seeds
 LIB_HOME = ("THEME00", "XBANDSET.BMP")
 KRNL_BASE = 0x06006000
 KRNL_MD5 = "1838edbb4add33a42f379a8f5e23e1ff"
@@ -32,6 +32,8 @@ GETPER = 0x06098EA4
 GETPER_LIT = 0x06007514          # literal loaded by the vblank pad read at 0x06007478
 STEP = 0x06029364
 STEP_LIT = 0x060070D0            # literal loaded by the input task at 0x06007024
+SAVE_PREFIX = 0x060B6B58         # "%s%02d"'s prefix for every save file: the online disc's own saves, never retail's
+SAVE_NAMES = (b"BOMBERSS_", b"BOMBERSO_")
 POWER_CYCLE, UART_INIT = 0x060038C4, 0x06004880
 LIB_LITS = ((0x06004B1C, POWER_CYCLE, "_hook_power_cycle"), (0x06004B58, POWER_CYCLE, "_hook_power_cycle"),
             (0x06004634, UART_INIT, "_hook_uart_init"), (0x06004C10, UART_INIT, "_hook_uart_init"))
@@ -122,6 +124,10 @@ def main():
         if struct.unpack(">I", krnl[off:off + 4])[0] != old:
             raise SystemExit("literal at %08X is not %08X" % (lit, old))
         krnl[off:off + 4] = struct.pack(">I", new)
+    off = SAVE_PREFIX - KRNL_BASE
+    if krnl[off:off + 9] != SAVE_NAMES[0]:
+        raise SystemExit("save name prefix at %08X is not %r" % (SAVE_PREFIX, SAVE_NAMES[0]))
+    krnl[off:off + 9] = SAVE_NAMES[1]
     rewrite_file(t1, krec, bytes(krnl))
 
     loader = Path(a.loader).read_bytes()
@@ -154,6 +160,7 @@ def main():
     print("H2HLIBUS.BIN %d -> %d bytes, hook %d bytes at %08X" % (len(lib), len(newlib), len(hook), HOOK_BASE))
     print("H2HLIBUS.BIN modem power cycle and UART init through the hook (%d literals)" % len(LIB_LITS))
     print("0KRNL.BIN    literals %08X -> %08X, %08X -> %08X" % (GETPER_LIT, HOOK_BASE, STEP_LIT, sym["_hook_step"]))
+    print("0KRNL.BIN    save files %s01.. (retail: %s01..)" % (SAVE_NAMES[1].decode(), SAVE_NAMES[0].decode()))
     print("0            XBAND LOADER.BIN (%d bytes), IP first read %08X" % (len(loader), LOADER_ADDR))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
     print("track01      md5 %s" % hashlib.md5(t1.data).hexdigest())

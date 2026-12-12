@@ -28,6 +28,8 @@ HOOK_BASE = 0x06005194
 GETPER, GETPER_LIT = 0x06098EA4, 0x06007514
 STEP, STEP_LIT = 0x06029364, 0x060070D0
 SEED = 0x06005FFC
+SAVE = 0x06002EB0                   # the switchboard's shared save block (mkdisc --save BOMBERSO_01:06002EB0:C)
+SAVE_PREFIX = 0x060B6B58            # mkbomb.py's rename of every save file: BOMBERSS_ -> BOMBERSO_
 TICKS = 0x06006038
 COUNT, TYPES = 0x0600606E, 0x06006062
 DIRS = (0x80, 0x20, 0x40, 0x10)     # R D L U in the game's high byte
@@ -52,8 +54,9 @@ def bot(mode, seat, run):
 
 class Harness:
     def __init__(self, cue, out, seats, delay, absent=(), hook=None, jitter=0.0, slow=0, replay=None, stall_wait=0,
-                 snaps=(), stall_every=0):
+                 snaps=(), stall_every=0, save=None, own=False):
         self.s = Saturn(cue, out, multitap=(True, True), pads=1)
+        self.save, self.own = save, own     # BupDir + data (b"": the host has none), as the switchboard leaves it
         self.out = Path(out)
         self.rec = {}                   # every bundle sent, by frame
         self.replay = replay            # bundles to play as a watcher: our own pads go nowhere
@@ -78,7 +81,7 @@ class Harness:
                    if len(l.split()) == 3)
         assert sym["_hook_getper"] == HOOK_BASE
         self.hook, self.step, self.S, self.G = hook.read_bytes(), sym["_hook_step"], sym["_S"], sym["_G"]
-        self.MB = sym["_mb"]
+        self.MB, self.started = sym["_mb"], sym["_started"]
         self.RX, self.TX = self.MB + 0x10, self.MB + 0x90
         self.armed = False
         self.fields = 0
@@ -96,12 +99,15 @@ class Harness:
         return int.from_bytes(self.s.peek(a, 4), "big")
 
     def arm(self):
-        """Once 0KRNL.BIN is in: the hook, the switchboard's START seed, then the two literals."""
+        """Once 0KRNL.BIN is in: the hook, the switchboard's START seed and save, then the two literals. The mailbox is
+        in the IP's security code, which may still be running: the hook clears it as it starts."""
         if self.u32(GETPER_LIT) != GETPER or self.u32(STEP_LIT) != STEP:
             return
-        self.s.poke(self.MB, bytes(0xD0))
         self.s.poke(HOOK_BASE, self.hook)
         self.s.poke(SEED, sb.ls_start_seed(self.seats).to_bytes(4, "big"))
+        if self.save is not None:
+            n = max(0, len(self.save) - 36)
+            self.s.poke(SAVE, b"SAV1" + n.to_bytes(2, "big") + int(self.own).to_bytes(2, "big") + (self.save if n else b""))
         self.s.poke(GETPER_LIT, HOOK_BASE.to_bytes(4, "big"))
         self.s.poke(STEP_LIT, self.step.to_bytes(4, "big"))
         self.armed = True
@@ -109,6 +115,12 @@ class Harness:
     def pump(self):
         if not self.armed:
             self.arm()
+            return
+        if self.s.peek(SAVE_PREFIX, 9) == b"BOMBERSS_":     # once that sector of 0KRNL.BIN is in
+            self.s.poke(SAVE_PREFIX, b"BOMBERSO_")
+        if not self.s.peek(self.started, 1)[0]:    # nothing to read or send yet; the jitter draws as for a field
+            if self.jitter:
+                self.rng.random()
             return
         head = self.s.peek(self.MB + 2, 1)[0]
         ready = self.s.peek(self.G + 1, 1)[0]     # hook.c's G.ready
@@ -211,7 +223,8 @@ class Harness:
         self.wait(4, {0: buttons})
 
     def state(self):
-        b = self.s.peek(self.S, 36)     # lsnet.h's S: run, seats, bytes to 15, rem, extra, aux[4], pads, rx_next
+        # lsnet.h's S: run, seats, bytes to 15, rem, extra, aux[4], pads, rx_next; IP bytes until the hook starts
+        b = self.s.peek(self.S, 36) if self.s.peek(self.started, 1)[0] else bytes(36)
         return dict(seats=b[4], run=int.from_bytes(b[0:4], "big"), rx_next=int.from_bytes(b[32:36], "big"),
                     stalls=int.from_bytes(b[22:24], "big"), drops=int.from_bytes(b[24:26], "big"),
                     rx_bad=int.from_bytes(b[26:28], "big"), absent=int.from_bytes(self.s.peek(self.G + 8, 2), "big"))
@@ -236,13 +249,19 @@ def main():
     ap.add_argument("--stall-every", type=int, default=0,
                     help="in a stream wait, until this console is ready, N fields with nothing after each field sent")
     ap.add_argument("--snap", default="", help="runs to stop at, waiting for their bundle, and dump work RAM high")
+    ap.add_argument("--bup", help="this console's internal backup RAM (32 KB) at power on; bup-after.bin at the end")
+    ap.add_argument("--save", help="the session's shared save: a file of BupDir then data, or 'none' (the host has none)")
+    ap.add_argument("--own", action="store_true", help="the shared save is this console's own: it is the host")
     a = ap.parse_args()
     absent = [int(x) - 1 for x in a.absent.split(",") if x]
     if a.jitter:
         sb.LS_QUEUE = sb.LS_QUEUE2 = 2
     replay = [bytes.fromhex(x) for x in json.loads(Path(a.replay).read_text())] if a.replay else None
     h = Harness(a.cue, a.out, a.seats, a.delay, absent, a.hook, a.jitter, a.slow, replay, a.stall_wait,
-                [int(x) for x in a.snap.split(",") if x], a.stall_every)
+                [int(x) for x in a.snap.split(",") if x], a.stall_every,
+                None if a.save is None else b"" if a.save == "none" else Path(a.save).read_bytes(), a.own)
+    if a.bup:
+        h.s.set_bup(Path(a.bup).read_bytes())
     while not h.armed:
         h.field()
     for w in a.prog.split():
@@ -280,6 +299,7 @@ def main():
     if a.record:
         Path(a.record).write_text(json.dumps([h.rec[f].hex() for f in range(len(h.rec))]))
     (Path(a.out) / "checks.json").write_text(json.dumps(sorted(h.checks.items())))
+    (Path(a.out) / "bup-after.bin").write_bytes(h.s.bup())
     st = h.state()
     st.update(syncs=h.syncs, fields=h.fields, count=h.s.peek(COUNT, 1)[0], types=h.s.peek(TYPES, 12).hex(),
               bundles=h.feed.have, digest=h.feed.digest.hexdigest()[:16], up_bad=h.feed.parser.bad,

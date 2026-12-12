@@ -302,7 +302,7 @@ bool sbc_save_put(const uint8_t* save, int n)
     return true;
 }
 
-int sbc_save_get(uint8_t* out, int max)
+int sbc_save_get(uint8_t* out, int max, bool* own)
 {
     uint8_t q[2], r[5 + SAVE_PIECE];
     int off = 0, total = 0;
@@ -310,6 +310,7 @@ int sbc_save_get(uint8_t* out, int max)
         q[0] = (uint8_t)(off >> 8); q[1] = (uint8_t)off;
         int n = request(SB_T_SAVE_Q, q, 2, SB_T_SAVE, r, sizeof(r), 3);
         if (n < 5 || !r[0]) return -1;
+        *own = r[0] == SB_SAVE_OWN;
         total = r[1] << 8 | r[2];
         if (total > max || (r[3] << 8 | r[4]) != off || (total && n == 5)) return -1;
         memcpy(out + off, r + 5, (size_t)(n - 5));
