@@ -8,7 +8,8 @@ sector come the path tables, a one-sector root (`0` = LOADER.BIN, FLD_KNL.BIN, D
 XBAND/), DDINFO/{GAMEINFO.BIN, XBLIBNET.BIN} and XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT}. The track grows, so the
 audio tracks and the 12 DD/ records that point into them (ZBGM*) move by as many sectors. DDIP.BIN is the game's IP
 grown to 0x2000 bytes with the hook at 0x06003300 and its jsr to 00AAAAAA.BIN through hook_boot; 01AAAAAA.BIN is
-patched in place (00AAAAAA.BIN, DD/'s first file, stays stock: FLD_KNL loads it and it loads 01AAAAAA.BIN by name).
+patched in place, and 00AAAAAA.BIN (DD/'s first file: FLD_KNL loads it, and it loads 01AAAAAA.BIN by name) only in its
+backup RAM check's save name.
 mkdisc.py --mailbox 06003FFC --save DODONPAC_ON:002FC000:1C0 then puts the switchboard in XBAND.BIN. --plain: the stock
 layout with the grown IP as the system IP (one-console probes, no modem). Never writes to SRC.
 """
@@ -32,6 +33,8 @@ import onlinesave  # noqa: E402
 
 T1_MD5 = "52a1db1f0a2f60b8dc19e96a0ef39203"
 LOADER_FILE = "00AAAAAA.BIN"      # FLD_KNL loads it to 0x06004000; it loads GAME_FILE by name
+LOADER_MD5 = "212c0808a04506115e832bc72ecf78a5"
+LOADER_NAME_AT = 0x06004D38       # the name the loader's backup RAM check (0x06004D44) looks for
 GAME_FILE = "01AAAAAA.BIN"        # the horizontal game (01ABCDEF.BIN, the vertical one, stays stock)
 GAME_MD5 = "9186e76b2056fd7a690a47c1a9952031"
 GAME_BASE = 0x06004000
@@ -93,6 +96,13 @@ def patch_game(game, sym):
     for addr, _, name in lits:
         game[addr - GAME_BASE:addr - GAME_BASE + 4] = struct.pack(">I", sym[name])
     onlinesave.rename(game, SAVE_NAME_AT - GAME_BASE, RETAIL_SAVE, SAVE_NAME)
+
+
+def patch_loader(loader):
+    """00AAAAAA.BIN: its backup RAM check (which can format a device and delete a copy) looks for the online save."""
+    if hashlib.md5(loader).hexdigest() != LOADER_MD5:
+        raise SystemExit("00AAAAAA.BIN is not the T-14419G V1.002 one this patch was written for")
+    onlinesave.rename(loader, LOADER_NAME_AT - GAME_BASE, RETAIL_SAVE, SAVE_NAME)
 
 
 def grow_ip(sysip, hook, sym):
@@ -166,8 +176,11 @@ def main(argv=None):
     root = struct.unpack("<I", pvd[158:162])[0], struct.unpack("<I", pvd[166:170])[0]
     recs = list(records(t1, *root))
     date = bytes(t1.user(root[0])[18:25])
-    if next(r for r in recs if r[1] not in (".", ".."))[1] != LOADER_FILE:
+    lrec = next(r for r in recs if r[1] not in (".", ".."))
+    if lrec[1] != LOADER_FILE:
         raise SystemExit("00AAAAAA.BIN is not the root's first file: FLD_KNL loads the game directory's first file")
+    loader = bytearray(t1.extent(*lrec[2:4]))
+    patch_loader(loader)
     grec = next(r for r in recs if r[1] == GAME_FILE)
     game = bytearray(t1.extent(*grec[2:4]))
 
@@ -189,6 +202,7 @@ def main(argv=None):
             out_secs[lba + k] = data[k * USER:(k + 1) * USER]
 
     put(grec[2], game)
+    put(lrec[2], loader)
     for n in range(16):
         put(n, sysip[n * USER:(n + 1) * USER])
 
@@ -330,7 +344,7 @@ def main(argv=None):
         assert first[1] == "0" and check.extent(*first[2:4]) == blobs["LOADER.BIN"], "verify failed (LOADER first)"
         g = find(check, *croot, GAME_DIR)
         gfirst = next(r for r in records(check, g[2], g[3]) if r[1] not in (".", ".."))
-        assert gfirst[1] == LOADER_FILE, "verify failed (DD/00AAAAAA.BIN first)"
+        assert gfirst[1] == LOADER_FILE and check.extent(*gfirst[2:4]) == bytes(loader), "verify failed (DD/00AAAAAA)"
         assert check.extent(*find(check, g[2], g[3], GAME_FILE)[2:4]) == bytes(game), "verify failed (DD/01AAAAAA)"
         assert check.extent(*find(check, *croot, IP_FILE)[2:4]) == bytes(ddip), "verify failed (DDIP.BIN)"
         bgm = find(check, g[2], g[3], "ZBGM00")
@@ -342,7 +356,7 @@ def main(argv=None):
     for addr, stock, name in LITS:
         print("01AAAAAA.BIN literal %08X: %08X -> %08X (%s)" % (addr, stock, sym[name], name[1:]))
     print("01AAAAAA.BIN %d pool words %08X -> %08X (hook_per)" % (len(PER_LITS), SGL_PER_PTR, sym["_hook_per"]))
-    print("save         %s (retail %s)" % (SAVE_NAME.decode(), RETAIL_SAVE.decode()))
+    print("save         %s (retail %s), in 01AAAAAA.BIN and 00AAAAAA.BIN" % (SAVE_NAME.decode(), RETAIL_SAVE.decode()))
     print("layout       %s, %d sectors" % ("plain" if a.plain else "lockstep", total))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
     print("track01      md5 %s" % hashlib.md5(data).hexdigest())

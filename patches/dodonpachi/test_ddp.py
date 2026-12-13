@@ -463,7 +463,7 @@ class Disc(unittest.TestCase):
         self.assertEqual(sorted(lbas), sorted(d[1] for d in self.tree(self.full, *root)))
         self.assertEqual(lbas[0], root[0])
 
-    def test_only_the_patched_bytes_of_01aaaaaa_differ_and_the_other_executables_are_stock(self):
+    def test_only_the_patched_bytes_of_the_executables_differ_and_the_vertical_game_is_stock(self):
         stock = self.stock_game()
         base = self.mk.GAME_BASE
         for t in (self.full, self.plain):
@@ -479,7 +479,12 @@ class Disc(unittest.TestCase):
             allowed |= set(range(o, o + 11))
             diff = {k for k in range(len(stock)) if stock[k] != g[k]}
             self.assertTrue(diff <= allowed, sorted(diff - allowed)[:8])
-            for name in (self.mk.LOADER_FILE, "01ABCDEF.BIN", "01ATLUS.CPK"):
+            ld, sl = self.file(t, gd, self.mk.LOADER_FILE), self.file(self.src, self.root(self.src), self.mk.LOADER_FILE)
+            o = self.mk.LOADER_NAME_AT - base
+            self.assertEqual(ld[o:o + 12], b"DODONPAC_ON\0")
+            self.assertEqual([k for k in range(len(sl)) if sl[k] != ld[k]], [k for k in range(o, o + 11)
+                                                                                if sl[k] != b"DODONPAC_ON"[k - o]])
+            for name in ("01ABCDEF.BIN", "01ATLUS.CPK"):
                 self.assertEqual(hashlib.md5(self.file(t, gd, name)).hexdigest(),
                                  hashlib.md5(self.file(self.src, self.root(self.src), name)).hexdigest(), name)
 
