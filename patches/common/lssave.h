@@ -10,6 +10,10 @@ struct ls_save {
     unsigned char data[LS_SAVE_MAX];
 };
 #define LS_SAVE ((struct ls_save *)(LS_SAVE_AT))
+#ifndef LS_SAVE_DATA
+#define LS_SAVE_DATA       (LS_SAVE->data)  /* a hook may keep the data apart from the header ... */
+#define LS_SAVE_HAS_DATA() 1                /* ... and let it go: writes then keep only the header */
+#endif
 
 #ifndef LS_SAVE_ATTR
 #define LS_SAVE_ATTR
@@ -76,15 +80,19 @@ LS_SAVE_ATTR long ls_bup(long a, long b, long c, long d, long op)
         if (size > LS_SAVE_MAX)
             return LS_BUP_FULL;
         ls_save_copy(LS_SAVE->dir, dir, 36);
-        ls_save_copy(LS_SAVE->data, (const unsigned char *)c, (int)size);
+        if (LS_SAVE_HAS_DATA())
+            ls_save_copy(LS_SAVE_DATA, (const unsigned char *)c, (int)size);
         LS_SAVE->len = (unsigned short)size;
         if (LS_SAVE->own)               /* its answer is the host's alone: every console says 0 */
             LS_SAVE_REAL(op, a, b, c, d);
     } else if (op == LS_B_READ || op == LS_B_DELETE || op == LS_B_DIR) {
         if (!ls_save_named(dir))
             return op == LS_B_DIR ? 0 : LS_BUP_NOT_FOUND;
-        if (op == LS_B_READ)
-            ls_save_copy((unsigned char *)c, LS_SAVE->data, LS_SAVE->len);
+        if (op == LS_B_READ) {
+            if (!LS_SAVE_HAS_DATA())
+                return LS_BUP_NOT_FOUND;
+            ls_save_copy((unsigned char *)c, LS_SAVE_DATA, LS_SAVE->len);
+        }
         else if (op == LS_B_DELETE)
             LS_SAVE->len = 0;
         else if (c < 1)
