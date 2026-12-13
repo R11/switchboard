@@ -110,7 +110,7 @@ GAMES = {
                   "a26a1f757988adc0390744990379535d"),
     "SBKER4": Game("Keriotosse! 4P (Japan)", "Keriotosse! (Japan), Redump",
                    "dbad4a2f0025e096b9b1033c0fe44d8e", ("keriotosse/mkker4.py", "ker4", ["--lib", "{lib}"]),
-                   SB + ["--mailbox", "060F3BFC", "--save", "KERIOTOSSO0:06003300:5C"], None),
+                   SB + ["--mailbox", "060F3BFC", "--save", "KERIOTOSSO0:06003300:5C"], None, False),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),

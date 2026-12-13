@@ -717,7 +717,7 @@ class Online(unittest.TestCase):
         self.assertIn('("keriotosse/mkker4.py", "ker4", ["--lib", "{lib}"])', e)
         self.assertIn('"--mailbox", "060F3BFC"', e)
         self.assertNotIn("K10a", e)
-        self.assertNotIn("False", e)
+        self.assertIn("None, False)", e)       # out of the release until R11 adds it to games.json at merge
 
 
 @unittest.skipUnless(DISC and CUE and (BUILD / "hook.sym").exists(),
