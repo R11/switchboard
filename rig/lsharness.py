@@ -34,7 +34,8 @@ GAMES = {
     "gh": dict(dir="guardian-heroes", hook_base=0x06003320, mailbox=0x06003FF8, boot=("a", "start"), save=0x002FC000),
     "mega": dict(dir="megamix", hook_base=0x06002E40, mailbox=0x06003FF8, boot=()),
     "dh": dict(dir="die-hard", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdh.py"),
-    "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py", save=0x060FE000),
+    "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py", save=0x060FE000,
+               late_save=True),
     "wh": dict(dir="winter-heat", hook_base=0x06003640, mailbox=0x06003FF8, boot=(), mk="mkwh.py", mb=0x06003E00,
                save=0x002FC000),
 }
@@ -244,6 +245,7 @@ class Harness:
         self.dump_at = set()            # runs whose whole work RAM is written beside the screenshots
         self.logic = None               # [logic_hash() at each held step], with --logic
         self.hold_at, self.held = set(), {}
+        self.late_save = None           # a save the plain boot's BIOS first-read call would clear: kept until hook_boot
 
     def u32(self, a):
         return int.from_bytes(self.s.peek(a, 4), "big")
@@ -260,6 +262,7 @@ class Harness:
         self.s.poke(mb, (0x1234567).to_bytes(4, "big") + sb.ls_start_seed(self.seats, 2).to_bytes(4, "big"))
         if save:
             self.s.poke(SAVE_ADDR, save)
+            self.late_save = save if self.g.get("late_save") else None
         self.s.poke(MB, bytes(0x152))
         if self.game == "wh":
             self.s.poke(MB + 0x1F0, bytes(4))     # hook.c: the phase test's late-step spin (rig/whphase.py)
@@ -379,6 +382,11 @@ class Harness:
     def field(self, pads=None, save=None):
         if not self.seeded:
             self.seed(save)
+        elif self.late_save:            # hook_boot takes the mailbox's seed: the switchboard's save is in place by then
+            if self.u32(self.g["mailbox"]):
+                self.s.poke(SAVE_ADDR, self.late_save)
+            else:
+                self.late_save = None
         self.hold_once()
         if self.snap:
             self.snapshot()

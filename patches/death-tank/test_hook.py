@@ -21,7 +21,8 @@ CUE = os.environ.get("DT_CUE")
 RUNS = 3000                         # the title, PLAY GAME, seven joins, names, a battle with shots and hits
 ONLINE, RETAIL = b"DEATHTNK_ON", b"_DEATHTANK_"
 IMAGE, SIZE = 0x0603CC74, 0xC80     # the stats: 100 records of 32 bytes, a name at +20 (0: an empty record)
-GAME_END_RUNS = 6000                # the script's seats self-destruct every third period: a game ends and is saved
+GAME_END_RUNS = 9000                # the script's seats self-destruct every third period: FINAL RESULTS by 7500
+COPY = 0x060FE000 + 44              # hook.c LS_SAVE_AT's data: what the game's last Write gave ls_bup
 
 
 def dt_save(name, data=bytes(SIZE)):
@@ -88,7 +89,7 @@ class Hook(unittest.TestCase):
         Path(out, "bup-before.bin").write_bytes(bup)
         return lsharness.run("dt", self.cue, "--seats", 2, "--runs", runs, "--save", Path(out, "host.sav"),
                              "--bup", Path(out, "bup-before.bin"), "--peek", "%08X:%d" % (IMAGE, SIZE),
-                             *(extra or ("--idle",)), out=out)
+                             "--peek", "%08X:%d" % (COPY, SIZE), *(extra or ("--idle",)), out=out)
 
     def image(self, st):
         return bytes.fromhex(st["peek_%08x" % IMAGE])
@@ -123,7 +124,8 @@ class Hook(unittest.TestCase):
             bup = lsharness.bup_image([dt_save(b"MINE"), retail(dt_save(b"RETL"))])
             st = self.boot(host, bup, own, d, GAME_END_RUNS, "--scripted")
             image = self.image(st)
-            self.assertNotEqual(image, host[36:], "no game ended in %d runs" % GAME_END_RUNS)
+            self.assertNotEqual(image, host[36:])
+            self.assertEqual(bytes.fromhex(st["peek_%08x" % COPY]), image, "no game saved in %d runs" % GAME_END_RUNS)
             after = Path(d, "bup-after.bin").read_bytes()
             if own:
                 self.assertEqual(lsharness.bup_file(after, ONLINE), image)
