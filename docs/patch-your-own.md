@@ -43,12 +43,13 @@ python3 mkonline.py all "/path/to/my images" "/path/to/output"   # every image f
 python3 mkonline.py SBGH "/path/to/Guardian Heroes (USA).cue" "/path/to/output"   # one disc
 ```
 
-The output for each disc is `/path/to/output/online/<DISC>/`:
+The output for each disc is a folder named for the game, `/path/to/output/online/<NAME>/`, where NAME is the
+game's title plus ` (Aether)`, for example `Saturn Bomberman (Aether)`:
 
-- `<DISC>.cue`;
-- a new Track 01, named after your source `.cue` plus ` SWITCHBOARD (Track 01).bin`;
-- the untouched audio tracks. These are hard links when the output is on the same drive as your images, and
-  copies otherwise;
+- `<NAME>.cue`;
+- a new Track 01, `<NAME> (Track 01).bin`;
+- the untouched audio tracks, renamed `<NAME> (Track NN).bin`. These are hard links when the output is on the same
+  drive as your images, and copies otherwise;
 - `out.desc`, the Satiator's description of the image.
 
 For each disc, `mkonline.py` prints one line: the disc, its folder, the new Track 01's md5, and how that md5
@@ -70,15 +71,15 @@ hooks too: build them at `a3bd4e5`; later hooks share one transport (`patches/co
 
 ## Where the output goes
 
-- Satiator: copy each `online/<DISC>/` folder to `/online/` on the SD card.
+- Satiator: copy each folder in `online/` to `/online/` on the SD card.
 - MiSTer: copy them to `games/Saturn/online/` (see [player-setup.md](player-setup.md)).
-- CD: burn `<DISC>.cue`.
+- CD: burn `<NAME>.cue`.
 
 Never share the output. It contains the game.
 
 ## games.json
 
-`games.json`, at the top of the repository, lists the discs a release makes: for each, its folder name, match id,
+`games.json`, at the top of the repository, lists the discs a release makes: for each, its code (`disc`), match id,
 display name, method (lockstep or relay), seats, the source image it needs (with that image's Track 01 md5) and the
 made disc's Track 01 md5, for the default front (`track01_md5`) and for `FRONT=aether` (`track01_md5_aether`; null
 when that front was not built). Both fronts of a disc have one match id and play each other. SBLOBBY and SBLINK

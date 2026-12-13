@@ -4,7 +4,8 @@
   mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDHL, SBTANK, SBWH4, SBVON, ... or 'list')
   mkonline.py all SOURCE_DIR OUTDIR      every release disc's image found under SOURCE_DIR
 
-Writes OUTDIR/online/<GAME>/<GAME>.cue with a new Track 01 beside the untouched audio tracks (hard links when
+Writes OUTDIR/online/<NAME>/<NAME>.cue, NAME the game's plain title plus " (Aether)" (mkaether.py DISPLAY_NAMES; the code for
+a disc not in a release), with a new Track 01 beside the untouched audio tracks, every track named <NAME> (Track NN).bin (hard links when
 SOURCE and OUTDIR share a drive, else copies; an image with one .bin for every track is first cut into Redump's
 one file per track), and out.desc: the Satiator's description of the image, which a disc's
 switchboard mounts to start another game (the Satiator menu writes the same bytes when it boots one). Never writes to SOURCE. Runs mkdisc.py and patches/*/mk*.py.
@@ -16,6 +17,7 @@ The switchboard and hooks come from bin/ (the PATCH-YOUR-OWN kit) or build/ and 
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,7 +28,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from mkdesc import desc  # noqa: E402
-from mkdisc import needs_split, split_cue, track01_md5  # noqa: E402
+from mkdisc import cue_sheet, needs_split, split_cue, track01_md5  # noqa: E402
+from mkaether import DISPLAY_NAMES  # noqa: E402
 KIT = (HERE / "bin").is_dir()
 H2H_LIB = Path(os.environ.get("SB_XBAND_LIB", str(HERE / "lib")))
 H2H_FILES = ("LOADER.BIN", "FLD_KNL.BIN", "XBLIBUS.BIN", "XBAND.BIN", "DRAMDB.BIN", "XBAND.DAT", "GAMEINFO.BIN", "XBMAP.BIN")
@@ -129,6 +132,42 @@ MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SB
              "SBWH4": "5AD43FB7", "SBKER4": "C1D6678E"}
 
 
+def disc_name(disc):
+    """The folder and file name a player copies: DISPLAY_NAMES' title for a release disc, else the code."""
+    return DISPLAY_NAMES.get(disc, disc)
+
+
+def disc_dir(online, disc):
+    """disc's folder under online: its display name, or its code when only an older build's folder is there."""
+    new, old = Path(online) / disc_name(disc), Path(online) / disc
+    return old if not new.is_dir() and old.is_dir() else new
+
+
+def disc_cue(online, disc):
+    d = disc_dir(online, disc)
+    return d / (d.name + ".cue")
+
+
+def rename_disc(cue, stem):
+    """Renames cue and every file it names to stem.cue and "stem (Track NN).bin", rewriting its FILE lines."""
+    cue = Path(cue)
+    files = cue_sheet(cue)[1]
+    width = 2 if len(files) >= 10 else 1
+    names = iter(["%s (Track %0*d).bin" % (stem, width, f["tracks"][0]["no"]) for f in files])
+    lines = []
+    for line in cue.read_text().splitlines():
+        m = re.match(r'(\s*FILE\s+)(?:"[^"]+"|\S+)(.*)$', line)
+        lines.append(m.group(1) + '"%s"' % next(names) + m.group(2) if m else line)
+    for f, line in zip(files, (x for x in lines if re.match(r"\s*FILE", x))):
+        os.rename(str(cue.parent / f["name"]), str(cue.parent / line.split('"')[1]))
+    out = cue.with_name(stem + ".cue")
+    with open(str(out), "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    if out != cue:
+        cue.unlink()
+    return out
+
+
 def md5(path):
     h = hashlib.md5()
     with open(path, "rb") as f:
@@ -175,7 +214,7 @@ def make(name, cue, out, force=False):
         if not force:
             raise SystemExit(msg + "; --force to try anyway")
         print("warning: " + msg)
-    dest = Path(out) / "online" / name
+    dest = Path(out) / "online" / disc_name(name)
     if dest.exists():
         raise SystemExit("%s already exists; remove it or pick another OUTDIR" % dest)
     with tempfile.TemporaryDirectory(dir=str(out)) as tmp:
@@ -189,12 +228,12 @@ def make(name, cue, out, force=False):
         pin = ["--game-id", MATCH_IDS[name]] if name in MATCH_IDS and not PROBE else []
         zero = ["--zero-unread"] if patch and "--lib" in patch[2] else []     # laid out from retail with lib/'s files
         run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args, *pin, *zero)
-        made = next((Path(tmp) / "d").glob("* SWITCHBOARD.cue"))
-        made.rename(made.with_name(name + ".cue"))
+        rename_disc(next((Path(tmp) / "d").glob("* SWITCHBOARD.cue")), dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(Path(tmp) / "d"), str(dest))
-    (dest / "out.desc").write_bytes(desc(dest / (name + ".cue")))
-    got = md5(first_file(dest / (name + ".cue")))
+    cue = dest / (dest.name + ".cue")
+    (dest / "out.desc").write_bytes(desc(cue))
+    got = md5(first_file(cue))
     if not ref:
         ok = "no reference: this switchboard or hook is not the 2026-11-27 kit's build"
     elif got == want_out:

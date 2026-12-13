@@ -132,7 +132,7 @@ class SingleFileCue(unittest.TestCase):
         out.mkdir()                 # main() makes OUTDIR
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(mkonline.make("SBTEST", str(cue), str(out)))
-        return Path(out, "online", "SBTEST")
+        return mkonline.disc_dir(Path(out, "online"), "SBTEST")
 
     def test_track01_md5_is_track_01s_bytes_in_both(self):
         self.assertEqual(mkonline.track01_md5(self.redump), self.t1_md5)
@@ -169,13 +169,66 @@ class SingleFileCue(unittest.TestCase):
         finally:
             sys.argv = argv
         self.assertEqual(e.exception.code, 0, log.getvalue())
-        self.assertTrue((out / "online" / "SBTEST" / "SBTEST.cue").is_file())
+        self.assertTrue(mkonline.disc_cue(out / "online", "SBTEST").is_file())
 
     def test_a_cue_with_a_gap_before_track_01_is_refused(self):
         text = self.single.read_bytes().replace(b"INDEX 01 00:00:00", b"INDEX 01 00:00:01", 1)
         self.single.write_bytes(text)
         with self.assertRaises(SystemExit):
             mkdisc.split_cue(self.single, Path(self.tmp, "bad"))
+
+
+class DisplayNames(SingleFileCue):
+    """A release disc's folder, cue and tracks carry its display name (mkaether.py DISPLAY_NAMES), never its code."""
+
+    def setUp(self):
+        super().setUp()
+        old = mkonline.DISPLAY_NAMES
+        mkonline.DISPLAY_NAMES = {"SBTEST": "Test Game (Aether)"}
+        self.addCleanup(setattr, mkonline, "DISPLAY_NAMES", old)
+
+    def test_the_folder_cue_and_every_track_are_named_for_the_game(self):
+        out = Path(self.tmp, "out")
+        out.mkdir()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(mkonline.make("SBTEST", str(self.redump), str(out)))
+        d = out / "online" / "Test Game (Aether)"
+        names = ["Test Game (Aether) (Track %d).bin" % n for n in range(1, 2 + len(AUDIO))]
+        self.assertEqual(sorted(os.listdir(str(out / "online"))), ["Test Game (Aether)"])
+        self.assertEqual(sorted(os.listdir(str(d))), sorted(names + ["Test Game (Aether).cue", "out.desc"]))
+        cue = d / "Test Game (Aether).cue"
+        self.assertEqual(mkonline.disc_cue(out / "online", "SBTEST"), cue)
+        self.assertEqual([f["name"] for f in mkdisc.cue_sheet(cue)[1]], names)
+        self.assertEqual((d / "out.desc").read_bytes(), mkonline.desc(cue))
+        for k, (pre, n) in enumerate(AUDIO):          # the audio tracks are the source's bytes
+            self.assertEqual((d / names[k + 1]).read_bytes(),
+                             (self.redump.parent / ("Test Game (USA) (Track %d).bin" % (k + 2))).read_bytes())
+        self.assertNotIn("SBTEST", cue.read_text())
+
+    def test_an_older_build_in_a_codes_folder_is_still_found(self):
+        old = self.make_old()
+        self.assertEqual(mkonline.disc_cue(old.parent.parent, "SBTEST"), old)
+
+    def make_old(self):
+        mkonline.DISPLAY_NAMES = {}
+        out = Path(self.tmp, "old")
+        d = self.make(self.redump, out)
+        self.assertEqual(d.name, "SBTEST")
+        return d / "SBTEST.cue"
+
+
+class ReleaseNames(unittest.TestCase):
+    def test_every_release_disc_has_a_name_the_satiator_path_can_hold(self):
+        h = Path(REPO, "satlaunch.h").read_text()
+        dir_max = int(h.split("#define SAT_DIR_MAX", 1)[1].split()[0])
+        for disc, g in mkonline.GAMES.items():
+            if not g.retail:
+                continue
+            name = mkonline.disc_name(disc)
+            self.assertNotEqual(name, disc, "%s: no DISPLAY_NAMES entry" % disc)
+            self.assertLess(len(name), dir_max - 8, name)                     # satlaunch.c sat_find's names[]
+            self.assertLess(len(name + " (Track 01).bin"), 63, name)          # folder_match's bin[64]
+            self.assertLessEqual(len(name.encode("ascii")), len(name))
 
 
 if __name__ == "__main__":

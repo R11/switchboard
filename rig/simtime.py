@@ -48,6 +48,12 @@ BITS2 = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start":
          "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
 
+def online_cue(online, disc):
+    sys.path.insert(0, str(SWB))
+    from mkonline import disc_cue
+    return disc_cue(online, disc)
+
+
 def load_sb(helper=None):
     if helper:
         os.environ["SBHELPER_UNDER_TEST"] = str(Path(helper).resolve())
@@ -101,7 +107,7 @@ class DeathTank:
     def __init__(self, sim):
         self.sim = sim
         self.disc = DISCS / "dt" / "SIMDT.cue"
-        self.sbdisc = Path(os.environ.get("SIMTIME_SBTANK", "/tmp/dt/out/online/SBTANK/SBTANK.cue"))
+        self.sbdisc = Path(os.environ.get("SIMTIME_SBTANK") or online_cue("/tmp/dt/out/online", "SBTANK"))
         self.hook16 = _hook(self.d)[:16].hex()
         self.S = _sym(self.d)["_S"]
 

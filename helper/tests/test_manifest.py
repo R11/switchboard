@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
 import mkmanifest  # noqa: E402
+import mkonline  # noqa: E402
 from mkonline import GAMES, MATCH_IDS  # noqa: E402
 
 sb = test_games.sb
@@ -107,13 +108,14 @@ class Generator(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir)
 
-    def disc(self, d, version=None, title=None, root=None, fill=b"\x11", match_id=None):
-        folder = os.path.join(root or self.dir, d["disc"])
+    def disc(self, d, version=None, title=None, root=None, fill=b"\x11", match_id=None, name=None):
+        name = name or mkonline.disc_name(d["disc"])      # the folder mkonline.py writes
+        folder = os.path.join(root or self.dir, name)
         shutil.rmtree(folder, ignore_errors=True)
         if d["match_id"] is None:
-            return test_games.make_lobby_disc(folder, d["disc"])
+            return test_games.make_lobby_disc(folder, name)
         image = b"\0" * 100 + b"\0v" + (version or self.version).encode() + b"\0" + fill * 300
-        return test_games.make_disc(folder, d["disc"], match_id or int(d["match_id"], 16), title or d["disc_title"],
+        return test_games.make_disc(folder, name, match_id or int(d["match_id"], 16), title or d["disc_title"],
                                     image=image)
 
     def test_rebuilds_the_committed_file(self):
@@ -161,9 +163,18 @@ class Generator(unittest.TestCase):
         self.assertEqual(mkmanifest.manifest(self.dir, "abc1234", "991231")["switchboard"]["version"], "991231")
 
     def test_missing_disc_refused(self):
-        shutil.rmtree(os.path.join(self.dir, "SBWH4"))
+        shutil.rmtree(os.path.join(self.dir, mkonline.disc_name("SBWH4")))
         with self.assertRaises(SystemExit):
             mkmanifest.manifest(self.dir, "abc1234")
+
+    def test_release_discs_are_in_folders_named_for_the_game_and_an_older_codes_folder_still_reads(self):
+        self.assertEqual(sorted(os.listdir(self.dir)), sorted(["aether"] + [mkonline.disc_name(d["disc"])
+                                                                         for d in self.m["discs"]]))
+        want = mkmanifest.manifest(self.dir, "abc1234")
+        wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
+        shutil.rmtree(os.path.join(self.dir, mkonline.disc_name("SBWH4")))
+        self.disc(wh, name="SBWH4")
+        self.assertEqual(mkmanifest.manifest(self.dir, "abc1234"), want)
 
     def test_disc_from_an_xband_build_refused(self):
         for disc, gid, title in (("SBLB", 0x299ABC16, "LAST BRONX"), ("SBGG2", 0xEA46156B, "GUNGRIFFON II 2P")):
@@ -194,9 +205,9 @@ class Built(unittest.TestCase):
         want = {d["disc"]: d["match_id"] for d in committed()["discs"]}
         seen = 0
         for root in os.environ["SB_BUILT_DISCS"].split(":"):
-            for name in sorted(os.listdir(root)):
-                cue = os.path.join(root, name, name + ".cue")
-                if name in want and os.path.exists(cue):
+            for name in sorted(want):
+                cue = str(mkonline.disc_cue(root, name))
+                if os.path.exists(cue):
                     got = sb.read_disc(cue)
                     self.assertEqual("%08X" % got[0] if got else None, want[name], cue)
                     seen += 1

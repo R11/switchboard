@@ -190,6 +190,20 @@ class Shelf(unittest.TestCase):
         shelf.scan()                                    # from the scan cache
         self.assertEqual(shelf.lobby, cue)
 
+    def test_a_disc_in_a_folder_named_for_the_game_is_found_and_loaded_by_that_path(self):
+        sys.path.insert(0, REPO)
+        import mkonline
+        name = "Saturn Bomberman (Aether)"
+        folder = os.path.join(self.root, "online", name)
+        made = make_disc(folder, "SBBOMB", DIE_HARD)
+        open(os.path.join(folder, "SBBOMB (Track 02).bin"), "wb").close()
+        cue = str(mkonline.rename_disc(made, name))
+        self.assertEqual(sorted(os.listdir(folder)), [name + " (Track 1).bin", name + " (Track 2).bin", name + ".cue"])
+        shelf = sb.GameShelf(roots=[self.root])
+        shelf.scan()
+        self.assertEqual((shelf.listing(), shelf.find(DIE_HARD)["cue"]), ([(DIE_HARD, "DIE HARD ARCADE")], cue))
+        self.assertEqual(shelf.mgl_path(cue), "online/%s/%s.cue" % (name, name))
+
     def test_no_online_folder_is_a_plain_saturn(self):
         make_disc(os.path.join(self.root, "SBLB"), "SBLB", LAST_BRONX)
         shelf = sb.GameShelf(roots=[self.root])

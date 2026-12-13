@@ -2,7 +2,7 @@
 """The hook's rules (host_test.c vs the helper's encoders), its source rules, mkker4.py and the built disc.
 
   /usr/bin/python3 -m unittest -v test_k4p        (from patches/keriotosse; needs a host cc)
-  KER4_CUE="Keriotosse! (Japan).cue" KER4_DISC="OUT/online/SBKER4/SBKER4.cue" /usr/bin/python3 -m unittest -v test_k4p    (+ disc)
+  KER4_CUE="Keriotosse! (Japan).cue" KER4_DISC="OUT/online/Keriotosse (Aether)/Keriotosse (Aether).cue" /usr/bin/python3 -m unittest -v test_k4p    (+ disc)
   /usr/bin/python3 prove_fail.py                   (every mutation must fail its case)
 """
 

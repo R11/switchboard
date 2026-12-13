@@ -40,6 +40,8 @@ from fakemister import FakeMister  # noqa: E402
 from kit import kit  # noqa: E402
 from padserver import Pad, listen, lid, say, serve_ctl, swap, wait_port  # noqa: E402
 import padserver  # noqa: E402
+sys.path.insert(0, str(SWB))
+from mkonline import disc_name  # noqa: E402
 
 NLB = Path(os.environ.get("NLB", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/bridge"))
 DL, CTL, UDP, WEB, CALL = 7792, 7793, 20012, 7927, 20011
@@ -73,13 +75,14 @@ def start(a):
         player.write_text(a.name + "\n")
     (mac / "netlink_player.txt").write_text(player.read_text())
     if a.cd:
-        ds = [c for c in discs(a.online) if c.parent.name.upper() == a.boot.upper()]
+        ds = [c for c in discs(a.online) if c.parent.name.upper() in (a.boot.upper(), disc_name(a.boot.upper()).upper())]
         if not ds:
             raise SystemExit("%s/%s: no disc to boot" % (a.online, a.boot))
     elif a.satiator and (Path(a.satiator) / a.boot).is_file():
         ds = [Path(a.satiator) / a.boot] + discs(Path(a.satiator) / "AetherOnlineGames")
     elif a.satiator:
-        ds = [c for c in discs(Path(a.satiator) / "online") if c.parent.name.upper() == a.boot.upper()]
+        ds = [c for c in discs(Path(a.satiator) / "online")
+              if c.parent.name.upper() in (a.boot.upper(), disc_name(a.boot.upper()).upper())]
         if not ds:
             raise SystemExit("%s/online/%s: no disc to boot" % (a.satiator, a.boot))
     else:

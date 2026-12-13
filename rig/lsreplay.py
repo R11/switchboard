@@ -8,7 +8,7 @@ announces on 127.0.0.1 ports of their own.
 
   /usr/bin/python3 rig/lsreplay.py run OUT --sd SD [--boot SBBOMB] [--game ID] [--frames 1800] [--replays 2]
 
-SD holds online/<boot>/ (hard links to the disc's files are made under OUT, never written). OUT/report.json compares
+SD holds <boot>'s folder under online/ (mkonline.py's name for it) (hard links to the disc's files are made under OUT, never written). OUT/report.json compares
 each replay with the recording: the bundle digests, the state hashes at every run both sent, the screenshot, and work
 RAM by 64 KB chunk (reported, not judged: it holds the hook's transport state and the stack, which differ by timing)."""
 
@@ -24,6 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SWB = HERE.parent
+sys.path.insert(0, str(SWB))
+from mkonline import disc_dir  # noqa: E402
 KIT = os.environ.get("RIG", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/rig-main/netlink/"
                             "beetle-modem")
 MM_HTTP, MM_STUN = 18979, 18978
@@ -126,8 +128,8 @@ def phase(out, name, a, session):
 def run(a):
     out = Path(a.out).resolve()
     out.mkdir(parents=True)
-    src = Path(a.sd) / "online" / a.boot
-    dst = out / "sd" / "online" / a.boot
+    src = disc_dir(Path(a.sd) / "online", a.boot)
+    dst = out / "sd" / "online" / src.name
     dst.mkdir(parents=True)
     for f in src.iterdir():
         os.link(f, dst / f.name)

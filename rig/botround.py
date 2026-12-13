@@ -758,7 +758,7 @@ def main():
     ap.add_argument("--host", default="R11", help="follow this player into its public room")
     ap.add_argument("--game", type=lambda x: int(x, 16), default=BOMBERMAN)
     ap.add_argument("--game-from", metavar="CUE", help="the game's match id and title from this disc (as the helper "
-                    "reads it), e.g. the NAS's online/SBBOMB/SBBOMB.cue")
+                    "reads it), e.g. the cue in mkonline.py's Saturn Bomberman (Aether) folder")
     ap.add_argument("--title", default="SATURN BOMBERMAN", help="the game disc's title (rooms seat by it)")
     ap.add_argument("--disc", default="SBBOMB", help="the game disc's folder name")
     ap.add_argument("--games-from", metavar="CUE,...", help="more game discs: each one's folder, id and title")

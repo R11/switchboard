@@ -4,8 +4,8 @@
   mkmanifest.py ONLINE_DIR [--aether AETHER_ONLINE_DIR] --commit SHA [-o games.json]
   mkmanifest.py --check ONLINE_DIR [-o games.json]
 
-ONLINE_DIR holds one folder per release disc (<DISC>/<DISC>.cue: mkonline.py's GAMES made from a retail image), as
-mkonline.py writes them, plus SBLOBBY and SBLINK.
+ONLINE_DIR holds one folder per release disc (mkonline.py's GAMES made from a retail image, in the folder mkonline.py
+names it: disc_cue), plus SBLOBBY and SBLINK.
 Match ids, disc titles and the switchboard version are read from the discs; names and sources come from
 mkonline.py's GAMES, seats and method from the helper's ROOM_GAMES, fixed_delay (only for a game that has one) from its
 ROOM_FIXED_DELAY. AETHER_ONLINE_DIR: the same discs made with FRONT=aether, giving track01_md5_aether; each must have
@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "helper"))
-from mkonline import GAMES, track01_md5  # noqa: E402
+from mkonline import GAMES, disc_cue, track01_md5  # noqa: E402
 import sbhelper  # noqa: E402
 
 SCHEMA = 2
@@ -39,7 +39,7 @@ def disc_version(blob):
 
 
 def read(online, disc):
-    cue = Path(online) / disc / (disc + ".cue")
+    cue = disc_cue(online, disc)
     if not cue.is_file():
         raise SystemExit("%s: missing" % cue)
     t1 = track01_md5(cue)
@@ -107,7 +107,7 @@ def check(online, m):
     fronts = {"track01_md5": "switchboard", "track01_md5_aether": "aether"}
     out = []
     for d in m["discs"]:
-        cue = Path(online) / d["disc"] / (d["disc"] + ".cue")
+        cue = disc_cue(online, d["disc"])
         if not cue.is_file():
             continue
         read_ = sbhelper.read_disc(str(cue))
@@ -119,7 +119,7 @@ def check(online, m):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("online", help="the folder holding <DISC>/<DISC>.cue for every disc")
+    ap.add_argument("online", help="the online folder mkonline.py wrote, holding every disc")
     ap.add_argument("--aether", help="the same discs made with FRONT=aether")
     ap.add_argument("--commit", help="the switchboard commit the discs were built from")
     ap.add_argument("--version", help="the switchboard version, when the discs' own cannot be read")

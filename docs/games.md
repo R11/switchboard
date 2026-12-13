@@ -1,7 +1,8 @@
 # The online discs
 
-Each disc is made from a retail game image you own (see [patch-your-own.md](patch-your-own.md)). The name in the
-first column is the disc's folder name and the name `mkonline.py` uses.
+Each disc is made from a retail game image you own (see [patch-your-own.md](patch-your-own.md)). The code in the
+first column is the name `mkonline.py` and `games.json` use; `mkonline.py` writes each release disc to a folder
+named for the game, its title plus ` (Aether)` (for example `Saturn Bomberman (Aether)`).
 
 ## Relay: retail online releases (Japan), two consoles
 

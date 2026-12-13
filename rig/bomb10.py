@@ -31,6 +31,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SWB = HERE.parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(SWB))
+from mkonline import disc_dir  # noqa: E402
 KIT = os.environ.get("RIG", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/.claude/worktrees/pad-back-to-room/"
                             "netlink/beetle-modem")
 SIM_CORE = os.environ.get("SIM_CORE", "/tmp/dhsmpc/mednafen_saturn_libretro.dylib")
@@ -209,19 +211,21 @@ def start(a):
         d = out / c["name"]
         c["dir"] = str(d)
         if c["sat"]:
-            sd = d / "sd" / "online" / "SBBOMB"
+            src = disc_dir(media, "SBBOMB")
+            sd = d / "sd" / "online" / src.name
             if not sd.exists():
                 sd.mkdir(parents=True)
-                for f in (media / "SBBOMB").iterdir():
+                for f in src.iterdir():
                     os.link(f, sd / f.name)
             where = ["--satiator", str(d / "sd"), "--boot", "SBBOMB"]
         else:
             on = d / "online"
             if not on.exists():
                 for disc in ("SBLOBBY", "SBBOMB"):
-                    (on / disc).mkdir(parents=True)
-                    for f in (media / disc).iterdir():
-                        os.link(f, on / disc / f.name)
+                    src = disc_dir(media, disc)
+                    (on / src.name).mkdir(parents=True)
+                    for f in src.iterdir():
+                        os.link(f, on / src.name / f.name)
             where = ["--online", str(on)]
         (d / "state").mkdir(parents=True, exist_ok=True)
         (d / "state" / "netlink_player.txt").write_text(c["name"] + "\n")

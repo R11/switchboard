@@ -34,9 +34,9 @@ and adds one marked line to `linux/user-startup.sh`. `netlink.ini` there sets th
 `path`, `args`).
 
 Put the discs in an `online` folder under the Saturn games folder, one folder per disc. The helper looks under
-`/media/fat/games/Saturn` and `/media/fat/Saturn`. Example: `/media/fat/games/Saturn/online/SBBOMB/SBBOMB.cue`.
-Keep folder and file names short, because the MiSTer's file browser cuts long names. When a room picks a game,
-the helper loads that disc. The helper's page is `http://<MiSTer address>:7926/`.
+`/media/fat/games/Saturn` and `/media/fat/Saturn`. Example:
+`/media/fat/games/Saturn/online/Saturn Bomberman (Aether)/Saturn Bomberman (Aether).cue`. Copy the folders as
+`mkonline.py` named them. When a room picks a game, the helper loads that disc. The helper's page is `http://<MiSTer address>:7926/`.
 
 ## Satiator (real Saturn)
 
@@ -45,8 +45,9 @@ SD card layout:
 ```
 /menu.bin                 a menu with "Online play" (ours: R11/satiator-menu), or keep your own
 /online/SBLOBBY/          SBLOBBY.cue + .bin (from build/SBLOBBY/)
-/online/SBBOMB/           SBBOMB.cue, "... SWITCHBOARD (Track 01).bin", the audio tracks, out.desc
-/online/<DISC>/           one folder per disc, exactly as mkonline.py wrote it
+/online/Saturn Bomberman (Aether)/
+                          "Saturn Bomberman (Aether).cue", its "(Track NN).bin" files, out.desc
+/online/<NAME>/           one folder per disc, exactly as mkonline.py wrote it
 ```
 
 The folder must be called `online` and sit at the root of the card. Keep `out.desc` with each disc: a running disc

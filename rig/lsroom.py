@@ -35,6 +35,7 @@ os.environ.setdefault("RIG", "/Users/r11/Projects/retro/mister/cores/Saturn_NetL
                       "netlink/beetle-modem")
 os.environ.setdefault("SIM_CORE", "/tmp/dhsmpc/mednafen_saturn_libretro.dylib")
 import realsat as rs  # noqa: E402
+from mkonline import disc_cue  # noqa: E402
 from dh2 import Ctl  # noqa: E402
 import bomb10  # noqa: E402
 import dh2  # noqa: E402
@@ -116,7 +117,7 @@ def start(out, a, g):
     if names:
         subprocess.run(["/usr/bin/python3", str(HERE / "botround.py"), "start", "--dir", str(Path(out) / "bots"),
                         "--names", ",".join(names), "--port", str(BOT_PORT), "--host", "SAT1", "--ctl-port", str(BOT_CTL),
-                        "--disc", g["disc"], "--game-from", str(Path(a.media) / g["disc"] / (g["disc"] + ".cue")),
+                        "--disc", g["disc"], "--game-from", str(disc_cue(a.media, g["disc"])),
                         "--line", a.line, "--hours", "3",
                         "--matchmaker", "http://127.0.0.1:%d/match_service.php" % rs.MM_HTTP,
                         "--stun", "127.0.0.1:%d" % rs.MM_STUN],
