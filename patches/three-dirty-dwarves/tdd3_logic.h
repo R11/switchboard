@@ -151,4 +151,68 @@ static inline t3_u32 t3_apply(struct tl_state *s, const t3_u16 *row, t3_u32 pres
     return chg;
 }
 
+/* ---- hook_boot's zero pass (D16): range i into lo/hi, 0 past the last; stops 1 KB under sp. See NOTES.md. ---- */
+#define T3_LOW         0x06004000u  /* 0BOOT's stack top; below it the IP, Aether's guard and stub: never written */
+#define T3_BOOT        0x06010000u  /* 0BOOT.DAT (243,464 bytes) */
+#define T3_BOOT_END    0x0604B708u  /* the hook image in transit, then 0BOOT's bss */
+#define T3_SAVE_LO     0x060FC000u  /* the session's save (hook.c LS_SAVE_AT, 60 bytes) */
+#define T3_SAVE_HI     0x060FC040u
+#define T3_MAILBOX_LO  0x060FC0F0u  /* the session seed 0x060FC0F8, START's seed 0x060FC0FC */
+#define T3_HWRAM_END   0x06100000u
+#define T3_LWRAM       0x00200000u  /* TDDLO's reload is checksum-gated on LWRAM: every console starts it zero */
+#define T3_LWRAM_END   0x00300000u
+
+static inline __attribute__((always_inline)) t3_u32 t3_zero_range(t3_u32 i, t3_u32 image_end, t3_u32 sp,
+                                                                  t3_u32 *lo, t3_u32 *hi)
+{
+    t3_u32 cut = (sp - 0x400u) & ~3u;
+
+    if (i == 0) {
+        *lo = T3_LWRAM;
+        *hi = T3_LWRAM_END;
+    } else if (i == 1) {
+        *lo = T3_LOW;
+        *hi = T3_BOOT;
+    } else if (i == 2) {
+        *lo = T3_BOOT_END;
+        *hi = T3_SAVE_LO;
+    } else if (i == 3) {
+        *lo = T3_SAVE_HI;
+        *hi = T3_MAILBOX_LO;
+    } else if (i == 4) {
+        *lo = image_end;
+        *hi = T3_HWRAM_END;
+    } else {
+        return 0;
+    }
+    if (*lo < sp && cut < *hi)              /* it reaches into the 1 KB under the stack pointer */
+        *hi = cut > *lo ? cut : *lo;
+    return 1;
+}
+
+/* The host's record as an online Read gives it (len bytes at rec): LOGO decodes it before any frame hook, and its
+ * PLAYERS item (rec[2] bits 7-6) is clamped against this console's own pad count (the user's val6 desync H3), so it
+ * is the defaults' 1 on every console; the exchanged count sets the players from the first step (players_auto). */
+typedef unsigned char t3_u8;
+
+static inline void t3_rec_online(t3_u8 *rec, t3_u32 len)
+{
+    if (len > 2)
+        rec[2] = (t3_u8)((rec[2] & 0x3Fu) | 0x40u);
+}
+
+/* DUKSEGA's allocation guard (the user's fix round 2): MEM_Malloc's NULL stops the console, D6013DD5 (DETAIL size)
+ * or, for kind 2 (the wrapper's LWRAM fallback), D6013DD6 (DETAIL size << 8 | kind); 0 for a block. */
+static inline t3_u32 t3_alloc_fault(t3_u32 r, t3_u32 size, t3_u32 kind, t3_u32 *detail)
+{
+    if (r)
+        return 0;
+    if (kind == 2u) {
+        *detail = size << 8 | kind;
+        return 0xD6013DD6u;
+    }
+    *detail = size;
+    return 0xD6013DD5u;
+}
+
 #endif
