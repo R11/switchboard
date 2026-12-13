@@ -6,7 +6,8 @@
 With the vanilla Redump "Fire Prowrestling S - 6Men Scramble (Japan) (2M)" image (never committed):
   FPS_CUE="...(Japan) (2M).cue" SB_XBAND_LIB=lib python3 -m unittest -v test_mkfps
 FPS_CUE is a Redump split cue, or one .bin for the whole disc (mkdisc.split_cue cuts it first, as mkonline does).
-SB_IMAGE=build/switchboard.bin (default: the checkout's) also runs mkdisc.py on the result, as mkonline.py does."""
+SB_IMAGE=build/switchboard.bin (default: the checkout's) also runs mkdisc.py on the result, as mkonline.py does.
+With build/hook.bin (build.sh) the disc is built with the hook, as mkonline.py builds it."""
 
 import hashlib
 import os
@@ -28,6 +29,21 @@ from mkdisc import Track, find, needs_split, parse_cue, records, split_cue  # no
 CUE = os.environ.get("FPS_CUE", "")
 LIB = Path(os.environ.get("SB_XBAND_LIB", str(ROOT / "lib")))
 IMAGE = Path(os.environ.get("SB_IMAGE", str(ROOT / "build" / "switchboard.bin")))
+HOOK = HERE / "build" / "hook.bin"
+
+
+class FakeIP:
+    """A Track with only an IP: the game's first-read address and jmp literal, zero tail (game_ip reads sectors 0-3)."""
+
+    def __init__(self, tail=b""):
+        ip = bytearray(mkfps.IP_SIZE)
+        for off in (mkfps.IP_FIRST_READ, mkfps.IP_JUMP_LIT):
+            ip[off:off + 4] = struct.pack(">I", mkfps.GAME_BASE)
+        ip[0xE40:0xE40 + len(tail)] = tail
+        self.ip = bytes(ip)
+
+    def user(self, n):
+        return self.ip[n * 2048:(n + 1) * 2048]
 
 
 def md5(path):
@@ -63,12 +79,27 @@ class Inputs(unittest.TestCase):
     def test_translation_is_the_pinned_one(self):
         self.assertEqual(hashlib.sha256(mkfps.XDELTA.read_bytes()).hexdigest(), mkfps.XDELTA_SHA256)
 
-    def test_hook_waits_for_its_placement(self):
-        # The seam: no hook is applied until R11 agrees where it lives; --hook is refused before any image is read.
-        r = run(HERE / "mkfps.py", "nonexistent.cue", tempfile.gettempdir(), "--hook", "build/hook.bin")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("not agreed", r.stdout)
-        self.assertEqual(mkfps.HOOK_LITS, ())
+    def test_hook_goes_in_the_ip_tail(self):
+        hook = bytes(range(1, 201))
+        sym = {"_hook_start": 0x06002E40, "_hook_end": 0x06002E40 + 200, "_hook_boot": 0x06002E40}
+        sysip, fpsip = mkfps.game_ip(FakeIP(), hook, sym)
+        self.assertEqual(fpsip[0xE40:0xE40 + 200], hook)
+        self.assertEqual(struct.unpack(">I", fpsip[0xE28:0xE2C])[0], 0x06002E40)
+        self.assertEqual(struct.unpack(">I", fpsip[0xE0:0xE4])[0], mkfps.IP_SIZE)
+        self.assertEqual(struct.unpack(">I", sysip[0xE28:0xE2C])[0], mkfps.GAME_BASE)
+        self.assertEqual(fpsip[0x1FF8:], bytes(8), "the mailbox stays zero")
+        for bad in (dict(sym, _hook_start=0x06003000), dict(sym, _hook_end=0x06003FFC), dict(sym, _hook_end=0x06002F00)):
+            with self.assertRaises(mkfps.PatchError):
+                mkfps.game_ip(FakeIP(), hook, bad)
+        with self.assertRaises(mkfps.PatchError):              # the IP's tail holds something: refused
+            mkfps.game_ip(FakeIP(b"\x01"), hook, sym)
+        sysip, fpsip = mkfps.game_ip(FakeIP(b"\x20" * 16), None, None)   # its space padding is not data
+        self.assertEqual(struct.unpack(">I", fpsip[0xE28:0xE2C])[0], mkfps.GAME_BASE)
+
+    def test_sites(self):
+        self.assertEqual([x[:2] for x in mkfps.HOOK_LITS], [(0x06005844, 0x0602DB24), (0x06024EB8, 0x0601A9B8)])
+        self.assertEqual(mkfps.PATCH_2ND, ((0x0608A642, 0x4910, 0x0008), (0x0608A506, 0x0530, 0x0510),
+                                           (0x0608A6B0, 0x0530, 0x0510)))
 
 
 @unittest.skipUnless(CUE and Path(CUE).is_file(), "FPS_CUE (the vanilla Redump image's cue) not set")
@@ -85,7 +116,8 @@ class Built(unittest.TestCase):
         cls.en = mkfps.english_track1(cue.parent / cls.src_files[0], tmp / "en")
         cls.has_lib = all((LIB / f).is_file() for f in mkfps.LIB_FILES)
         if cls.has_lib:
-            r = run(HERE / "mkfps.py", cue, tmp / "a", "--lib", LIB)
+            cls.hooked = HOOK.is_file()
+            r = run(HERE / "mkfps.py", cue, tmp / "a", "--lib", LIB, *(["--hook", HOOK] if cls.hooked else []))
             if r.returncode:
                 raise AssertionError(r.stdout)
             cls.out = r.stdout
@@ -132,14 +164,35 @@ class Built(unittest.TestCase):
             self.assertEqual(find(t, game[2], game[3], r[1])[2:4], r[2:4], r[1])
             self.assertEqual(find(t, *root, r[1])[2:4], r[2:4], r[1])
         last = max(r[2] + -(-r[3] // 2048) for r in stock)
-        n = eroot[0] + 1                                 # game data sectors: the English track's, byte for byte
-        self.assertEqual(bytes(t.data[n * 2352:last * 2352]), bytes(en.data[n * 2352:last * 2352]))
+        changed = {}                                     # with the hook: 1ST.BIN's literals and 2ND.BIN's words
+        if self.hooked:
+            sym = mkfps.symbols(HOOK.with_suffix(".sym"))
+            changed["1ST.BIN"] = {a - 0x06004000: struct.pack(">I", sym[s]) for a, _, s in mkfps.HOOK_LITS}
+            changed["2ND.BIN"] = {a - 0x06080000: struct.pack(">H", v) for a, _, v in mkfps.PATCH_2ND}
+        skip = set()
+        for name, edits in changed.items():
+            r = find(en, *eroot, name)
+            skip.update(range(r[2], r[2] + -(-r[3] // 2048)))
+            want = bytearray(en.extent(*r[2:4]))
+            for off, b in edits.items():
+                want[off:off + len(b)] = b
+            self.assertEqual(t.extent(*find(t, game[2], game[3], name)[2:4]), bytes(want), name)
+        for lba in range(eroot[0] + 1, last):            # every other game sector: the English track's, byte for byte
+            if lba not in skip and t.data[lba * 2352:(lba + 1) * 2352] != en.data[lba * 2352:(lba + 1) * 2352]:
+                self.fail("sector %d differs from the English track" % lba)
         self.assertEqual(find(t, *root, "FPS.STR")[2], mkfps.STR_LBA)
         ip = t.extent(*find(t, *root, "FPSIP.BIN")[2:4])
         self.assertEqual(len(ip), mkfps.IP_SIZE)
         eip = b"".join(en.user(k) for k in range(4))
-        self.assertEqual(ip[:0xE0] + ip[0xE4:], eip[:0xE0] + eip[0xE4:mkfps.IP_SIZE])
+        self.assertEqual(ip[:0xE0] + ip[0xE4:0xE28] + ip[0xE2C:0xE40], eip[:0xE0] + eip[0xE4:0xE28] + eip[0xE2C:0xE40])
         self.assertEqual(struct.unpack(">I", ip[0xE0:0xE4])[0], mkfps.IP_SIZE)
+        if self.hooked:
+            hook = HOOK.read_bytes()
+            self.assertEqual(ip[0xE40:0xE40 + len(hook)], hook)
+            self.assertEqual(ip[0xE40 + len(hook):], bytes(mkfps.IP_SIZE - 0xE40 - len(hook)))
+            self.assertEqual(struct.unpack(">I", ip[0xE28:0xE2C])[0], sym["_hook_boot"])
+        else:
+            self.assertEqual(ip[0xE28:], eip[0xE28:mkfps.IP_SIZE])
         sysip = b"".join(t.user(k) for k in range(16))
         for off in (mkfps.IP_FIRST_READ, mkfps.IP_JUMP_LIT):
             self.assertEqual(struct.unpack(">I", sysip[off:off + 4])[0], mkfps.LOADER_ADDR)
@@ -164,7 +217,7 @@ class Built(unittest.TestCase):
     def test_deterministic(self):
         self.need_lib()
         with tempfile.TemporaryDirectory() as d:
-            r = run(HERE / "mkfps.py", self.src, d, "--lib", LIB)
+            r = run(HERE / "mkfps.py", self.src, d, "--lib", LIB, *(["--hook", HOOK] if self.hooked else []))
             self.assertEqual(r.returncode, 0, r.stdout)
             self.assertEqual(md5(Path(d) / "SBFPS (Track 01).bin"), md5(self.cue.parent / "SBFPS (Track 01).bin"))
 

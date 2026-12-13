@@ -2,24 +2,26 @@
 """Build Fire Pro Wrestling S (Aether) from the vanilla Fire Prowrestling S - 6Men Scramble (Japan) (2M), laid out as
 an XBAND disc, with kactusken's English translation built in.
 
-  mkfps.py SRC.cue OUTDIR [--name SBFPS] [--lib DIR] [--plain]
+  mkfps.py SRC.cue OUTDIR [--hook build/hook.bin] [--name SBFPS] [--lib DIR] [--plain]
 
 SRC is the vanilla Redump image (Track 1 md5 737e83c0..., split tracks; mkonline.py cuts a one-.bin image first) and
 nothing else. Track 1 becomes kactusken's v0.1 "(English) (Real Names) (Unlocked)" Track 1 through his xdelta
 (kactusken-v0.1-real-names-unlocked.xdelta, MIT, decoded by patches/common/vcdiff.py; the result must be his
 release's, CRC32 99059042), then the layout is Sega's (H2H library XBAND.SCR), as mkdh.py and mkgh.py lay out their
-retail discs: root `0` = XBAND LOADER.BIN (the IP's first read and its jsr literal 0xE28 now 0x00280000), FLD_KNL.BIN,
-FPSIP.BIN (the game's IP, its 0x1000 bytes of code and header in 0x2000), XBMAP.BIN, FPSINFO/{GAMEINFO.BIN,
-XBLIBNET.BIN}, XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT}, and FPS/ with the game's files in stock order (1ST.BIN first:
+retail discs: root `0` = XBAND LOADER.BIN (the IP's first read and its jmp literal 0xE28 now 0x00280000), FLD_KNL.BIN,
+FPSIP.BIN (the game's IP, its 0x1000 bytes of code and header in 0x2000, the hook in its tail from 0x06002E40 and its
+jmp literal on hook_boot), XBMAP.BIN, FPSINFO/{GAMEINFO.BIN, XBLIBNET.BIN}, XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT}, and FPS/ with the game's files in stock order (1ST.BIN first:
 FLD_KNL loads the game directory's first file). The game opens its files by name (1ST.BIN holds "2ND.BIN",
 "FPS.STR", ...), so every game file is in the root as well, sharing its extent: whichever directory its GFS reads, it
 finds them. No game file moves (FPS.STR stays at LBA 74502); new sectors go after the last one with a fresh postgap.
 mkdisc.py then puts the switchboard in XBAND.BIN. Track 2 is the player's own. Never writes to SRC.
 
---plain: kactusken's English Track 1 as it is (the stock boot), for single-console probes.
+--plain: the stock layout and boot, with the hook (if given) in the system IP's tail: for single-console probes.
 
-The lockstep hook is not here yet: where it lives waits for R11 (switchboard #20), so --hook is refused. HOOK_LITS is
-the seam: (file, literal address, stock value, hook symbol), each checked against the stock value before it is written.
+The hook (hook.c; R11 agreed its home on switchboard #20, 2026-12-13): 1ST.BIN's two literals HOOK_LITS (the SBL per-get
+in the pad step, the boot's BUP call) and three 2ND.BIN words PATCH_2ND (the title never times out to the attract
+demo and shows PRESS START steadily), each checked against its stock value before it is written. The disc is online only.
+Without --hook: the layout alone, no hook and no code change.
 """
 
 import argparse
@@ -49,10 +51,10 @@ LIB_FILES = ("LOADER.BIN", "FLD_KNL.BIN", "XBLIBUS.BIN", "XBAND.BIN", "DRAMDB.BI
              "XBMAP.BIN")
 
 IP_SIZE = 0x2000                  # FPSIP.BIN: the IP's code and header end at 0xFFF (its header says 0x8000, all zero
-GAME_BASE = 0x06004000            # past 0x1000); its tail 0x06003000-0x06003FFF stays zero for the hook
+GAME_BASE = 0x06004000            # past 0x1000); its tail from 0x06002E40 holds the hook
 LOADER_ADDR = 0x00280000
 IP_FIRST_READ = 0xF0
-IP_JUMP_LIT = 0xE28               # the AIP's jsr to 1ST.BIN (0x06002D7C-0x06002DB3)
+IP_JUMP_LIT = 0xE28               # the IP code's last jmp, to 1ST.BIN (0x06002E20-0x06002E26)
 IP_SIZE_FIELD = 0xE0
 POSTGAP = 150
 GAME_DIR, INFO_DIR, IP_NAME = "FPS", "FPSINFO", "FPSIP.BIN"
@@ -61,10 +63,23 @@ STR_LBA = 74502                   # FPS.STR, the streamed music: never moves
 GAME_ID = 0x00465036              # "FP6"
 TITLE = "FIRE PRO WRESTLING S 6P"
 
-# The hook's sites (ledger 2026-12-13, measured in the English 1ST.BIN): the SBL per-get literal 0x06005844
-# (-> 0x0602DB24), the BUP boot literal 0x06024EB8 (-> 0x0601A9B8), A+B+C+START 0x06004502-0x0600459E. Empty until
-# R11 agrees where the hook lives.
-HOOK_LITS = ()
+HOOK_BASE = 0x06002E40            # hook.ld: FPSIP.BIN's tail; the IP's own bytes end at 0x06002E2F
+MAILBOX = 0x06003FF8              # session seed, START seed (mkdisc --mailbox 06003FFC)
+SECOND_BASE = 0x06080000          # 2ND.BIN's load address
+# 1ST.BIN literals, measured in its disassembly (each the only PC-relative load of its value in 1ST/2ND/3RD):
+HOOK_LITS = (
+    (0x06005844, 0x0602DB24, "_hook_getper"),   # SBL per-get, from the pad step 0x060055F8 (vblank-out), jsr 0x06005614
+    (0x06024EB8, 0x0601A9B8, "_hook_bup_boot"), # BUP init + device choice, from main 0x06024DE0
+)
+# 2ND.BIN code words (address, stock, new). The boot intros (0x06089CE0, 0x06089DB0, 0x0608A010, 0x0608A094) stay:
+# they run by frame counts (no stream or CD status call among their 43 resolved calls; 1 unresolved), so they end on
+# the same run everywhere. (Skipping them through 0x060C9774 left the title black: its graphics, resources 6-9, load
+# only in the intros or after a demo; measured in Mednafen.)
+PATCH_2ND = (
+    (0x0608A642, 0x4910, 0x0008),   # title: dt r9 -> clrt: its 0x530-frame countdown to the attract demo never runs out
+    (0x0608A506, 0x0530, 0x0510),   # the countdown's start (pool words of 0x0608A46C/0x0608A4FE and 0x0608A5A2): bit 5
+    (0x0608A6B0, 0x0530, 0x0510),   # clear, so the still countdown shows PRESS START (its blink reads r9 & 32) steadily
+)
 
 
 class PatchError(SystemExit):
@@ -120,7 +135,65 @@ def write_out(t1, src_cue, files, out, name):
     return out / t1_name
 
 
-def layout(t1, lib):
+def symbols(path):
+    out = {}
+    for line in Path(path).read_text().splitlines():
+        w = line.split()
+        if len(w) == 3:
+            out[w[2]] = int(w[0], 16)
+    return out
+
+
+def u32(b, off):
+    return struct.unpack(">I", b[off:off + 4])[0]
+
+
+def game_ip(t1, hook=None, sym=None):
+    """(the system IP, FPSIP.BIN): the game's IP in 0x2000 bytes, with the hook in its tail and its jmp on hook_boot."""
+    sysip = bytearray(b"".join(t1.user(n) for n in range(IP_SIZE // USER)))
+    for off in (IP_FIRST_READ, IP_JUMP_LIT):
+        if u32(sysip, off) != GAME_BASE:
+            raise PatchError("IP word +%X is not %08X (first read / the IP's jmp literal)" % (off, GAME_BASE))
+    if any(sysip[0x1000:]) or set(sysip[HOOK_BASE - 0x06002000:0x1000]) - {0, 0x20}:
+        raise PatchError("the IP's tail from +%X is not empty" % (HOOK_BASE - 0x06002000))
+    fpsip = bytearray(sysip)
+    fpsip[IP_SIZE_FIELD:IP_SIZE_FIELD + 4] = struct.pack(">I", IP_SIZE)
+    if hook is not None:
+        if sym["_hook_start"] != HOOK_BASE or sym["_hook_end"] > MAILBOX or \
+                sym["_hook_end"] - sym["_hook_start"] != len(hook):
+            raise PatchError("the hook is not linked for FPSIP.BIN's tail (%08X-%08X)" % (HOOK_BASE, MAILBOX))
+        o = HOOK_BASE - 0x06002000
+        fpsip[o:MAILBOX - 0x06002000] = hook + bytes(MAILBOX - HOOK_BASE - len(hook))
+        fpsip[IP_JUMP_LIT:IP_JUMP_LIT + 4] = struct.pack(">I", sym["_hook_boot"])
+    return sysip, fpsip
+
+
+def patch_game(t1, sym):
+    """HOOK_LITS into 1ST.BIN and PATCH_2ND into 2ND.BIN, in place (same sizes); returns both files' new bytes."""
+    pvd = t1.user(16)
+    root = struct.unpack("<I", pvd[158:162])[0], struct.unpack("<I", pvd[166:170])[0]
+    out = {}
+    for name, base in ((GAME_FILE, GAME_BASE), ("2ND.BIN", SECOND_BASE)):
+        rec = find(t1, *root, name)
+        b = bytearray(t1.extent(*rec[2:4]))
+        if name == GAME_FILE:
+            for lit, old, s in HOOK_LITS:
+                if u32(b, lit - base) != old:
+                    raise PatchError("1ST.BIN literal %08X is not %08X" % (lit, old))
+                b[lit - base:lit - base + 4] = struct.pack(">I", sym[s])
+        else:
+            for at, old, new in PATCH_2ND:
+                if struct.unpack(">H", b[at - base:at - base + 2])[0] != old:
+                    raise PatchError("2ND.BIN %08X is not %04X" % (at, old))
+                b[at - base:at - base + 2] = struct.pack(">H", new)
+        padded = bytes(b) + bytes(-len(b) % USER)
+        for k in range(len(padded) // USER):
+            t1.write_user(rec[2] + k, padded[k * USER:(k + 1) * USER])
+        out[name] = bytes(b)
+    return out
+
+
+def layout(t1, lib, sysip, fpsip):
     """Lays the English Track 1 (a Track, changed in place) out as an XBAND disc; returns what the check needs."""
     pvd = bytearray(t1.user(16))
     root_lba, root_size = struct.unpack("<I", pvd[158:162])[0], struct.unpack("<I", pvd[166:170])[0]
@@ -137,14 +210,7 @@ def layout(t1, lib):
     if mode1_sector(g[2], t1.user(g[2])) != bytes(t1.data[g[2] * SECTOR:(g[2] + 1) * SECTOR]):
         raise PatchError("EDC/ECC rebuild does not reproduce the original sector; refusing")
 
-    sysip = bytearray(b"".join(t1.user(n) for n in range(IP_SIZE // USER)))
-    for off in (IP_FIRST_READ, IP_JUMP_LIT):
-        if struct.unpack(">I", sysip[off:off + 4])[0] != GAME_BASE:
-            raise PatchError("IP word +%X is not %08X (first read / the AIP's jsr literal)" % (off, GAME_BASE))
-    if any(sysip[0x1000:]):
-        raise PatchError("the IP's tail 0x1000-0x1FFF is not empty")
-    fpsip = bytearray(sysip)
-    fpsip[IP_SIZE_FIELD:IP_SIZE_FIELD + 4] = struct.pack(">I", IP_SIZE)
+    sysip = bytearray(sysip)
     for off in (IP_FIRST_READ, IP_JUMP_LIT):
         sysip[off:off + 4] = struct.pack(">I", LOADER_ADDR)
     for n in range(IP_SIZE // USER):
@@ -264,14 +330,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cue")
     ap.add_argument("outdir")
-    ap.add_argument("--hook", help="not yet: the hook's placement waits for R11")
+    ap.add_argument("--hook", help="build/hook.bin (its .sym beside it); without it no hook and no code change")
     ap.add_argument("--name", default="SBFPS")
     ap.add_argument("--lib", default=str(LIB), help="Sega's H2H library directory (LOADER.BIN, FLD_KNL.BIN, ...)")
-    ap.add_argument("--plain", action="store_true", help="kactusken's English Track 1 with the stock boot")
+    ap.add_argument("--plain", action="store_true", help="the stock layout and boot (the hook in the system IP)")
     a = ap.parse_args()
+    hook = sym = None
     if a.hook:
-        raise PatchError("--hook: the Fire Pro Wrestling S hook's placement is not agreed with R11 yet "
-                         "(switchboard #20); this build has no hook")
+        hook = Path(a.hook).read_bytes()
+        sym = symbols(Path(a.hook).with_suffix(".sym"))
 
     src_cue = Path(a.cue).resolve()
     files = parse_cue(src_cue)
@@ -281,11 +348,22 @@ def main():
         en = english_track1(src_cue.parent / files[0], tmp)
         print("english      kactusken v0.1 Real Names (Unlocked): CRC32 %08x, md5 %s" % (ENGLISH_CRC32, ENGLISH_MD5))
         t1 = Track(en)
+    sysip, fpsip = game_ip(t1, hook, sym)
+    if hook is not None:
+        patch_game(t1, sym)
+        for lit, old, s in HOOK_LITS:
+            print("1ST.BIN      literal %08X: %08X -> %08X (%s)" % (lit, old, sym[s], s[1:]))
+        for at, old, new in PATCH_2ND:
+            print("2ND.BIN      %08X: %04X -> %04X" % (at, old, new))
     if a.plain:
+        if hook is not None:
+            for n in range(IP_SIZE // USER):
+                t1.write_user(n, bytes(fpsip[n * USER:(n + 1) * USER]))
         write_out(t1, src_cue, files, out, a.name)
-        print("track01      md5 %s (plain: the English Track 1, stock boot)" % hashlib.md5(t1.data).hexdigest())
+        print("track01      md5 %s (plain: stock layout and boot%s)" % (hashlib.md5(t1.data).hexdigest(),
+                                                                       ", the hook in the system IP" if hook else ""))
         return
-    loader, fpsip, stock = layout(t1, a.lib)
+    loader, fpsip, stock = layout(t1, a.lib, sysip, fpsip)
     t1_path = write_out(t1, src_cue, files, out, a.name)
 
     check = Track(t1_path)
@@ -297,8 +375,11 @@ def main():
     assert [r[1] for r in records(check, game[2], game[3]) if r[1] not in (".", "..")] == stock, "verify failed (FPS/)"
     assert check.extent(*find(check, *croot, IP_NAME)[2:4]) == fpsip, "verify failed (FPSIP.BIN)"
     assert find(check, *croot, "FPS.STR")[2] == find(check, game[2], game[3], "FPS.STR")[2] == STR_LBA
-    print("FPSIP.BIN    the game's IP, %d bytes, AIP jsr %08X; no hook (its placement waits for R11)" % (
-        IP_SIZE, GAME_BASE))
+    if hook is not None:
+        print("FPSIP.BIN    hook %d bytes at %08X (to %08X), mailbox %08X, jmp literal -> %08X (hook_boot)" % (
+            len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX, sym["_hook_boot"]))
+    else:
+        print("FPSIP.BIN    the game's IP, %d bytes, jmp %08X; no hook" % (IP_SIZE, GAME_BASE))
     print("track01      md5 %s, CRC32 %08x" % (hashlib.md5(check.data).hexdigest(), zlib.crc32(check.data) & 0xFFFFFFFF))
 
 
