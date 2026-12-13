@@ -165,7 +165,7 @@ void __attribute__((section(".text.hook_boot"))) hook_boot(void)
     if (ls_take_seed(MAILBOX[1]))
         G.seed = MAILBOX[0];
     MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
-    for (s = (unsigned long *)FLD_TEMP, d = (unsigned long *)BIOS_ENTRY; d < (unsigned long *)(BIOS_ENTRY + FLD_SIZE);)
+    for (s = (unsigned long *)(FLD_TEMP | 0x20000000), d = (unsigned long *)BIOS_ENTRY; d < (unsigned long *)(BIOS_ENTRY + FLD_SIZE);)
         *d++ = *s++;
     if (S.seats) {
         L(PAD_READ) = 0xD001402B;           /* mov.l @(4,pc),r0; jmp @r0; nop; nop; .long hook_pad */
@@ -235,7 +235,7 @@ __asm__(
     "    jmp     @r0\n"
     "    nop\n"
     "    .align 2\n"
-    "1:  .long   _hook_load\n"
+    "1:  .long   _hook_load + 0x20000000\n"     /* cache-through: the load may not have gone through the cache */
     "2:  .long   _hook_start\n"
     "3:  .long   _hook_end\n"
     "4:  .long   _hook_boot\n"
