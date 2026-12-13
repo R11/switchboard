@@ -51,7 +51,7 @@ static unsigned long ls_hash(void)
     return 0x2A;
 }
 
-static unsigned long header[(8 + 36 + 0x1D8 + 3) / 4];
+static unsigned long header[(8 + 36 + 0x1D0 + 3) / 4];
 
 static long real(long op, long a)
 {
@@ -60,7 +60,7 @@ static long real(long op, long a)
 }
 
 #define LS_SAVE_AT   ((unsigned long)header)
-#define LS_SAVE_MAX  0x1D8
+#define LS_SAVE_MAX  0x1D0
 #define LS_SAVE_ON() (LS_SAVE->magic == LS_SAVE_MAGIC)
 #define LS_SAVE_REAL(op, a, b, c, d) real(op, a)
 #define LS_BE32(p)   ((unsigned long)(p)[0] << 24 | (unsigned long)(p)[1] << 16 | (p)[2] << 8 | (p)[3])
@@ -161,7 +161,7 @@ int main(void)
             printf("= %ld %u %08lx\n", r, LS_SAVE->len, sum(LS_SAVE->data, LS_SAVE->len));
         } else if (sscanf(line, "stat %u", &dev) == 1) {
             memset(tb, 0, sizeof tb);
-            r = ls_bup((long)dev, 0x1D8, (long)tb, 0, LS_B_STAT);
+            r = ls_bup((long)dev, 0x1D0, (long)tb, 0, LS_B_STAT);
             printf("= %ld %lu\n", r, tb[4]);
         } else {
             printf("?\n");

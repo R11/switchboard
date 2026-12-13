@@ -9,7 +9,7 @@ import re
 import unittest
 
 PATCHES = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-GAMES = ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank")
+GAMES = ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank", "guardian-force")
 AETHER = ((0x06002800, 0x06002D48), (0x060003C0, 0x06000400))
 REGIONS = (("_hook_start", "_hook_end"), ("_bss_start", "_bss_end"), ("_text2", "_text2_end"), ("_tail", "_tail_end"))
 
@@ -27,6 +27,10 @@ def ranges(game, build):
     if save:
         n = int(re.search(r"#define SAVE_MAX\s+(0x[0-9A-Fa-f]+)", src).group(1), 16)
         out.append(("SAVE", "", int(save.group(1), 16), int(save.group(1), 16) + 8 + 36 + n))
+    save = re.search(r"#define LS_SAVE_AT\s+(0x[0-9A-Fa-f]+)", src)       # lssave.h's, when kept whole at that address
+    if save and int(save.group(1), 16) >> 24 == 0x06:
+        n = int(re.search(r"#define LS_SAVE_MAX\s+(0x[0-9A-Fa-f]+)", src).group(1), 16)
+        out.append(("LS_SAVE", "", int(save.group(1), 16), int(save.group(1), 16) + 8 + 36 + n))
     return out
 
 

@@ -76,7 +76,7 @@ SOURCE_MUTATIONS = [
     ("save_layout", "hook.c", "#define SAVE_STAGE ((struct ls_save *)0x002FC000)",
      "#define SAVE_STAGE ((struct ls_save *)0x002FD000)"),
     ("save_layout", "hook.ld", "_bss_max = 0x060025FC;", "_bss_max = 0x06002700;"),
-    ("save_layout", "mkgf.py", "SAVE_ADDR, SAVE_MAX = 0x060025FC, 0x1D8", "SAVE_ADDR, SAVE_MAX = 0x060025FC, 0x1E0"),
+    ("save_layout", "mkgf.py", "SAVE_ADDR, SAVE_MAX = 0x060025FC, 0x1D0", "SAVE_ADDR, SAVE_MAX = 0x060025FC, 0x1E0"),
     ("hook_home", "hook.ld", "    . = 0x060032C0;", "    . = 0x060032A0;"),
 ]
 

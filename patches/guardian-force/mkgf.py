@@ -9,7 +9,7 @@ XBAND/), GFINFO/{GAMEINFO.BIN, XBLIBNET.BIN} and XBAND/{XBAND.BIN, DRAMDB.BIN, X
 Track 01 (the music is sequenced; track 2 is the data-disc warning), so only the audio track moves. GFIP.BIN is the
 game's IP grown to 0x2000 bytes with the hook at 0x060032C0 and its jsr to 0.BIN through hook_boot; 0.BIN (GF/'s first
 file: FLD_KNL loads it) is stock; KERNEL.BIN is patched in place (it is reloaded at every return to the title, so the
-literals live on the disc). mkdisc.py --mailbox 06003FFC --save GUARDF_ON:002FC000:1D8 then puts the switchboard in
+literals live on the disc). mkdisc.py --mailbox 06003FFC --save GUARDF_ON:002FC000:1D0 then puts the switchboard in
 XBAND.BIN. --plain: the stock layout with the grown IP as the system IP (one-console probes, no modem). Never writes to
 SRC.
 """
@@ -47,12 +47,14 @@ IP_WORK_END = 0x060032AC          # that code's work RAM (0x06003290-0x060032AB)
 HOOK_BASE = 0x060032C0
 MAILBOX = 0x06003FF8
 BSS_BASE = 0x06002100
-SAVE_ADDR, SAVE_MAX = 0x060025FC, 0x1D8      # hook.c LS_SAVE_AT / LS_SAVE_MAX
+SAVE_ADDR, SAVE_MAX = 0x060025FC, 0x1D0      # hook.c LS_SAVE_AT / LS_SAVE_MAX
 SAVE_HEAD = 44                    # magic, len, own, BupDir
-SAVE_STAGE = 0x002FC000                                              # mkdisc.py --save GUARDF_ON:002FC000:1D8
+SAVE_STAGE = 0x002FC000                                              # mkdisc.py --save GUARDF_ON:002FC000:1D0
 AETHER_STUB = 0x06002800          # Aether's in-game-reset stub (to 0x06002D47): the save must end at it
 SAVE_NAME, RETAIL_SAVE = b"GUARDF_ON", b"GUARD_FORCE"
 SAVE_NAME_AT = 0x060489F0         # the BupDir name the kernel's save code copies (0x060489D8: the save's three parts)
+SAVE_PARTS = ((0x0604C300, 4), (0x0604C334, 4), (0x0600406C, 0x1C8))  # 0x060489D8: the save's parts, in order
+SCORE_DEFAULT, OPTIONS_DEFAULT = 0x06049718, 0x06049768   # 0x0602FB3C's sources for a fresh block (no save)
 SBL_RECS = 0x0600E92C             # 0.BIN: SBL's init points its record pointer 0x0600E6F0 here (literal 0x0600E0B4)
 LOADER_ADDR = 0x00280000
 POSTGAP = 150
@@ -91,6 +93,24 @@ def patch_kernel(kernel, sym):
     for addr, _, new in edits:
         kernel[addr - KERNEL_BASE:addr - KERNEL_BASE + 4] = struct.pack(">I", new)
     onlinesave.rename(kernel, SAVE_NAME_AT - KERNEL_BASE, RETAIL_SAVE, SAVE_NAME)
+
+
+def fresh_block(kernel):
+    """The 0x1C8-byte block (0x0600406C) as 0x0602FB3C builds it with no save: the default table (10 entries of 8
+    bytes) in each of five 88-byte tables, then the 16 option bytes at +0x1B8."""
+    g = lambda a, n: bytes(kernel[a - KERNEL_BASE:a - KERNEL_BASE + n])  # noqa: E731
+    b = bytearray(0x1C8)
+    for t in range(5):
+        b[88 * t:88 * t + 80] = g(SCORE_DEFAULT, 80)
+    b[0x1B8:0x1C8] = g(OPTIONS_DEFAULT, 16)
+    return bytes(b)
+
+
+def save_image(block):
+    """A save the kernel's load accepts (0x0601CA54): a byte sum of everything past +8 at +0 (0x0601C878), the
+    version 1 at +4, then the block; 0x0601CB3C copies the three parts back to SAVE_PARTS."""
+    body = bytes(block)
+    return struct.pack(">II", sum(body) & 0xFFFFFFFF, 1) + body
 
 
 def check_game(game):

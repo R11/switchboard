@@ -116,7 +116,7 @@ GAMES = {
                     SB + ["--mailbox", "06003FFC", "--save", "GAREGGA_ON:002FC000:14D0"], None),
     "SBGFORCE": Game("Guardian Force 2P (Japan)", "Guardian Force (Japan), Redump",
                      "bcfc800d2697f324f4092d0f3c0b1286", ("guardian-force/mkgf.py", "gf", ["--lib", "{lib}"]),
-                     SB + ["--mailbox", "06003FFC", "--save", "GUARDF_ON:002FC000:1D8"], None),
+                     SB + ["--mailbox", "06003FFC", "--save", "GUARDF_ON:002FC000:1D0"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),

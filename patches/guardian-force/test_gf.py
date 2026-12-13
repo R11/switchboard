@@ -32,7 +32,7 @@ import sbhelper as sb  # noqa: E402
 W = 2
 CUE = os.environ.get("GF_CUE")
 LIB = os.environ.get("GF_LIB")
-SAVE = 0x1D8
+SAVE = 0x1D0
 LATCH_CODE = "d552d653d753e800e4026083025d036d7802017d223a213a221b622d6137212962272239212b0615d14b011d384707158feb0515"
 
 
@@ -402,6 +402,20 @@ class Disc(unittest.TestCase):
         self.assertEqual(k[0x06016A20 - 0x06016000:0x06016A54 - 0x06016000].hex(), LATCH_CODE)
         o = 0x0601E0EE - 0x06016000
         self.assertEqual(k[o:o + 2].hex(), "8802")        # cmp/eq #2: the read takes digital records only
+
+    def test_the_save_is_the_parts_the_kernel_lists_and_its_checks_are_the_code_the_model_came_from(self):
+        mk = self.mkgf
+        k = self.stock["KERNEL.BIN"]
+        o = 0x060489D8 - mk.KERNEL_BASE
+        self.assertEqual([struct.unpack(">II", k[o + 8 * i:o + 8 * i + 8]) for i in range(3)], list(mk.SAVE_PARTS))
+        self.assertEqual(sum(n for _, n in mk.SAVE_PARTS), mk.SAVE_MAX)
+        self.assertEqual(k[0x0601C878 - mk.KERNEL_BASE:0x0601C890 - mk.KERNEL_BASE].hex(),
+                         "e00030538d06e200614472013253611c8ffa301c000b0009")     # the byte sum
+        self.assertEqual(k[0x0602FB42 - mk.KERNEL_BASE:0x0602FB4A - mk.KERNEL_BASE].hex(), "d816e000ea09d915")
+        img = mk.save_image(mk.fresh_block(k))
+        self.assertEqual((len(img), struct.unpack(">I", img[4:8])[0]), (mk.SAVE_MAX, 1))
+        self.assertEqual(struct.unpack(">I", img[0:4])[0], sum(img[8:]))
+        self.assertEqual(mk.fresh_block(k)[0x1B8:0x1C8].hex(), "0203000000070a0809070a0809000000")
 
     def test_every_kernel_read_of_the_record_pointer_and_the_bup_table_goes_to_the_hook(self):
         mk = self.mkgf
