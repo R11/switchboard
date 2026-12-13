@@ -838,6 +838,10 @@ MUTATIONS = [
      "                return\n", ""),
     (PY, "agent notes: the lab peer not preferred", "        p = lab.peer() if lab is not None else None\n", "        p = None\n"),
     (PY, "manifest: Winter Heat seats", '("WINTER HEAT 4P", 4,', '("WINTER HEAT 4P", 5,'),
+    (PY, "manifest: Fighting Vipers relayed", '("FIGHTING VIPERS", 2, K_LOCKSTEP, 2, 6),', ''),
+    (PY, "manifest: Fighting Vipers' id unknown", '                 0x0C542E8C: "FIGHTING VIPERS"}', '                 }'),
+    (PY, "ls: Fighting Vipers' title not waited on", '               "WINTER HEAT 4P", "FIGHTING VIPERS")',
+     '               "WINTER HEAT 4P")'),
     (PY, "manifest: read_disc's blob cut short", "    return blob\n", "    return blob[:-4]\n"),
     (PY, "notes: the page skips X-Switchboard", "            if headers.get(\"x-switchboard\") != \"1\" or", "            if False and"),
     # lab mode (notes/lab-interface.md): the disc's side on the host (test_lab), its helper codec, the replay

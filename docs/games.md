@@ -30,6 +30,7 @@ or Japan.
 | SBDHL | Die Hard Arcade (co-op) | 2 | Die Hard Arcade (USA), retail |
 | SBTANK | Death Tank Zwei | 2-7 | Duke Nukem 3D (USA) |
 | SBWH4 | Winter Heat | 2-4 | Winter Heat (USA), retail |
+| SBFV | Fighting Vipers | 2 | Fighting Vipers (USA) (6S), Redump |
 
 These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)).
 

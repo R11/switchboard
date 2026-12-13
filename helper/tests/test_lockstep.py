@@ -590,6 +590,12 @@ class Feed(unittest.TestCase):
     def test_death_tank_has_seven_lockstep_seats(self):
         self.assertEqual(sb.game_seats("DEATH TANK ZWEI"), (7, sb.K_LOCKSTEP, 2, 6))
 
+    def test_fighting_vipers_is_a_two_seat_lockstep_title_that_waits_for_start(self):
+        self.assertEqual(sb.game_seats("FIGHTING VIPERS"), (2, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("", 0x0C542E8C), (2, sb.K_LOCKSTEP, 2, 6))
+        self.assertIsNone(sb.game_fixed_delay("FIGHTING VIPERS"))
+        self.assertTrue(any(k in "FIGHTING VIPERS" for k in sb.TITLE_START))
+
     def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
         d = sb.ROOM_FIXED_DELAY["WINTER HEAT 4P"]          # the table, not a copy of it (10 -> 8 -> 7 broke the copies)
         self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, d))    # starts at its fixed delay
