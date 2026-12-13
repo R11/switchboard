@@ -239,6 +239,23 @@ def c_func(src, head):
     return src[i:j + 3]
 
 
+def loader_jump_failures(mk):
+    """mkbgg.py run: the lockstep layout's system IP reaches LOADER.BIN by its first read and by its own jmp."""
+    ns = {"__name__": "mk_under_test", "__file__": str(HERE / "mkbgg.py")}
+    exec(compile(mk, "mkbgg.py", "exec"), ns)
+    ip = bytearray(0x1000)
+    for off in (ns["IP_FIRST_READ"], ns["IP_JUMP_LIT"]):
+        ip[off:off + 4] = struct.pack(">I", ns["GAME_BASE"])
+    if "loader_ip" in ns:
+        ns["loader_ip"](ip)
+    got = [struct.unpack(">I", ip[off:off + 4])[0] for off in (ns["IP_FIRST_READ"], ns["IP_JUMP_LIT"])]
+    if got != [ns["LOADER_ADDR"]] * 2:
+        return [("loader_jump", "the system IP's first read / jmp go to %08X / %08X, not LOADER.BIN" % tuple(got))]
+    if not re.search(r"    if a\.plain:\n        sysip\[:IP_SIZE\] = \w+\n    else:\n        loader_ip\(sysip\)\n", mk):
+        return [("loader_jump", "the lockstep layout does not put its system IP through loader_ip")]
+    return []
+
+
 def source_failures(src, mk=None, ld=None, online=None):
     """hook.c's rules that no host run can see: [(rule, what is wrong)]."""
     mk = mk if mk is not None else (HERE / "mkbgg.py").read_text()
@@ -334,6 +351,7 @@ def source_failures(src, mk=None, ld=None, online=None):
             (st and int(st.group(1), 16) + 44 + (define(src, "LS_SAVE_MAX") or 0) > int(lo.group(1), 16)):
         bad.append(("body_home", "the body's low RAM is not mkbgg.py's BODY_LO-BODY_HI, or the staged save runs "
                     "into it"))
+    bad += loader_jump_failures(mk)
     return bad
 
 

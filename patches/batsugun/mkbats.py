@@ -88,6 +88,12 @@ def patch_game(game, sym):
     onlinesave.rename(game, SAVE_NAME_AT - GAME_BASE, RETAIL_SAVE, SAVE_NAME)
 
 
+def loader_ip(sysip):
+    """The system IP of the lockstep layout: its first read and its own jmp both go to LOADER.BIN."""
+    for off in (IP_FIRST_READ, IP_JUMP_LIT):
+        sysip[off:off + 4] = struct.pack(">I", LOADER_ADDR)
+
+
 def grow_ip(sysip, hook, sym):
     """The IP at 0x2000 bytes: the hook in its tail, the jmp through hook_boot, the size field 0x2000."""
     if u32(sysip, IP_FIRST_READ) != GAME_BASE or u32(sysip, IP_JUMP_LIT) != GAME_BASE or \
@@ -172,7 +178,7 @@ def main():
     if a.plain:
         sysip[:IP_SIZE] = btip
     else:
-        sysip[IP_FIRST_READ:IP_FIRST_READ + 4] = struct.pack(">I", LOADER_ADDR)
+        loader_ip(sysip)
 
     out_secs = {}                                   # lba -> user data (2048), on top of the stock track
 

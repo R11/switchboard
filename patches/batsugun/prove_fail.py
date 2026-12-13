@@ -54,6 +54,12 @@ SOURCE_MUTATIONS = [
 ]
 
 
+# (rule, old text in mkbats.py, new text)
+MK_MUTATIONS = [
+    ("loader_jump", "    for off in (IP_FIRST_READ, IP_JUMP_LIT):\n", "    for off in (IP_FIRST_READ,):\n"),
+    ("loader_jump", "    else:\n        loader_ip(sysip)\n", "    else:\n        pass\n"),
+]
+
 def main():
     if not shutil.which("cc"):
         raise SystemExit("no host cc")
@@ -89,6 +95,16 @@ def main():
         caught = rule in [r for r, _ in t.source_failures(src.replace(old, new))]
         n += 1
         print("%-14s %-60s %s" % (rule, ("hook.c: " + " ".join(old.split()))[:60], "caught" if caught else "SURVIVED"))
+        if not caught:
+            survived.append((rule, old))
+    mk = (HERE / "mkbats.py").read_text().replace("\r\n", "\n")
+    for rule, old, new in MK_MUTATIONS:
+        if only and rule not in only.split(","):
+            continue
+        assert mk.count(old) == 1, old
+        caught = rule in [r for r, _ in t.loader_jump_failures(mk.replace(old, new))]
+        n += 1
+        print("%-14s %-60s %s" % (rule, ("mkbats.py: " + " ".join(old.split()))[:60], "caught" if caught else "SURVIVED"))
         if not caught:
             survived.append((rule, old))
     print("%d mutations, %d survived" % (n, len(survived)))
