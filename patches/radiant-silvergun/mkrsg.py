@@ -11,6 +11,8 @@ the second page), the first-read address moved to 0x060E0000 so 0BIOS.BIN cannot
 the stub copies the body out, and the AIP's jmp literal 0xE30 at the stub. mkdisc.py --mailbox 06002FFC then puts the
 switchboard in the library's boot file. --plain keeps the stock boot with RSIP.BIN as the system IP: for
 single-console probes with no modem; the hook then plays as the stock game. Never writes to SRC.
+In place: 0BIOS.BIN's save name RADIANT_S_G becomes RADIANT_ON, and SS/BACK_CHK.BIN's three BUP table literals point
+at the hook's hook_bup_tbl and its fresh save starts unlocked (chk_patches).
 """
 
 import argparse
@@ -47,6 +49,19 @@ GAME_ID = 0x00525301
 TITLE = "RADIANT SILVERGUN"
 SAVE_NAME, RETAIL_SAVE = b"RADIANT_ON", b"RADIANT_S_G"
 SAVE_NAME_AT = 0x06015C38                   # 0BIOS's BUP name: the save's BupDir and its Verify
+CHK_FILE, CHK_MD5, CHK_BASE = "BACK_CHK.BIN", "5b8dcb79428c13462d994f5c15fc0120", 0x06043000
+CHK_BUP_LITS = (0x06043D08, 0x06043E30, 0x06043F90)     # *0x06000354 for Stat, Read, Write and Verify -> hook_bup_tbl
+UNLOCK_MAX_POINTS = 14000000                # Saturn mode's level 33 (GAME.BIN 0x06075154[32]) for each of A, B, C
+
+
+def chk_patches():
+    """BACK_CHK.BIN's fresh save (0x0604351C), as (address, stock bytes, new bytes): the special options byte +50 all
+    five (Stage Select, Game Speed, Look HitArea, Player Speed, INVINCIBLE), and Saturn mode's first weapon slot
+    (+88, three longs: points by weapon) at the maximum level, the other two empty (-1) as stock."""
+    slot = bytes.fromhex("D607" "61A3" "7158" "2162" "1161" "1162" "E6FF" "1163" "1164" "1165" "1166" "1167" "1168"
+                         "A002" "0009") + struct.pack(">I", UNLOCK_MAX_POINTS)
+    return ((0x06043564, bytes.fromhex("612371322130"), bytes.fromhex("E032E11F0214")),
+            (0x060435FA, bytes.fromhex("e900e502e6ff67a3637373586273725c61737160216222622362790139578ff3770c"), slot))
 
 
 def main():
@@ -82,13 +97,33 @@ def main():
     if mode1_sector(16, t1.user(16)) != bytes(t1.data[16 * SECTOR:17 * SECTOR]):
         raise SystemExit("EDC/ECC rebuild does not reproduce the original sector; refusing")
 
+    ss = find(t1, root_lba, root_size, "SS")
+    crec = find(t1, ss[2], ss[3], CHK_FILE)
+    chk = bytearray(t1.extent(*crec[2:4]))
+    if hashlib.md5(chk).hexdigest() != CHK_MD5:
+        raise SystemExit("SS/BACK_CHK.BIN is not the T-32902G V1.002 one this patch was written for")
+    sym = symbols(Path(a.hook).with_suffix(".sym"))
+    for lit in CHK_BUP_LITS:
+        if chk[lit - CHK_BASE:lit - CHK_BASE + 4] != b"\x06\x00\x03\x54":
+            raise SystemExit("BACK_CHK.BIN literal %08X is not *0x06000354" % lit)
+        chk[lit - CHK_BASE:lit - CHK_BASE + 4] = struct.pack(">I", sym["_hook_bup_tbl"])
+    for at, stock, new in chk_patches():
+        if chk[at - CHK_BASE:at - CHK_BASE + len(stock)] != stock or len(new) != len(stock):
+            raise SystemExit("BACK_CHK.BIN %08X is not the stock fresh-save code" % at)
+        chk[at - CHK_BASE:at - CHK_BASE + len(new)] = new
+    chk_md5 = hashlib.md5(chk).hexdigest()
+    secs = bytearray(t1.extent(crec[2], -(-len(chk) // USER) * USER))
+    secs[:len(chk)] = chk
+    for k in range(len(secs) // USER):
+        if secs[k * USER:(k + 1) * USER] != t1.user(crec[2] + k):
+            t1.write_user(crec[2] + k, bytes(secs[k * USER:(k + 1) * USER]))
+
     sysip = bytearray(b"".join(t1.user(n) for n in range(IP_SIZE // USER)))
     want = ((IP_SIZE_FIELD, 0x1000), (IP_FIRST_READ, BIOS_BASE), (IP_JUMP_LIT, BIOS_BASE), (0xE38, IP_BASE + IP_JUMP_LIT))
     if any(struct.unpack(">I", sysip[o:o + 4])[0] != v for o, v in want):
         raise SystemExit("IP size / first-read address / AIP jmp are not the ones this patch was written for")
     rsip = bytearray(sysip)
     hook = Path(a.hook).read_bytes()
-    sym = symbols(Path(a.hook).with_suffix(".sym"))
     if sym["_hook_entry"] != IP_BASE + HOOK_OFF or sym["_hook_load"] != BIOS_BASE or \
             sym["_hook_load"] + sym["_hook_end"] - sym["_hook_start"] > MAILBOX + 0x1000 or HOOK_OFF + len(hook) > IP_SIZE:
         raise SystemExit("hook.bin is not laid out for RSIP.BIN (hook.ld)")
@@ -248,6 +283,7 @@ def main():
     assert hashlib.md5(check.extent(*find(check, g[2], g[3], BIOS_FILE)[2:4])).hexdigest() == bios_md5
     ss = find(check, g[2], g[3], "SS")
     assert [r[2] for r in records(check, ss[2], ss[3]) if r[1] == ".."] == [g[2]], "verify failed (SS/..)"
+    assert hashlib.md5(check.extent(*find(check, ss[2], ss[3], CHK_FILE)[2:4])).hexdigest() == chk_md5
     assert check.extent(*find(check, *croot, "RSIP.BIN")[2:4]) == bytes(rsip), "verify failed (RSIP.BIN)"
     print("RSIP.BIN     hook %d bytes at %08X (body %08X-%08X), mailbox %08X, jmp -> %08X, first read -> %08X" % (
         len(hook), IP_BASE + HOOK_OFF, sym["_hook_start"], sym["_hook_end"], MAILBOX, sym["_hook_entry"], FLD_TEMP))

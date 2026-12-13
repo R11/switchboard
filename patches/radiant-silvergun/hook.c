@@ -24,6 +24,11 @@
 #define GAME_LIT   0x06043144
 #define SL_ATAN    0x0606A2F0                       /* GAME.BIN's slAtan: the SH-2 divider, which atan(0, 0) divides by zero */
 #define STATE2     0x06008318                       /* the overlay state machine's case 2: OPENING.BIN, the attract */
+#define BUP_INIT_LIT 0x0600AD9C                     /* *0x06000358 (BUP_Init) in 0x0600AD58, for BACK_CHK and the save */
+#define BUP_DATE_LIT 0x0600AE2C                     /* *0x06000354 for SetDate; mkrsg.py points BACK_CHK's three */
+#define BUP_SAVE_LIT 0x0600B4C4                     /* *0x06000354 for the save's Stat, Write and Verify */
+#define BIOS_BUP_INIT (*(void (**)(long, long, long))0x06000358)
+#define BIOS_BUP_TBL  (*(unsigned long *)0x06000354)
 
 #define PLAYERS 2
 
@@ -46,6 +51,7 @@ static struct {
     unsigned long seed;
     struct per *tabp;               /* the pad read's records in a session: port 1 is [0], port 2 is [15] */
     struct per tab[16];
+    unsigned short bupcfg[6];       /* this console's devices from BUP_Init, in a session */
 } G;
 
 static unsigned long ls_hash(void)
@@ -140,6 +146,40 @@ void hook_pollstat(void *h, int *mode, int *got)
     }
 }
 
+/* The session's save: the header in bss, the data staged at SAVE_STAGE (mkonline.py --save) until BACK_CHK's boot
+   Read; the game then keeps its image at 0x06041940. */
+typedef long (*bup4)(long, long, long, long);
+static unsigned long save_head[11];
+#define LS_SAVE_AT   ((unsigned long)save_head)
+#define LS_SAVE_ON() (S.seats && LS_SAVE->magic == LS_SAVE_MAGIC)
+#define LS_SAVE_REAL(op, a, b, c, d) ((bup4)((unsigned long *)BIOS_BUP_TBL)[op])(a, b, c, d)
+#include "rsg_save.h"
+#define SAVE_STAGE ((struct ls_save *)0x002FC000)
+
+extern const unsigned long bup_fake[11];
+
+/* The BIOS's table (*0x06000354), entries 0-10, each passing its index to hook_bup as a fifth argument. */
+__asm__(".text\n"
+        "_bup_e0: bra 1f\n mov #0,r0\n_bup_e3: bra 1f\n mov #3,r0\n_bup_e4: bra 1f\n mov #4,r0\n"
+        "_bup_e5: bra 1f\n mov #5,r0\n_bup_e6: bra 1f\n mov #6,r0\n_bup_e7: bra 1f\n mov #7,r0\n_bup_e10: mov #10,r0\n"
+        "1:\n  sts.l pr,@-r15\n  mov.l r0,@-r15\n  mov.l 2f,r0\n  jsr @r0\n  nop\n"
+        "  add #4,r15\n  lds.l @r15+,pr\n  rts\n  nop\n"
+        "  .align 2\n2: .long _hook_bup\n"
+        ".global _bup_fake\n"
+        "_bup_fake: .long _bup_e0,_bup_e0,_bup_e0,_bup_e3,_bup_e4,_bup_e5,_bup_e6,_bup_e7,_bup_e0,_bup_e0,_bup_e10\n");
+
+unsigned long hook_bup_tbl;             /* read through BUP_DATE_LIT, BUP_SAVE_LIT and BACK_CHK's literals (mkrsg.py) */
+
+/* The BIOS's own BUP_Init runs in a session too (its table serves the host's write-back), reporting this console's
+   devices to G.bupcfg only: the game's calls then reach bup_fake. */
+static void hook_bup_init(long lib, long work, long cfg)
+{
+    BIOS_BUP_INIT(lib, work, LS_SAVE_ON() ? (long)G.bupcfg : cfg);
+    hook_bup_tbl = LS_SAVE_ON() ? (unsigned long)bup_fake : BIOS_BUP_TBL;
+}
+
+const unsigned long hook_bup_init_ptr = (unsigned long)hook_bup_init;
+
 extern unsigned long bss_start[], bss_end[], hook_end[];
 
 static void zero(unsigned long *p, unsigned long *end, unsigned long sp)
@@ -149,20 +189,23 @@ static void zero(unsigned long *p, unsigned long *end, unsigned long sp)
             *p = 0;
 }
 
-/* From the entry stub, once the body is in its home: take START's seed, move 0BIOS to its own address, divert the pad
-   read and the background read in a session, zero the RAM a cold boot leaves zero (0BIOS clears only its bss and
-   SGL's work), enter 0BIOS. */
+/* From the entry stub, once the body is in its home: take START's seed and the staged save's header, move 0BIOS to its
+   own address, route its BUP calls through the hook, divert the pad read and the background read in a session, zero
+   the RAM a cold boot leaves zero (0BIOS clears only its bss and SGL's work) but the staged data, enter 0BIOS. */
 void __attribute__((section(".text.hook_boot"))) hook_boot(void)
 {
-    unsigned long sp, *s, *d;
+    unsigned long sp, *s, *d, keep;
 
     __asm__ volatile("mov r15,%0" : "=r"(sp));
     zero(bss_start, bss_end, sp);
     if (ls_take_seed(MAILBOX[1]))
         G.seed = MAILBOX[0];
     MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
+    keep = rsg_take(SAVE_STAGE, S.seats);
     for (s = (unsigned long *)(FLD_TEMP | 0x20000000), d = (unsigned long *)BIOS_ENTRY; d < (unsigned long *)(BIOS_ENTRY + FLD_SIZE);)
         *d++ = *s++;
+    L(BUP_INIT_LIT) = (unsigned long)&hook_bup_init_ptr;
+    L(BUP_DATE_LIT) = L(BUP_SAVE_LIT) = (unsigned long)&hook_bup_tbl;
     if (S.seats) {
         L(PAD_READ) = 0xD001402B;           /* mov.l @(4,pc),r0; jmp @r0; nop; nop; .long hook_pad */
         L(PAD_READ + 4) = 0x00090009;
@@ -171,7 +214,8 @@ void __attribute__((section(".text.hook_boot"))) hook_boot(void)
         W(STATE2) = 0x0058;                 /* the attract movie's case -> its tail: back to GAME.BIN's title */
     }
     zero(hook_end, (unsigned long *)0x060FFC00, sp);
-    zero((unsigned long *)0x00200000, (unsigned long *)0x00300000, sp);
+    zero((unsigned long *)0x00200000, (unsigned long *)SAVE_STAGE, sp);
+    zero((unsigned long *)((unsigned long)SAVE_STAGE + keep), (unsigned long *)0x00300000, sp);
     LS_JMP(BIOS_ENTRY);
 }
 
