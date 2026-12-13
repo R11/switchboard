@@ -71,59 +71,6 @@ static unsigned short digital(void)
     return p->id == 0x02 ? (unsigned short)~p->data & 0xFFF8 : 0;
 }
 
-#ifdef LCGLOG
-unsigned long hook_lcg(long m)
-{
-    unsigned long x = L(GAME_RNG) * 5 + 0x3573, r, pr = (unsigned long)__builtin_return_address(0);
-    volatile unsigned long *ring = (volatile unsigned long *)0x26002A00;
-
-    L(GAME_RNG) = x;
-    r = m ? (unsigned long)((long (*)(long, long))0x0600B802)((long)x, m) : x;
-    ring[S.run & 63] = (ring[S.run & 63] << 5 | ring[S.run & 63] >> 27) ^ pr ^ r << 8 ^ (unsigned long)m;
-    return r;
-}
-#endif
-
-#ifdef TASKLOG
-void hook_tasks(void)
-{
-    volatile unsigned long *log = (volatile unsigned long *)0x26002A00;
-    unsigned long t, k, h, a, n = 0;
-
-    for (k = 0; k < 5; k++)
-        for (t = L(0x0601D570 + 8 * k); t; t = L(t + 12)) {
-            B(t + 2) = 0;
-#ifdef STACKZERO
-            {
-                unsigned long sp, *q;
-                __asm__ volatile("mov r15,%0" : "=r"(sp));
-                for (q = (unsigned long *)(sp - 1024); q < (unsigned long *)(sp - 16); q++)
-                    *q = 0;
-            }
-#endif
-#ifdef IMASK
-            {
-                unsigned long sr;
-                __asm__ volatile("stc sr,%0" : "=r"(sr));
-                if (k == IMASK)
-                    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0));
-                ((void (*)(unsigned long))L(t + 4))(t);
-                __asm__ volatile("ldc %0,sr" : : "r"(sr));
-            }
-#else
-            ((void (*)(unsigned long))L(t + 4))(t);
-#endif
-            if (S.run == TASKLOG && n < 126) {
-                for (h = 0, a = 0x0601E000; a < 0x06021000; a += 4)
-                    h = (h << 5 | h >> 27) ^ L(a);
-                log[2 + 2 * n] = L(t + 4);
-                log[3 + 2 * n] = h;
-                log[0] = ++n;
-            }
-        }
-}
-#endif
-
 static void arm(void)
 {
     int i;
@@ -137,16 +84,6 @@ static void arm(void)
     L(SL_RANDOM) = G.seed;
     L(GAME_RNG) = G.seed >> 16;
     L(FRAMES) = 0;
-#ifdef TASKLOG
-    L(0x0600B8FC) = 0xD001402B;
-    L(0x0600B900) = 0x00090009;
-    L(0x0600B904) = (unsigned long)hook_tasks;
-#endif
-#ifdef LCGLOG
-    L(0x06049E80) = 0xD001402B;
-    L(0x06049E84) = 0x00090009;
-    L(0x06049E88) = (unsigned long)hook_lcg;
-#endif
     ls_arm();
 }
 
@@ -187,14 +124,6 @@ void hook_pad(void)
         W(SL_ATAN + 2) = 0x402B;
         W(SL_ATAN) = 0xD001;
     }
-#ifdef STACKCLR
-    {
-        unsigned long sp, *p;
-        __asm__ volatile("mov r15,%0" : "=r"(sp));
-        for (p = (unsigned long *)0x060FF000; p < (unsigned long *)(sp - 64); p++)
-            *p = 0;
-    }
-#endif
     stock_pad();
     LS_SNAP();
     S.run++;

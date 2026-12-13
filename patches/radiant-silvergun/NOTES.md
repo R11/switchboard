@@ -2,7 +2,8 @@
 
 Disc: Radiant Silvergun (Japan) T-32902G V1.002 (19980611), NAS `roms/sega/saturn/2_SHMUP/Radiant Silvergun/` (Track 01
 data md5 86a11ab20e5f78ee4244cadda558cc25, 18 CD-DA tracks). First read `0BIOS.BIN` (78,324 B, loaded at 0x06003000).
-This is a feasibility check only. There is no hook, no build and no disc layout yet.
+This began as a feasibility check. The step-only hook (hook.c), the disc layout (mkrsg.py) and the rig's `rsg` game
+(rig/lsharness.py) now exist; see *Status* at the end.
 
 ## Verdict
 
@@ -156,17 +157,14 @@ for the RAM it clears.
 - **Start of lockstep:** the game start 0x06045092 (`jsr 0x06049E68`, seed 0) is a natural sync point, as Die Hard
   arms at its heap. Lockstep could also start at the title after BACK_CHK, if the title and menus are to run in
   lockstep.
-- **Loading.** The IP is 0x1000 bytes and FLD loads 0BIOS over 0x06003000, so a 0x2000-byte game IP (the Die Hard
-  and Megamix way) loses its second page before the AIP runs. Two routes look workable; neither has been tried:
-  1. **Relocate before the load.** A 0x2000-byte RSIP.BIN carries the hook body in its second page. Its security
-     code loads the first read through the word at 0x06002270 (code 0x0600220A; the switchboard puts FLD's vector
-     there). Divert that one call to a shim in the IP tail. The shim copies 0x06003000-0x06003FFF to 0x06042280
-     first, then calls through 0x06002270. Hook text fits in 3,456 B there. Bss and the mailbox go in
-     0x06002100-0x060027FF (avoiding the word 0x06002270) and 0x06002D48-0x06002FFF. hook_boot (the AIP's jmp
-     literal) zeroes what a cold boot leaves zero, patches 0x06009EA8 and enters 0x06003000.
-  2. **Load with the game's own loader.** The first call of the pad read (BACK_CHK, before any session) calls
-     0x0600A650("SBHOOK.BIN", 0x06042280) once. The stub lives in the IP tail. It needs the file in the directory
-     the game has open then (SS/ and STV/ are switched by mode) and in the game's directory table.
+- **Loading (as built).** The IP is 0x1000 bytes and FLD loads 0BIOS over 0x06003000, so a 0x2000-byte game IP
+  loses its second page before the AIP runs. Neither route first proposed here was needed: RSIP.BIN is the IP grown
+  to 0x2000 bytes with its first-read address (+0xF0) moved to 0x060E0000, so FLD (and the BIOS, with --plain) puts
+  0BIOS there and the second page survives. The AIP's jmp literal (+0xE30) goes to an entry stub in the IP tail
+  (0x06002E40), which copies the body from the second page to 0x06042280; hook_boot then copies 0BIOS down to
+  0x06003000, zeroes the RAM a cold boot leaves zero and enters 0BIOS. FLD_KNL runs in low RAM (0x00200000), so
+  0x060E0000 is free during the load. No security-code shim and no extra file. Proven in the Beetle rig (--plain);
+  the full layout (LOADER, FLD_KNL, RSIP.BIN) is built but not yet booted.
 
 ## Determinism risks, ranked
 
@@ -187,17 +185,22 @@ for the RAM it clears.
 7. **Pause-menu A+B+C** goes to 0x060657F4 and probably the title. It needs the GH and Megamix treatment (patch it
    out, or let it run identically everywhere).
 8. **Tray open** goes to the CD player through 0x0600852C, as on the stock disc.
+9. **slAtan(0, 0)** (GAME.BIN 0x0606A2F0) divides by zero on the SH-2's divider; the result follows CPU timing. Found
+   by the rig's A/B (a hit spark's direction, 90 degrees apart). Fixed: hook_atan returns 0 for (0, 0) in a session.
+10. **Sound:** play-SE 0x060094C8 asks the 68K driver whether a channel is free, so the sound task 0x0601D920 and the
+    command buffer 0x060162F4 follow sound timing. Nothing else read them in the A/B; the rig counts them as noise.
+    The per-field DMA queue (0x06076714-0x0607683F, read for logic only by STV/OPENING) and SGL's sprite buffer
+    pointer 0x060FFC34 are the same kind.
 
 Not seen: no RTC read and no SMPC area-code branch. The only SMPC command the game sends itself is 0x07 SNDOFF at
 0x0600B9F8, for the sound driver load.
 
-## Effort for the full patch
+## Status
 
-About Die Hard's size plus GH's background-read fix:
-
-- mkrsg.py: XBAND layout and the IP shim
-- hook.c: pad substitution, read completion, delta pin, key config or save, pause-quit
-- lsharness support (`rsg`), A/B runs across loads with jitter
-- a two-console bench
-
-Roughly 3-5 worker sessions, the first one for the loading route and a step-only hook in --plain mode.
+- Done: the loading route, the step-only hook (pad read 0x06009EA8 from the bundle, elapsed fields pinned, background
+  reads completed at start, the attract movie skipped, slAtan(0, 0)), RAM a cold boot leaves zero cleared at boot,
+  the online save name RADIANT_ON (mkrsg.py renames 0BIOS's).
+- Not done: the host's save in RAM for everyone (lssave.h), a default with everything unlocked, the key config and
+  options from the host's save (until then two consoles with different saves can desync), the two-console room rig
+  (rig/lsroom.py has no `rsg` driver), the switchboard's registration (mkonline, games.json, the helper's ROOM_GAMES),
+  arcade mode (STV/), later stages, game over and continue in a session.
