@@ -52,11 +52,12 @@ def main():
     old = t.extent(lba, size)
     fmt = struct.calcsize(mkdisc.PAYLOAD_FMT)
     at = None
-    for magic, extra in ((b"FDP2", 0), (b"FDP3", 4), (b"FDP4", 24)):
+    for magic in (b"FDP2", b"FDP3", b"FDP4", b"FDP5"):
         k = old.find(magic)
         while k >= 0 and at is None:
             v = struct.unpack(mkdisc.PAYLOAD_FMT, old[k:k + fmt]) if k + fmt <= len(old) else None
-            if v and k + fmt + extra + sum(-(-n // 4) * 4 for n in v[-3:]) == len(old):
+            extra = mkdisc.payload_extra(old, k + fmt) if v else None
+            if extra is not None and k + fmt + extra + sum(-(-n // 4) * 4 for n in v[-3:]) == len(old):
                 at = k
             k = old.find(magic, k + 1)
     if at is None:

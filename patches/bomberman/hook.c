@@ -67,9 +67,6 @@ static const unsigned short patch_val[NPATCH] = { 0x000B, 0xE000, 0xE000, 0xD001
 #define LS_FREEZE                   /* hook_getper counts no tick while hook_step holds (ls_hold) */
 #define LS_PARTS                    /* the RNG alone cannot see a console out of step: the clocks are parts 1-2 */
 #define LS_PROBE (*(volatile unsigned char *)0x260C122C)    /* Which Mode?'s cursor (rig/lagbench.py); PROBE=1 only */
-#ifdef LS_LAG_PROBE
-#define LS_NO_GUARD                 /* no room beside the probe: a RESET or lost call is SMPC SYSRES */
-#endif
 #ifdef HARNESS
 volatile unsigned char mb[0xD0] __attribute__((aligned(4)));    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
@@ -235,17 +232,25 @@ static void hook_bup_init(long lib, long work, unsigned short *cfg)
 }
 void (*const hook_bup_init_ptr)(long, long, unsigned short *) = hook_bup_init;
 
+/* Long words a session changes: where, and the value. */
+static const unsigned long lit_patch[5][2] = {
+    { (unsigned long)&STREAM_LIT, (unsigned long)hook_streamwait },
+    { (unsigned long)&LIT_FLYIN, (unsigned long)hook_title },
+    { (unsigned long)&LIT_EDGES, (unsigned long)hook_title_stub },
+    { (unsigned long)&LIT_BUPINIT, (unsigned long)&hook_bup_init_ptr },
+    { (unsigned long)TITLE_READ, TITLE_JSR },
+};
+
 static void patch(void)
 {
     int i;
 
-    STREAM_LIT = (unsigned long)hook_streamwait;
+#pragma GCC unroll 1
     for (i = 0; i < NPATCH; i++)
         *(volatile unsigned short *)patch_at[i] = patch_val[i];
-    LIT_FLYIN = (unsigned long)hook_title;
-    LIT_EDGES = (unsigned long)hook_title_stub;
-    LIT_BUPINIT = (unsigned long)&hook_bup_init_ptr;
-    *TITLE_READ = TITLE_JSR;
+#pragma GCC unroll 1
+    for (i = 0; i < 5; i++)
+        *(volatile unsigned long *)lit_patch[i][0] = lit_patch[i][1];
 }
 
 static void start(void)

@@ -23,10 +23,12 @@ def ranges(game, build):
     out = [(s, e, sym[s], sym[e]) for s, e in REGIONS if s in sym and e in sym]
     with open(os.path.join(PATCHES, game, "hook.c")) as f:
         src = f.read()
-    save = re.search(r"#define SAVE \(\(struct shared_save \*\)(0x[0-9A-Fa-f]+)\)", src)
-    if save:
-        n = int(re.search(r"#define SAVE_MAX\s+(0x[0-9A-Fa-f]+)", src).group(1), 16)
-        out.append(("SAVE", "", int(save.group(1), 16), int(save.group(1), 16) + 8 + 36 + n))
+    for at, size in ((r"#define SAVE \(\(struct shared_save \*\)(0x[0-9A-Fa-f]+)\)", r"#define SAVE_MAX\s+(\w+)"),
+                     (r"#define LS_SAVE_AT\s+(0x[0-9A-Fa-f]+)", r"#define LS_SAVE_MAX\s+(\w+)")):     # lssave.h
+        save = re.search(at, src)
+        if save:
+            n = int(re.search(size, src).group(1), 0)
+            out.append(("SAVE", "", int(save.group(1), 16), int(save.group(1), 16) + 8 + 36 + n))
     return out
 
 

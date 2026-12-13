@@ -808,8 +808,25 @@ reads NAME from the internal backup RAM block by block (bupraw.c, never writing 
 WELCOME; the lockstep host's helper starts only once its Saturn's has come, and sends it with LS_START and LS_SAVE;
 a seat's helper holds its Saturn's START until the whole save is in and checks; the switchboard asks SAVE? after
 START and before GO and leaves `"SAV1"`, data length u16, own u16 (1 on the host's console: SAVE's has 2), BupDir,
-data at ADDR for the game's hook, which plays every backup RAM call of the session against that copy
-(patches/megamix/NOTES.md); Bomberman's hook also writes the game's saves to the real backup RAM where own is 1.
+data at ADDR for the game's hook, which plays every backup RAM call of the session against that copy.
+
+*Online saves* (user decision 2026-12-12), for every lockstep disc that keeps a save:
+
+1. The online disc has its own save: its mk*.py renames the game's BUP name (patches/common/onlinesave.py), so the
+   disc never reads or writes the retail save, offline too. NAME is the online one.
+2. In a session every console plays the host's online save, held in RAM (above).
+3. Only the host's console writes it back to its backup RAM (own 1); a guest's writes stay in RAM.
+4. A host with no online save shares a default with the game's features unlocked: best the game's own fresh-save data
+   on the disc, patched by mk*.py (Megamix's BUP_DATA.DAT), so it holds offline too and costs no hook bytes; else
+   mkdisc.py --save-default FILE (a BupDir and data; payload FDP5: the save block's last u16 is its length, the
+   default follows, padded to 4), which the switchboard sends in place of a missing or broken save (bupraw_share),
+   also no hook bytes; else the hook's own (Bomberman's).
+
+patches/common/lssave.h is the hook side of 2 and 3: the game routes its backup RAM calls to `ls_bup(a, b, c, d, op)`
+and defines where the block is, its size, when a session holds one, and how to reach the console's own BUP call. Its
+cost in a hook is about 0x1C0 bytes for the body plus the game's entries (Megamix 3096 of 3096, Winter Heat +52 in
+.text2, Death Tank +44); Bomberman keeps its own (hook.c), which does the same with fixed free space. Sharing a save
+with the guests' backup RAM later is the `own` word: a value the host's helper sends that also lets a guest write.
 
 For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
 every console stops at the same run (each waits for that bundle) until the file goes.

@@ -178,134 +178,36 @@ long hook_getper(volatile unsigned char **data, volatile unsigned char **stat)
     return 0;
 }
 
-/* The shared save (a lockstep session): the switchboard leaves the host's _DEATHTANK_ here, and the game's backup RAM
-   calls see one internal device holding exactly it. Nothing reaches the real backup RAM. */
-#define SAVE_MAGIC 0x53415631       /* "SAV1" */
-#define SAVE_MAX   0xC80
-struct shared_save {
-    unsigned long magic;
-    unsigned short len, pad;        /* len 0: the host has no save */
-    unsigned char dir[36];          /* BupDir: name 12, comment 11, language, date, datasize, blocksize */
-    unsigned char data[SAVE_MAX];
-};
-#define SAVE ((struct shared_save *)0x060FE000)      /* above everything the game uses (its bss ends 0x060E5AC8) */
-#define BUP_NON 1
-#define BUP_NOT_FOUND 5
+/* The session's save (patches/common/lssave.h): the switchboard leaves the host's here (mkdisc --save), above
+   everything the game uses (its bss ends 0x060E5AC8), and the game's BUP calls reach ls_bup through bup_fake. */
+typedef long (*bup4)(long, long, long, long);
+#define LS_SAVE_AT   0x060FE000
+#define LS_SAVE_MAX  0xC80
+#define LS_SAVE_ON() (S.seats && LS_SAVE->magic == LS_SAVE_MAGIC)
+#define LS_SAVE_REAL(op, a, b, c, d) ((bup4)((unsigned long *)BIOS_BUP_TBL)[op])(a, b, c, d)
+#include "lssave.h"
 
-static int shared(void)
-{
-    return S.seats && SAVE->magic == SAVE_MAGIC;
-}
+extern const unsigned long bup_fake[11];
 
-static int named(const unsigned char *want)
-{
-    int i;
-
-    if (!SAVE->len)
-        return 0;
-    for (i = 0; i < 11 && want[i]; i++)
-        if (want[i] != SAVE->dir[i])
-            return 0;
-    return 1;
-}
-
-static void copy(volatile unsigned char *d, const volatile unsigned char *s, int n)
-{
-    while (n--)
-        *d++ = *s++;
-}
-
-static unsigned long blocks(unsigned long size)      /* no divide: libgcc's would not fit */
-{
-    unsigned long n = 1;
-
-    for (size += 36; size > 30; size -= 60)
-        n++;
-    return n;
-}
-
-static long bup_none(void)
-{
-    return BUP_NON;
-}
-
-static long bup_stat(long dev, unsigned long size, unsigned long *tb)
-{
-    unsigned long free = 0x1FE - (SAVE->len ? blocks(SAVE->len) : 0);
-
-    if (dev)
-        return BUP_NON;
-    tb[0] = 0x8000;
-    tb[1] = 0x200;
-    tb[2] = 0x40;
-    tb[3] = 58 * free - 30;                 /* free bytes and the blocks left after `size`, as the BIOS counts */
-    tb[4] = free;
-    tb[5] = tb[3] > size ? (tb[3] - size) >> 6 : 0;
-    return 0;
-}
-
-static long bup_write(long dev, const unsigned char *dir, const unsigned char *data, long witch)
-{
-    unsigned long size = (unsigned long)dir[28] << 24 | (unsigned long)dir[29] << 16 | dir[30] << 8 | dir[31];
-
-    (void)witch;
-    if (dev)
-        return BUP_NON;
-    if (size > SAVE_MAX)
-        return 4;
-    copy(SAVE->dir, dir, 36);
-    copy(SAVE->data, data, (int)size);
-    SAVE->len = (unsigned short)size;
-    return 0;
-}
-
-static long bup_read(long dev, const unsigned char *name, unsigned char *data)
-{
-    if (dev)
-        return BUP_NON;
-    if (!named(name))
-        return BUP_NOT_FOUND;
-    copy(data, SAVE->data, SAVE->len);
-    return 0;
-}
-
-static long bup_delete(long dev, const unsigned char *name)
-{
-    if (dev)
-        return BUP_NON;
-    if (!named(name))
-        return BUP_NOT_FOUND;
-    SAVE->len = 0;
-    return 0;
-}
-
-/* BUP_SetDate: the save's date stamp is the shared save's own, not this console's clock. */
-static unsigned long bup_setdate(void)
-{
-    const unsigned char *d = SAVE->dir + 24;
-
-    return (unsigned long)d[0] << 24 | (unsigned long)d[1] << 16 | d[2] << 8 | d[3];
-}
-
-/* The BIOS's table (*0x06000354), entries 0-10: the game calls Stat, Write, Read, Delete and SetDate. */
-static const unsigned long bup_fake[11] = {
-    (unsigned long)bup_none, (unsigned long)bup_none, (unsigned long)bup_none, (unsigned long)bup_stat,
-    (unsigned long)bup_write, (unsigned long)bup_read, (unsigned long)bup_delete, (unsigned long)bup_none,
-    (unsigned long)bup_none, (unsigned long)bup_none, (unsigned long)bup_setdate,
-};
+/* The BIOS's table (*0x06000354), entries 0-10, each passing its index to ls_bup as a fifth argument. */
+__asm__(".text\n"
+        "_bup_e0: rts\n mov #0,r0\n"
+        "_bup_e3: bra 1f\n mov #3,r0\n_bup_e4: bra 1f\n mov #4,r0\n_bup_e5: bra 1f\n mov #5,r0\n"
+        "_bup_e6: bra 1f\n mov #6,r0\n_bup_e7: bra 1f\n mov #7,r0\n_bup_e10: mov #10,r0\n"
+        "1:\n  sts.l pr,@-r15\n  mov.l r0,@-r15\n  mov.l 2f,r0\n  jsr @r0\n  nop\n"
+        "  add #4,r15\n  lds.l @r15+,pr\n  rts\n  nop\n"
+        "  .align 2\n2: .long _ls_bup\n"
+        ".global _bup_fake\n"
+        "_bup_fake: .long _bup_e0,_bup_e0,_bup_e0,_bup_e3,_bup_e4,_bup_e5,_bup_e6,_bup_e7,_bup_e0,_bup_e0,_bup_e10\n");
 
 unsigned long hook_bup_tbl;                 /* the game's literals for 0x06000354 point here: set by every init */
 
-/* In place of BUP_Init (the game's literals for 0x06000358 point at hook_bup_init_ptr): in a session the BIOS's backup
-   RAM library is never started. */
+/* In place of BUP_Init (the game's literals for 0x06000358 point at hook_bup_init_ptr). The BIOS's own runs in a
+   session too: its table serves the host's write-back. */
 static void hook_bup_init(long lib, long work, long cfg)
 {
-    if (!shared()) {
-        BIOS_BUP_INIT(lib, work, cfg);
-        hook_bup_tbl = BIOS_BUP_TBL;
-        return;
-    }
-    hook_bup_tbl = (unsigned long)bup_fake;
+    BIOS_BUP_INIT(lib, work, cfg);
+    hook_bup_tbl = LS_SAVE_ON() ? (unsigned long)bup_fake : BIOS_BUP_TBL;
 }
 
 const unsigned long hook_bup_init_ptr = (unsigned long)hook_bup_init;
@@ -330,10 +232,10 @@ void hook_boot(void)
     if (ls_take_seed(MAILBOX[1]))
         G.seed = MAILBOX[0];
     MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
-    zero((unsigned long *)0x060E5AC8, (unsigned long *)SAVE, sp);
+    zero((unsigned long *)0x060E5AC8, (unsigned long *)LS_SAVE, sp);
     zero((unsigned long *)0x060FF000, (unsigned long *)0x06100000, sp);
     zero((unsigned long *)0x00200000, (unsigned long *)0x00300000, sp);
-    if (!S.seats)
-        SAVE->magic = 0;
+    if (!S.seats || LS_SAVE->len > LS_SAVE_MAX)
+        LS_SAVE->magic = 0;
     GAME_ENTRY();
 }

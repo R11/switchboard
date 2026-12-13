@@ -6,6 +6,7 @@ import importlib.util
 import os
 import shutil
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -36,7 +37,7 @@ def _rec(name, lba, size, is_dir):
 
 
 def make_disc(folder, stem, match_id=None, title="DIE HARD ARCADE", payload=True, xband_dir=True, bad_size=False,
-              track_mode="MODE1/2352", mailbox=None, image=None):
+              track_mode="MODE1/2352", mailbox=None, image=None, save=None, default=None, default_len=None):
     """A Track 01 + cue shaped like mkdisc.py's output: ISO9660 with XBAND/XBAND.BIN = image + FDP2 payload."""
     os.makedirs(folder, exist_ok=True)
     image = image or b"\x00" * 100 + b"FDP2" + b"\x11" * 300     # the image's own "FDP2" string, as in main.c
@@ -44,10 +45,15 @@ def make_disc(folder, stem, match_id=None, title="DIE HARD ARCADE", payload=True
     pad4 = lambda b: b + b"\0" * (-len(b) % 4)
     blob = pad4(image)
     if payload:
-        blob += struct.pack(PAYLOAD_FMT, b"FDP3" if mailbox else b"FDP2", 0x10004, match_id, 7, 0, 0, title.encode()[:31],
+        magic = b"FDP5" if default is not None else b"FDP4" if save else b"FDP3" if mailbox else b"FDP2"
+        blob += struct.pack(PAYLOAD_FMT, magic, 0x10004, match_id, 7, 0, 0, title.encode()[:31],
                             b"#121#", b"#021#", b"", b"SATURN-IO", len(lib) + (8 if bad_size else 0), len(ip), len(fld))
         if mailbox:
             blob += struct.pack(">I", mailbox)
+        if save:            # mkdisc.py save_tail: name, address, data bytes, the default's length, the default padded
+            d = default or b""
+            blob += save.ljust(12, b"\0") + struct.pack(">IHH", 0x06003A58, 0x574,
+                                                        len(d) if default_len is None else default_len) + pad4(d)
     blob += pad4(lib) + pad4(ip) + pad4(fld)
     sectors = {}
     data_lba = 20
@@ -102,6 +108,35 @@ class ReadDisc(unittest.TestCase):
         self.assertEqual(sb.read_disc(cue), (LAST_BRONX, "LAST BRONX USA"))
         gh = make_disc(os.path.join(self.dir, "gh"), "GH", 0x6EEC79CC, "GUARDIAN HEROES", mailbox=0x060033FC)
         self.assertEqual(sb.read_disc(gh), (0x6EEC79CC, "GUARDIAN HEROES"))    # FDP3: a mailbox after the sizes
+
+    def test_payload_with_a_save_and_its_default(self):
+        fm = make_disc(os.path.join(self.dir, "fm"), "FM", OTHER, "FIGHTERS MEGAMIX", mailbox=0x06003FFC,
+                       save=b"FIGHTERS_ON")
+        self.assertEqual(sb.read_disc(fm), (OTHER, "FIGHTERS MEGAMIX"))       # FDP4: then the save
+        for n in (37, 38, 39, 40, 36 + 0x574):                                  # FDP5: then its default, padded
+            cue = make_disc(os.path.join(self.dir, "d%d" % n), "D", OTHER, "DEFAULT %d" % n, mailbox=0x06003FFC,
+                            save=b"FIGHTERS_ON", default=(bytes(range(256)) * 6)[:n])
+            self.assertEqual(sb.read_disc(cue), (OTHER, "DEFAULT %d" % n))
+        bad = make_disc(os.path.join(self.dir, "bad"), "B", OTHER, "BAD", mailbox=0x06003FFC, save=b"FIGHTERS_ON",
+                        default=b"d" * 40, default_len=44)
+        self.assertIsNone(sb.read_disc(bad))                                    # a default length that is not its own
+
+    def test_mkdisc_writes_the_tail_both_readers_measure(self):
+        sys.path.insert(0, REPO)
+        import mkdisc
+        size = struct.calcsize(PAYLOAD_FMT)
+        for n in (None, 36, 37, 39, 36 + 0x574):
+            d = None if n is None else mkdisc.bup_dir("FIGHTERS_ON", "FI.MEGAMIX", bytes(n - 36)) + bytes(n - 36)
+            tail = mkdisc.save_tail("FIGHTERS_ON:06003A58:574", d)
+            head = struct.pack(PAYLOAD_FMT, b"FDP5" if d else b"FDP4", 0, 1, 0, 0, 0, b"", b"", b"", b"", b"", 0, 0, 0)
+            blob = head + struct.pack(">I", 0x06003FFC) + tail
+            self.assertEqual(len(tail) % 4, 0)
+            self.assertEqual(sb.payload_extra(blob, size), 4 + len(tail), n)
+            self.assertEqual(mkdisc.payload_extra(blob, size), 4 + len(tail), n)
+        with self.assertRaises(SystemExit):
+            mkdisc.save_tail("FIGHTERS_ON:06003A58:574", mkdisc.bup_dir("FIGHTERS_MM", "", b"x") + b"x")
+        with self.assertRaises(SystemExit):
+            mkdisc.save_tail("FIGHTERS_ON:06003A58:4", mkdisc.bup_dir("FIGHTERS_ON", "", b"12345") + b"12345")
 
     def test_not_a_switchboard_disc(self):
         self.assertIsNone(sb.read_disc(make_disc(os.path.join(self.dir, "a"), "X", payload=False)))

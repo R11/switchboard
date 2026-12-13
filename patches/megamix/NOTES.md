@@ -1,4 +1,4 @@
-# Fighters Megamix (USA): two-player versus online, with the host's save
+# Fighters Megamix (USA): two-player versus online, with the host's online save
 
 Disc: Fighters Megamix (USA) MK-81073 V1.004 (19970418), NAS `roms/sega/saturn/1_FIGHTING/Fighters Megamix/` (Track
 01 data, 41 CD-DA tracks); 1ST_READ.DAT md5 4daea65694c29511d9bef8af5ef8cbb9. No XBAND files on the stock disc.
@@ -10,7 +10,7 @@ Disc: Fighters Megamix (USA) MK-81073 V1.004 (19970418), NAS `roms/sega/saturn/1
 HARNESS=1 ./build.sh && FM_CUE="SRC.cue" [FM_SAV=vf.sav] /usr/bin/python3 -m unittest -v test_hook   # rig/lsharness.py
 /usr/bin/python3 -I mkfm.py "SRC.cue" OUT --name SBMEGA               # XBAND layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBMEGA.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
-    --save FIGHTERS_MM:06003A58:574
+    --save FIGHTERS_ON:06003A58:574
 ```
 
 `--mailbox` and `--save` are required: the mailbox sits at the end of FMIP.BIN's tail, and `--save` makes the session
@@ -26,7 +26,7 @@ lists `0`, then the 8 game files, then the XBAND entries. With the XBAND entries
 and the game went back to the CD player (error 2 through the BIOS's 0x0600026C). FM/ lists the game files again,
 1ST_READ.DAT first (FLD_KNL loads the game directory's first file).
 
-## The hook (FMIP.BIN tail, 0x06002E40-0x06003998; bss 0x06002200; shared save 0x06003A58-0x06003FF8; mailbox 0x06003FF8/0x06003FFC)
+## The hook (FMIP.BIN tail, 0x06002E40-0x06003A2C; bss 0x06002200; shared save 0x06003A58-0x06003FF8; mailbox 0x06003FF8/0x06003FFC)
 
 - Boot (the IP's jmp literal 0xE28): zeroes the hook's bss (in the IP's security code, which nothing runs or reads
   once the IP has jumped: 1ST_READ has no literal into 0x06002100-0x06003FFF and its stack is 0x060FFC00), takes
@@ -58,34 +58,46 @@ and the game went back to the CD player (error 2 through the BIOS's 0x0600026C).
   other ways to the CD player are left alone: an open tray or disc change (GFS -23, DCHG) needs the disc
   authenticated again before data reads work (Beetle: a tray opened and closed during a stage load gave 42401 failed
   reads in a row with the exit suppressed), so leaving is still the right answer there.
+- A RESET from the helper goes back to Aether through its in-game-reset guard when it is installed (0x0600026C =
+  0x060003C0), as the other games do; otherwise SMPC SYSRES, sent again about every frame (lsnet.h ls_sysres).
 - Pads: SGL's digital bits active high, `R L D U St A C B | R X Y Z L 0 0 V`, V the VDP1 bit above (the hook strips it
   before the game sees the pad); bits 1-2 are never set, so a pad never reads as the helper's FFFF / FFFE.
 - MACL (checked 2026-11-24; the Bomberman 12-pad crash, patches/bomberman/NOTES.md): no hook code runs in an interrupt,
   so the hook is built without `-mhitachi`. Its entries are reached only through the literals mkfm.py patches, loaded
   in the main loop (0x06020094), select and mode code, the save module and the loader; the vblank callbacks
-  0x0600C152, 0x06034BC0 and 0x0603A44C call none of them. Its two multiplies (`patch`, `hook_bup`'s stat) clobber
+  0x0600C152, 0x06034BC0 and 0x0603A44C call none of them. Its two multiplies (`patch`, `ls_bup`'s stat) clobber
   MACL across calls the game expects to keep it, but no caller reads MACL after them: 0x06020096 (main loop, no MACL
   use), 0x06034688 and 0x060346CA (`sts macl` before the call, the next `mul.l` after), 0x0603502E (likewise). The
   game has 2144 multiply -> `sts macl` windows, so hook code that ever runs from an interrupt needs `-mhitachi`.
 
-## The shared save (user decision 2026-11-23)
+## The online save (user decisions 2026-11-23, 2026-12-12)
 
-The save (BUP name FIGHTERS_MM, comment FI.MEGAMIX, 0x574 bytes, RAM image 0x0609FA00) holds the options (GAME TYPE at
-+0x15C: 0 Fighting Vipers, 1 Virtua Fighter; key config) and the unlocks. In a session every console uses the host's:
+The retail save is FIGHTERS_MM (comment FI.MEGAMIX, 0x574 bytes, RAM image 0x0609FA00): the options (GAME TYPE at +0x15C:
+0 Fighting Vipers, 1 Virtua Fighter; key config) and the unlocks. The online disc follows notes/design.md, Online saves:
 
-- Each switchboard on the disc reads its own FIGHTERS_MM straight from the internal backup RAM's blocks (bupraw.c;
-  reading only) and sends it to its helper (SAVE_PUT); the lockstep host's helper waits for it, then sends it with
-  LS_START / LS_SAVE; each seat's helper checks it (CRC-32) before its Saturn gets START; each switchboard asks for it
-  (SAVE?) before GO and leaves it at 0x06003A58 (`SAV1`, length, BupDir, data). notes/design.md has the messages.
+- Its own save: mkfm.py renames the save module's name string (0x060345E0) to FIGHTERS_ON, so the disc never reads or
+  writes FIGHTERS_MM, in a session or not.
+- Unlocked from the start: the boot loads BUP_DATA.DAT (0x538 bytes, the sector's zeros after it) into the image as the
+  fresh save before any read (0x0602EBFC from 0x06034580). mkfm.py sets four things in it: +0xA8 (the fighters, a bit
+  each; the select reads 0xFFFFFFFF as all) 07FF85FF -> FFFFFFFF, which is also the published "Enable All Characters"
+  code (0609FAA8 and 0609FAAA = FFFF); +0x102 (the options menu's rows, a bit each, ORed with 0x060F at 0x06036700)
+  060F -> FFFF, what the game's own 23-press code at 0x060368AE stores; +0x104 (the courses cleared, a bit each;
+  the 1P course list shows E-I only once they are set) 0 -> 01FF, as after all nine; +0x185-0x188 0 -> 1, the four
+  flags the course-clear (0x06044446: a course whose fighter is 33) and count checks (0x06037AF0) set. So a host with no
+  FIGHTERS_ON (shared as "none") plays unlocked on every console, and so does the disc offline; every FIGHTERS_ON
+  starts from it, so a host's own keeps its options and the unlocks. No hook bytes.
+- The host's save in a session: each switchboard reads its FIGHTERS_ON (bupraw.c, reading only) and sends it
+  (SAVE_PUT); the lockstep host's helper sends it with LS_START / LS_SAVE; each seat's helper checks it (CRC-32) before
+  its Saturn gets START; each switchboard asks for it (SAVE?) before GO and leaves it at 0x06003A58 (`SAV1`, length,
+  own, BupDir, data). notes/design.md has the messages.
 - The game's backup RAM calls (the SBL wrappers 0x06053618-0x060538CC, called from its save module 0x06034580-
-  0x060351CC) go through the hook (eight 4-byte entries into one body, `hook_bup`): in a session they see one internal
-  device holding exactly the shared save (cart devices absent, fixed free space), a write lands in the RAM copy only
-  (every console then reads back the same), and the save's date stamp is the shared one rather than each console's
-  clock. Nothing reaches the real backup RAM. Verify (0x06053838) has no caller and is left alone. Stat answers as the
-  BIOS counts (Yabause's bios.c): free bytes 58 per free block less 30, and "datanum" the blocks left after the size
-  asked about; a 0 there made the boot say "insufficient memory to save a new file" (seen once in the room run below,
-  fixed before its fights).
-- A host with no save shares "none": every console plays as on a fresh one.
+  0x060351CC) go through the hook (eight 4-byte entries into patches/common/lssave.h's `ls_bup`): in a session they
+  see one internal device holding exactly that save (cart devices absent, free space as the BIOS counts it), a write
+  lands in the RAM copy (every console then reads back the same), and the date stamp is the save's own. On the host's
+  console (own 1) a write also goes through the SBL Write wrapper to its backup RAM; every console answers 0. Verify
+  (0x06053838) has no caller and is left alone. Stat: free bytes 58 per free block less 30, and "datanum" the blocks
+  left after the size asked about; a 0 there made the boot say "insufficient memory to save a new file".
+- The game saves on leaving Options, after matches, and (by the boot code's message) when it finds no file at boot.
 
 ## Game facts (stock disc)
 
@@ -118,7 +130,7 @@ The save (BUP name FIGHTERS_MM, comment FI.MEGAMIX, 0x574 bytes, RAM image 0x060
   the real vblank count (50 fields); on a timeout 0x060147D4 reloads the sound driver from the disc within the same
   pass. By the code nothing outside sound reads what it sets (0x060E101A, 0x0606F300); not exercised.
 - Backup RAM: SBL BUP 1.21; the game's directory entry is built at 0x06094AE0, its write request at 0x06094B40; it
-  saves on leaving Options and after matches.
+  saves on leaving Options and after matches. The save image has no checksum: the read lands on it whole.
 - SGL's vblank-in handler counts every field at gbr+34 (0x060608A4); slSynch waits gbr+18 fields per frame (1 in a
   fight, 2 in menus and select). The game tests bits of that count for blinking and pacing: the title (0x060201FE),
   mode select (0x06038xxx), character select (0x0602A1CE-0x0602D2FA), and more. In character select a confirmed pick
@@ -290,7 +302,8 @@ power cycle, no UART access. CKCHG352 with a call up: Open, below.
   agree; read as SGL's double-buffered VDP work, swapped by vblanks during the hold, not localised further.
 - The desync hash is weak in menus (slRandom is not drawn there). A state hash over the game's fight structures would
   catch more; their addresses are not mapped yet.
-- Unlocks: shared with the rest of the save, but not shown on the bench (no save with unlocks was made); the options are.
+- Unlocks: the unlocked default (above) is not yet run on the bench: test_hook's save tests, and the hidden fighters
+  at character select.
 - Real Saturn: not run. A real NetLink keeps its pads and UART polled from the main loop only; loads (character and
   stage) send nothing for seconds, which the helper tolerates.
 - CKCHG352 with the call up (the boot, ~1 s after GO): the SMPC manual resets VDP1, VDP2, SCU and SCSP and lists no

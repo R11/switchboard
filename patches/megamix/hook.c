@@ -21,7 +21,6 @@
 
 #define LS_SEATS PLAYERS
 #define LS_PADW  2
-#define LS_NO_GUARD                 /* no room for Aether's return: a RESET or lost call is SMPC SYSRES */
 #ifdef HARNESS
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in IP code nothing runs after boot */
 #define LS_PADLOG
@@ -131,104 +130,25 @@ static void disarm(void)
     patch(1);
 }
 
-/* The shared save (a lockstep session): the switchboard leaves the host's save here, and the game's backup RAM
-   calls see one internal device holding exactly it. Nothing reaches the real backup RAM. */
-#define SAVE_MAGIC 0x53415631       /* "SAV1" */
-#define SAVE_MAX   0x574
-struct shared_save {
-    unsigned long magic;
-    unsigned short len, pad;        /* len 0: the host has no save */
-    unsigned char dir[36];          /* SBL BupDir: name 12, comment 11, language, date, datasize, blocksize */
-    unsigned char data[SAVE_MAX];
-};
-#define SAVE ((struct shared_save *)0x06003A58)      /* ends at the mailbox */
-#define BUP_NON 1
-#define BUP_NOT_FOUND 5
+/* The session's save (patches/common/lssave.h): the switchboard leaves the host's here, ending at the mailbox. */
 typedef long (*bup4)(long, long, long, long);
 /* SBL's BUP wrappers, in the order of the hook_bup_* entries below */
-enum { B_SELPART, B_FORMAT, B_STAT, B_WRITE, B_READ, B_DELETE, B_DIR, B_SETDATE };
 static const unsigned long bup_sbl[8] = {
     0x06053618, 0x06053660, 0x060536A0, 0x060536F0, 0x06053748, 0x06053798, 0x060537E0, 0x060538CC,
 };
+#define LS_SAVE_AT   0x06003A58
+#define LS_SAVE_MAX  0x574
+#define LS_SAVE_ON() (S.seats && LS_SAVE->magic == LS_SAVE_MAGIC)
+#define LS_SAVE_REAL(op, a, b, c, d) ((bup4)bup_sbl[op])(a, b, c, d)
+#define LS_B_STAT    2
+#define LS_B_WRITE   3
+#define LS_B_READ    4
+#define LS_B_DELETE  5
+#define LS_B_DIR     6
+#define LS_B_SETDATE 7
+#include "lssave.h"
 
-static int named(const unsigned char *want)
-{
-    int i;
-
-    if (!SAVE->len)
-        return 0;
-    for (i = 0; i < 11 && want[i]; i++)
-        if (want[i] != SAVE->dir[i])
-            return 0;
-    return 1;
-}
-
-static void copy(volatile unsigned char *d, const volatile unsigned char *s, int n)
-{
-    while (n--)
-        *d++ = *s++;
-}
-
-static unsigned long blocks(unsigned long size)      /* no divide: libgcc's would not fit */
-{
-    unsigned long n = 1;
-
-    for (size += 36; size > 30; size -= 60)
-        n++;
-    return n;
-}
-
-/* Every hook_bup_* entry, with its SBL wrapper's own arguments (a: the device, but for setdate). A write in a session
-   lands in the shared copy only: every console then reads back the same bytes. */
-long hook_bup(long a, long b, long c, long d, long op)
-{
-    unsigned long *tb = (unsigned long *)c, size, free;
-    const unsigned char *dir = (const unsigned char *)b, *date = SAVE->dir + 24;
-
-    if (!S.seats || SAVE->magic != SAVE_MAGIC)
-        return ((bup4)bup_sbl[op])(a, b, c, d);
-    if (op == B_SETDATE)                    /* the save's date stamp: the shared save's own, not this console's clock */
-        return (unsigned long)date[0] << 24 | (unsigned long)date[1] << 16 | date[2] << 8 | date[3];
-    if (a)
-        return BUP_NON;
-    switch (op) {
-    case B_STAT:
-        free = 0x1FE - (SAVE->len ? blocks(SAVE->len) : 0);
-        tb[0] = 0x8000;
-        tb[1] = 0x200;
-        tb[2] = 0x40;
-        tb[3] = 58 * free - 30;             /* free bytes and the blocks left after `size`, as the BIOS counts */
-        tb[4] = free;
-        tb[5] = tb[3] > (unsigned long)b ? (tb[3] - b) >> 6 : 0;
-        break;
-    case B_WRITE:
-        size = (unsigned long)dir[28] << 24 | (unsigned long)dir[29] << 16 | dir[30] << 8 | dir[31];
-        if (size > SAVE_MAX)
-            return 4;
-        copy(SAVE->dir, dir, 36);
-        copy(SAVE->data, (const unsigned char *)c, (int)size);
-        SAVE->len = (unsigned short)size;
-        break;
-    case B_READ:
-    case B_DELETE:
-    case B_DIR:
-        if (!named(dir))
-            return op == B_DIR ? 0 : BUP_NOT_FOUND;
-        if (op == B_READ)
-            copy((unsigned char *)c, SAVE->data, SAVE->len);
-        else if (op == B_DELETE)
-            SAVE->len = 0;
-        else if (c < 1)
-            return -1;
-        else {
-            copy((unsigned char *)d, SAVE->dir, 36);
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* mkfm.py points the save module's SBL calls here: each entry passes its index to hook_bup as a fifth argument. */
+/* mkfm.py points the save module's SBL calls here: each entry passes its index to ls_bup as a fifth argument. */
 __asm__(".text\n"
         ".global _hook_bup_selpart\n.global _hook_bup_format\n.global _hook_bup_stat\n.global _hook_bup_write\n"
         ".global _hook_bup_read\n.global _hook_bup_delete\n.global _hook_bup_dir\n.global _hook_bup_setdate\n"
@@ -242,7 +162,7 @@ __asm__(".text\n"
         "_hook_bup_setdate:\n  mov #7,r0\n"
         "1:\n  sts.l pr,@-r15\n  mov.l r0,@-r15\n  mov.l 2f,r0\n  jsr @r0\n  nop\n"
         "  add #4,r15\n  lds.l @r15+,pr\n  rts\n  nop\n"
-        "  .align 2\n2: .long _hook_bup\n");
+        "  .align 2\n2: .long _ls_bup\n");
 
 /* In place of the main loop's pad update 0x0602F168 (literal 0x06020124), once per main-loop pass. */
 void hook_pad(void)

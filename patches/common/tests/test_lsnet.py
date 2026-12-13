@@ -463,9 +463,10 @@ class TransportSlot(unittest.TestCase):
 
 class Sysres(unittest.TestCase):
     """ls_sysres (sysres_host.c): with Aether's guard installed (0x0600026C = 0x060003C0) HIRQ DCHG is cleared and the
-    console jumps to the guard; otherwise, or with LS_NO_GUARD, it is SMPC SYSRES as before."""
+    console jumps to the guard; otherwise, or with LS_NO_GUARD, it is SMPC SYSRES, sent again until the console resets."""
 
-    SYSRES = ["r8 20100063"] * 3 + ["w8 20100063 01", "w8 2010001f 0d"]
+    SYSRES = ["r8 20100063"] * 3 + ["w8 20100063 01", "w8 2010001f 0d"] + ["r8 20100063", "w8 20100063 01",
+                                                                            "w8 2010001f 0d"]
     GUARD = ["r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"]
 
     @classmethod
@@ -486,7 +487,7 @@ class Sysres(unittest.TestCase):
 
     def lines(self, word, flag="", home="sealed"):
         out = subprocess.run([self.exe[flag], "%08x" % word, home], stdout=subprocess.PIPE, universal_newlines=True,
-                             check=True).stdout
+                             check=True, timeout=10).stdout
         return out.strip().split("\n")
 
     def diag(self, word, home="sealed"):
