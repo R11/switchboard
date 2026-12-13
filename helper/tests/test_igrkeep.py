@@ -125,12 +125,13 @@ class Wiring(unittest.TestCase):
     def test_the_switchboard_keeps_the_stub_first_and_every_launch_asks_for_the_read_cell(self):
         main = self.src("main.c")
         body = main[main.index("int main(void)\n{"):]
-        self.assertEqual(body.split("\n")[2].strip().split(";")[0], "(void)igr_keep()")
+        first = [x.strip().split(";")[0] for x in body.split("\n")[2:4]]
+        self.assertEqual(first, ["disc_ids()", "(void)igr_keep()"])     # disc_ids only reads, before .data changes
         launch = self.src("xos_launch.c")
         self.assertIn("    U32(IP_HOOK) = igr_read_vector(FLD_ADDR);\n    if (p->local_game) igr_diag_launch();", launch)
         hello = main[main.index("static bool helper_hello(void)"):]
         hello = hello[:hello.index("\n}\n")]
-        self.assertLess(hello.index("sbc_hello_as("), hello.index("igr_diag_keep_line(line, IGR_FRONT)"))
+        self.assertLess(hello.index("hello_here(name)"), hello.index("igr_diag_keep_line(line, IGR_FRONT)"))
         self.assertNotIn("U32(IP_HOOK) = FLD_ADDR", launch)
 
 
