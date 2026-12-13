@@ -1,8 +1,10 @@
-# WarCraft II (USA): two players online from the XBAND build RC2
+# WarCraft II (USA): two players online, on the Redump image
 
-Two consoles, one player each. Made from the **WarCraft II XBAND build RC2** (Track 1 md5
-`5c03a0c3748e338d2cadc5173dd3dbe6`), Aether's port of it to this repository's lockstep wire at the helper's transport
-width (`LS_TRANSPORT`, 12-byte slots; `patches/common/lsnet.h`, `hook.mk`). Disc: SBWC2.
+Two consoles, one player each; the room's host is DIAL (seat 1), the other console WAIT. Made from the Redump image
+**WarCraft II - The Dark Saga (USA)** (Track 1 md5 `634edb3622c00b75f55bbcf8d377420e`) and **LikeAGFeld's WarCraft II
+XBAND port RC2** of it (xbandpatcher `ba6dc0b`, build id 0x5743320A; Track 1 md5 `5c03a0c3748e338d2cadc5173dd3dbe6`),
+moved onto this repository's lockstep wire at the helper's transport width (`LS_TRANSPORT`, 12-byte slots;
+`patches/common/lsnet.h`, `hook.mk`). Disc: SBWC2; players see "WarCraft II (Aether)".
 
 ## Build
 
@@ -10,17 +12,26 @@ width (`LS_TRANSPORT`, 12-byte slots; `patches/common/lsnet.h`, `hook.mk`). Disc
 ./build.sh                                        # build/hook.bin: the library image (hook.c, hook.ld)
 /usr/bin/python3 -m unittest -v test_wc2          # the logic against the helper's own code (host cc)
 /usr/bin/python3 prove_fail.py                    # every mutation of the logic fails a case
-python3 ../../mkonline.py SBWC2 "RC2.cue" OUT     # mkwc2.py, then mkdisc.py --mailbox 002E5DBC
-WC2_CUE="RC2.cue" WC2_DISC="OUT/online/SBWC2/SBWC2.cue" /usr/bin/python3 -m unittest -v test_wc2   # + layout
+python3 ../../mkonline.py SBWC2 "Redump.cue" OUT --rc2 "RC2.cue"   # mkwc2.py, then mkdisc.py --zero-unread
+WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" WC2_DISC="OUT/online/SBWC2/SBWC2.cue" /usr/bin/python3 -m unittest -v test_wc2
+WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" /usr/bin/python3 prove_fail.py          # + mkwc2/mkonline mutations
 ```
 
-The input is RC2 itself, not the retail disc: its XBAND files, layout and stub are already on it, so no `lib/` files.
-`mkwc2.py` refuses any Track 1 but RC2's, checks /RALLY/0's md5, stub words, copy and zero tables and the library
-segment's md5 before changing anything, and changes only /RALLY/0 (the library segment and one zero-table entry, same
-size) and GAMEINFO (title `WARCRAFT II 2P`, text). The match id is mkdisc's CRC over GAMEINFO, the IP, GAMEINFO's
+RC2 (build-side only, never a player's input; the feed's source is the Redump Track 1): in xbandpatcher at `ba6dc0b`,
+`python -m xbp build games/warcraft2.yaml --orig "<Redump> (Track 1).bin" --out OUT` (template/ from the working tree,
+Docker for the glue) gives Track 1 `5c03a0c3...` byte for byte.
+
+`mkwc2.py` refuses any Track 1 but the Redump one and any RC2 but `5c03a0c3...`, checks that RC2's copy of the system
+IP is the Redump one, then /RALLY/0's md5, stub words, copy and zero tables and the library segment's md5, and changes
+only /RALLY/0 (the library segment and one zero-table entry, same size), GAMEINFO (title `WARCRAFT II 2P`, text) and
+the system IP: the Redump one (area `U`, maker `SEGA TP T-50`) with two words at LOADER 0x00280000, the first read
+(0xF0) and the AIP's jump literal (0xE28: the AIP is `mov.l (0xE28),r1; jmp @r1`, not a jump through 0xF0 as Winter
+Heat's). The audio track is the player's. mkdisc.py `--zero-unread` zeroes XBAND.DAT, DRAMDB.BIN and the old XBAND.BIN
+past the switchboard, so the built Track 1 carries no Sega library data the Redump one lacks but what the disc reads
+(LOADER, FLD_KNL.BIN, RALLY_IP.BIN, GAMEINFO/XBLIBNET.BIN). The match id is mkdisc's CRC over GAMEINFO, the IP, GAMEINFO's
 XBLIBNET.BIN and /RALLY/0, which holds the library, so it changes with every library build. The helper takes the disc
 by its title, `ROOM_GAMES` `("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT, 6)`; the relay disc WARCRAFT II XBAND keeps
-the default.
+the default. The system IP is not in the match id: 0B92CDD7 with RC2's IP and with the Redump one (hook.bin 499c97e5).
 
 ## What changes: the library, not the game
 
@@ -99,13 +110,40 @@ helper waits at most LS_STOP_S, 8 s, for the stop frame) for the helper's RESET,
   fields (12,777 exchanges each, no halt, 0 UART overruns, 0 lost slots), play to the map on both, the glue's quit
   both ways (both consoles reset and back in the room), a line drop (the survivor reset 58-60 fields later). The lsnet
   library and the A+B+C+Start leave have not been run on the rig.
+- Layout against the Redump image (`test_wc2.Layout`, `Inputs`): the system IP is the Redump one but for the two words,
+  every sector 0-15 with good EDC/ECC; `mkaether.unread_added(Redump, built)` is empty; the audio track is the Redump
+  one; mkwc2 refuses RC2 as the source and the Redump image as RC2. `Online`: mkonline's SBWC2 takes the Redump md5 and
+  `--rc2`, and gets `--zero-unread`. `prove_fail.py` breaks each of those rules once.
+- Mednafen 1.32.1, `ss.cart none`: the built disc boots through the Redump IP and LOADER to the switchboard's
+  Online screen.
 - Real hardware: not run.
+
+## Port gates (Mednafen, the Redump image booted alone, no session)
+
+- **Clock:** 352 wide (TVMD 0x8011, 28 MHz clock) at 20, 45, 90 and 110 s after power on (loading, loading, intro
+  movie, title); a match not measured. The return needs `SYS_CHGSYSCK(0)`: Aether's LAUNCHER `ret_clock` does it.
+- **Intro vs no-show:** RC2's glue opens the session at the intro hook (the dispatcher's mode-8 call, after 2.BIN's
+  load); the intro and the language screen never run online. Booted alone the language screen shows by 60 s after
+  power on (Sega logo at 10 s, loading to at least 45 s): under `LS_NO_SHOW_S` (90 s) with the BIOS logo included.
+- **Return:** through Aether's guard (no `LS_NO_GUARD`); else SYSRES.
+- **CD at the return:** streaming is possible: the drive is playing Track 1 (status 3) during the intro movie and the
+  title; Aether's return stops it (`rl_cd_stop`). Not measured at a return.
+- **Delay:** the room's (6, `ROOM_GAMES`); none fixed. Not measured on a line.
+- **Both consoles return on every exit** (A+B+C+Start on either, the glue's quit from End Scenario or the Rematch
+  prompt, the other console gone): `Leave` and the session cases on the host; not run on the rig on this build.
 
 ## Open
 
-- Real hardware and the rig on this build. Latency on a real line is unmeasured (LIB_Q is 8 exchanges, 16 fields).
+- Real hardware, MiSTer and the rig on this build: two consoles, returns as host and guest. Latency on a real line is
+  unmeasured (LIB_Q is 8 exchanges, 16 fields). The clock and CD state in a match and at a real return.
+- Card Manager "Make Aether Online discs" on the Redump image (and a TOSEC image normalised to it) against the feed's
+  target md5.
 
 ## Credits
 
-The WarCraft II XBAND build RC2 (its glue and game logic, unchanged here); Aether: this library. R11: the switchboard,
-the lockstep wire and the hook pattern.
+LikeAGFeld: the WarCraft II XBAND port RC2 (its glue and game logic, carried byte for byte) and all its customisations
+(Rematch/Quit with sync text, the post-match keepalive, the desync fixes, Hold ignored online, replicated deselects,
+the end-of-match check, the stats screen's 20 s auto-close, a pulled pad not pausing one side, postgap 150, mouse,
+3D Control Pad analog, keyboard and mouse on a 6P tap or in any port, Opponents hidden, the Game speed slider and
+WAIT's Select Scenario/Start Game disabled online). Aether: this library. R11: the switchboard, the lockstep wire,
+lsnet.h, hook.mk, mkdisc, mkonline and the hook pattern.

@@ -29,7 +29,7 @@ notice and licence (below); `satboot.c` is the owner's own code and is marked MI
 | `aether/` | Aether's front end (`FRONT=aether`), from Aether's `online/front`: BSD-3-Clause, Aether's notice |
 | `aether/aether_mark.c` | generated; its glyphs are drawn from Montserrat and Noto Sans JP, SIL Open Font License 1.1, see [`aether/OFL.txt`](../aether/OFL.txt) |
 | `patches/*/hook.c`, `patches/*/mk*.py` | ours; they patch each game's code at fixed addresses in your image |
-| `patches/warcraft-ii/` | Aether's XBAND library for the WarCraft II XBAND build RC2 (BSD-3-Clause, Aether's notice); RC2 is an md5-checked input, never in this repository |
+| `patches/warcraft-ii/` | Aether's XBAND library for LikeAGFeld's WarCraft II XBAND port RC2 (BSD-3-Clause, Aether's notice); the disc's input is the retail Redump image, RC2 (built from it) an md5-checked build-side input, never in this repository |
 | `patches/keriotosse/ker_logic.h`, `ker_cdda.h`, `ker_abi.h` | xbandpatcher's Keriotosse port (`glue/ports/keriotosse/`, the same names); BSD-3-Clause, Aether's notice |
 | `patches/keriotosse/keriotosse.h` | xbandpatcher's `glue/ports/keriotosse/keriotosse.h`, trimmed; BSD-3-Clause, Aether's notice |
 | `patches/keriotosse/ker_patches.h`, `ker_asm.S` | xbandpatcher's `glue/ports/keriotosse/` files of those names with K10a's atan2 fix and K11's GAME5 fix; BSD-3-Clause, Aether's notice |
