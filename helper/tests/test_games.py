@@ -6,6 +6,7 @@ import importlib.util
 import os
 import shutil
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -119,6 +120,23 @@ class ReadDisc(unittest.TestCase):
         bad = make_disc(os.path.join(self.dir, "bad"), "B", OTHER, "BAD", mailbox=0x06003FFC, save=b"FIGHTERS_ON",
                         default=b"d" * 40, default_len=44)
         self.assertIsNone(sb.read_disc(bad))                                    # a default length that is not its own
+
+    def test_mkdisc_writes_the_tail_both_readers_measure(self):
+        sys.path.insert(0, REPO)
+        import mkdisc
+        size = struct.calcsize(PAYLOAD_FMT)
+        for n in (None, 36, 37, 39, 36 + 0x574):
+            d = None if n is None else mkdisc.bup_dir("FIGHTERS_ON", "FI.MEGAMIX", bytes(n - 36)) + bytes(n - 36)
+            tail = mkdisc.save_tail("FIGHTERS_ON:06003A58:574", d)
+            head = struct.pack(PAYLOAD_FMT, b"FDP5" if d else b"FDP4", 0, 1, 0, 0, 0, b"", b"", b"", b"", b"", 0, 0, 0)
+            blob = head + struct.pack(">I", 0x06003FFC) + tail
+            self.assertEqual(len(tail) % 4, 0)
+            self.assertEqual(sb.payload_extra(blob, size), 4 + len(tail), n)
+            self.assertEqual(mkdisc.payload_extra(blob, size), 4 + len(tail), n)
+        with self.assertRaises(SystemExit):
+            mkdisc.save_tail("FIGHTERS_ON:06003A58:574", mkdisc.bup_dir("FIGHTERS_MM", "", b"x") + b"x")
+        with self.assertRaises(SystemExit):
+            mkdisc.save_tail("FIGHTERS_ON:06003A58:4", mkdisc.bup_dir("FIGHTERS_ON", "", b"12345") + b"12345")
 
     def test_not_a_switchboard_disc(self):
         self.assertIsNone(sb.read_disc(make_disc(os.path.join(self.dir, "a"), "X", payload=False)))
