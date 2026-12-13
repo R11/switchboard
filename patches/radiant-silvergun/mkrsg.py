@@ -23,9 +23,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE.parent / "bomberman"))
 sys.path.insert(0, str(HERE.parent / "guardian-heroes"))
+sys.path.insert(0, str(HERE.parent / "common"))
 from mkdisc import SECTOR, USER, Track, find, link_or_copy, mode1_sector, parse_cue, records  # noqa: E402
 from mkbomb import symbols  # noqa: E402
 from mkgh import LIB, LIB_MD5, dir_record, iso_key, path_table  # noqa: E402
+import onlinesave  # noqa: E402
 
 IP_BASE = 0x06002000
 IP_SIZE = 0x2000                  # RSIP.BIN: the stock header's 0x1000 becomes 0x2000
@@ -43,6 +45,8 @@ POSTGAP = 150
 GAME_DIR, INFO_DIR = "RSG", "RSGINFO"
 GAME_ID = 0x00525301
 TITLE = "RADIANT SILVERGUN"
+SAVE_NAME, RETAIL_SAVE = b"RADIANT_ON", b"RADIANT_S_G"
+SAVE_NAME_AT = 0x06015C38                   # 0BIOS's BUP name: the save's BupDir and its Verify
 
 
 def main():
@@ -70,6 +74,11 @@ def main():
         raise SystemExit("0BIOS.BIN is not the T-32902G V1.002 one this patch was written for")
     if brec[3] > 0x13200:
         raise SystemExit("0BIOS.BIN is larger than hook.c FLD_SIZE")
+    bios = bytearray(t1.extent(*brec[2:4]))
+    onlinesave.rename(bios, SAVE_NAME_AT - BIOS_BASE, RETAIL_SAVE, SAVE_NAME)
+    bios_md5 = hashlib.md5(bios).hexdigest()
+    k = (SAVE_NAME_AT - BIOS_BASE) // USER
+    t1.write_user(brec[2] + k, bytes(bios[k * USER:(k + 1) * USER]))
     if mode1_sector(16, t1.user(16)) != bytes(t1.data[16 * SECTOR:17 * SECTOR]):
         raise SystemExit("EDC/ECC rebuild does not reproduce the original sector; refusing")
 
@@ -126,17 +135,19 @@ def main():
     for off, s in ((0xC8, "RSIP.BIN"), (0xD8, "XBLIBNET.BIN"), (0xE8, "XBLIBNET.BIN")):
         info[off:off + 16] = s.encode().ljust(16, b"\x00")
 
-    # every extent on the disc, the subdirectories' files included: new sectors go after the last one
+    # every extent in Track 01, the subdirectories' files included: new sectors go after the last one (the *.CDA
+    # entries point into the audio tracks)
+    old_end = len(t1.data) // SECTOR
+
     def extents(lba, size, seen):
         for r in records(t1, lba, size):
-            if r[1] in (".", ".."):
+            if r[1] in (".", "..") or r[2] >= old_end:
                 continue
             yield r[2] + max(1, -(-r[3] // USER))
             if r[4] and r[2] not in seen:
                 seen.add(r[2])
                 yield from extents(r[2], r[3], seen)
     last = max(extents(root_lba, root_size, set()))
-    old_end = len(t1.data) // SECTOR
     if any(any(t1.user(n)) for n in range(last, old_end)):
         raise SystemExit("sectors after the last file are not empty")
     nxt = [last]
@@ -234,7 +245,7 @@ def main():
     assert first[1] == "0" and check.extent(*first[2:4]) == blobs["LOADER.BIN"], "verify failed (LOADER first)"
     g = find(check, *croot, GAME_DIR)
     assert next(r for r in records(check, g[2], g[3]) if r[1] not in (".", ".."))[1] == BIOS_FILE
-    assert hashlib.md5(check.extent(*find(check, g[2], g[3], BIOS_FILE)[2:4])).hexdigest() == BIOS_MD5
+    assert hashlib.md5(check.extent(*find(check, g[2], g[3], BIOS_FILE)[2:4])).hexdigest() == bios_md5
     ss = find(check, g[2], g[3], "SS")
     assert [r[2] for r in records(check, ss[2], ss[3]) if r[1] == ".."] == [g[2]], "verify failed (SS/..)"
     assert check.extent(*find(check, *croot, "RSIP.BIN")[2:4]) == bytes(rsip), "verify failed (RSIP.BIN)"
