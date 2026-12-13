@@ -66,7 +66,7 @@ static uint32_t g_session_seed;
 static char     g_save_name[12];
 static uint32_t g_save_addr;
 static uint16_t g_save_max;
-static uint8_t  g_save[BUPRAW_DIR + 0x1000];
+static uint8_t  g_save[BUPRAW_DIR + 0x1600];      /* Battle Garegga's is 0x14D0 */
 static int      g_save_len = -1;
 static bool     g_save_own;
 static const uint8_t* g_save_def;

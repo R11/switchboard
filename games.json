@@ -263,6 +263,54 @@
       "track01_md5_aether": "0661d6cdf6c18ed8ca62439b41c559a9"
     },
     {
+      "disc": "SBBATS",
+      "match_id": "402C9A54",
+      "name": "Batsugun 2P (Japan)",
+      "disc_title": "BATSUGUN 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Batsugun (Japan), Redump",
+        "track01_md5": "f926cebcc89bc05f85133987c2dde2da"
+      },
+      "track01_md5": "53050fe7deb41c21619f67e0dab32a51",
+      "track01_md5_aether": null
+    },
+    {
+      "disc": "SBGAREG",
+      "match_id": "3E7A892F",
+      "name": "Battle Garegga 2P (Japan)",
+      "disc_title": "BATTLE GAREGGA 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Battle Garegga (Japan), Redump",
+        "track01_md5": "b0c6d96fe425ac8468f9ea0eff44143d"
+      },
+      "track01_md5": "a755ca5fb2984ba1a94a0757023fab64",
+      "track01_md5_aether": null
+    },
+    {
+      "disc": "SBGFORCE",
+      "match_id": "0630E1E1",
+      "name": "Guardian Force 2P (Japan)",
+      "disc_title": "GUARDIAN FORCE 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Guardian Force (Japan), Redump",
+        "track01_md5": "bcfc800d2697f324f4092d0f3c0b1286"
+      },
+      "track01_md5": "8d2c3e3d5d47cfb8d2f84c5cc396bedc",
+      "track01_md5_aether": null
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
