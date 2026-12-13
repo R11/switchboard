@@ -4,7 +4,7 @@
 rig/botround.py bots behind --line (rig/hookbot.py) on realsat's local matchmaker. SAT1 hosts; the game's driver plays
 every Beetle console; after --secs the --mixed seats move to --line2 for --secs2.
 
-  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|bats|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]
+  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|bats|bgg|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]
                                  [--players 2] [--bots 5] [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60]
                                  [--secs 600] [--secs2 480] [--helper PY] [--media DIR] [--bup1 FILE --bup2 FILE ...]
   /usr/bin/python3 rig/lsroom.py report OUT [--sid SID]
@@ -51,6 +51,7 @@ GAMES = {
     "dh": dict(disc="SBDHL", title="DIE HARD ARCADE 2P", hook=dh2.HOOK_S, bots="idle"),
     "fm": dict(disc="SBMEGA", title="FIGHTERS MEGAMIX", hook="megamix", bots="idle"),
     "bats": dict(disc="SBBATS", title="BATSUGUN 2P", hook="batsugun", bots="idle"),
+    "bgg": dict(disc="SBGAREG", title="BATTLE GAREGGA 2P", hook="battle-garegga", bots="idle"),
     "gh-story": dict(disc="SBGH", title="GUARDIAN HEROES", hook="guardian-heroes", bots="idle"),
     "gh-versus": dict(disc="SBGH", title="GUARDIAN HEROES", hook="guardian-heroes", bots="idle"),
     "bomb-story": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
@@ -178,7 +179,7 @@ def drive(out, a, g, stop):
         t = threading.Thread(target=bomb_play, args=(out, a, g, [Ctl(p) for p in ports], stop), daemon=True)
         t.start()
         ts.append(t)
-    elif a.game in ("dt", "wh", "dh", "bats"):
+    elif a.game in ("dt", "wh", "dh", "bats", "bgg"):
         ctls = [Ctl(p) for p in ports]
 
         class A:

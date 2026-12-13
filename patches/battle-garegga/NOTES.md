@@ -88,6 +88,26 @@ it (BGM_*.DA, BGM_*.ADA) move with the audio tracks. GRIP.BIN is the IP grown to
 - Check: the waits since arming, a sum over the pool's 128 read bytes, a sum over 0x060B0000-0x060B1FFF.
 - Sizes: image 3336 of 3576 bytes (HARNESS 3384; the body 3284 of it), bss 212 of 1536.
 
+### Tests
+
+- test_bgg.py Logic (host cc): every record (ids 02, 16, FF, E1, 00) reaches the game as 0x0601CB00 makes it (3,000
+  random plus the extremes; BGG_ALL=1 all 65,536), none goes up as FFFF/FFFE or with bits 0-2 set; each step's packet
+  decodes in the helper's LsUpParser to its run and pad; 200 bundles from the helper's encoder come out as both game
+  pads; the check tells its parts apart; the pool equals a model written from these notes for five seeds, one stir
+  moves at most one byte, seeds differ; the save with its data apart: a Write before the boot Read lands in the data,
+  the Read serves the staged data and lets it go, later Writes keep the header and only the host's calls the real
+  Write.
+- test_bgg.py Source: the entries, hook_rec (order, fallback, analog flag), the step's order, a lost call disarms,
+  arming's resets, the three session patches against mkbgg.py, the save letting go after Read, hook_boot keeping the
+  data and the body, hook_entry's copy, purge and jump, the save and body addresses across hook.c, hook.ld, mkbgg.py
+  and mkonline.py.
+- test_bgg.py Disc (retail image, run here): the 32 BGM records keep their offset into their audio track, GR/ is the
+  stock tree and the path table lists it, 00GR.BIN differs only at the 7 literals, the save name and the 4 unlock words,
+  the patched game's fresh image is unlocked and passes the game's sums, both IPs carry the image and the jmp, the
+  audio files are the source's.
+- prove_fail.py: 48 mutations (bgg_logic.h, lssave.h's apart-data path, hook.c, hook.ld), 0 survived.
+- test_hook.py (Beetle, rig/lsharness.py game `bgg`) and rig/lsroom.py `--game bgg`: written, not run.
+
 ## Game facts (stock disc)
 
 - **Boot.** IP size 0x1180 (IP+0xE0), first read 0x06004000. After the AIP the IP runs its own code (VDP1 list at
@@ -253,10 +273,14 @@ Mac Beetle rig (no cart, `beetle_saturn_cart` none), then the MiSTer. Each step 
    the layer copy's rows (the reason the body moved).
 3. **The shim, no session.** The plain disc's attract demo and a scripted stage: screenshots equal to the stock disc's
    at the same fields.
-4. **test_hook.py** (`BGG_CUE=... /usr/bin/python3 -m unittest -v test_hook`): fast line, slow line, waits, the
-   two-console A/B (BGG_LOGIC equal at every one of 6000 runs, one console with cache data_only and 40% jitter),
-   A+B+C+Start (0x0601A860 stays 0), the pool equal on both consoles, the four save cases. A difference: `--dump-at`
-   the first differing run, name the writer before adding a range to BGG_NOISE.
+4. **test_hook.py** (`HARNESS=1 ./build.sh && ./build.sh && BGG_CUE=... /usr/bin/python3 -m unittest -v
+   test_hook`): fast line, slow line, waits, the two-console A/B (BGG_LOGIC, the pool inside it, equal at every one of
+   6000 runs, one console with cache data_only and 40% jitter), the session patches in place (0x0601BAF4 0009,
+   0x0602A100 hook_one, 0x0601C6E4 hook_nop), the body intact after a stage, A+B+C+Start (0x0601A860 stays 0), and the
+   save cases: a host with no save boots the image mkbgg.fresh_image() predicts (the game's own code as the referent),
+   unlocked, and writes it as GAREGGA_ON; every console reads the host's 5,328 bytes; a guest's backup RAM unchanged;
+   offline the retail file untouched. A difference: `--dump-at` the first differing run, name the writer before adding
+   a range to BGG_NOISE.
 5. **Longer A/B** over a stage clear, a boss, game over with name entry, SCORE ATTACK, screen mode ARCADE (tate), and
    with WAIT CONTROL on in the host's save (the burner never runs).
 6. **P2 and credits**: seat 2 joins mid-stage; whether the attract demo starts while a seat waits at the title.

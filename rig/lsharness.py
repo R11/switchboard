@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """One console's lockstep session in Beetle, in process, for the 2-byte-pad hooks (Guardian Heroes, Fighters Megamix,
-Die Hard Arcade, Death Tank Zwei, Winter Heat, Batsugun):
+Die Hard Arcade, Death Tank Zwei, Winter Heat, Batsugun, Battle Garegga):
 a --plain disc built with the HARNESS=1 hook (a RAM mailbox at 0x06002800 in place of the UART), the helper's own host
 relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); the other
 seats are bots (Death Tank: --seats, 2-7).
 
-  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|bats PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
+  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|bats|bgg PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
                                                                   [--window 2] [--rare] [--save FILE]
 
 --jitter: the fraction of fields the Saturn is sent nothing; --window: the helper's queue for it (a small one makes it
@@ -39,6 +39,8 @@ GAMES = {
                save=0x002FC000),
     "bats": dict(dir="batsugun", hook_base=0x06003200, mailbox=0x06003FF8, boot=("start",), mk="mkbats.py",
                  save=0x002FC000),
+    "bgg": dict(dir="battle-garegga", hook_base=0x06003200, mailbox=0x06003FF8, boot=("start",), mk="mkbgg.py",
+                save=0x002FC000),     # hook_base: the image; the body runs from 0x002FE000
 }
 
 
@@ -159,7 +161,35 @@ def bats_bot(frame, seat=1):
     return bats_bits(frame, seat)
 
 
-SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "bats": (bats_local, bats_bot)}
+BGG_PERIOD = 1800
+
+
+def bgg_bits(run, seat):
+    """Battle Garegga, both seats by run (2-byte pad): seat 1 Start at the title, Start on GAME START, A on a plane;
+    seat 2 joins with Start and picks with A; both again every period (a continue or a new game); between, each ship
+    moves its own way, fires (A, every other run) and bombs (B) now and then."""
+    k = run % BGG_PERIOD
+    if not seat and (k in range(200, 204) or k in range(400, 404)) or seat and k in range(650, 654):
+        return 0x0800
+    if not seat and k in range(600, 604) or seat and k in range(800, 804):
+        return 0x0400
+    if k < 900:
+        return 0
+    d = (0x1000, 0x8000, 0, 0x2000, 0x4000, 0)[((run + 97 * seat) // (20 + 7 * seat)) % 6]
+    return d | (0x0400 if (run + seat) & 1 else 0) | (0x0100 if (k + 50 * seat) % 400 < 2 else 0)
+
+
+def bgg_local(run):
+    v = bgg_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def bgg_bot(frame, seat=1):
+    return bgg_bits(frame, seat)
+
+
+SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "bats": (bats_local, bats_bot),
+           "bgg": (bgg_local, bgg_bot)}
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
 DH_LOGIC = ((0x06094000, 0x060AB000), (0x060CB970, 0x060F8000))
@@ -182,8 +212,14 @@ WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
 # and sound state, the VDP1 mode copies.
 BATS_LOGIC = ((0x060B0000, 0x060B7000), (0x06020B90, 0x06020E00))
 BATS_NOISE = ((0x06020B9C, 0x06020BA8), (0x06020BC8, 0x06020BCC), (0x06020C68, 0x06020C84))
+# Battle Garegga: the 68000 register file and arcade work RAM, the shell's variables (the random pool among them) and
+# the save image. BGG_NOISE is each console's own timing: the SCU mask copy and DMA-end flags, the vblank wait's armed
+# flag and spin count, GFS's work area, the CD-DA step's countdowns and the VDP1 mode copies.
+BGG_LOGIC = ((0x060A7FE0, 0x060C0000), (0x0601A840, 0x0601AF10), (0x060C6000, 0x060C74D0))
+BGG_NOISE = ((0x0601A844, 0x0601A850), (0x0601A878, 0x0601A87C), (0x0601A884, 0x0601A888), (0x060AF000, 0x060AF900),
+             (0x0601A9D4, 0x0601A9F0))
 LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE),
-         "bats": (BATS_LOGIC, BATS_NOISE)}
+         "bats": (BATS_LOGIC, BATS_NOISE), "bgg": (BGG_LOGIC, BGG_NOISE)}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
