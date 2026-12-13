@@ -263,6 +263,22 @@
       "track01_md5_aether": null
     },
     {
+      "disc": "SBGAREG",
+      "match_id": "3E7A892F",
+      "name": "Battle Garegga 2P (Japan)",
+      "disc_title": "BATTLE GAREGGA 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Battle Garegga (Japan), Redump",
+        "track01_md5": "b0c6d96fe425ac8468f9ea0eff44143d"
+      },
+      "track01_md5": "a755ca5fb2984ba1a94a0757023fab64",
+      "track01_md5_aether": null
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
