@@ -1,163 +1,174 @@
-# Three Dirty Dwarves (USA): three players online from the XBAND build val12
+# Three Dirty Dwarves (USA): three players online, from the retail disc
 
-Three consoles, one player each: console k's pad is P*k*. Aether's port of the Three Dirty Dwarves XBAND build val12
-(build_id 3DD1000C; Track 1 md5 `d90aadb743651196713b5780a5bb7639`) to this repository's lockstep: val12's hook sites,
-game addresses, pad logic (`tdd_logic.h`) and rules, with `patches/common/lsnet.h` as the transport and
-`patches/common/hook.mk` as the build. val12 is the newest 3DD gameplay build (a later disc adds only lobby-return
-wiring). Disc: SBTDD3.
+Three consoles, one player each: console k's pad is P*k*. Made from the **retail Redump image** of Three Dirty Dwarves
+(USA) (T-30401H V1.011, Track 01 md5 `14aad12cee42a5d1119cf3c8560e7d3a`) and Sega's XBAND files in `lib/`, as
+Keriotosse and Guardian Heroes are. The game logic is **LikeAGFeld's Three Dirty Dwarves XBAND port** (val10-val12:
+its hook sites, game addresses, pad logic `tdd_logic.h` and online rules), on this repository's lockstep transport
+(`patches/common/lsnet.h`, `hook.mk`). Disc: SBTDD3 ("Three Dirty Dwarves (Aether)"); val12 itself stays an XBAND
+build, not an input.
 
 ## Build
 
 ```sh
-./build.sh                                        # build/hook.bin
-/usr/bin/python3 -m unittest -v test_tdd3         # the logic and lsnet's sender against the helper's encoders (host cc)
-/usr/bin/python3 prove_fail.py                    # every mutation of the logic and of hook.c's rules fails its check
-python3 ../../mkonline.py SBTDD3 "VAL12.cue" OUT  # mk3dd.py, then mkdisc.py --mailbox 060FC0FC
-TDD3_CUE="VAL12.cue" TDD3_DISC="OUT/online/SBTDD3/SBTDD3.cue" /usr/bin/python3 -m unittest -v test_tdd3   # + layout
+./build.sh                                        # build/hook.bin (TEXT2: hook_boot in .text2)
+/usr/bin/python3 -m unittest -v test_tdd3         # logic, mk3dd.py, the user's rules (host cc)
+/usr/bin/python3 prove_fail.py                    # every mutation fails its case or test class
+python3 ../../mkonline.py SBTDD3 "Three Dirty Dwarves (USA) (RE).cue" OUT --lib LIB   # mk3dd.py, then mkdisc.py
+TDD3_CUE="Three Dirty Dwarves (USA) (RE).cue" TDD3_DISC="OUT/online/SBTDD3/SBTDD3.cue" \
+    /usr/bin/python3 -m unittest -v test_tdd3     # + the retail and built discs
 ```
 
 `DIAG=1 ./build.sh` is the bench build (op log, reason word, lsnet's dump after ~2 s held at one run); it builds into
 `build/` like the release, so run `./build.sh` again before mkonline (`test_tdd3` fails on a bench `build/hook.sym`).
-lsnet's dump sends 1 MB over the line; a stage load on Beetle took up to 126 fields, so a bench session may dump while
-another console loads.
 
-The input is val12 itself, not the retail disc: its XBAND files, layout and stub are already on it, so no `lib/` files.
-`mk3dd.py` refuses any Track 1 but val12's, checks every word it changes against val12's value, and changes only
-/RALLY/0, LOGO.OVL, DUKSEGA.BIN, STAGE2/7/10/13/14.OVL (same sizes, same extents) and the GAMEINFO title
-(`THREE DIRTY DWARVES 3P`). The match id is the CRC mkdisc takes over GAMEINFO, the IP, the library and /RALLY/0, so
-it changes with every hook build: hook.bin md5 `6f2abeefb3ce73a88951ed6bfef0ec98` (5,952 B; 6,340 B to `_hook_end` of
-14,440) gives match id **30B82B15**, Track 01 md5 `81f9ec40d0b6a5655da3da8f30dda53f` (switchboard.bin
-`a06e7c4bc2c746a1d5a020631e733c3e`). The helper takes the disc as lockstep by its title, `ROOM_GAMES`
-`("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6)`; val12's own title stays the two-seat relay disc.
+The input is the retail disc only: `mk3dd.py` refuses any other Track 01 (val12, a region-patched copy such as one
+with sectors 0-1 set to Japan, md5 `80cea1ac...`, and every other build); every track after 01 is the player's own.
+All 80,823 Track 01 sectors rebuild from their 2,048-byte user data to the Redump md5, so a TOSEC image of the same disc
+normalises to it. The 1,230 new sectors go after the last retail file (80,673) with a fresh postgap. The layout is
+Sega's H2H one, built from the retail files:
+
+- root: `0` = XBAND LOADER.BIN, FLD_KNL.BIN, TDDIP.BIN, XBMAP.BIN, GAMEINFO/{GAMEINFO.BIN, XBLIBNET.BIN},
+  XBAND/{DRAMDB.BIN, XBAND.BIN, XBAND.DAT}, TDD/;
+- TDD/ (the game directory, in the retail root's own two sectors, LBA 20): the 19 retail directories and every
+  retail file at its retail LBA (259 files) but `0BOOT.DAT`, which moves past the last file and carries the hook image
+  (.text and .data) after it. The directories keep their LBAs, so their `..` records (LBA 20) name TDD/. Seven files
+  are patched in place (same LBA, same size): LOGO.OVL, DUKSEGA.BIN, STAGE2/7/10/13/14.OVL;
+- TDDIP.BIN: the retail IP (0x2000 bytes) with `hook_boot` (.text2) at 0x06003400 in its zero tail and the AIP's jmp
+  literal IP+0xE48 (the AIP at +0xE40, `mov.l; nop; jmp @r1; nop`) on it. 0x06010000 is in the IP only there and at
+  the header's first read (+0xF0); mk3dd refuses another;
+- the boot IP (sectors 0-15), as the user's XBAND ports have it: the retail header with area JTUBKAEL, IP size
+  0x1000, first read 0x00280000, the retail security code, Sega's eight area blocks (U and T equal the retail ones)
+  and a jump to the LOADER: every region boots;
+- GAMEINFO: game id 00010004 (val12's), title `THREE DIRTY DWARVES 3P` (the helper's `ROOM_GAMES` has
+  `("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6)`), the XBAND description cleared, IP TDDIP.BIN.
+
+mkonline runs mkdisc with `--mailbox 060FC0FC --save 3DWARVES_ON:060FC000:10 --zero-unread`. This hook (hook.bin md5
+`7a507dcf0b5f6a4ffb27e373a781836e`, code+data+bss 7,268 of 16,128 bytes at 0x060FC100, the image 6,876 bytes, .text2
+208 of 3,072 at 0x06003400) gives match id **5DCA2C16** and Track 01 md5 `ee9f59ec6f991ff356a4bd96296b3b88` with
+switchboard.bin f217972c (built at 6c3b669; another switchboard build gives another Track 01, the same match id). Two
+builds gave the same Track 01.
 
 ## What it hooks, and why
 
-val12 changed 45 words of the original game (measured: a byte diff of all 18 code images, original disc vs val12).
-mk3dd points each at this hook, keeps it, or puts the original word back, and changes one word val12 left alone (the
-sync read loop's, below): 46 sites.
+val12 changed 45 words of the original game (measured: a byte diff of all 18 code images, retail vs val12); every one
+reads its retail word on this disc. mk3dd checks all 46 sites (`SITES`: val12's 45 and the sync read loop's
+0x06037818) against the retail word before it writes any, and writes 39: 36 to this hook's entries, the three heap-end
+words to the carve. Seven stay retail (val12's name barriers and video keepalives: no barriers or foreground keepalives
+in lockstep). LOGO.OVL's save name `THREE_DIRTY` (0x060632D4, its one string for Stat, Read and Write) becomes
+`3DWARVES_ON`.
 
-| val12 site(s) | here |
+| site(s) | here |
 |---|---|
 | frame sync 0x0602E8F4, VBL-IN 0x0602904C, SMPC parser 0x0602EC0C, FS init 0x06028E54 | bring-up at the first frame, one `ls_step` per frame, the VBL reads the UART and sends lsnet's keepalive, the parser puts the exchanged block back |
 | 11 load-by-name words, LOGO load 0x06028E7C, DUKSEGA load/post-video | one old-run STALL before each load; the ending quit; the INTRO skip |
-| (not val12's) 0x06037818, GFS_NwExecOne in the sync read loop 0x060377B4 (every GFS_Load/Fread: the stage and DUKSEGA loads, all with SR.I = 15) | the masked-field clock: the FIFO read and lsnet's keepalive however long the load (below) |
-| pause loops, CONTINUE, exit request, LOGO soft reset, pad resets, cdgate (0BOOT + STAGE14), R1 fade (0x0602E950/54) | val12's rules, unchanged |
-| LOGO's 5 BUP words | no backup RAM online (below) |
+| 0x06037818, GFS_NwExecOne in the sync read loop 0x060377B4 (every GFS_Load/Fread, all with SR.I = 15) | the masked-field clock: the FIFO read and lsnet's keepalive however long the load |
+| pause loops, CONTINUE, exit request, LOGO soft reset, pad resets, cdgate (0BOOT + STAGE14), R1 fade (0x0602E950/54) | the user's rules, unchanged |
+| LOGO's 5 BUP words | the host's save online (below) |
 | DUKSEGA VBL 0x060605EC | the VBL's UART work during videos |
-| 3 heap-top words | kept: val12's 16,384 B carve, the hook lives above it |
-| 3 name-resolve words, DUKSEGA present x3, audio push, malloc/calloc guards | original words back: no barriers, no foreground keepalives, no halter in lockstep |
+| DUKSEGA MEM_Malloc words 0x06061858, 0x060618A0 | the user's allocation guard (below) |
+| 3 heap-end words: 0BOOT 0x06029F24, LOGO 0x06061648 0x060FFFFC -> 0x060FBFFC; DUKSEGA 0x060600C8 0x06100000 -> 0x060FC000 | the user's 16 KB carve: the save, the mailbox and the hook live above it |
+
+**Boot (`hook_boot`, replacing val12's stub loader).** The switchboard copies TDDIP.BIN to 0x06002000, writes the
+mailbox and the session's save, and enters the IP; FLD_KNL loads TDD/0BOOT.DAT (+ image) to 0x06010000; the game's own
+AIP then jumps to `hook_boot` in place of 0BOOT. It copies the image from 0x0604B708 (cache-through: the CD load wrote
+it) to 0x060FC100 before 0BOOT's bss clear (from 0x0604B708) takes it, zeroes LWRAM (TDDLO's reload is checksum-gated
+on LWRAM: every console starts it zero), 0x06004000-0x06010000, 0x0604B708-0x060FC000, 0x060FC040-0x060FC0F0 and the
+hook's bss to 0x06100000 (what val12's stub zeroed, plus the image's transit; a range holding the stack pointer stops
+1 KB below it: `t3_zero_range`, case boot), and jumps to 0x06010000. It keeps the save (0x060FC000-0x060FC03F) and the
+mailbox (0x060FC0F0-0x060FC0FF) and writes nothing below 0x06004000: Aether's guard home 0x06000034, SYS_EXECDMP
+0x0600026C, guard 0x060003C0-0x060003FF and stub 0x06002800-0x06002D47 are outside every range (`test_tdd3` case
+boot; `test_igr_ranges` covers this hook and its save). It calls nothing before the jump; no cache purge is added
+(the retail AIP's jump has none either).
+
+**The return.** Unchanged: the ending (the LOGO load at 0x06028DAC) and CONTINUE's No or countdown end the game for
+everyone at one run (`ls_sysres`, through Aether's guard); a player's A+B+C+Start is R11's leave (LEAD 0x80; the host's
+ends it for all, anyone else's takes only that console out); the helper's RESET and a carrier lost in `ls_wait` reset
+the console. The game's own soft reset and in-game exit request stay off online. val12's stub copied 0x8000 bytes to
+0x06002000 after the switchboard had put Aether's in-game-reset stub back at 0x06002800 (inferred from mk3dd's old
+copy table, not measured); on this disc nothing writes there after the IP copy. Over the 18 code images the only pool
+literals in Aether's windows are 29 of 0x0600026C, each read by the next instruction (`test_tdd3` Guard, with the
+retail cue).
 
 | val12 (XBAND, 2 consoles) | here (lockstep, 1-3 consoles) |
 |---|---|
 | XBLIBNET exchange per frame, DIAL port 1 = P1, WAIT ports 1/2 = P2/P3 | `ls_step()` per frame: this console's pad (port 1, else port 2) up, the run's bundle in (lsnet.h, 2-byte pads); seat k is P*k*; a seat absent at run 0 or past the session is an unplugged pad |
-| DIAL's RNG, counter, BUP record adopted at bring-up | RNG = the helper's session seed, VBL counter = 0, pads reset, on every console |
+| DIAL's RNG, counter, BUP record adopted at bring-up | RNG = the helper's session seed, VBL counter = 0, pads reset, on every console; the BUP record is the host's from the first read (below) |
 | load / name / CD-outcome barriers, video long ops | none: a slower load only makes the others wait at the next step; the CD poll still completes inside the step (cdgate) |
-| quit to XBAND (ending, CONTINUE No) | the same exits (every console does SMPC SYSRES at that run); a player's A+B+C+Start is R11's leave (below) |
+| quit to XBAND (ending, CONTINUE No) | the same exits (every console does SMPC SYSRES at that run); a player's A+B+C+Start is R11's leave |
 
-- **lsnet.h:** `LS_SEATS 3`, `LS_PADW 2`, `LS_TX_MASKED`, `LS_KEEPALIVE` (info 0, as before; `load_note()` sends
-  STALLs), `LS_DROP_RESETS`. The helper's RESET and a carrier lost in `ls_wait` reset the console (`ls_sysres`); the
-  ending and CONTINUE's No do too. `fatal()` (a CD read stuck 30 s, an unreachable BUP entry) still stops masked and silent.
+- **lsnet.h:** `LS_SEATS 3`, `LS_PADW 2`, `LS_TX_MASKED`, `LS_KEEPALIVE` (info 0; `load_note()` sends STALLs),
+  `LS_DROP_RESETS`, `LS_READ2`. `fatal()` (a CD read stuck 30 s, an unreachable BUP entry, the allocation guard)
+  stops masked and silent; its helper hears nothing and the host plays the seat as an idle pad.
 - **Concurrency:** the main context's lsnet calls run masked, except `ls_wait`, during which `t_in_wait` keeps the VBL
-  off the UART (the game's VBL work and music go on). The SMPC parser touches no lsnet state.
-- **Pads on the wire:** the game's word (b0 Down .. b7 Start .. b12 L) is mapped one to one to the two bytes
-  (R L D U St A C B | R X Y Z L), so A+B+C+Start is 0x0F00 as for every 2-byte hook. No pad the hook sends can be
-  0xFFFF or 0xFFFE (bits 2-0 of the low byte are never set).
+  off the UART. The SMPC parser touches no lsnet state.
+- **Pads on the wire:** the game's word (b0 Down .. b7 Start .. b12 L) maps one to one to the two bytes
+  (R L D U St A C B | R X Y Z L), so A+B+C+Start is 0x0F00. No pad the hook sends is 0xFFFF or 0xFFFE.
 - **A step's pad:** the presses since the last step and the pad now, only the pad now after more than 8 fields
-  without a step (a load, a loading screen, a video). St, A, C and B go up all four only when one parse of this
-  console's pad held them together (or the last parse still holds them); presses of them at different moments keep
-  only those held now.
-- **Leaving (R11's leave):** lsnet's LEAD carries 0x80 on every packet whose pad has St A C B: the step's packet and
-  `ls_wait`'s STALL resends of that run, never a keepalive (pad 0) and never before the helper's rate (A5 has no
-  LEAD). The helper latches the first: it idles that pad, and the host's leave ends the game for everyone, anyone
-  else's takes only that console out. The game's own soft reset stays off online (the title's SYS_EXECDMP does
-  nothing, the in-game exit request is inert).
-- **Keepalive:** lsnet's: an old run (info 0, as the port sent it) every 30 fields (8 before the rate) while nothing
-  else went up; each load-by-name first sends one old-run STALL, so the helper allows 6 s of quiet there. Videos and loading screens keep the VBL, so the VBL sends it. The game
-  reads files with SR.I = 15, so there the sync read loop's GFS_NwExecOne (pool 0x06037818, its only reference) polls
-  the SH-2 FRC (0xFFFFFE12 H then L, masked; TCR 0xFFFFFE16's clock, phi/8 by default, 55,983 ticks a field at
-  26.8435 MHz) and does the VBL's work for each whole field that went by. Polls come about 50 a field in a load
-  (measured), far inside the FRC's 19.5 ms wrap. VDP2's TVSTAT VBLANK is no clock here: it reads 1 for the whole load
-  (measured). Over the 18 code images no pool word reaches FRC, TCR or TOCR (the game uses the FRT only for its
-  slave's input capture). Each load-by-name first sends one old-run STALL, masked.
-- **Waiting:** `ls_wait`'s cadence (a STALL every ~0.5 s once the helper says v2, every ~30 ms of polls before)
-  replaces the old field-counted resend, which was the same 30 fields; the field count does not move during a wait
-  from a masked caller. The masked-field clock and the field counts the game logic uses (the pause loops' one step
-  a field, the CD poll's 30 s limit) are unchanged.
+  without a step. St, A, C and B go up all four only when one parse held them together.
+- **Keepalive:** lsnet's, every 30 fields while nothing else went up; each load-by-name first sends one old-run STALL.
+  The game reads files with SR.I = 15, so the sync read loop's GFS_NwExecOne polls the SH-2 FRC (0xFFFFFE12/13, TCR
+  0xFFFFFE16's clock, 55,983 ticks a field at phi/8) and does the VBL's work for each whole field that went by.
 - **Hash:** the step's check word (the RNG; once the counter is lockstepped also the counter, both fade counters, the
-  pause flag and the exit timer), staged before `ls_offer` and folded (`v ^= v >> 16; v ^= v >> 8`) into the 6 bits
-  lsnet sends, as the port's own send did.
-- **Seats:** `t3_seats` takes 1-3 seats of a 2-byte seed, as `ls_take_seed` does with `LS_SEATS 3`.
-- **Saves:** none online. Stat answers BUP_NON (1) and Read the same, Write writes nothing. LOGO(1)'s boot path then
-  takes its own no-save branch (LOGO.OVL disassembly: Stat nonzero at 0x06060256 -> F54 = 0 -> 0x060602C0 ->
-  defaults 0x06062FA8), the same on every console; F54 = 0 keeps LOGO's later save paths off.
-- **Mailbox 0x060FC0F8/0x060FC0FC** (session seed, START seed `4C53 <seats> 02`): in val12's carve, below the hook.
-  mk3dd cuts 16 bytes off the stub's 0x060EF000 zero range for it; the hook reads and clears it at the first FS init.
-- **Hook memory:** 0x060FC100-0x060FF968 (val12's XBLIBNET + halter file area, one copy now; code, data, bss shipped as
-  zeros; `hook.ld` asserts the end); the stub zeroes 0x060FF968-0x06100000 and restores the XOS header to 0x060FC000.
-  val12's old glue in region A stays on the disc, unreferenced.
+  pause flag and the exit timer), folded into lsnet's 6 bits.
+- **Saves (notes/design.md, Online saves; as SBBOMB and SBKER4):** the disc's own save is `3DWARVES_ON` (9 bytes),
+  offline too. LOGO's Stat, Write and Read go through `ls_bup` (`patches/common/lssave.h`): offline the console's own;
+  in a session (`t_seats`, from the mailbox at the first FS init, before LOGO) every console plays the host's record,
+  which the switchboard leaves at 0x060FC000 (`LS_SAVE_MAX` 0x10), and only the host's console writes it back. A host
+  with no save: every Read says not found and LOGO writes the game's own defaults (0x06062FA8) on every console; no
+  `--save-default`. LOGO(1) reads and decodes the record before the first frame hook, and the decode's PLAYERS item
+  clamps against this console's own pad count (0x0605872E): the user's val6 hardware desync H3. So an online Read gives
+  PLAYERS (rec[2] bits 7-6) as the defaults' 1 on every console (`t3_rec_online`, case recfix); `players_auto` sets the
+  players from the exchanged count at every step, as before.
+- **Allocation guard (the user's fix round 2, restored; offline and online):** DUKSEGA's malloc wrapper 0x06061830
+  (kind in r5) and calloc wrapper 0x06061860 (kind in r6) call MEM_Malloc through 0x06061858 / 0x060618A0, which point
+  at `tdd_duk_malloc` / `tdd_duk_calloc`: a NULL stops the console with `D6013DD5` (DETAIL = size) or, for kind 2
+  (the wrapper's fixed LWRAM fallback 0x00200000), `D6013DD6` (DETAIL = size << 8 | kind) (case alloc).
+- **Mailbox 0x060FC0F8/0x060FC0FC** (session seed, START seed `4C53 <seats> 02`): above the carve, below the hook;
+  the hook reads and clears it at the first FS init.
+- **Hook memory:** 0x060FC100-0x06100000 (`hook.ld` asserts the end); the retail heaps ended at the top of HWRAM.
 - **SHC:** every game routine is called through a volatile pointer; every entry the game calls goes through a thunk
   that saves MACH/MACL/PR, or is register-only asm (R1); built with `-mhitachi`.
 
 ## Evidence
 
-- `test_tdd3.py` (host cc): 8 logic cases against `helper/sbhelper.py`'s encoders, and the leave through lsnet.h's
-  own sender read back by the helper's `LsUpParser`: all 8,192 game words held in one parse (LEAD 0x80 exactly when
-  B A C Start are all held), 1,500 random steps of 0-4 parses against a model, STALL resends, keepalives (pad 0, info
-  0, no LEAD) and a packet before the rate (no LEAD). 10 source rules on hook.c (the masks, the wait flag, the VBL
-  skip, the load STALL, the knobs, the staged and folded hash, no end in the step, no lsnet state in the parser).
-  `prove_fail.py`: 38 mutations (26 of the logic, 12 of hook.c), each fails its case. With `TDD3_DISC`/`TDD3_CUE`
-  set it checks the built disc's 46 sites, stub tables, hook image and title, that mk3dd refuses a val12 file with one
-  bit changed, and that build/hook.sym has none of the bench build's symbols (a `DIAG=1` build fails it).
-- The rig runs below are of the build before lsnet.h (its own copy of the same wire); the transport has changed since,
-  the game logic not. Not re-run on this build.
-- Offline smoke (one kit Beetle console, LOADER boot with Start held): the SEGA logo, then the title at frame 2400,
-  then STAGE1 play; BUP works offline (F54 = 1). Offline, a STAGE1 clear shows STAGE CLEARED, waits for Start and loads
-  STAGE2 (PIT BULLY).
-- Emulator rig (Aether's bench, not in this repository): three (or two) Windows modem-kit Beetle consoles booting the
-  disc cold, each front end dialling its own helper (session file, pad 2, the kit's modeled CONNECT, 16 bytes into
-  each Saturn every 2 emulated fields at 14400-baud spacing). Every number below is rig-tier: emulated drive timing, a
-  shared PC at 100% CPU, every console held to 20 fields per wall second, helpers with 10x Saturn-silence limits. Base
-  = the build before the masked-load clock and the paced pause, run at the same time as the new one:
-
-  | 12,000 frames, P2 pauses at session frame 3000 and 3200 | base | new |
-  |---|---|---|
-  | longest stretch the hook's field count stood still (masked) | 164 fields (STAGE1 load) | 25 (a copy after the load, no read) |
-  | longest stretch a console sent nothing | 149 fields | 29 |
-  | UART overruns in the session (P1/P2/P3) | 24/0/0 | 0/0/0 |
-  | runs per field in the pause (most, any 120 fields) | 2.0-2.3 (earlier runs 4.2-5.3) | 1.0 |
-  | sticky "every 5 runs" switch (helpers) | 2 of 3 | 0 of 3 |
-  | input delay (host, frame-weighted median / at the end) | 28 / 27 | 9 / 10 |
-  | desyncs / bundle digests | 0 / equal to 8999 | 0 / equal to 7799 |
-
-  The masked STAGE1 load overran the FIFO and stretched the helper's round-trip samples, and the unpaced pause flooded
-  the line; with both fixed the round trips were 319-417 ms. With the step-pad rule added: 12,000 frames, 0 desyncs,
-  digests equal to bundle 7799, delay median 8, 0 overruns, longest silence 29 fields.
-- Masked loads measured by the hook (the longest load of each stage, fields): STAGE1 126, STAGE2 92, STAGE3 119,
-  STAGE6 78, STAGE4 123, STAGE13 60, STAGE5 114, STAGE12 53, STAGE11 80, STAGE8 100, STAGE7 114, STAGE15 94,
-  STAGE10 77, STAGE9 101, STAGE14 99: at most 126 fields (2.1 s) on Beetle's CD timing.
-- Stages, CONTINUE, ending (the bench build: an op and a run written ahead into every console, applied inside that
-  run's step; 1 the stage is won as 0x0602A4FC(60, 1), 2 everyone is down as (60, 0)): all 15 stages in one session,
-  every stage loaded on all three consoles, digests equal at all 20 checkpoints to bundle 11999, 0 desyncs, 0
-  overruns; the ending video played on every console, then the LOGO load at 0x06028DAC reset the consoles. CONTINUE's
-  countdown reset all three at one run; P1's Yes reloaded the stage and play went on.
-- Two consoles (P3 unplugged): 9,000 frames with P2's pause, 0 desyncs, delay median 10, 0 overruns.
-- The leave, with the helper at switchboard becbe1f: a guest's A+B+C+Start took only its console out (the others
-  played on, digests equal at all 8 checkpoints); the host's ended the game for all three at one frame; a line drop
-  reset that console 20 fields later and the others played on. Before the leave, a guest's A+B+C+Start told its helper
-  nothing and did nothing in the game (the soft reset is off).
+- `test_tdd3` (host cc; 42 tests, none skipped with `TDD3_CUE` and `TDD3_DISC`): 11 logic cases against
+  `helper/sbhelper.py`'s encoders (seats, wire, local, padmap, apply, clock, uppad, leave, boot, recfix, alloc), 10
+  source rules on hook.c; Retail (only the Redump Track 01; every site and the save name and nothing else; a file that
+  is not retail refused; 0BOOT.DAT + image; TDDIP.BIN; the boot IP; the split; the retail cue); Boot (order, cache-through
+  read, one jump out, its link); Save; Customisations (every site reads its retail word on the retail files); Guard;
+  Online (mkonline's entry, out of the release until merge); Layout (the built disc: the 278 entries under TDD/ at
+  their retail LBAs, the 8 patched files, untouched files, TDDIP.BIN, the boot IP, GAMEINFO, LOADER first, the audio
+  tracks untouched). The wire itself is `patches/common/tests/test_lsnet.py`'s.
+- `prove_fail.py`: 81 mutations (39 of the logic, 12 of hook.c's source rules, 30 of mk3dd.py, hook.c, the Makefile,
+  mkonline.py and test_igr_ranges.py against test classes on a copy that passes unchanged), each caught.
+- Mednafen 1.32.1 (`ss.cart none`, offline, a probe of the built disc with TDDIP.BIN as the system IP and the root on
+  TDD/; emulator tier): `hook_boot` copied the hook and entered 0BOOT; title, START GAME, the Streets of Bronx map,
+  STAGE1 play, CONTINUE's countdown to the title, the INTRO video. 320 mode (TVMD 0x8000, HRes 0, Clock28M 0) at the
+  title, in STAGE1 and at CONTINUE. In every state after boot: the hook's .text equals build/tail.bin, 0x06010000 equals
+  0BOOT.DAT, 0x06002800-0x06002D47 still holds the IP's bytes (nothing wrote the stub's window), and 0x06000034-0x0600007F,
+  0x0600026C and 0x060003C0-0x060003FF never changed. Offline it saved as `3DWARVES_ON` (scratch backup RAM).
+- Heap with the carve (Mednafen, walking the game heap's free list, head cell 0x0604AC34, and SBL MEM's, 0x0605B280):
+  STAGE1 3,584 bytes free (largest block 2,448); the retail disc at the same point 1,432 free: STAGE1 fills HWRAM
+  either way, and with the carve about 18 KB of its allocations take the game's own fallback (STAGE1 played). Title
+  563,168 free, CONTINUE 571,112; the INTRO video's MEM heap 62,912 free. Other stages and videos: not measured.
+- The rig runs (Aether's bench, three modem-kit Beetle consoles: 12,000 frames with pauses, all 15 stages by the bench
+  op, CONTINUE Yes and countdown, the ending, two consoles, the leave as host and as guest) were of the val12-based
+  build before lsnet.h; the game logic is the same, the boot, the save and the allocation guard are not. Not re-run.
 
 ## Open
 
-- Real hardware: not run. This build (lsnet.h): not run on the rig.
-- Inherited from val12, not re-measured here: the counter's +1 per step, the fade's spins without a step, the heap
-  carve's high-water. Every stage was reached, but each was won by the bench build ~20 runs in: the bosses, a natural
-  win and STAGE14's boss race were not played.
-- Masked work outside the read loop is not covered: after the STAGE1 load the game copies for 25 fields with no read
-  (0.4 s). The longest load on a real drive is not measured.
+- This disc: not run on the rig, MiSTer or hardware. Measure there: the switchboard launch to the first run on every
+  console, the host's save written and read back on every console, every return through Aether's guard as host and as
+  guest, a US and a Japanese console (the JTUBKAEL boot IP), CDDA per stage (Track 01 grew by 1,230 sectors; no code
+  image names a track's LBA).
+- The heap in every other stage and video with the carve; the bosses, a natural win and STAGE14's boss race.
+- Inherited, not re-measured: the counter's +1 per step, the fade's spins without a step.
+- A TOSEC image through the Card Manager: not run (the user-data rebuild says it normalises).
 - The Satiator's behaviour after SYSRES (back to the switchboard image, or to the menu) is not measured.
 
 ## Credits
 
-The Three Dirty Dwarves XBAND build val12 and its port's hook sites, pad logic (`tdd_logic.h`), cdgate and R1 fixes
-(xbandpatcher, BSD-3-Clause): reused here. Aether: this lockstep port. R11: the switchboard, lsnet.h, hook.mk and the
-hook pattern.
+LikeAGFeld: the Three Dirty Dwarves XBAND port (val10-val12: its hook sites, pad logic `tdd_logic.h`, the cdgate and
+STAGE9 fade fixes, the heap carve, the allocation guard, the all-region boot IP, and its online rules: INTRO skip,
+CONTINUE and ending exits, inert exit request and soft reset), which this disc carries. R11: the switchboard, lsnet.h,
+lssave.h, hook.mk, mkdisc, mkonline and the lockstep hook pattern.

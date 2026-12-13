@@ -40,6 +40,7 @@ or Japan.
 | SBGAREG | Battle Garegga | 2 | Battle Garegga (Japan), Redump |
 | SBGFORCE | Guardian Force | 2 | Guardian Force (Japan), Redump |
 | SBDDP | DoDonPachi | 2 | DoDonPachi (Japan), Redump |
+| SBTDD3 | Three Dirty Dwarves | 2-3 | Three Dirty Dwarves (USA), Redump |
 
 These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)); SBWC2 instead needs
 LikeAGFeld's XBAND build RC2 of its Redump image (`--rc2`, [NOTES](../patches/warcraft-ii/NOTES.md)); it is not
@@ -50,7 +51,7 @@ built yet (mkonline.py UNBUILT) and so not in `games.json`.
 A release's discs are made from retail images only, so these are not built or listed in `games.json`. Their
 `mkonline.py` entries and patches stay, to be ported to a retail image: relay SBLB (Last Bronx, H9 IP1), SBTOUGE
 (Touge King The Spirits, H11), SBHERC (Herc's Adventures, H6), SBKERIO (Keriotosse!, val6 rc r2); lockstep SBGG2
-(Gungriffon II, G5), SBTDD3 (Three Dirty Dwarves, val12), whose `patches/<game>/NOTES.md` say what they patch.
+(Gungriffon II, G5), whose `patches/<game>/NOTES.md` say what they patch.
 
 ## No game
 

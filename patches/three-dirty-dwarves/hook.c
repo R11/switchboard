@@ -1,5 +1,6 @@
-/* Three Dirty Dwarves (USA), three players online: Aether's port of the XBAND build val12 (its hook sites, game
- * addresses and rules, BSD-3-Clause); the transport is patches/common/lsnet.h. Offline it is the stock game. */
+/* Three Dirty Dwarves (USA), three players online, from the retail disc: the hook sites, game addresses and rules of
+ * LikeAGFeld's Three Dirty Dwarves XBAND port (val10-val12, BSD-3-Clause), on the lockstep transport
+ * (patches/common/lsnet.h). Offline it is the stock game with the port's allocation guard. */
 #include "tdd3_logic.h"
 
 #define LS_SEATS 3                  /* T3_SEATS */
@@ -23,6 +24,14 @@ typedef short          s16;
 
 /* START's seed at 0x060FC0FC, the session seed before it (mkdisc.py --mailbox 060FC0FC), below the hook. */
 #define MAILBOX     ((volatile u32 *)0x060FC0F8UL)
+
+/* hook_boot is linked in .text2 (TDDIP.BIN's tail, 0x06003400), the rest at 0x060FC100: the CD load leaves .text and
+ * .data after 0BOOT.DAT, in 0BOOT's own bss. */
+#define T2 __attribute__((section(".text2"), noinline, used))
+#define XB_CT(a)         ((a) | 0x20000000UL)   /* cache-through: the CD wrote it */
+#define TDD_BOOT         0x06010000UL           /* 0BOOT.DAT's entry, where the retail AIP jumps */
+#define TDD_IMAGE_SRC    0x0604B708UL
+extern u32 hook_start[], image_end[];           /* hook.ld _hook_start, _image_end */
 
 #define IER 4                                          /* lsnet.h's 16550, registers 4 bytes apart */
 #define LCR 12
@@ -73,6 +82,7 @@ typedef short          s16;
 #define TDD_STR_BUSY     0x0605A7B4UL
 #define TDD_LOAD_SIZE    0x0605A7ACUL
 #define TDD_BUSY_POOL    0x06021844UL  /* state-3 literal holding 0x0605A7B4 */
+#define TDD_MEM_MALLOC   0x06041F84UL  /* SBL MEM_Malloc(size) */
 #define TDD_NPADS        3u
 #define TDD_VBL_PER_FRAME 1u           /* the VBL counter moves one per step */
 #define TDD_NWEXEC_MAX_VBL 1800u       /* a CD read stuck 30 s: this console stops (its helper drops the seat) */
@@ -112,6 +122,27 @@ __asm__("\t.text\n\t.align 2\n"
             "_" #name ":\n"                                     \
             "\tmov.l 1f,r0\n\tbra _tdd_thunk_common\n\tnop\n"   \
             "\t.align 2\n1:\t.long _" #body "\n")
+
+/* ------------------------------------------------------------- boot ---- */
+
+/* Called by the retail AIP (TDDIP.BIN +0xE48) in place of 0BOOT: copy the hook to 0x060FC100 before 0BOOT's bss clear
+ * takes it, zero what val12's stub zeroed and the image's transit (t3_zero_range), enter 0BOOT. No calls before the
+ * copy; nothing below 0x06004000 (the IP, Aether's guard and stub) is written. */
+void T2 hook_boot(void)
+{
+    const volatile u32 *s = (const volatile u32 *)XB_CT(TDD_IMAGE_SRC);
+    volatile u32 *d = (volatile u32 *)hook_start, *p;
+    void (*volatile g_boot)(void) = (void (*)(void))TDD_BOOT;
+    u32 i, lo, hi, sp;
+
+    while (d < (volatile u32 *)image_end)
+        *d++ = *s++;
+    __asm__ volatile("mov r15,%0" : "=r"(sp));
+    for (i = 0; t3_zero_range(i, (u32)image_end, sp, &lo, &hi); i++)
+        for (p = (volatile u32 *)lo; p < (volatile u32 *)hi; p++)
+            *p = 0;
+    g_boot();
+}
 
 /* ------------------------------------------------------------ state ---- */
 
@@ -350,7 +381,7 @@ static void counter_take(void)
 }
 
 /* At the first frame hook (LOGO's title loop, where the VBL provably runs): what each console's boot left (the
- * counter, the RNG, the pads) is set alike. Backup RAM was never touched online, so the options are the defaults. */
+ * counter, the RNG, the pads) is set alike. LOGO(1) has already read the host's record on every console (ls_bup). */
 static void session_start(void)
 {
     u32 sr;
@@ -651,27 +682,38 @@ __asm__("\t.text\n\t.align 2\n"
         "1:\t.long _t_active\n2:\t.long 0x0604B6E8\n3:\t.long _tdd_fstep_ok\n"
         "4:\t.long 0x06040B38\n5:\t.long 0x0602F4F8\n");
 
-/* ---------------------------------------------- backup RAM: none online ---- */
-/* LOGO's 5 BUP pool words point at tdd_bup_vec. Online Stat and Read say no device (BUP_NON, 1), so LOGO(1) takes its
- * own no-save path on every console, and Write writes nothing; offline every entry is the real one. */
+/* ------------------------------------------ backup RAM: the host's record online ---- */
+/* LOGO's 5 BUP pool words point at tdd_bup_vec; its Stat, Write and Read go through ls_bup (patches/common/lssave.h):
+ * offline the console's own, in a session the host's 3DWARVES_ON on every console, written back by the host only. */
 static fn4 bup_real(u32 off)
 {
     return *(fn4 *)(REG32(TDD_BUP_VECTOR) + off);
 }
 
+#define LS_SAVE_AT   0x060FC000
+#define LS_SAVE_MAX  0x10
+#define LS_SAVE_ON() (t_seats && LS_SAVE->magic == LS_SAVE_MAGIC && LS_SAVE->len <= LS_SAVE_MAX)
+#define LS_SAVE_REAL(op, a, b, c, d) ((long)bup_real(4u * (u32)(op))((u32)(a), (u32)(b), (u32)(c), (u32)(d)))
+#include "lssave.h"
+
 u32 tdd_bup_stat_c(u32 a, u32 b, u32 c, u32 d)
 {
-    return t_seats ? 1u : bup_real(12)(a, b, c, d);
+    return (u32)ls_bup((long)a, (long)b, (long)c, (long)d, LS_B_STAT);
 }
 
 u32 tdd_bup_write_c(u32 a, u32 b, u32 c, u32 d)
 {
-    return t_seats ? 0u : bup_real(16)(a, b, c, d);
+    return (u32)ls_bup((long)a, (long)b, (long)c, (long)d, LS_B_WRITE);
 }
 
+/* LOGO(1) decodes the record before the first frame hook (t3_rec_online). */
 u32 tdd_bup_read_c(u32 a, u32 b, u32 c, u32 d)
 {
-    return t_seats ? 1u : bup_real(20)(a, b, c, d);
+    u32 r = (u32)ls_bup((long)a, (long)b, (long)c, (long)d, LS_B_READ);
+
+    if (!r && LS_SAVE_ON())
+        t3_rec_online((t3_u8 *)c, LS_SAVE->len);
+    return r;
 }
 
 /* entries nobody reaches through these pool words */
@@ -693,6 +735,36 @@ static fn4 const tdd_bup_tbl[10] = {
     tdd_bup_read, bup_other, bup_other, bup_other, bup_other,
 };
 const u32 tdd_bup_vec = (u32)tdd_bup_tbl;
+
+/* ------------------------------ DUKSEGA's allocation guard (the user's fix round 2), offline and online ---- */
+/* The video player's malloc (0x06061830, kind in r5) and calloc (0x06061860, kind in r6) wrappers call MEM_Malloc
+ * through pool words 0x06061858 / 0x060618A0: a NULL stops this console with a code (t3_alloc_fault) instead of the
+ * wrapper's NULL or its fixed LWRAM block 0x00200000. */
+static u32 (*volatile const g_malloc)(u32) = (u32 (*)(u32))TDD_MEM_MALLOC;
+
+u32 tdd_duk_malloc_c(u32 size, u32 kind)
+{
+    u32 r = g_malloc(size), detail = 0, code;
+
+    code = t3_alloc_fault(r, size, kind, &detail);
+    if (code)
+        fatal(code, detail);
+    return r;
+}
+
+u32 tdd_duk_calloc_c(u32 size, u32 a1, u32 kind)
+{
+    u32 r = g_malloc(size), detail = 0, code;
+
+    (void)a1;
+    code = t3_alloc_fault(r, size, kind, &detail);
+    if (code)
+        fatal(code, detail);
+    return r;
+}
+
+TDD_THUNK(tdd_duk_malloc, tdd_duk_malloc_c);
+TDD_THUNK(tdd_duk_calloc, tdd_duk_calloc_c);
 
 /* ------------------------------------------------------------ thunks ---- */
 TDD_THUNK(tdd_frame, tdd_frame_c);

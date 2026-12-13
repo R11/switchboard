@@ -63,9 +63,9 @@ class Games(unittest.TestCase):
         self.assertEqual(sb.game_seats("GUNGRIFFON II 2P"), (2, sb.K_LOCKSTEP, 2, 6))
         self.assertEqual(sb.game_seats("GUNGRIFFON II")[:2], (2, sb.K_RELAY))
 
-    def test_three_dirty_dwarves_3p_is_a_three_seat_lockstep_game_and_the_relay_disc_keeps_two(self):
-        self.assertEqual(sb.game_seats("THREE DIRTY DWARVES 3P"), (3, sb.K_LOCKSTEP, 2, 6))
-        self.assertEqual(sb.game_seats("THREE DIRTY DWARVES")[:2], (2, sb.K_RELAY))
+    def test_three_dirty_dwarves_is_a_three_seat_lockstep_game_and_the_relay_disc_keeps_two(self):
+        self.assertEqual(sb.game_seats("THREE DIRTY DWARVES", 0x9CC23CB8), (3, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("THREE DIRTY DWARVES")[:2], (2, sb.K_RELAY))       # val12's relay disc
 
 
 class Pack(unittest.TestCase):

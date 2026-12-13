@@ -414,7 +414,7 @@ ROOM_GAMES = (("SATURN BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6,
               ("KERIOTOSSE", 4, K_LOCKSTEP, 2, 6),
               ("WARCRAFT II", 2, K_LOCKSTEP, LS_TRANSPORT, 6),   # a transport slot, not a pad
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
-              ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6),  # Aether's; val12's own title is the relay disc
+              ("THREE DIRTY DWARVES", 3, K_LOCKSTEP, 2, 6),
               ("RADIANT SILVERGUN", 2, K_LOCKSTEP, 2, 6),
               ("BATSUGUN", 2, K_LOCKSTEP, 2, 6), ("BATTLE GAREGGA", 2, K_LOCKSTEP, 2, 6),
               ("GUARDIAN FORCE", 2, K_LOCKSTEP, 2, 6),
@@ -432,9 +432,9 @@ ROOM_GAME_IDS = {0x20EB4DDD: "SATURN BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 
                  0x0630E1E1: "GUARDIAN FORCE",
                  0xA278D664: "DODONPACHI",
                  0x0C542E8C: "FIGHTING VIPERS", 0x6D6A0788: "VIRTUA FIGHTER 2", 0xD9B290D9: "RADIANT SILVERGUN",
-                 0x427EBFAF: "FIRE PRO WRESTLING S"}
+                 0x427EBFAF: "FIRE PRO WRESTLING S", 0x9CC23CB8: "THREE DIRTY DWARVES"}
 # titles a relay disc also carries (the XBAND builds'): these games are known by their match id alone
-ROOM_ID_ONLY = ("DIE HARD ARCADE", "WINTER HEAT", "KERIOTOSSE", "WARCRAFT II")
+ROOM_ID_ONLY = ("DIE HARD ARCADE", "WINTER HEAT", "KERIOTOSSE", "WARCRAFT II", "THREE DIRTY DWARVES")
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20

@@ -182,6 +182,25 @@ int main(void)
             S.quiet = 200;
             ls_keepalive();
             put_tx();
+        } else if (!strcmp(cmd, "bootzero")) {  /* bootzero <image end> <sp>: hook_boot's zero ranges */
+            unsigned lo, hi, n;
+            sscanf(line, "%*s %x %x", &a[0], &a[1]);
+            for (i = n = 0; t3_zero_range(i, a[0], a[1], &lo, &hi); i++)
+                if (lo < hi)
+                    printf("%s%08X-%08X", n++ ? " " : "", lo, hi);
+            printf("%s\n", n ? "" : "-");
+        } else if (!strcmp(cmd, "recfix")) {    /* recfix <len> <rec bytes x4>: the online Read's record */
+            unsigned char rec[4];
+            sscanf(line, "%*s %u %x %x %x %x", &a[0], &a[1], &a[2], &a[3], &a[4]);
+            for (i = 0; i < 4; i++)
+                rec[i] = (unsigned char)a[1 + i];
+            t3_rec_online(rec, a[0]);
+            printf("%02x %02x %02x %02x\n", rec[0], rec[1], rec[2], rec[3]);
+        } else if (!strcmp(cmd, "alloc")) {     /* alloc <MEM_Malloc's result> <size> <kind>: the guard's verdict */
+            t3_u32 detail = 0, code;
+            sscanf(line, "%*s %x %x %x", &a[0], &a[1], &a[2]);
+            code = t3_alloc_fault(a[0], a[1], a[2], &detail);
+            printf("%08x %08x\n", code, code ? detail : 0);
         } else {
             printf("? %s\n", cmd);
         }

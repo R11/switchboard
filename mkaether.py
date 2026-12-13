@@ -80,6 +80,7 @@ DISPLAY_NAMES = {
     "SBVF2": "Virtua Fighter 2 (Aether)",
     "SBGFORCE": "Guardian Force (Aether)",
     "SBFPS": "Fire Pro Wrestling S (Aether)",
+    "SBTDD3": "Three Dirty Dwarves (Aether)",
 }
 NAME_RE = re.compile(r"^(?=\S)[^()]*[^()\s] \(Aether\)$")
 TAG_RE = re.compile(r"(?<![A-Za-z0-9])\d+\s?P(?![A-Za-z0-9])", re.I)
