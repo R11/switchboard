@@ -169,13 +169,13 @@
     ]
    },
    "target": {
-    "track01_md5": "65eda091cecc477409f2e3d79b7d56a8",
+    "track01_md5": "c7d9b222f60c808ff6faff7bcd8dd2fd",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "72ca30f956d8fa92894b12ee0a5eb13d82d8652f88affcd695810d8b66abf960"
+    "bps_sha256": "180ba09f7a46e7fcf9a1464b74fda9cc6e02d03d7858b60570efdc7a807c3cba"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "Story and Master modes; online saves (host's save, host-only write)"
+   "version": "v0.3",
+   "changes": "in-game reset resends SYSRES; disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBDAY",
@@ -360,13 +360,13 @@
     ]
    },
    "target": {
-    "track01_md5": "e0897984b47b0cbcf3054061a3b655c7",
+    "track01_md5": "ea779981427b53e019c6632c45beb549",
     "bps": "patches/SBDAY.bps",
-    "bps_sha256": "db49d30e4c1c98abb0e316b21def0a74534ee9d66df4ce5f90d3a8010397df80"
+    "bps_sha256": "8ee038a419559744721cf4576830efbbe1f550e67c94d624cb4ffd571cdbc1ae"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBDEC",
@@ -441,13 +441,13 @@
     ]
    },
    "target": {
-    "track01_md5": "cb9102f3dad4cf9cdb8b3405b4f802e9",
+    "track01_md5": "890c809c3ff30a14f6f1fa84c1237339",
     "bps": "patches/SBDEC.bps",
-    "bps_sha256": "45b93218c80333ac964c768136334313ebf1df31ee4031032151c0f1755f2ae6"
+    "bps_sha256": "06198a3fee805b09b8af8aa91773da914806d7ce83dca4db3feec80c193014c7"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBDHL",
@@ -682,13 +682,13 @@
     ]
    },
    "target": {
-    "track01_md5": "4d46276e765f136e57c85c5f640d7b95",
+    "track01_md5": "6840d472fce09c3cae34e8194cba42a9",
     "bps": "patches/SBDHL.bps",
-    "bps_sha256": "c2ced8207522c84b1f830e4818e655fad05731a72278ff2fdb57b3f38cbe8296"
+    "bps_sha256": "ab72d148acf36ca26b34f342077f97afecfbc7adb7beba5bde81eab3e55362b4"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "in-game reset resends SYSRES; disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBGH",
@@ -828,9 +828,415 @@
     ]
    },
    "target": {
-    "track01_md5": "41a28b2b2e0f76d804d81080f516ce3f",
+    "track01_md5": "51b99b81dfbdbece0958a71febb19c4f",
     "bps": "patches/SBGH.bps",
-    "bps_sha256": "2eba43459e4891f20a7694382de101041675a9e3f1875ed6fce43888e5fa394a"
+    "bps_sha256": "309113144b4ff409589ef3b39c88b5d7608cd1ea304f7305cba754dcf483fb73"
+   },
+   "hardware": "untested",
+   "version": "v0.2",
+   "changes": "online saves (host's save, own save name), unlocked roster; disc ids at room start, lobby roster gen, boot retry"
+  },
+  {
+   "disc": "SBKER4",
+   "title": "KERIOTOSSE 4P",
+   "display_name": "Keriotosse (Aether)",
+   "match_id": "C1D6678E",
+   "seats": 4,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Keriotosse! (Japan)",
+    "product": "T-30306G",
+    "region": "J",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "dbad4a2f0025e096b9b1033c0fe44d8e",
+      "size": 86360736
+     },
+     {
+      "track": 2,
+      "md5": "d36b8a650f450d4c3701f24575a3b84c",
+      "size": 1234800
+     },
+     {
+      "track": 3,
+      "md5": "4d07e6f4261e3870656b8eb984544b90",
+      "size": 1940400
+     },
+     {
+      "track": 4,
+      "md5": "e6772ca283d5ef10b289ca138d413cc1",
+      "size": 23717568
+     },
+     {
+      "track": 5,
+      "md5": "52ddcb2a98f522400d02996131024667",
+      "size": 25606224
+     },
+     {
+      "track": 6,
+      "md5": "4022f726e642045b8a1a93db6e4dd2d0",
+      "size": 23771664
+     },
+     {
+      "track": 7,
+      "md5": "490c2a9787f08ec507922aa244830be4",
+      "size": 27015072
+     },
+     {
+      "track": 8,
+      "md5": "2735f872694b0eae411248ec813e7867",
+      "size": 24192672
+     },
+     {
+      "track": 9,
+      "md5": "5eb392493057566e39e4a37a178cbd5d",
+      "size": 28033488
+     },
+     {
+      "track": 10,
+      "md5": "2e61114eee75d6b7d462d5ffcc4a8665",
+      "size": 25380432
+     },
+     {
+      "track": 11,
+      "md5": "2d00725f9db8a00e3aec14bf3763adc0",
+      "size": 25665024
+     },
+     {
+      "track": 12,
+      "md5": "0365c4b4dd7a446008df20bd2186c498",
+      "size": 24387888
+     },
+     {
+      "track": 13,
+      "md5": "d0f07b57879330e77bce7ed867bc7bb2",
+      "size": 1110144
+     },
+     {
+      "track": 14,
+      "md5": "4d300fd9eddcc4ada7779350ec05acb2",
+      "size": 1058400
+     },
+     {
+      "track": 15,
+      "md5": "0f696537b2c3399373dfbd2d95c75f07",
+      "size": 1058400
+     },
+     {
+      "track": 16,
+      "md5": "5a6e42b87b37a237d6c34149b878790d",
+      "size": 1058400
+     },
+     {
+      "track": 17,
+      "md5": "3fac763f2bb8d9ad4ef859ffb40f3304",
+      "size": 1058400
+     },
+     {
+      "track": 18,
+      "md5": "5df664edd5a6c177d83049f7d7ff78d5",
+      "size": 1058400
+     },
+     {
+      "track": 19,
+      "md5": "27a34dccd6e06a587064675005368ec1",
+      "size": 1058400
+     },
+     {
+      "track": 20,
+      "md5": "c16daea780806ccb057508414fae019c",
+      "size": 1058400
+     },
+     {
+      "track": 21,
+      "md5": "92f3d1db88db9f0bc94a0491fe7fedc7",
+      "size": 1058400
+     },
+     {
+      "track": 22,
+      "md5": "176b87f11d019413d9037f1fba2e9c24",
+      "size": 1058400
+     },
+     {
+      "track": 23,
+      "md5": "a20ec3df8c8bac1d526131e6cfaeb354",
+      "size": 1058400
+     },
+     {
+      "track": 24,
+      "md5": "ad019e80415de3888190cbcb2dc57e04",
+      "size": 1124256
+     },
+     {
+      "track": 25,
+      "md5": "9ca786951e8691944b81aabd3e994a37",
+      "size": 1058400
+     },
+     {
+      "track": 26,
+      "md5": "3a0b1f1b4fb490e222cf1e83702c9701",
+      "size": 1058400
+     },
+     {
+      "track": 27,
+      "md5": "f39b726bd9e77eadd1f50c30c1009644",
+      "size": 1058400
+     },
+     {
+      "track": 28,
+      "md5": "87b7e32dda77183ab6ba547201ee3b86",
+      "size": 1058400
+     },
+     {
+      "track": 29,
+      "md5": "64337facd446e7842e806e7ce61f815e",
+      "size": 1058400
+     },
+     {
+      "track": 30,
+      "md5": "198e107ec04c484e2f698c591fa7a9a0",
+      "size": 1058400
+     },
+     {
+      "track": 31,
+      "md5": "d3865260085108227b5fc915588cc0e7",
+      "size": 1058400
+     },
+     {
+      "track": 32,
+      "md5": "43ab214c50d94acf05085d4fa27418e9",
+      "size": 1058400
+     },
+     {
+      "track": 33,
+      "md5": "3e0b37249eab64a80582d09e296210ac",
+      "size": 1058400
+     },
+     {
+      "track": 34,
+      "md5": "dd94b9bfc99672d6da8338409d148f7f",
+      "size": 1058400
+     },
+     {
+      "track": 35,
+      "md5": "90e23d9deec06d019307cb748fb13262",
+      "size": 1058400
+     },
+     {
+      "track": 36,
+      "md5": "ec3fcfd3bef2b92a0f12c40fa750c6a4",
+      "size": 1058400
+     },
+     {
+      "track": 37,
+      "md5": "e33bee60d3d85b7b1c7b44acdf95ca4b",
+      "size": 1058400
+     },
+     {
+      "track": 38,
+      "md5": "d69fd7c3111e6b7c19f5b5ecb4ca58a7",
+      "size": 1058400
+     },
+     {
+      "track": 39,
+      "md5": "2d55d424a2df5eb3ddf008576b8bbf9b",
+      "size": 1058400
+     },
+     {
+      "track": 40,
+      "md5": "4e278d07b0888aa79a03a35031991b58",
+      "size": 1058400
+     },
+     {
+      "track": 41,
+      "md5": "e3c94caf7824c705d654b71eb89af028",
+      "size": 1058400
+     },
+     {
+      "track": 42,
+      "md5": "b739568f134b73e0964e97eabecc7dfe",
+      "size": 1058400
+     },
+     {
+      "track": 43,
+      "md5": "1d33946a1e3b32b910e89ad54099fd67",
+      "size": 1058400
+     },
+     {
+      "track": 44,
+      "md5": "dfa1b291b4d41cf892dbafee98a5502e",
+      "size": 1058400
+     },
+     {
+      "track": 45,
+      "md5": "4a90983ce00f27652e9daeaf3a0afd4f",
+      "size": 1208928
+     },
+     {
+      "track": 46,
+      "md5": "2c134c273d742ef098f585f6638d98f0",
+      "size": 1058400
+     },
+     {
+      "track": 47,
+      "md5": "f62fddd71cd715670b867536c0e373ed",
+      "size": 1058400
+     },
+     {
+      "track": 48,
+      "md5": "cb7f50ca833533db84a7a0421b56028c",
+      "size": 1058400
+     },
+     {
+      "track": 49,
+      "md5": "ef86b3bb7ed80abd5c5937b6a0ba9e7e",
+      "size": 1058400
+     },
+     {
+      "track": 50,
+      "md5": "2c200d9290f8374f7bbe52abdf601956",
+      "size": 1058400
+     },
+     {
+      "track": 51,
+      "md5": "1da6d0052c53b1c622c0a141609e0912",
+      "size": 1058400
+     },
+     {
+      "track": 52,
+      "md5": "789c6a578e5740b54b79f9d971f3ddbe",
+      "size": 1058400
+     },
+     {
+      "track": 53,
+      "md5": "e538ed3ec12a6e6b2dabf5c2ffc884fd",
+      "size": 1058400
+     },
+     {
+      "track": 54,
+      "md5": "5d842a240cf506f07730a6f7767d4b01",
+      "size": 1420608
+     },
+     {
+      "track": 55,
+      "md5": "b9d063d05a9e1e486695f7cd2285f1f9",
+      "size": 1446480
+     },
+     {
+      "track": 56,
+      "md5": "8f186971c78361adc52551ab8fdb50f8",
+      "size": 1058400
+     },
+     {
+      "track": 57,
+      "md5": "76dca736417f7836582ee2c6ecffe771",
+      "size": 1058400
+     },
+     {
+      "track": 58,
+      "md5": "121fbadc2a778ee0ebd01d531a225734",
+      "size": 1058400
+     },
+     {
+      "track": 59,
+      "md5": "59606ed5160c9959a2c238af02ec10cd",
+      "size": 1058400
+     },
+     {
+      "track": 60,
+      "md5": "af328a2777a7aaceb34827a3dd7df294",
+      "size": 1058400
+     },
+     {
+      "track": 61,
+      "md5": "ae34b9856cdf75235abb381726d42a42",
+      "size": 1058400
+     },
+     {
+      "track": 62,
+      "md5": "51353dd0809c86801b96d4f38e34cfa7",
+      "size": 1058400
+     },
+     {
+      "track": 63,
+      "md5": "b4787dfc64671d0e346eda1ca38b4353",
+      "size": 1058400
+     },
+     {
+      "track": 64,
+      "md5": "00f73cf5715a8a43171d74a0e6c5a806",
+      "size": 1058400
+     },
+     {
+      "track": 65,
+      "md5": "dc35d6b52ac7add94a6d52f480bf89d4",
+      "size": 1058400
+     },
+     {
+      "track": 66,
+      "md5": "dc35d6b52ac7add94a6d52f480bf89d4",
+      "size": 1058400
+     },
+     {
+      "track": 67,
+      "md5": "dc35d6b52ac7add94a6d52f480bf89d4",
+      "size": 1058400
+     },
+     {
+      "track": 68,
+      "md5": "2a02454486e9aab53cde483b93f63c6e",
+      "size": 1058400
+     },
+     {
+      "track": 69,
+      "md5": "4019effc599fe7f3c9d4829dad6976a1",
+      "size": 1119552
+     },
+     {
+      "track": 70,
+      "md5": "37ae1954654a38f363618670fef93014",
+      "size": 1058400
+     },
+     {
+      "track": 71,
+      "md5": "80d3deeefc4d05fb7c62ced66860b5d1",
+      "size": 1058400
+     },
+     {
+      "track": 72,
+      "md5": "216ea56aa3378636e145bf4541377a2d",
+      "size": 1058400
+     },
+     {
+      "track": 73,
+      "md5": "c95a3df6442e5c7f31f234e938eb369c",
+      "size": 1058400
+     },
+     {
+      "track": 74,
+      "md5": "b4e31b7bb004de4bb5ca4801d5780a90",
+      "size": 1058400
+     },
+     {
+      "track": 75,
+      "md5": "d8d254eaecde0af53872a3963843ab51",
+      "size": 1204224
+     },
+     {
+      "track": 76,
+      "md5": "b611bb87761ff45dc23a4acffc06ad3f",
+      "size": 1058400
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "0661d6cdf6c18ed8ca62439b41c559a9",
+    "bps": "patches/SBKER4.bps",
+    "bps_sha256": "088a27cd58357fed3751e48d96965ade5f7c26918a10f302a7110011bc2d2a86"
    },
    "hardware": "untested",
    "version": "v0.1",
@@ -1064,13 +1470,13 @@
     ]
    },
    "target": {
-    "track01_md5": "0653bb9c11fddade203668a98675cb47",
+    "track01_md5": "54e90198c700dbd426db941f24084b59",
     "bps": "patches/SBMEGA.bps",
-    "bps_sha256": "a0cb88ccb4b295960153e4e1bc57a7887625027aab228465defa5142b9582811"
+    "bps_sha256": "5e4e0c0223d1b1feb08d4e61ae554eccf1841ed7d867399d67df4b80e7bdbc60"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "online saves (host's save, own save name), unlocked fighters and courses; RESET returns to Aether; disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBPB3",
@@ -1170,13 +1576,13 @@
     ]
    },
    "target": {
-    "track01_md5": "1b0d88f4438aec2dfd79f3a1e52874df",
+    "track01_md5": "94d0415d4294312fe6b826264ab9331c",
     "bps": "patches/SBPB3.bps",
-    "bps_sha256": "469b895572ba8fd499848826b52d807c8a46cfe71a078a59a46bd81bc9ab4359"
+    "bps_sha256": "dddfb7f88b500904634e1f3fc3d9d4ca1bb03e27cd39737494ac876e2bed0340"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBPUYO",
@@ -1206,13 +1612,13 @@
     ]
    },
    "target": {
-    "track01_md5": "7d18e5c6a4063d1eed717d067c780936",
+    "track01_md5": "79b1353c49545c96ed129a558e09a3d0",
     "bps": "patches/SBPUYO.bps",
-    "bps_sha256": "819bce12dec1dd98888a2b005cdfe28c2e476064853570de12074e5f0920daf8"
+    "bps_sha256": "17577d4afbed01ac86f6a256a2d8d49a6a6f9efebf8434ffe1ab09af21ef1ebd"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBRALJ",
@@ -1317,13 +1723,13 @@
     ]
    },
    "target": {
-    "track01_md5": "20c6b2109277019812083a4eed9efe25",
+    "track01_md5": "d0d259491c246140a6280e1311ab30d4",
     "bps": "patches/SBRALJ.bps",
-    "bps_sha256": "9987da3020605f7552eee58cec15e7434c7a74e7efeacbd9e458b2058f511d2c"
+    "bps_sha256": "35d1f7521041bc73d68450ef01a9d958345b3e8e5429c60098da4331cfb823cc"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBTANK",
@@ -1458,13 +1864,13 @@
     ]
    },
    "target": {
-    "track01_md5": "7627a41b7de6c5c8a6c9ef70e176895b",
+    "track01_md5": "e38ca014aeb62794df1a475c58a286cd",
     "bps": "patches/SBTANK.bps",
-    "bps_sha256": "07f3028194b06ba35f7975551390efbec6dc44faf43c43788d3d338284967dd6"
+    "bps_sha256": "a165cd0ded7e973b372e0d279a42745cc2b96e9cea13d2062d7d23791912e34d"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "online saves (host's save, own save name); disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBTUSK",
@@ -1494,13 +1900,13 @@
     ]
    },
    "target": {
-    "track01_md5": "7240ac94d651a24310429a97fb99211c",
+    "track01_md5": "b6b7a52df028973bab7041219eafcf75",
     "bps": "patches/SBTUSK.bps",
-    "bps_sha256": "7761c8710efca1471f2eebedc6a5332dfcd5fd8eeb308c551f6bdfa4c2f8ba94"
+    "bps_sha256": "ff92666c9ec9db5feb853164a535cad12c90d785d590602fe4e340e8f054a146"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBVFR",
@@ -1615,13 +2021,13 @@
     ]
    },
    "target": {
-    "track01_md5": "e80ee60d91834d42170c6ef41a327fbc",
+    "track01_md5": "f6a9dad1333bab52e96e99a4e70b653a",
     "bps": "patches/SBVFR.bps",
-    "bps_sha256": "bc54e036ff3c01e152829f8ca9d1ff610710fb1dbf2e3000a774d02d0b1210ab"
+    "bps_sha256": "2e885114f2a53988abe9f1c73a5ef0e5eea8a044e79f2065fe3c804a4964c9b6"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBVON",
@@ -1776,13 +2182,13 @@
     ]
    },
    "target": {
-    "track01_md5": "55438fdf48be42fd927af27136c725ff",
+    "track01_md5": "9f4cc613a66af88272a8105703be3c21",
     "bps": "patches/SBVON.bps",
-    "bps_sha256": "b6219c8278a87b0b0869aee3c5e7e4884ca9b4c069e8b9be5f92a3f260e07053"
+    "bps_sha256": "c8ff4095349c76c5985d33b740ede9a8714f3bca4b601810633be42fb33508a8"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBWH4",
@@ -1957,13 +2363,13 @@
     ]
    },
    "target": {
-    "track01_md5": "fbb30ce722da2f63a9d8c4bf8ccf97a7",
+    "track01_md5": "574c8b6db89f6971633af13c69eb3633",
     "bps": "patches/SBWH4.bps",
-    "bps_sha256": "de399e59af9621ae3dc75c63839bb1f854b229d386e07caf24e291c1ee934341"
+    "bps_sha256": "968ac9e4e836a1d6db5150ccc7fb6a61e326b12178a9548a1bfab73af1aa85a6"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "online saves (host's save, own save name); disc ids at room start, lobby roster gen, boot retry"
   },
   {
    "disc": "SBWWS",
@@ -2013,13 +2419,13 @@
     ]
    },
    "target": {
-    "track01_md5": "296ce2a29bc493a8a7fd7efab6258129",
+    "track01_md5": "436a1cb7759fcf5b0b87fed0f392bd78",
     "bps": "patches/SBWWS.bps",
-    "bps_sha256": "4e3e47972b3d379d2668d45c0e5f6aef7e4256fcedd7cc63b4192d127553644f"
+    "bps_sha256": "35231642e6980fa350d10d75ce1ebf0528706359d9c1cb0ddfc08cbb992985a1"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "disc ids at room start, lobby roster gen, boot retry"
   }
  ]
 }
