@@ -17,6 +17,7 @@ import lsharness  # noqa: E402
 
 CUE = os.environ.get("GH_CUE")
 RUNS = 1500
+ROSTER = 0x0601D7D2                 # the save's versus roster, a byte a fighter (1: playable), 57 of them
 
 
 @unittest.skipUnless(CUE and (kit() / ".venv/bin/python").exists() and (HERE / "build-harness/hook.bin").exists(),
@@ -54,6 +55,19 @@ class Hook(unittest.TestCase):
         self.assertGreater(st["aux"]["stalls"], 100)
         self.assertGreaterEqual(st["wait_ends"], st["aux"]["stalls"] * 9 // 10)
         self.assertGreaterEqual(st["waits"], st["aux"]["stalls"] * 9 // 10)
+
+
+    def test_a_fresh_online_save_has_every_fighter(self):
+        """A console with no GUARDIAN_ON, in a session and offline: the game's fresh save (0x06004B1C, mkgh.py
+        ROSTER_FILL) has the whole versus roster, where stock it has fighters 2-6."""
+        d = tempfile.mkdtemp(prefix="gh-save-")
+        Path(d, "bup-before.bin").write_bytes(lsharness.bup_image([]))
+        st = lsharness.run("gh", self.cue, "--runs", 300, "--bup", Path(d, "bup-before.bin"),
+                           "--peek", "%08X:57" % ROSTER, out=d)
+        self.assertEqual(st["peek_%08x" % ROSTER], "01" * 57)
+        st = lsharness.run("gh", self.cue, "--offline", 2400, "--bup", Path(d, "bup-before.bin"),
+                           "--peek", "%08X:57" % ROSTER, out=tempfile.mkdtemp(prefix="gh-save-"))
+        self.assertEqual(st["peek_%08x" % ROSTER], "01" * 57)
 
 
 if __name__ == "__main__":

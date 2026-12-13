@@ -22,8 +22,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE.parent / "bomberman"))
+sys.path.insert(0, str(HERE.parent / "common"))
 from mkdisc import SECTOR, USER, Track, link_or_copy, mode1_sector, parse_cue, records  # noqa: E402
 from mkbomb import rewrite_file, symbols  # noqa: E402
+import onlinesave  # noqa: E402
 
 LIB = HERE.parent.parent / "lib"     # Sega's XBAND H2H library files; never committed
 LIB_MD5 = {"LOADER.BIN": "24302e3f9f63a0dcf94ac76704d980e5"}
@@ -51,6 +53,10 @@ LITS = (                          # (literal, stock value, hook symbol)
     (0x060043A0, 0x0600432E, "_hook_vbo"),      # the gameplay vblank-out handler
 )
 VBL_ADDS = (0x060041AC, 0x060042E0)             # `add #1,r3` on 0x0601D6B8 in both vblank-in handlers: the hook counts
+SAVE_NAME, RETAIL_SAVE = b"GUARDIAN_ON", b"GUARDIAN_HE"
+SAVE_NAME_AT = 0x0601D5F0                       # the save's name, for BUP_CHK.BIN's boot check and 0KRNL's Read/Write
+ROSTER_FILL = tuple((a, b"\x25\x40", b"\x25\xE0") for a in (0x06004B60, 0x06004B68, 0x06004B6E))
+                                                # the fresh save's versus roster loop: mov.b r4 (0) -> r14 (1),@r5
 
 
 def dir_record(name, lba, size, is_dir, date):
@@ -147,6 +153,8 @@ def main():
         if krnl[off:off + 2] != b"\x73\x01":
             raise SystemExit("%08X is not add #1,r3" % at)
         krnl[off + 1] = 0
+    onlinesave.rename(krnl, SAVE_NAME_AT - KRNL_BASE, RETAIL_SAVE, SAVE_NAME)
+    onlinesave.poke(krnl, [(a - KRNL_BASE, old, new) for a, old, new in ROSTER_FILL])
     rewrite_file(t1, krec, bytes(krnl))
     if a.plain:
         out = Path(a.outdir)
@@ -297,6 +305,8 @@ def main():
     for lit, old, name in LITS:
         print("0KRNL.BIN    literal %08X: %08X -> %08X (%s)" % (lit, old, sym[name], name[1:]))
     print("0KRNL.BIN    add #1 -> add #0 at %s" % " ".join("%08X" % x for x in VBL_ADDS))
+    print("save         %s (retail %s); the fresh save's roster all 1 at %s" % (
+        SAVE_NAME.decode(), RETAIL_SAVE.decode(), " ".join("%08X" % e[0] for e in ROSTER_FILL)))
     print("layout       root at %d, %d new sectors from %d, track %d -> %d sectors" % (root_new, end - last, last, old_end, end + POSTGAP))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
     print("track01      md5 %s" % hashlib.md5(t1.data).hexdigest())
