@@ -301,40 +301,41 @@ LS_FN int ls_take_seed(unsigned long d)
    runs | chk. The byte after any A9 is taken as RESET's second, so the helper puts a 00 after a packet ending A9. */
 LS_FN void LS_RX_ATTR ls_rx_byte(unsigned char b)
 {
-    int i;
+    int i, k, st = S.st;
+    unsigned long n;
+    unsigned char c = S.c;
 
-    if (S.st <= LS_GOT_SPAN) {
-        if (S.st && b == (unsigned char)S.rx_next && S.rx_next - S.run < LS_QN) {
-            S.c = ls_chk(0x5A, b);
-            S.st = S.st == LS_GOT_SYNC ? LS_MASK_LO : LS_COUNT;
+    S.c = ls_chk(st <= LS_GOT_SPAN ? 0x5A : c, b);     /* dead in the states that take no check */
+    if (st <= LS_GOT_SPAN) {
+        if (st && b == (unsigned char)S.rx_next && S.rx_next - S.run < LS_QN) {
+            st = st == LS_GOT_SYNC ? LS_MASK_LO : LS_COUNT;
         } else {
-            S.st = b == LS_SYNC ? LS_GOT_SYNC : b == LS_SPAN || b == LS_RATE ? LS_GOT_SPAN :
-                   b == LS_RESET ? LS_RESET1 : LS_IDLE;
+            st = b == LS_SYNC ? LS_GOT_SYNC : b == LS_SPAN || b == LS_RATE ? LS_GOT_SPAN :
+                 b == LS_RESET ? LS_RESET1 : LS_IDLE;
             S.rate = b == LS_RATE;
         }
-    } else if (S.st >= LS_RESET1) {
-        S.st = b == (S.st == LS_RESET1 ? 0x52 : S.st == LS_RESET1 + 1 ? 0x53 : 0x9E) ? S.st + 1 : LS_IDLE;
-        if (S.st == LS_RESET1 + 3)
+    } else if (st >= LS_RESET1) {
+        st = b == (st == LS_RESET1 ? 0x52 : st == LS_RESET1 + 1 ? 0x53 : 0x9E) ? st + 1 : LS_IDLE;
+        if (st == LS_RESET1 + 3)
             ls_sysres();
-    } else if (S.st <= LS_MASK_HI) {
+    } else if (st <= LS_MASK_HI) {
 #if LS_SEATS > 8
-        if (b & (ls_mask)(S.st == LS_MASK_LO ? S.extra : S.extra >> 8)) {
+        if (b & (ls_mask)(st == LS_MASK_LO ? S.extra : S.extra >> 8)) {
 #else
         if (b & S.extra) {
 #endif
-            S.st = LS_IDLE;
+            st = LS_IDLE;
             S.aux[LS_RX_BAD]++;
-            return;
+            goto out;
         }
-        S.c = ls_chk(S.c, b);
 #if LS_SEATS > 8
-        if (S.st == LS_MASK_HI) {
+        if (st == LS_MASK_HI) {
             S.rem |= (ls_mask)(b << 8);
         } else {
             S.rem = b;
             if (S.seats > 8) {
-                S.st = LS_MASK_HI;
-                return;
+                st = LS_MASK_HI;
+                goto out;
             }
         }
 #else
@@ -346,57 +347,68 @@ LS_FN void LS_RX_ATTR ls_rx_byte(unsigned char b)
 #if LS_PADW == LS_TRANSPORT
         S.pb = 0;
 #endif
-        S.st = S.rem ? LS_PAD_HI : LS_BUNDLE_CHK;
-    } else if (S.st <= LS_PAD_LO) {
-        while (!(S.rem & 1)) {
-            S.rem >>= 1;
-            S.k++;
+        st = S.rem ? LS_PAD_HI : LS_BUNDLE_CHK;
+    } else if (st <= LS_PAD_LO) {
+        ls_mask r = S.rem;
+
+        k = S.k;
+        while (!(r & 1)) {
+            r >>= 1;
+            k++;
         }
-        S.c = ls_chk(S.c, b);
 #if LS_PADW == 2
-        if (S.st == LS_PAD_HI) {
-            S.cur[S.k] = (ls_pad)(b << 8);
-            S.st = LS_PAD_LO;
-            return;
+        if (st == LS_PAD_HI) {
+            S.cur[k] = (ls_pad)(b << 8);
+            st = LS_PAD_LO;
+        } else {
+            S.cur[k++] |= b;
+            r >>= 1;
+            st = r ? LS_PAD_HI : LS_BUNDLE_CHK;
         }
-        S.cur[S.k++] |= b;
 #elif LS_PADW == LS_TRANSPORT
-        S.cur[S.k].b[S.pb] = b;
-        if (++S.pb < LS_PADW)
-            return;
-        S.pb = 0;
-        S.k++;
-#else
-        S.cur[S.k++] = b;
-#endif
-        S.rem >>= 1;
-        S.st = S.rem ? LS_PAD_HI : LS_BUNDLE_CHK;
-    } else if (S.st == LS_COUNT) {
-        S.k = b;
-        S.c = ls_chk(S.c, b);
-        S.st = LS_SPAN_CHK;
-    } else {
-        i = S.st;
-        S.st = LS_IDLE;
-        if (b != S.c) {
-            S.aux[LS_RX_BAD]++;
-            return;
+        S.cur[k].b[S.pb] = b;
+        if (++S.pb == LS_PADW) {
+            S.pb = 0;
+            k++;
+            r >>= 1;
+            st = r ? LS_PAD_HI : LS_BUNDLE_CHK;
         }
-        if (i == LS_BUNDLE_CHK) {           /* stored as a span of 1 */
+#else
+        S.cur[k++] = b;
+        r >>= 1;
+        st = r ? LS_PAD_HI : LS_BUNDLE_CHK;
+#endif
+        S.rem = r;
+        S.k = (unsigned char)k;
+    } else if (st == LS_COUNT) {
+        S.k = b;
+        st = LS_SPAN_CHK;
+    } else {
+        i = st;
+        st = LS_IDLE;
+        if (b != c) {
+            S.aux[LS_RX_BAD]++;
+        } else if (i == LS_BUNDLE_CHK) {    /* stored as a span of 1 */
             for (i = 0; i < LS_SEATS; i++)
                 S.last[i] = S.cur[i];
-            S.k = 1;
+            k = 1;
+            goto store;
         } else if (S.rate) {
             S.v2 = S.v3 = 1;
             S.every = S.k == 1;
-            return;
-        } else if (!S.k) {
-            S.v2 = 1;
+        } else {
+            k = S.k;
+            if (!k)
+                S.v2 = 1;
+store:
+            for (n = S.rx_next; k && n - S.run < LS_QN; k--, n++)
+                for (i = 0; i < LS_SEATS; i++)
+                    S.q[n % LS_QN][i] = S.last[i];
+            S.rx_next = n;
         }
-        for (; S.k && S.rx_next - S.run < LS_QN; S.k--, S.rx_next++)
-            for (i = 0; i < LS_SEATS; i++)
-                S.q[S.rx_next % LS_QN][i] = S.last[i];
     }
+out:
+    S.st = (unsigned char)st;
 }
 
 /* LSR. An overrun lost bytes after those the FIFO holds: they go too, and the parser resyncs after the gap. */
@@ -578,27 +590,16 @@ LS_FN void ls_send_up(unsigned char info)
 #ifdef DIAG
 /* Bench only: held about 2 s at one run, send D7 x4, a byte count and work RAM high (rig/sbdiag.py writes it to a
    file). */
-LS_FN void ls_put(unsigned char b)
-{
-    while (!(ls_rd(LS_LSR) & 0x20))
-        ;
-    LS_UART[LS_THR] = b;
-    LS_QUIRK = 0;
-}
-
 LS_FN void ls_dump(void)
 {
-    const volatile unsigned char *p;
-    int i;
+    static const unsigned char head[8] = { 0xD7, 0xD7, 0xD7, 0xD7, 0, 0x10, 0, 0 };   /* the byte count, 0x100000 */
+    unsigned long a;
 
-    for (i = 0; i < 4; i++)
-        ls_put(0xD7);
-    ls_put(0);                              /* the byte count, 0x100000 */
-    ls_put(0x10);
-    ls_put(0);
-    ls_put(0);
-    for (p = (const volatile unsigned char *)0x26000000; p < (const volatile unsigned char *)0x26100000; p++)
-        ls_put(*p);
+    for (a = 0x26000000 - 8; a < 0x26100000; a++) {
+        while (!(ls_rd(LS_LSR) & 0x20))
+            ;
+        ls_wr(a < 0x26000000 ? head[a - (0x26000000 - 8)] : *(const volatile unsigned char *)a);
+    }
 }
 #endif
 
