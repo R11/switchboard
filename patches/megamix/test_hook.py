@@ -24,7 +24,7 @@ RUNS = 1500
 SAV1_VF = (Path(os.environ["FM_SAV"]).read_bytes() if os.environ.get("FM_SAV") else None)
 ONLINE, RETAIL = b"FIGHTERS_ON", b"FIGHTERS_MM"
 IMAGE, SIZE = 0x0609FA00, 0x574     # the game's save image: BUP_DATA.DAT's at boot, then the save read over it
-FIGHTERS, COURSES, GAME_TYPE = 0xA8, 0x102, 0x15C
+FIGHTERS, OPTIONS, CLEARED, GAME_TYPE = 0xA8, 0x102, 0x104, 0x15C
 
 
 def disc_default(cue):
@@ -105,7 +105,8 @@ class Hook(unittest.TestCase):
             bup = lsharness.bup_image([retail])
             st, image, after = self.boot(b"", bup, own, d, runs=600)
             self.assertEqual(image[FIGHTERS:FIGHTERS + 4], b"\xff" * 4, own)
-            self.assertEqual(image[COURSES:COURSES + 2], b"\xff" * 2, own)
+            self.assertEqual(image[OPTIONS:OPTIONS + 2], b"\xff" * 2, own)
+            self.assertEqual(image[CLEARED:CLEARED + 2], b"\x01\xff", own)     # courses E-I in the list
             self.assertEqual(image[0x185:0x189], b"\1" * 4, own)
             self.assertEqual(image[GAME_TYPE], 0, own)                  # not the retail file's VIRTUA FIGHTER
             if own:
@@ -135,6 +136,7 @@ class Hook(unittest.TestCase):
                            "--peek", "%08X:%d" % (IMAGE, SIZE), out=d)
         image = bytes.fromhex(st["peek_%08x" % IMAGE])
         self.assertEqual((image[GAME_TYPE], image[FIGHTERS:FIGHTERS + 4]), (0, b"\xff" * 4))
+        self.assertEqual(image[CLEARED:CLEARED + 2], b"\x01\xff")
         self.assertEqual(lsharness.bup_file(Path(d, "bup-after.bin").read_bytes(), RETAIL), retail[36:])
 
 if __name__ == "__main__":

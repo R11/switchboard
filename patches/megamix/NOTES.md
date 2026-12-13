@@ -78,11 +78,12 @@ The retail save is FIGHTERS_MM (comment FI.MEGAMIX, 0x574 bytes, RAM image 0x060
 - Its own save: mkfm.py renames the save module's name string (0x060345E0) to FIGHTERS_ON, so the disc never reads or
   writes FIGHTERS_MM, in a session or not.
 - Unlocked from the start: the boot loads BUP_DATA.DAT (0x538 bytes, the sector's zeros after it) into the image as the
-  fresh save before any read (0x0602EBFC from 0x06034580). mkfm.py sets three things in it: +0xA8 (the fighters, a bit
+  fresh save before any read (0x0602EBFC from 0x06034580). mkfm.py sets four things in it: +0xA8 (the fighters, a bit
   each; the select reads 0xFFFFFFFF as all) 07FF85FF -> FFFFFFFF, which is also the published "Enable All Characters"
-  code (0609FAA8 and 0609FAAA = FFFF); +0x102 (the courses, a bit each, ORed with 0x060F by the course list)
-  060F -> FFFF, what the game's own 23-press code at 0x060368AE stores; +0x185-0x188 0 -> 1, the four flags the
-  course-clear (0x06044446: a course whose fighter is 33) and count checks (0x06037AF0) set. So a host with no
+  code (0609FAA8 and 0609FAAA = FFFF); +0x102 (the options menu's rows, a bit each, ORed with 0x060F at 0x06036700)
+  060F -> FFFF, what the game's own 23-press code at 0x060368AE stores; +0x104 (the courses cleared, a bit each;
+  the 1P course list shows E-I only once they are set) 0 -> 01FF, as after all nine; +0x185-0x188 0 -> 1, the four
+  flags the course-clear (0x06044446: a course whose fighter is 33) and count checks (0x06037AF0) set. So a host with no
   FIGHTERS_ON (shared as "none") plays unlocked on every console, and so does the disc offline; every FIGHTERS_ON
   starts from it, so a host's own keeps its options and the unlocks. No hook bytes.
 - The host's save in a session: each switchboard reads its FIGHTERS_ON (bupraw.c, reading only) and sends it

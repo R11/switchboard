@@ -73,7 +73,8 @@ SAVE_NAME, RETAIL_SAVE = b"FIGHTERS_ON", b"FIGHTERS_MM"
 SAVE_NAME_AT = 0x060345E0                          # the save module's name string
 UNLOCKS = (                       # BUP_DATA.DAT, the boot's save image before any read: every fighter, course and extra
     (0x0A8, bytes.fromhex("07FF85FF"), bytes.fromhex("FFFFFFFF")),     # fighters (the select reads -1 as all)
-    (0x102, bytes.fromhex("060F"), bytes.fromhex("FFFF")),             # courses (the game's own all-courses code)
+    (0x102, bytes.fromhex("060F"), bytes.fromhex("FFFF")),             # options rows (the game's own 23-press code)
+    (0x104, bytes(2), bytes.fromhex("01FF")),                          # courses cleared: E-I listed, as after all nine
     (0x185, bytes(4), bytes.fromhex("01010101")),                      # the four extras the unlock checks set
 )
 
