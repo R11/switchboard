@@ -16,8 +16,8 @@ game. The caveats:
    sees "done" depends on the CD, so a session has to make them finish when they start (the GH fix).
 2. **Elapsed-field count.** The game counts fields per frame and feeds the count into one piece of game logic. A
    session pins it to 1.
-3. **Saves and options.** Weapon levels, difficulty, game speed and other options come from each console's save, so
-   a session needs the host's save (`--save`) or forced defaults.
+3. **Saves and options.** Weapon levels, difficulty, game speed, the key config and the other options come from the
+   save, so every console boots the host's (*Saves* below; built).
 4. **Loading the hook.** 0BIOS.BIN sits where the usual second IP page would be, so the hook has to be loaded into
    its home some other way (below).
 
@@ -82,9 +82,7 @@ game. The caveats:
     - so that boss load went through the background path
     - the 87-field passes (13 of the play run's samples, one every 6 frames) were not placed
 - **Music** is CD-DA (`*.CDA` directory entries point into tracks 2-19).
-- **Saves.** The BUP name is `RADIANT_S_G`. Options seen in OPTION.BIN: difficulty, extend, mono/stereo, Game Speed,
-  Player Speed, Look HitArea, INVINCIBLE, Stage Select, plus the key config. Saturn mode keeps weapon levels across
-  plays.
+- **Saves.** The BUP name is `RADIANT_S_G`; the online disc's is `RADIANT_ON`. Details under *Saves* below.
 - **Other time dependence.** 0BIOS 0x0600B402-0x0600B6xx computes elapsed vblanks against start stamps at 0x0601AE18,
   0x06041988 and 0x06041994. This looks like play-time statistics (not traced to a display).
 - **Pause and quit.** Pause is bit 15 of 0x0601CF7C. While paused, A+B+C (`(0x0603D5A0 & 0x0700) == 0x0700`) calls
@@ -176,7 +174,11 @@ for the RAM it clears.
 2. **Elapsed fields 0x0601D559.** One reader in GAME.BIN, 0x060469F4: under a state test, an object's
    0x58 accumulator gets `delta * rate` instead of 0x10000. The delta follows slowdown and load time. Fix: pin it
    to 1 at the step. The object was not identified.
-3. **Saves and options**, as in the Verdict.
+3. **Saves and options**: every console boots the host's save (*Saves*). Two leftovers: credits (0x0601CDC0) get one
+   per 216,000 frames of play time at the end of BACK_CHK, counted from the vblank count a few fields after the Read,
+   so two consoles differ only if a multiple of 216,000 falls in those few fields (not handled); and the BIOS's BUP
+   work 0x060B9000-0x060BFFFF differs after a write (only the host runs the real one; no game literal points there,
+   so the rig counts it as noise).
 4. **slRandom**: advanced once per slSynch and by stage code. Lockstep keeps loop passes equal and no wait loop calls
    slSynch, so it should hold. This rests on code reading. The trace above saw no blocking load to test it against.
 5. **Vblank-counted statistics** (0x0600B402-0x0600B6xx) and the per-field DMA and Gouraud callbacks. These are
@@ -196,17 +198,77 @@ for the RAM it clears.
 Not seen: no RTC read and no SMPC area-code branch. The only SMPC command the game sends itself is 0x07 SNDOFF at
 0x0600B9F8, for the sound driver load.
 
+## Saves
+
+The game reads backup RAM once, at boot, and keeps the whole save in RAM after that.
+
+- **Read.** BACK_CHK.BIN (0x06043000, the state machine's case 1, before any other overlay) runs a state machine
+  (0x06043B88, state word at +16): BUP_Init through 0BIOS 0x0600AD58 (lib 0x060BC000, work 0x060B9000), Stat on
+  devices 0 and 1 (2: unformatted), Read of `RADIANT_ON` into 0x06041940 from device 0, then 1. 0: device byte
+  0x06041938, the validator 0x060436B0 (out of range fields fixed; over 4 fixes or bad times: broken). Not found:
+  the fresh save 0x0604351C, Stat for room, Write and Verify (10 tries). Broken: a KEIKOKU message and a button, then
+  the fresh save. Before the Read only SND_DRVR/SND_MAP (26.7 KB) load to low RAM (0x00200000).
+- **The image** is 0x74C bytes at 0x06041940 (0BIOS bss), all game long: the options +47/+48/+49 (into 0x0601D530,
+  0x0601CDCE, 0x0601AE70), the special options +50, +51/+52, the key config +53..+68 (two ports of 8, into 0x0603D5C0
+  via 0x0600B76C), +69, the play time +72 (into the vblank count 0x0601CDD0) and its stamps +76..+87, three weapon
+  slots +88, four times +0x7C..+0x83, Saturn mode's block 0x06041E90 (records, 10 scores at +0x6F4) and the other
+  mode's 0x060419C4 (100 scores at +0x228). 0BIOS 0x0600AE30 / 0x0600AF04 pack RAM state into it before a write.
+- **Write.** 0BIOS 0x0600B3C4: BUP_Init each time, Stat, Write and Verify (3 tries; SetDate 0x0600ADA0). Callers:
+  GAME.BIN 0x060447CC, OPTION.BIN and RANK.BIN. Every BUP table read is 0BIOS 0x0600AD9C (BUP_Init), 0x0600AE2C,
+  0x0600B4C4 and BACK_CHK 0x06043D08 / 0x06043E30 / 0x06043F90; the other 0x06000354/58 words on the disc are data
+  (SEQ_M3.BIN, ST1.CPK).
+- **Special options** (+50, OPTION.BIN at 0x0607C000): bits 1/2/4/8/16 show Stage Select, Game Speed, Look HitArea,
+  Player Speed, INVINCIBLE (else `??????`; INVINCIBLE hidden). Stock earns them by play time (+80 + +84 over 647,999
+  and 2,591,999 frames, the vblank count over 10,367,999), a held pad code at the options, or the ranking name `SRK` at
+  +0x488 (all five). Unlocking only makes an option selectable.
+- **Weapon levels** are stored, in Saturn mode (0x0601CF78 == 0): three slots +88 of three longs, the points P1 scored
+  with A, B and C (combined weapons split theirs, GAME.BIN 0x0604720A); -1 is an empty slot. NEW or a slot is picked
+  at the start; a slot goes through 0x0601D540 to every player's points 0x06076AC0, the score is their sum (capped at
+  99,999,999), and each level (player +3..+5, 0x0601CE03 for P1: Aether's "Max Weapon Level" writes 0x21 there) rises
+  by one while points >= 0x06075154[level], to 33 ([32] = 14,000,000). The game writes P1's points back to the slot.
+
+**Online (built):**
+
+- mkrsg.py renames `RADIANT_S_G` to `RADIANT_ON` (0BIOS 0x06015C38); the disc never touches the retail save.
+- The switchboard stages the host's save at 0x002FC000 (`--save RADIANT_ON:002FC000:74C`; 1,904 bytes with the
+  BupDir, under the helper's 4,096 and main.c's buffer). hook_boot (rsg_save.h `rsg_take`) keeps its 44-byte header in
+  the hook's bss and the data where it is, and does not zero it; the data goes after the first Read (`hook_bup`).
+- hook_boot points 0BIOS's three literals at `hook_bup_init_ptr` / `hook_bup_tbl`, session or not; mkrsg.py points
+  BACK_CHK's three at `hook_bup_tbl` (address from hook.sym). In a session `hook_bup_tbl` is `bup_fake`, and lssave.h
+  answers: one internal device holding only the session's save, the host's date, and only the host's console calls
+  the real Write. Verify answers 0 everywhere.
+- The fresh save starts unlocked (mkrsg.py `chk_patches`, BACK_CHK 0x0604351C): +50 = 0x1F, and weapon slot 1 =
+  14,000,000 points for each of A, B and C (level 33; a starting score of 42,000,000), slots 2 and 3 empty. NEW stays
+  the plain start. It holds offline too and costs no hook bytes. A host with no `RADIANT_ON` shares "none" and every
+  console builds this default alike; the host's console writes it.
+- Since every `RADIANT_ON` starts with all five bits, the per-console play-time unlock checks can no longer differ
+  between consoles in a session.
+
 ## Status
 
 - Done: the loading route, the step-only hook (pad read 0x06009EA8 from the bundle, elapsed fields pinned, background
   reads finished at their first poll, the attract movie skipped, slAtan(0, 0)), RAM a cold boot leaves zero cleared
-  at boot, the online save name RADIANT_ON (mkrsg.py renames 0BIOS's), mkonline's SBRSG (match id D9B290D9, not in a
-  release) and the helper's RADIANT SILVERGUN.
-- Saves, for the next step: 0BIOS calls the BIOS's BUP table (*0x06000354) directly, Write (+16) at 0x0600B478
-  with device byte 0x06041938, the BupDir built on the stack and data 0x06041940, 0x74C bytes (datasize at
-  0x0600B458); Verify (+32) with the name, SetDate (+40) at 0x0600AE0E. No hook home is free for a 0x790-byte SAV1
-  block yet (the IP's security code has 1224 bytes left after the bss).
-- Not done: the host's save in RAM for everyone (lssave.h), a default with everything unlocked, the key config and
-  options from the host's save (until then two consoles with different saves can desync), the two-console room rig
-  (rig/lsroom.py has no `rsg` driver), the switchboard's registration (mkonline, games.json, the helper's ROOM_GAMES),
+  at boot, the online save name RADIANT_ON, the host's save for every console with host-only write-back and the
+  unlocked fresh save (*Saves*), mkonline's SBRSG (match id D9B290D9, `--save`, not in a release) and the helper's
+  RADIANT SILVERGUN.
+- Sizes: hook code 3204 of 3456 bytes (HARNESS 3240), bss 632 of 1408, entry stub 40 of 440.
+- Tests (run here): test_rsg.py, 25 (logic on the host, the patched BACK_CHK code on an SH-2 model, source agreement,
+  and with RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 32 mutations caught.
+- Tests written, not run (the bench was someone else's): test_hook.py (Beetle, rig/lsharness.py `rsg` with
+  `save=0x002FC000`): fresh default unlocked and written by the host; every console plays the host's save, options and
+  key table; a guest's backup RAM unchanged; offline the retail save untouched; host and guest A/B equal from the
+  host's save. rig/lsroom.py `--game rsg --bup1 --bup2` now dumps every console's backup RAM once both ships are in.
+- Not done: the full layout (LOADER, FLD_KNL) built or booted (lib/ not on this machine), the two-console room rig,
   arcade mode (STV/), later stages, game over and continue in a session.
+
+### Bench checklist
+
+1. `HARNESS=1 ./build.sh && RSG_CUE=... /usr/bin/python3 -m unittest -v test_hook`: all five pass.
+2. Room (full layout, two Beetles, `rig/lsroom.py run OUT --game rsg --bup1 HOST --bup2 GUEST`), HOST holding a
+   `RADIANT_ON` with a non-default difficulty and key config, GUEST its own different one plus a `RADIANT_S_G`:
+   both screens show the host's options (difficulty, the special options menu, the buttons); SAT2's backup RAM dump is
+   byte for byte GUEST; SAT1's `RADIANT_S_G` (if any) unchanged.
+3. Same with HOST empty: both consoles show all five special options at OPTION, Saturn mode offers the max-level slot
+   beside NEW; SAT1's dump now holds `RADIANT_ON`, SAT2's is unchanged.
+4. Real hardware, two consoles: as 2 and 3; then change an option on the host, leave the options (0BIOS writes), power
+   both off and on: the host's `RADIANT_ON` kept the change, the guest's backup RAM did not.

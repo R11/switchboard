@@ -278,6 +278,9 @@ def rsg_play(out, a, g, ctls, stop):
         until(lambda: (run_of(1, g) or 0) >= r0 + wait, 900, "SAT1 run +%d" % wait, out)
     say(out, "both ships in; every pad busy", " ".join("SAT%d %s" % (i + 1, c(frames=1, shot="rsg-in.png").get("shot"))
                                                      for i, c in enumerate(ctls)))
+    for c in ctls:                              # whatever the game saved so far: only the host's RADIANT_ON changes
+        c(raw={"dump": "bup"})
+    say(out, "backup RAM dumped")
 
     def busy(i, c):
         dirs = (("RIGHT",), ("UP",), ("LEFT",), ("DOWN",), (), ("RIGHT", "UP"), ("LEFT", "DOWN"))
