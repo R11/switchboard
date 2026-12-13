@@ -1,7 +1,7 @@
 /* Host build of lsnet.h's ls_sysres for test_lsnet.py: argv[1] the word at 0x0600026C (hex), argv[2] "sealed" or
  * "broken" for the stub home. Prints each register access in order ("mask", "r32 A", "w16 A V", "jmp A", "r8 A",
- * "w8 A V", "tx V"; the home's reads are not printed) and stops at the jump or the COMREG write. SMPC SF reads busy (1)
- * twice, then 0. -DLS_NO_GUARD builds it as a hook without the return to Aether; -DLS_IGR_DIAG with the report. */
+ * "w8 A V", "tx V"; the home's reads are not printed) and stops at the jump or the second COMREG write. SMPC SF reads
+ * busy (1) twice, then 0. -DLS_NO_GUARD builds it as a hook without the return to Aether; -DLS_IGR_DIAG with the report. */
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +13,7 @@
 
 static jmp_buf done;
 static unsigned long execdmp;
-static int sf_busy = 2;
+static int sf_busy = 2, comreg;
 static unsigned int home[0x152];
 
 static unsigned char ls_rd(int r) { return r == 20 ? 0x60 : 0; }
@@ -36,7 +36,7 @@ static unsigned char r8(unsigned long a)
 static void w8(unsigned long a, unsigned char v)
 {
     printf("w8 %08lx %02x\n", a, v);
-    if (a == 0x2010001F)
+    if (a == 0x2010001F && ++comreg == 2)
         longjmp(done, 1);
 }
 

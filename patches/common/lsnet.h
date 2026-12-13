@@ -263,12 +263,14 @@ LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
         LS_JMP(g);
     }
 #endif
-    for (i = 400000; i && (LS_R8(sf) & 1); i--)
-        ;
-    LS_W8(sf, 1);
-    LS_W8(sf - 0x44, 0x0D);                 /* COMREG */
-    for (;;)
-        ;
+    for (;;) {                              /* again about every frame until the console resets */
+        for (i = 400000; i && (LS_R8(sf) & 1); i--)
+            ;
+        LS_W8(sf, 1);
+        LS_W8(sf - 0x44, 0x0D);             /* COMREG */
+        for (i = 0x20000; i; i--)
+            __asm__ volatile("");
+    }
 }
 #endif
 
