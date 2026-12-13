@@ -45,7 +45,7 @@ GAMES = {
                  save=0x002FC000),
     "bgg": dict(dir="battle-garegga", hook_base=0x06003200, mailbox=0x06003FF8, boot=("start",), mk="mkbgg.py",
                 save=0x002FC000),     # hook_base: the image; the body runs from 0x002FE000
-    "gf": dict(dir="guardian-force", hook_base=0x060032C0, mailbox=0x06003FF8, boot=("start",), mk="mkgf.py",
+    "gf": dict(dir="guardian-force", hook_base=0x06003310, mailbox=0x06003FF8, boot=("start",), mk="mkgf.py",
                save=0x002FC000),
     "ddp": dict(dir="dodonpachi", hook_base=0x06003300, mailbox=0x06003FF8, boot=("start",), mk="mkddp.py",
                 save=0x002FC000),

@@ -7,7 +7,7 @@ Track 01 keeps every stock sector in place; the stock root becomes the game dire
 sector come the path tables, a one-sector root (`0` = LOADER.BIN, FLD_KNL.BIN, GFIP.BIN, XBMAP.BIN, GF/, GFINFO/,
 XBAND/), GFINFO/{GAMEINFO.BIN, XBLIBNET.BIN} and XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT}. No record points past
 Track 01 (the music is sequenced; track 2 is the data-disc warning), so only the audio track moves. GFIP.BIN is the
-game's IP grown to 0x2000 bytes with the hook at 0x060032C0 and its jsr to 0.BIN through hook_boot; 0.BIN (GF/'s first
+game's IP grown to 0x2000 bytes with the hook at 0x06003310 and its jsr to 0.BIN through hook_boot; 0.BIN (GF/'s first
 file: FLD_KNL loads it) is stock; KERNEL.BIN is patched in place (it is reloaded at every return to the title, so the
 literals live on the disc). mkdisc.py --mailbox 06003FFC --save GUARDF_ON:002FC000:1D0 then puts the switchboard in
 XBAND.BIN. --plain: the stock layout with the grown IP as the system IP (one-console probes, no modem). Never writes to
@@ -43,8 +43,8 @@ IP_SIZE = 0x2000
 IP_SIZE_FIELD, IP_SIZE_STOCK = 0xE0, 0x1800
 IP_FIRST_READ = 0xF0
 IP_JUMP_LIT = 0xFB4               # the IP's own boot code ends `jsr` through this literal (0.BIN's entry)
-IP_WORK_END = 0x060032AC          # that code's work RAM (0x06003290-0x060032AB): the hook starts past it
-HOOK_BASE = 0x060032C0
+IP_WORK_END = 0x06003308          # the IP's boot code, then 0.BIN, write the tail to here: the hook starts past it
+HOOK_BASE = 0x06003310
 MAILBOX = 0x06003FF8
 BSS_BASE = 0x06002100
 SAVE_ADDR, SAVE_MAX = 0x060025FC, 0x1D0      # hook.c LS_SAVE_AT / LS_SAVE_MAX

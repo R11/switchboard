@@ -109,7 +109,7 @@ class Hook(unittest.TestCase):
         self.assertEqual(st["peek_06048a0c"], "0000000000000001")
 
     def test_the_hook_survives_play_in_the_ip(self):
-        """After a stage, the image at 0x060032C0 is still the build's (no literal points there; the stage's loads
+        """After a stage, the image at HOOK_BASE is still the build's (no literal points there; the stage's loads
         do not reach it)."""
         img = (HARNESS / "hook.bin").read_bytes()
         st = lsharness.run("gf", self.cue, "--runs", RUNS, "--scripted", "--peek", "%08X:%d" % (mkgf.HOOK_BASE, len(img)))

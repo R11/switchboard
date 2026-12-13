@@ -216,6 +216,7 @@ def failures(only=None):
 
 
 HOOK_C = HERE / "hook.c"
+GAME_TAIL_END = 0x06003308         # a plain boot's 0.BIN writes the IP tail to 0x06003307 (rig, --offline 7200)
 
 
 def c_func(src, head):
@@ -324,7 +325,7 @@ def source_failures(src, mk=None, ld=None, online=None):
     hb = re.search(r"^HOOK_BASE = (0x[0-9A-F]+)", mk, re.M)
     we = re.search(r"^IP_WORK_END = (0x[0-9A-F]+)", mk, re.M)
     if not org or not hb or int(org.group(1), 16) != int(hb.group(1), 16) or \
-            not we or int(org.group(1), 16) < int(we.group(1), 16):
+            not we or int(org.group(1), 16) < max(int(we.group(1), 16), GAME_TAIL_END):
         bad.append(("hook_home", "hook.ld's origin is not mkgf.py's HOOK_BASE, or it is inside the IP's work RAM"))
     bad += loader_jump_failures(mk)
     return bad

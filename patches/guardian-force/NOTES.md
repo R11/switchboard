@@ -62,7 +62,7 @@ IP+0xFB4 -> hook_boot. 0.BIN is stock. KERNEL.BIN is patched in place:
 | 0x0601C650, 0x0601C77C, 0x0601C854, 0x0601CA34, 0x0601CADC | 0x06000354 (BIOS BUP table) | hook_bup_tbl |
 | 0x060489F0 | `GUARD_FORCE` | `GUARDF_ON` |
 
-### The hook (GFIP.BIN tail 0x060032C0-0x06003ECF; bss 0x06002100-0x0600249B; save 0x060025FC; mailbox 0x06003FF8)
+### The hook (GFIP.BIN tail 0x06003310-0x06003ED3; bss 0x06002100-0x0600249B; save 0x060025FC; mailbox 0x06003FF8)
 
 - Boot (IP+0xFB4): zeroes its bss, takes START's seed, copies the staged save (header and data, 500 bytes) from
   0x002FC000 and clears its marker, zeroes 0x06012FA0-0x06100000 and low RAM (the kernel's heaps, 0x00200000- and
@@ -201,7 +201,7 @@ IP+0xFB4 -> hook_boot. 0.BIN is stock. KERNEL.BIN is patched in place:
 - The IP grows: IP+0xE0 0x1800 -> 0x2000; disc bytes 0x1800-0x1FFF of the system area are zero; first read stays
   0x06005000. The only executable words in 0x06002000-0x06003FFF are the IP's own and 0x060038E3 (stage data, odd).
   0x06004000-0x06004FFF is 0.BIN's shared block.
-- Image 0x060032C0-0x06003FF7 (3,384 B), mailbox 0x06003FF8 / 0x06003FFC; bss and the save in the IP's security code
+- 0.BIN writes the IP tail to 0x06003307 after boot (rig). Image 0x06003310-0x06003FF7 (3,304 B), mailbox 0x06003FF8 / 0x06003FFC; bss and the save in the IP's security code
   0x06002100-0x060027F7; Aether's stub 0x06002800-0x06002D47 left alone.
 
 ## Determinism risks, ranked
@@ -221,10 +221,10 @@ IP+0xFB4 -> hook_boot. 0.BIN is stock. KERNEL.BIN is patched in place:
 
 Mac Beetle rig (no cart, `beetle_saturn_cart` none), then the MiSTer. Each step names its referent.
 
-1. **Plain boot.** `HARNESS=1 ./build.sh`; `rig/lsharness.py gf PLAIN.cue OUT --offline 3600 --peek 060032C0:16` on
+1. **Plain boot.** `HARNESS=1 ./build.sh`; `rig/lsharness.py gf PLAIN.cue OUT --offline 3600 --peek 06003310:16` on
    a `mkgf.py --plain` disc: logos, warning and title as on the stock disc (screenshots against a stock run); the
    image's first 16 bytes the build's.
-2. **Hook homes.** Write watches over 0x060032C0-0x06003FFF and 0x06002100-0x060027F7 from hook_boot through the
+2. **Hook homes.** Write watches over 0x06003310-0x06003FFF and 0x06002100-0x060027F7 from hook_boot through the
    title, a stage (with its character stream and boss BGM), a continue, RANK and the demo: no write but the hook's.
 3. **The shim, no session.** The plain disc's attract demo and a scripted stage: screenshots equal to the stock disc's
    at the same fields; pads work from the vblank as stock (the vblank calls are the stock ones outside a session).

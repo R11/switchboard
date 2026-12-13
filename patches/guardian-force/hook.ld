@@ -1,10 +1,10 @@
-/* In GFIP.BIN's tail: loaded with the IP's 0x2000 bytes to 0x06002000. The IP's own boot code keeps work RAM to
-   0x060032AB, so the hook starts at 0x060032C0; the mailbox is the last 8 bytes. bss and the shared save are in the IP's
+/* In GFIP.BIN's tail: loaded with the IP's 0x2000 bytes to 0x06002000. 0.BIN overwrites the tail to 0x06003307, so
+   the hook starts at 0x06003310; the mailbox is the last 8 bytes. bss and the shared save are in the IP's
    security code, dead once hook_boot runs, below Aether's stub at 0x06002800. */
 ENTRY(_hook_boot)
 SECTIONS
 {
-    . = 0x060032C0;
+    . = 0x06003310;
     _hook_start = .;
     .text : { *(.text*) *(.rodata*) }
     .data : { *(.data*) }
