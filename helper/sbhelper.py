@@ -4766,10 +4766,15 @@ class Lockstep:
             return
         self.boot_retry = now
         how = self.L.retry_boot(self.game)
-        if how:
+        if how == "load_core":          # a Satiator's LOAD waits for its call back, which is life when it comes
             self.alive_t = now
         log.info("lockstep %08X: our Saturn's game sent no run and our Saturn nothing in %.0f s; %s", self.sid,
                  LS_BOOT_RETRY_S, "its disc loads again (%s)" % how if how else "nothing here can load its disc again")
+
+    def saturn_spoke(self):
+        """A frame from our Saturn on the helper call (its menu or switchboard calling back) is life."""
+        if self.sid is not None and self.alive_t is not None:
+            self.alive_t = max(self.alive_t, self.L.clock())
 
     def reattach(self):
         """Our Saturn is back on the call (HELLO, or its call ended) after the boot retry, its game never having run:
@@ -9532,6 +9537,8 @@ class Helper:
 
     def handle(self, call, ftype, seq, body):
         """Reply bytes for one request, or None."""
+        if self.links and self.links.ls:
+            self.links.ls.saturn_spoke()
         if ftype == T_HELLO:
             if len(body) < 5:
                 return self._error(seq, E_BAD_BODY)

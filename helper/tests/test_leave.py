@@ -845,6 +845,45 @@ class NoShow(test_rooms.Rooms):
         self.assertEqual(a.ls.relay.dead, set())
         self.assertNotEqual({row[2] for row in self.bundles("A")}, {0})
 
+    def satiator_silent_after_go(self):
+        a, b, c = ls = self.room3()
+        h = self.helper(c)
+        call = h.new_call()
+        call["hello"], h.game, h.saturn_caps = True, BM, DISC | sb.CAP_LOADS_DISCS     # its switchboard said GO
+        for _ in range(3):
+            self.run_runs([a, b], 10)
+            self.wait(sb.LS_BOOT_RETRY_S / 3 + 0.5, h)
+        self.assertIsNotNone(c.ls.boot_retry)                           # retried: LOAD waits for its call back
+        return a, b, c, h, call
+
+    def test_a_silent_satiator_is_let_go_from_its_last_sign_not_its_deferred_retry(self):
+        a, b, c, h, call = self.satiator_silent_after_go()
+        for _ in range(10):                                             # hung in the CD player, its call still up
+            self.run_runs([a, b], 10)
+            self.wait(5, h)
+        self.assertNotIn(2, a.ls.relay.dead)                            # ~88 s after the session's start
+        for _ in range(4):
+            self.run_runs([a, b], 10)
+            self.wait(5, h)
+        self.assertIn(2, a.ls.relay.dead)                               # by ~110 s, not the retry + 90 s
+
+    def test_a_satiator_menu_calling_back_after_the_retry_is_life(self):
+        a, b, c, h, call = self.satiator_silent_after_go()
+        h.call_ended(call)
+        self.wait(40, h)                                                # its player resets: the menu boots
+        call = h.new_call()
+        self.hello_game(h, call, 0, MENU)                               # ~72 s in: its menu calls back
+        self.assertEqual(self.poll(h, call)[0], sb.T_LOAD)
+        h.handle(call, sb.T_LOADING, 5, struct.pack(">IB", BM, 0))
+        h.call_ended(call)
+        for _ in range(7):                                              # the disc boots slowly
+            self.run_runs([a, b], 10)
+            self.wait(4.5, h)
+        self.assertNotIn(2, a.ls.relay.dead)                            # ~110 s in, 35 s after the call back
+        call = h.new_call()
+        self.hello_game(h, call, BM, DISC | sb.CAP_LOADS_DISCS)
+        self.assertEqual(self.poll(h, call)[0], sb.T_START)
+
     def test_a_console_sending_bytes_is_not_loaded_again_until_it_goes_silent(self):
         a, b, c = ls = self.room3()
         launcher, shelf = self.mister()
