@@ -83,6 +83,21 @@ are sent; measured 240-285 B/s down.
   `[R L D U St A C B][R X Y Z L ...]`, active low. SBL's per-get only writes its record pointers on the calls where
   it read the ports (0x0601568A returns 0 without them otherwise).
 - Key config 0x0601DB2C (8 bytes per player, identity by default; validated 0..7 at load, 0x06005058).
+- The save: GUARDIAN_HE, comment GUR_HER, 0x488 bytes, image 0x0601D7BC-0x0601DC43, BIOS BUP called directly
+  (*0x06000358 Init with lib 0x060D8000 and work 0x060D0000 before every use, inside SMPC RESDISA/RESENAB; then Read,
+  Stat, Write and SetDate through *0x06000354; device byte 0x060473E4, present 0x060473E5). BUP_CHK.BIN (boot) reads it
+  (0x06009DCC) or builds a fresh one (0x06004B1C). The versus roster is a byte a fighter at +0x16 (0x0601D7D2, 57 of
+  them, 1 playable; the random pick at VSTART 0x06060844 walks the select grid 0x0601C182, 45 entries, and skips 0s
+  unless 0x0601D6C0 is set); fresh: fighters 2-6 only; the load (0x06004F1C) refuses a roster byte outside 0-1 or a
+  fighter 2-6 not 1. Credits at +0x3E8 (the published "Unl Credits" code, 0601DBA4).
+- The online disc (notes/design.md, Online saves): mkgh.py renames the save to GUARDIAN_ON (0x0601D5F0) and makes the
+  fresh save's roster loop store 1 (0x06004B60/68/6E `mov.b r4,@r5` -> `mov.b r14,@r5`): a console with no online
+  save starts with every fighter, offline and in a session; the retail save is never read or written. No hook bytes.
+  Not yet: the host's save for everyone and host-only writes. That needs the BUP calls through patches/common/
+  lssave.h (the hook pointing *0x06000358 at an Init that installs a table of entries, as Winter Heat does through
+  literals): about 0x1C0 bytes of ls_bup, 90 of entries and table, 40 of Init, and a 0x4B4-byte block for the session's
+  save that nothing clears from the switchboard's launch to BUP_CHK.BIN's read (the boot zeroes 0x0601D6A4-0x06100000
+  and low RAM below the stack). The hook has 0 bytes free (tail 176): it waits for the compaction.
 - Soft reset: A+B+C+START on any seat's pad makes the running overlay return -1; 0KRNL then calls 0x06004A5A (from
   0x06004A46 or 0x06004830), which goes back to the title when 0x0601D7C8 or 0x0601D6C4 is set and else jumps through
   SYS_EXECDMP (Beetle, rig/lsharness.py --trap: PR 0x06004A4A at the title). It is not patched out: the overlays' own
@@ -289,9 +304,11 @@ access.
 
 ## Open
 
-- Saves still differ per console apart from the key config: options and unlocks (about 0x0601D7C0-0x0601DBD0, read at
-  boot). Two consoles with different unlocked characters or options could desync. A save written during a session
-  stores the forced key config.
+- Saves still differ per console apart from the key config and, on the online disc's fresh saves, the roster: options
+  (read at boot) could desync two consoles until the session plays the host's save (above). A save written during a
+  session stores the forced key config, to the console's own GUARDIAN_ON.
+- The unlocked roster is not yet run on the bench: test_hook's test_a_fresh_online_save_has_every_fighter, and the
+  versus select.
 - The save-device prompt and movie are answered per console before lockstep; a console that never skips its movie
   holds everyone at the title until it ends.
 - Real Saturn: not run (the v3 wire: the rig's line model only). What the SCU holds across a masked wait (one vblank-in

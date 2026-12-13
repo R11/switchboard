@@ -71,6 +71,9 @@ XBAND/: a Satiator boot of the image stopped at the SEGA license screen with 0x0
   starts a background read that 0x0600D0F0 finishes at an area change; 0x0600A0E4 (every step in play) starts one
   unless the drive reports busy (status 4).
 - No backup RAM calls (no BUP vector, no SBL BUP): nothing to share.
+- Deep Scan needs no unlock: the title menu (0x060061F2-0x0600622C) draws DIE HARD ARCADE, DEEP SCAN and OPTIONS
+  (strings 0x06056400, 0x06056420, 0x06056414) with no condition, and its cursor (+0x40 of the menu's work) takes 0-2.
+  With no save either, the online disc has no online save and no default to make (notes/design.md, Online saves).
 - Soft reset: none found; the vblank-out's 0x0600A54C goes to the CD player on a tray change (stock, kept).
 
 ## Beetle (no cartridge), one console, rig/lsharness.py
