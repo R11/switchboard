@@ -85,6 +85,8 @@ Any sh-elf gcc works: ours is `docker/Dockerfile`, and the upstream menu uses gc
 4. **On the call**: require `sbc_helper_caps & SB_CAP_MENU`. Send `sbc_my_games(...)`, then
    `panel_set_online(&panel, 1, NULL, name)`.
 5. **Every 0.5 s while the panel shows, and every 1 s otherwise**: call `panel_poll(&panel)`.
+   - A program that calls `sbc_poll_menu` itself passes the same `sb_state_t` every time (zeroed at first): it holds
+     the roster gen (`SB_CAP_ROSTER`, in `SB_CAPS`), and an unchanged lobby then sends no rows.
    - 0 means it failed. Four misses in a row, `SB_E_CALL_ENDED` or DCD low mean the call is down.
    - 3 means a LOAD arrived for `panel.load.game`. This is how a room starts a game.
    - When `panel_asking(&panel)` is true, show the panel: someone is asking or inviting.

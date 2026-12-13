@@ -1,6 +1,8 @@
 /* Host driver for sbc.c, used by test_lobby.py against a real Helper. Usage: csbc IN_FD OUT_FD
  * (the UART). One command per stdin line, one result line on stdout:
  *   hello CAPS TRIES GAME TITLE | hello_sb GAME TITLE  -> "ok NAME CAPS" or "fail ERR"
+ *   hello_disc CAPS TRIES GAME FILES WHOLE TITLE      -> the same, with the two disc ids after the title
+ *   discid HEX                                         -> sbc_disc_id of those bytes, %08X
  *   poll | poll_sb                     -> "1 FLAGS N", "2 GAME MASTER SEED SEED2", "3 GAME WHY TITLE|PARTNER", "0 ERR"
  *   pick GAME                                          -> R
  *   mygames GEN [ID=TITLE ...] (titles use _ for space) -> 1 or 0
@@ -11,6 +13,8 @@
  *   wait Y -> R (ROOM_DO 17 / 18) | line -> "N|name:place|..." (each row's place in the wait line, 0: none)
  *   pings -> "N|name:ms|..." (the last poll's peers, 65535: unknown) | rping -> the same for our room's rows
  *   step Y -> sets sbc_step (one try a call)
+ *   pollall -> every page as the panel reads them: "1 POLLS N" or "0 ERR" | rows -> "N|idx:name:where|..."
+ *   rgen -> "ROSTER_GEN PASS_GEN" | bytes -> "TX RX" on the UART since the last bytes | forget -> a zeroed state
  *   rpad -> "FRAME HELD" (the remote pad now) | rpad_at FRAME -> HELD | padin HEX -> sbc_pad_in(bytes), then HELD */
 
 #include <stdio.h>
@@ -26,6 +30,7 @@
 
 uint32_t g_frames, g_fps = 60;
 static int in_fd, out_fd;
+static unsigned long tx_bytes, rx_bytes;
 
 void tick_quiet(void) { g_frames++; }
 bool before(uint32_t deadline) { return (int32_t)(g_frames - deadline) < 0; }
@@ -40,11 +45,13 @@ int saturn_io_read_raw(uint8_t* buf, int max)
     FD_SET(in_fd, &r);
     if (select(in_fd + 1, &r, 0, 0, &tv) <= 0) return 0;
     int n = (int)read(in_fd, buf, (size_t)max);
+    if (n > 0) rx_bytes += (unsigned long)n;
     return n > 0 ? n : 0;
 }
 
 int saturn_io_write_raw(const uint8_t* buf, int len)
 {
+    tx_bytes += (unsigned long)len;
     return (int)write(out_fd, buf, (size_t)len);
 }
 
@@ -89,6 +96,23 @@ int main(int argc, char** argv)
             }
             if (ok) printf("ok %s %08X\n", name[0] ? name : "-", (unsigned)sbc_helper_caps);
             else printf("fail %d\n", sbc_error);
+        } else if (strcmp(cmd, "hello_disc") == 0) {
+            unsigned long d0 = 0, d1 = 0;
+            uint32_t disc[2];
+            title[0] = '\0';
+            sscanf(rest, "%lx %lu %lx %lx %lx %63[^\n]", &a, &b, &c, &d0, &d1, title);
+            disc[0] = (uint32_t)d0;
+            disc[1] = (uint32_t)d1;
+            if (sbc_hello_disc((uint32_t)a, (int)b, (uint32_t)c, title, disc, name))
+                printf("ok %s %08X\n", name[0] ? name : "-", (unsigned)sbc_helper_caps);
+            else
+                printf("fail %d\n", sbc_error);
+        } else if (strcmp(cmd, "discid") == 0) {
+            static uint8_t buf[512];
+            uint32_t n = 0;
+            unsigned int v;
+            while (n < sizeof(buf) && sscanf(rest + 2 * n, "%2x", &v) == 1) buf[n++] = (uint8_t)v;
+            printf("%08X\n", (unsigned)sbc_disc_id(buf, n));
         } else if (strcmp(cmd, "poll") == 0 || strcmp(cmd, "poll_sb") == 0) {
             sb_start_t start;
             sb_load_t load;
@@ -100,6 +124,32 @@ int main(int argc, char** argv)
                                     (unsigned)start.seed2);
             else if (r == 3) printf("3 %08X %d %s|%s\n", (unsigned)load.game, load.why, load.title, load.partner);
             else printf("0 %d\n", sbc_error);
+        } else if (strcmp(cmd, "pollall") == 0) {
+            sb_start_t start;
+            sb_load_t load;
+            uint8_t page = 0, next = 0;
+            int r, polls = 0;
+            do {
+                r = sbc_poll_menu(&st, &start, &load, page, false, &next);
+                polls++;
+                if (r != 1) break;
+                page = next;
+            } while (page && polls < SB_MAX_PEERS);
+            if (r == 1) printf("1 %d %d\n", polls, st.n);
+            else printf("0 %d\n", sbc_error);
+        } else if (strcmp(cmd, "rows") == 0) {
+            printf("%d", st.n);
+            for (int i = 0; i < st.n && i < SB_MAX_PEERS; i++)
+                printf("|%d:%s:%d", st.peer[i].idx, st.peer[i].name, st.peer[i].where);
+            printf("\n");
+        } else if (strcmp(cmd, "rgen") == 0) {
+            printf("%d %d\n", st.roster_gen, st.pass_gen);
+        } else if (strcmp(cmd, "bytes") == 0) {
+            printf("%lu %lu\n", tx_bytes, rx_bytes);
+            tx_bytes = rx_bytes = 0;
+        } else if (strcmp(cmd, "forget") == 0) {
+            memset(&st, 0, sizeof st);
+            printf("ok\n");
         } else if (strcmp(cmd, "pick") == 0) {
             sscanf(rest, "%lx", &a);
             printf("%d\n", sbc_pick((uint32_t)a));

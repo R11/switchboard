@@ -80,20 +80,39 @@ MUTATIONS = [
     (PY, "leave: LOADING the menu is a pick", "\"it cannot\" if status == LD_FAILED else \"returning\")\n            return self._ok(seq)",
      "\"it cannot\" if status == LD_FAILED else \"returning\")"),
     (PY, "leave: no-show: never given up on", "            for src in self.relay.check_no_show(self.src):", "            for src in []:"),
-    (PY, "leave: no-show: judged after bundle 0", "        if self.lined_up or self.clock() - self.t_start < self.no_show:",
-     "        if self.clock() - self.t_start < self.no_show:"),
-    (PY, "leave: no-show: counted from Start pressed", "        if self.lined_up or self.clock() - self.t_start < self.no_show:",
-     "        if self.lined_up or self.clock() - self.t_start < self.no_show - START_COUNT_S:"),
+    (PY, "leave: no-show: judged after bundle 0", "        if self.lined_up:\n            return []\n        gone = self.missing()",
+     "        gone = self.missing()"),
     (PY, "leave: no-show: a slow load given up", "LS_NO_SHOW_S = 90.0 ", "LS_NO_SHOW_S = 60.0 "),
     (PY, "leave: no-show: no game has its own wait", 'ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}', "ROOM_NO_SHOW_S = {}"),
     (PY, "leave: no-show: the relay waits LS_NO_SHOW_S", "            self.relay.no_show = self.no_show_s()\n", ""),
     (PY, "leave: no-show: every game waits the game's wait", "ROOM_NO_SHOW_S.get(g[0], LS_NO_SHOW_S) if g else LS_NO_SHOW_S",
      "180.0"),
-    (PY, "leave: no-show: the log says LS_NO_SHOW_S", '"no pad for its first run in %.0f s" % self.relay.no_show',
-     '"no pad for its first run in %.0f s" % LS_NO_SHOW_S'),
+    (PY, "leave: no-show: the log says LS_NO_SHOW_S", '"no pad for its first run and no sign of its console in %.0f s" %\n'
+     '                               self.relay.no_show,', '"no pad for its first run and no sign of its console in %.0f s" %\n'
+     '                               LS_NO_SHOW_S,'),
+    (PY, "leave: no-show: still booting said from the start",
+     "set(late) - set(gone) if now - self.t_start >= self.no_show else set()", "set(late) - set(gone)"),
+    (PY, "leave: no-show: life not counted", "        gone = [s for s in late if now - self.alive[s] >= self.no_show]\n",
+     "        gone = late\n"),
+    (PY, "leave: no-show: the seat's word on its console ignored",
+     "                self.relay.seen_alive(seat, self.L.clock() - quiet / 10.0)", "                pass"),
+    (PY, "leave: no-show: no word sent", "f.run & 0xFFFFFFFF, min(int((self.L.clock() - self.alive_at()) * 10), 0xFFFE))",
+     "f.run & 0xFFFFFFFF, 0xFFFE)"),
+    (PY, "leave: no-show: an older seat's LS_IN read as alive", "            if fl & 8 and off + 18 <= len(body):",
+     "            if True:\n                self.relay.seen_alive(seat, self.L.clock())\n            if fl & 8 and off + 18 <= len(body):"),
+    (PY, "leave: no-show: bytes are no sign of life",
+     "        return max(self.alive_t, self.feed.last_rx) if self.feed is not None else self.alive_t",
+     "        return self.alive_t"),
+    (PY, "leave: no-show: GO is no sign of life", "        self.go_t = self.alive_t = self.L.clock()", "        self.go_t = self.L.clock()"),
+    (PY, "leave: no-show: a reload is no sign of life", "        if how:\n            self.alive_t = now\n", ""),
+    (PY, "leave: no-show: still booting never said", "            for src in sorted(self.relay.spared - spared):",
+     "            for src in []:"),
+    (PY, "leave: boot retry: counted from GO, not its Saturn's last byte", "now - self.alive_at() < LS_BOOT_RETRY_S",
+     "now - self.go_t < LS_BOOT_RETRY_S"),
     (PY, "leave: no-show: --sync edge waits LS_NO_SHOW_S", "e.t0 + self.no_show_s() if heard", "e.t0 + LS_NO_SHOW_S if heard"),
     (PY, "leave: no-show: everyone given up on", "        if len(gone) == len(self._played()):\n            return []\n", ""),
-    (PY, "leave: no-show: the host's own console given up on", "        gone = [s for s in gone if s != own]\n", ""),
+    (PY, "leave: no-show: the host's own console given up on", "        late = [s for s in gone if s != own]\n",
+     "        late = gone\n"),
     (PY, "leave: no-show: a late game's hashes counted", "    def put_hash(self, src, frame, h):\n        if src in self.dead:\n            return\n",
      "    def put_hash(self, src, frame, h):\n"),
     (PY, "leave: boot retry: never", "        how = self.L.retry_boot(self.game)", "        how = None"),
@@ -453,6 +472,19 @@ MUTATIONS = [
     (SBC, "sbc pick 3 dropped", "r[1] <= 3 ? r[1] : 0", "r[1] <= 2 ? r[1] : 0"),
     (SBC, "sbc MY_GAMES first page only", "    } while (start < total);", "    } while (0);"),
     (SBC, "sbc LOADING status dropped", "failed ? 1 : 0 };", "0 };"),
+    (PY, "roster: the held gen ignored", "            if start == 0 and held == gen:", "            if False:"),
+    (PY, "roster: a held gen answers a later page", "            if start == 0 and held == gen:",
+     "            if held == gen:"),
+    (PY, "roster: raw pings", "pings = [self.ping_stepped(p) for p in everyone]", "pings = [self.ping_ms(p) for p in everyone]"),
+    (PY, "roster: no hold on a step", "        if i is None or not ping_in_step(ms, i):", "        if True:"),
+    (PY, "roster: an old client sent the roster layout", "lobby and self.roster_client", "lobby"),
+    (SBC, "roster: a gen from another call offered", " && st->roster_hello == s_hellos) b[2]", ") b[2]"),
+    (SBC, "roster: a pass that changed is held", "!page || r[t + 13] == st->pass_gen ? r[t + 13] : 0", "r[t + 13]"),
+    (SBC, "roster: an unfinished pass is held", "st->roster_gen = *next ? 0 : st->pass_gen;",
+     "st->roster_gen = st->pass_gen;"),
+    (SBC, "roster: the client's own caps not asked", "(caps & sbc_helper_caps & SB_CAP_ROSTER)",
+     "(sbc_helper_caps & SB_CAP_ROSTER)"),
+    (SBC, "roster: pings read after a count", "s_roster ? (got >= at + 1 + 2 * p[1] ? p[1] : 0) : ", ""),
     (PY, "lobby return: a partner leaving is no game over",
      '                self.on_game_over(pt.game, "%s left the game" % p.label())', "                pass"),
     (PY, "lobby return: a relay ending is no game over", "            self.on_game_over(pt.game, why)\n        return pt.game",
@@ -839,6 +871,20 @@ MUTATIONS = [
     (PY, "agent notes: the lab peer not preferred", "        p = lab.peer() if lab is not None else None\n", "        p = None\n"),
     (PY, "manifest: Winter Heat seats", '("WINTER HEAT 4P", 4,', '("WINTER HEAT 4P", 5,'),
     (PY, "manifest: read_disc's blob cut short", "    return blob\n", "    return blob[:-4]\n"),
+    (PY, "disc ids: the files id from the whole blob", "disc_id(blob[at:]),", "disc_id(blob),"),
+    (PY, "disc ids: zero is an id", "    return zlib.crc32(data) & 0xFFFFFFFF or 1", "    return zlib.crc32(data) & 0xFFFFFFFF"),
+    (PY, "disc ids: HELLO's ids not read", "sat = struct.unpack(\">II\", body[end:end + 8]) if end + 8 <= len(body) else (0, 0)",
+     "sat = (0, 0)"),
+    (PY, "disc ids: never sent to a peer", "        self._send(D_DISC, struct.pack(", "        return\n        self._send(D_DISC, struct.pack("),
+    (PY, "disc ids: D_DISC not taken", "        elif dtype == D_DISC:\n            self._on_disc(p, body)\n", ""),
+    (PY, "disc ids: no warning", "        if len(files) > 1:\n            log.warning(", "        if False:\n            log.warning("),
+    (PY, "disc ids: another front warns", "            log.info(\"%s: same game files", "            log.warning(\"%s: same game files"),
+    (PY, "disc ids: a seat said twice", "            c[\"said\"][hid] = got[0]\n", ""),
+    (PY, "disc ids: an older disc is a mismatch", "if c[\"said\"].get(hid, (0,))[0]]", "if c[\"said\"].get(hid)]"),
+    (PY, "disc ids: the file never stands in", "        if here[0]:\n            return here,", "        if False:\n            return here,"),
+    (PY, "disc ids: an older helper never logged", "            self._unheard(\"in %.0f s\" % DISC_WAIT_S)\n", ""),
+    (SBC, "disc ids: sbc_disc_id table", "0xEDB88320u", "0xEDB88321u"),
+    (SBC, "disc ids: HELLO without the ids", "        got = request(SB_T_HELLO, bd, n, SB_T_WELCOME", "        got = request(SB_T_HELLO, b, n - 8, SB_T_WELCOME"),
     (PY, "notes: the page skips X-Switchboard", "            if headers.get(\"x-switchboard\") != \"1\" or", "            if False and"),
     # lab mode (notes/lab-interface.md): the disc's side on the host (test_lab), its helper codec, the replay
     (LAB["labwire"], "lab: CRC-32 table", "0x1DB71064u", "0x1DB71065u"),
@@ -982,6 +1028,8 @@ def main():
                 mods = ["test_lobby"]
             elif what.startswith("rooms:"):
                 mods = ["test_rooms"]
+            elif what.startswith("roster:"):
+                mods = ["test_roster"]
             elif what.startswith("sbc room"):
                 mods = ["test_rooms.RoomsC"]
             elif what.startswith("room rules") or what.startswith("sbc rules"):
@@ -1008,6 +1056,8 @@ def main():
                 mods = ["test_dial"]
             elif what.startswith("lt:"):
                 mods = ["test_linktest.CCodec"]
+            elif what.startswith("disc ids:"):
+                mods = ["test_disc_ids"]
             elif what.startswith("manifest:"):
                 mods = ["test_manifest", "test_games"]
             elif "idle" in what:

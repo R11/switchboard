@@ -14,6 +14,8 @@ char     sbc_pending_name[13];
 uint8_t  sbc_rooms_gen, sbc_room_gen, sbc_room_secs = 0xFF;
 
 static uint8_t      s_seq, s_type;
+static uint8_t      s_hellos;       /* HELLOs answered: a gen held from an earlier call is not offered */
+static bool         s_roster;       /* SB_CAP_ROSTER in our HELLO and its WELCOME */
 static int          s_pad_seq = -1;
 static uint16_t     s_pad;
 static uint32_t     s_pad_until;
@@ -119,16 +121,27 @@ void sbc_reattach_marker(void)
 
 /* Inlined so sbc_hello's code stays as it was with its constants folded in. */
 static inline __attribute__((always_inline))
-bool hello(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13])
+bool hello(uint32_t caps, int tries, uint32_t game, const char* title, const uint32_t* disc, char name_out[13])
 {
     uint8_t b[40], r[SB_MAX_BODY];
-    int n = 0;
+    int n = 0, got;
     b[n++] = SB_VERSION;
     b[n++] = (uint8_t)(caps >> 24); b[n++] = (uint8_t)(caps >> 16);
     b[n++] = (uint8_t)(caps >> 8);  b[n++] = (uint8_t)caps;
     n += put_game(b + n, game, title);
     name_out[0] = '\0';
-    int got = request(SB_T_HELLO, b, n, SB_T_WELCOME, r, sizeof(r), tries);
+    if (disc) {             /* its own buffer: a constant 0 folds this away and the other callers stay as they were */
+        uint8_t bd[48];
+        int k;
+        memcpy(bd, b, (size_t)n);
+        for (k = 0; k < 2; k++) {
+            bd[n++] = (uint8_t)(disc[k] >> 24); bd[n++] = (uint8_t)(disc[k] >> 16);
+            bd[n++] = (uint8_t)(disc[k] >> 8);  bd[n++] = (uint8_t)disc[k];
+        }
+        got = request(SB_T_HELLO, bd, n, SB_T_WELCOME, r, sizeof(r), tries);
+    } else {
+        got = request(SB_T_HELLO, b, n, SB_T_WELCOME, r, sizeof(r), tries);
+    }
     if (got < 6 || r[5] > 12 || got < 6 + r[5]) { if (got >= 0) sbc_error = SB_E_BAD_BODY; return false; }
     memcpy(name_out, r + 6, r[5]);
     name_out[r[5]] = '\0';
@@ -142,18 +155,41 @@ bool hello(uint32_t caps, int tries, uint32_t game, const char* title, char name
         sbc_pending_name[r[at + 4]] = '\0';
     }
     sbc_helper_caps = (uint32_t)r[1] << 24 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 8 | r[4];
+    s_roster = (caps & sbc_helper_caps & SB_CAP_ROSTER) != 0;
+    if (!++s_hellos) s_hellos = 1;
     s_pad_seq = -1;
     return true;
 }
 
 bool sbc_hello(uint32_t game, const char* title, char name_out[13])
 {
-    return hello(SB_CAPS, 4, game, title, name_out);
+    return hello(SB_CAPS, 4, game, title, 0, name_out);
 }
 
 bool sbc_hello_as(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13])
 {
-    return hello(caps, tries > 1 ? tries : 1, game, title, name_out);
+    return hello(caps, tries > 1 ? tries : 1, game, title, 0, name_out);
+}
+
+bool sbc_hello_disc(uint32_t caps, int tries, uint32_t game, const char* title, const uint32_t disc[2],
+                    char name_out[13])
+{
+    return hello(caps, tries > 1 ? tries : 1, game, title, disc, name_out);
+}
+
+static uint32_t s_crc_table[256];
+
+uint32_t sbc_disc_id(const uint8_t* p, uint32_t n)
+{
+    uint32_t c, i;
+    int k;
+    for (i = 0; i < 256; i++) {
+        for (c = i, k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        s_crc_table[i] = c;
+    }
+    for (c = 0xFFFFFFFFu; n; n--) c = s_crc_table[(c ^ *p++) & 0xFFu] ^ (c >> 8);
+    c = ~c;
+    return c ? c : 1u;
 }
 
 static bool ok_request(uint8_t type, const uint8_t* body, int n)
@@ -189,8 +225,9 @@ static int get_str(char* out, int cap, const uint8_t* p, int avail)
 
 int sbc_poll(sb_state_t* st, sb_start_t* start, uint8_t page, bool touched, uint8_t* next)
 {
-    uint8_t r[SB_MAX_BODY], b[2] = { page, touched ? 1 : 0 };
-    int got = request(SB_T_POLL, b, 2, 0, r, sizeof(r), 2);
+    uint8_t r[SB_MAX_BODY], b[3] = { page, touched ? 1 : 0, 0 };
+    if (s_roster && !page && st->roster_hello == s_hellos) b[2] = st->roster_gen;
+    int got = request(SB_T_POLL, b, s_roster ? 3 : 2, 0, r, sizeof(r), 2);
     if (got >= 22 && s_type == SB_T_START) {
         start->idx = r[0];
         start->game = get32(r + 1);
@@ -216,6 +253,11 @@ int sbc_poll(sb_state_t* st, sb_start_t* start, uint8_t page, bool touched, uint
         st->want_flags = r[t + 8];
         st->games_gen = r[t + 9];
         *next = (uint8_t)(page + rows < total ? page + rows : 0);
+        if (s_roster && got >= t + 14) {     /* the roster gen: held once a pass from page 0 saw only it */
+            st->pass_gen = !page || r[t + 13] == st->pass_gen ? r[t + 13] : 0;
+            st->roster_gen = *next ? 0 : st->pass_gen;
+            st->roster_hello = s_hellos;
+        }
     } else {
         page = 0;
         st->n = rows;
@@ -250,10 +292,12 @@ int sbc_poll_menu(sb_state_t* st, sb_start_t* start, sb_load_t* load, uint8_t pa
         sbc_rooms_gen = p[2 + 20 * p[1] + 10];
         sbc_room_gen = p[2 + 20 * p[1] + 11];
         sbc_room_secs = got >= 2 + 20 * p[1] + 13 ? p[2 + 20 * p[1] + 12] : 0xFF;
-        /* then this page's rows' pings: a count, a u16 each (a helper that sends none: unknown) */
+        /* then this page's rows' pings: a count, a u16 each (a helper that sends none: unknown); a roster helper
+         * has its gen where the count was, and a ping for every row or none */
         int at = 2 + 20 * p[1] + 13, first = p[2 + 20 * p[1] + 1];
+        int n = s_roster ? (got >= at + 1 + 2 * p[1] ? p[1] : 0) : at < got ? p[at] : 0;
         for (int i = 0; i < p[1] && first + i < SB_MAX_PEERS; i++)
-            st->peer[first + i].ping = at < got && i < p[at] && at + 3 + 2 * i <= got
+            st->peer[first + i].ping = i < n && at + 3 + 2 * i <= got
                                        ? (uint16_t)(p[at + 1 + 2 * i] << 8 | p[at + 2 + 2 * i]) : SB_PING_NONE;
     }
     if (r || s_type != SB_T_LOAD) return r;

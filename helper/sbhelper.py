@@ -66,7 +66,9 @@ CAP_PINGS = 0x4000          # HELLO only: STATE and ROOM add each row's ping, RO
 CAP_DEBUG = 0x10000         # WELCOME: --debug-remote, PAD may come; HELLO: the client ORs PAD into its pad
 CAP_KEEP_LINE = 0x20000     # WELCOME only: --keep-line, BYE_KEEP keeps the call for the menu's re-attach
 CAP_UNATTENDED = 0x40000    # HELLO only: nobody is at this Saturn's pads (a test card driven remotely): never idle
-CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE | CAP_LINKTEST
+CAP_ROSTER = 0x80000        # POLL's third byte is the roster gen held: STATE then has no rows while it stands
+CAPS = (CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE |
+        CAP_LINKTEST | CAP_ROSTER)
 
 SYNC = 0xA5
 ESC = 0x7D
@@ -127,6 +129,7 @@ D_LT = 22                   # the link test: a Saturn's test packet, its reflect
 D_LS_STOP = 23              # the lockstep host: every console leaves the game at this frame (a switch or restart)
 D_LS_EDGE = 25              # --sync edge: a seat's decided pads to every other helper (EdgeSession, #20)
 D_NOTE = 24                 # a short text from a player's page to its room or the lobby (older helpers ignore it)
+D_DISC = 26                 # the disc ids of the game our Saturn is on (DiscCheck; older helpers ignore it)
 # INFO lobby flags
 L_LOBBY, L_PRESENT, L_IDLE, L_LOADING, L_PLAIN, L_FULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 L_ROOMS = 0x40              # its Saturn's program shows rooms (an invite reaches it; else an invite is an ask)
@@ -172,6 +175,8 @@ GONE_KEEP_S = 30.0
 MAX_PEERS = 20
 OLD_STATE_ROWS = 6          # STATE to a Saturn before version 5: one page, 6 x 20 bytes
 STATE_PAGE = 5              # rows per STATE page to a lobby Saturn, with the trailer
+PING_STEPS = (50, 120, 250, 500, 1000, 2000, 0xFFFE)    # a roster client's ping, ms: the step's top, held within
+PING_HOLD = 0.3                                         # 30% (15 ms at least) of a step's edges
 STUN_MAGIC = 0x2112A442
 GO_RESEND_S = 0.5
 DATA_CHUNK = 240            # 5 x (6 + 240) + 4 stays under one 1472-byte UDP payload
@@ -187,6 +192,8 @@ RECENT_S = 3600.0           # a peer linked this recently is relinked without th
 RECENT_MAX = 16
 RELINK_FAST_S, RELINK_SLOW_S, RELINK_FAST_FOR = 2.0, 10.0, 60.0
 SAVE_S = 30.0
+DISC_RESEND_S = 5.0         # D_DISC goes again this often beside INFO (the link does not resend)
+DISC_WAIT_S = 120.0         # a room start's seats whose disc ids have not come by then are logged as not reported
 
 NAME_RE = re.compile(r"[A-Z0-9 .!?_-]{1,12}")   # same rule as the daemon's front_door.Session
 TITLE_MAX = 24
@@ -358,7 +365,7 @@ START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelle
 START_COUNT_S = 5.0         # a room's Start counts down this long before the load starts, whoever hosts
 LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends
 LS_BOOT_RETRY_S = 30.0      # our Saturn said GO and its game sent no run in this long: load its disc again, once
-LS_NO_SHOW_S = 90.0         # host: a seat with no pad for its first run this long into the session plays as an idle pad
+LS_NO_SHOW_S = 90.0         # host: a seat with no first run whose console showed no life this long plays as an idle pad
 LS_HEALTH_S = 2.0
 LS_UNKNOWN = 0xFFFF
 SAVE_MAX = 4096             # a disc's shared save (SBL BupDir, 36 bytes, then the data)
@@ -390,7 +397,7 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
 ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 7}
-# how long the host waits for a seat's first run, for a game whose intro runs past LS_NO_SHOW_S (keyed as above)
+# LS_NO_SHOW_S for a game whose console is silent on the line longer than that before its first run (keyed as above)
 ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}     # its ~2 minute intro movie plays unless its player presses Start
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
@@ -746,7 +753,10 @@ class Peer:
         self.hide_ask = False           # we declined its ask: not shown again until it asks anew
         self.rtt = None                 # the round trip to its helper, s, smoothed; None: not measured
         self.rtt_samples = collections.deque(maxlen=64)     # (when, s) each one unsmoothed, for --sync edge
+        self.ping_step = None           # PING_STEPS index a roster client is shown
         self.echo, self.echo_at = 0, 0.0    # its last INFO stamp (ms), and when it came: echoed in our next INFO
+        self.disc = None                # its D_DISC: (game, its Saturn's ids, its disc file's); None: none yet
+        self.disc_sent = None           # (our disc, when) last sent to it
 
     def label(self):
         return "%s#%d(%s %s:%d)" % (self.name or "?", self.idx, self.hid.hex()[:8], self.addr[0], self.addr[1])
@@ -935,7 +945,11 @@ class Links:
         self.save_due = False           # our Saturn said it sends one (HELLO cap) and has not yet
         self.rooms_client = False       # our Saturn's program shows rooms
         self.pings_client = False       # our Saturn says CAP_PINGS (or is Aether's menu): STATE / ROOM carry pings
+        self.roster_client = False      # our Saturn says CAP_ROSTER: STATE's roster gen, pings in PING_STEPS
+        self.roster_gens = Generations()
         self.rooms = Rooms(self)
+        self.disc = None                # (game, (files, whole) our Saturn sent, (files, whole) of its file here)
+        self.discs = DiscCheck(self)
 
     # -- identity and recent peers, kept across restarts --
 
@@ -1068,6 +1082,35 @@ class Links:
         self._send(D_INFO, body, p)
         self.stats["info_tx"] += 1
         p.next_info = self.clock() + INFO_S
+        if self.disc and (p.disc_sent is None or p.disc_sent[0] != self.disc or now - p.disc_sent[1] >= DISC_RESEND_S):
+            self._send_disc(p, now)
+
+    def _send_disc(self, p, now):
+        g, sat, f = self.disc
+        self._send(D_DISC, struct.pack(">IIIII", g, sat[0], sat[1], f[0], f[1]), p)
+        p.disc_sent = (self.disc, now)
+
+    def set_disc(self, game, sat, here):
+        """Our Saturn said HELLO from game: sat, the (files, whole) ids it sent, here, those of the disc file on this
+        host (0: unknown)."""
+        d = (game, tuple(sat), tuple(here))
+        if d == self.disc:
+            return
+        self.disc = d
+        now = self.clock()
+        for p in self.peers.values():
+            if p.state == "linked" and p.sess:
+                self._send_disc(p, now)
+        self.discs.check()
+
+    def _on_disc(self, p, body):
+        if len(body) < 20:
+            return
+        g, s0, s1, f0, f1 = struct.unpack(">IIIII", body[:20])
+        d = (g, (s0, s1), (f0, f1))
+        if d != p.disc:
+            p.disc = d
+            self.discs.check()
 
     @staticmethod
     def _ms(now):
@@ -1078,6 +1121,17 @@ class Links:
         if p is None or p.state != "linked" or p.rtt is None:
             return 0xFFFF
         return min(0xFFFE, int(round(p.rtt * 1000)))
+
+    def ping_stepped(self, p):
+        """ping_ms as the top of its PING_STEPS step, which moves only once ping_ms leaves it by PING_HOLD."""
+        ms = self.ping_ms(p)
+        if ms == 0xFFFF:
+            p.ping_step = None
+            return ms
+        i = p.ping_step
+        if i is None or not ping_in_step(ms, i):
+            i = p.ping_step = next(k for k, top in enumerate(PING_STEPS) if ms <= top)
+        return PING_STEPS[i]
 
     def _where_out(self):
         where = self.local["where"]
@@ -1187,42 +1241,57 @@ class Links:
             return W_IDLE, game
         return where, game
 
-    def state_body(self, switching=False, flags=0, ver=0, start=0, games_gen=0):
+    def state_body(self, switching=False, flags=0, ver=0, start=0, games_gen=0, held=None):
         """STATE; switching: the Saturn knows W_SWITCHING. A lobby Saturn (ver 5) gets one page from start, flag
-        bytes for asking, and a trailer."""
+        bytes for asking, and a trailer. A roster client's held: the roster gen its POLL says it holds."""
         lobby = ver >= LOBBY_SATURN_VERSION
+        roster = lobby and self.roster_client
         everyone = self.shown()
-        shown = everyone[start:start + STATE_PAGE] if lobby else everyone[:OLD_STATE_ROWS]
         partner = self.partner_peer()
         now = self.clock()
-        rows = b""
-        for p in shown:
-            where, game = self._row_where(p, switching, lobby)
-            where = W_RETURNING if where == W_RECONNECTING else where
-            if lobby:
-                mine = ((R_ASKED if self.ask == p.hid else 0) | (R_PARTNER if partner is p else 0) |
-                        (R_READY if self.ready_for == p.hid else 0))
-                theirs = ((R_THEY_ASKED if p.ask == self.hid and not p.hide_ask else 0) |
-                          (R_DECLINED if now < p.declined_until else 0) | (R_THEY_READY if self._they_ready(p) else 0))
-            else:
-                mine = int(self.ready_for == p.hid or self.ask == p.hid)
-                theirs = int(self._they_ready(p) or (p.state == "linked" and p.ask == self.hid))
-            nm = self.shown_name(p).encode("ascii", "replace")[:12]
-            rows += struct.pack(">BBIBB", p.idx, where, game, mine, theirs) + nm + bytes(12 - len(nm))
+        if roster:
+            rows = [self._state_row(p, switching, lobby, partner, now) for p in everyone]
+            pings = [self.ping_stepped(p) for p in everyone] if self.pings_client else []
+            gen = self.roster_gens("roster", (tuple(rows), tuple(pings)))
+            if start == 0 and held == gen:
+                start = len(everyone)        # no rows: the client's stand
+            shown = everyone[start:start + STATE_PAGE]
+            rows = b"".join(rows[start:start + STATE_PAGE])
+        else:
+            shown = everyone[start:start + STATE_PAGE] if lobby else everyone[:OLD_STATE_ROWS]
+            rows = b"".join(self._state_row(p, switching, lobby, partner, now) for p in shown)
         fl = self.flags | flags | (F_FINDING if self.phase == "look" else 0)
         if self.lobby_on and self.mm_error:
             fl |= F_FIND_ERROR
         body = bytes([fl, len(shown)]) + rows
         if lobby:
-            body += bytes([min(len(everyone), 255), start, self.lobby_state(), partner.idx if partner else 0])
+            body += bytes([min(len(everyone), 255), 0 if roster and not shown else start, self.lobby_state(),
+                           partner.idx if partner else 0])
             body += struct.pack(">IBB", self.want, int(self.want_launch), games_gen & 0xFF)
             body += bytes(self.rooms.gens())    # rooms gen, our room's gen (a client re-reads ROOMS?/ROOM?)
             secs = self.rooms.countdown()
             body += bytes([0xFF if secs is None else min(secs, 0xFE)])
+        if roster:
+            # then the roster gen, and with pings a u16 for each row (no count): five rows fill the 126 bytes
+            return body + bytes([gen]) + b"".join(struct.pack(">H", v) for v in pings[start:start + len(shown)])
         if lobby and self.pings_client:
             # then this page's rows' pings (ms, 0xFFFF unknown): five fill the 126-byte body exactly
             body += bytes([len(shown)]) + b"".join(struct.pack(">H", self.ping_ms(p)) for p in shown)
         return body
+
+    def _state_row(self, p, switching, lobby, partner, now):
+        where, game = self._row_where(p, switching, lobby)
+        where = W_RETURNING if where == W_RECONNECTING else where
+        if lobby:
+            mine = ((R_ASKED if self.ask == p.hid else 0) | (R_PARTNER if partner is p else 0) |
+                    (R_READY if self.ready_for == p.hid else 0))
+            theirs = ((R_THEY_ASKED if p.ask == self.hid and not p.hide_ask else 0) |
+                      (R_DECLINED if now < p.declined_until else 0) | (R_THEY_READY if self._they_ready(p) else 0))
+        else:
+            mine = int(self.ready_for == p.hid or self.ask == p.hid)
+            theirs = int(self._they_ready(p) or (p.state == "linked" and p.ask == self.hid))
+        nm = self.shown_name(p).encode("ascii", "replace")[:12]
+        return struct.pack(">BBIBB", p.idx, where, game, mine, theirs) + nm + bytes(12 - len(nm))
 
     def lobby_state(self):
         if not self.lobby_on:
@@ -1663,6 +1732,8 @@ class Links:
             self.rooms._on_no(p, body)
         elif dtype == D_NOTE:
             self.notes.on_datagram(p, body)
+        elif dtype == D_DISC:
+            self._on_disc(p, body)
         if p.intro_due and dtype == D_INFO:
             p.intro_due = False         # its first INFO: it holds the session too, and we know its name
             self._introduce(p)
@@ -2317,6 +2388,7 @@ class Links:
 
     def tick(self):
         now = self.clock()
+        self.discs.tick(now)
         for c in list(self.cands):
             if now >= c.deadline:
                 self.cands.remove(c)
@@ -3127,6 +3199,8 @@ class LsRelay:
         self.dead = set()               # sources given up on (they never hold a frame)
         self.no_show = LS_NO_SHOW_S     # the session game's wait for a source's first run (game_no_show_s)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
+        self.alive = [clock()] * self.nsrc  # when each source's console last showed life, as its helper says
+        self.spared = set()             # sources with no first run no_show into the session, still showing life
         self.hashes = {}                # frame -> {source: hash}
         self.consoles = set()           # sources a game console plays: they send state hashes
         self.absent = set()             # ports with nobody at the start: their pad is unplugged for the session
@@ -3319,6 +3393,10 @@ class LsRelay:
     def heard_from(self, src):
         self.heard[src] = self.clock()
 
+    def seen_alive(self, src, t):
+        if 0 <= src < self.nsrc:
+            self.alive[src] = max(self.alive[src], t)
+
     def window(self):
         """Per port since the last call, of the source playing it: (mean ms its pads came after the first pad of the
         same frame, or None; frames the host held for it at the head, its pad the last one in)."""
@@ -3340,15 +3418,19 @@ class LsRelay:
         return gone
 
     def check_no_show(self, own):
-        """Sources newly given up on before bundle 0: no pad for their first run self.no_show into the session while
-        another seat's is in (a game that never booted). Never once bundle 0 is out, and never our own."""
-        if self.lined_up or self.clock() - self.t_start < self.no_show:
+        """Sources newly given up on before bundle 0: no pad for their first run while another seat's is in, and no
+        life from their console for self.no_show (a game that never booted). Never once bundle 0 is out, and never
+        our own."""
+        if self.lined_up:
             return []
         gone = self.missing()
         if len(gone) == len(self._played()):
             return []
         # with no source played, emit() would bundle without end
-        gone = [s for s in gone if s != own]
+        now = self.clock()
+        late = [s for s in gone if s != own]
+        gone = [s for s in late if now - self.alive[s] >= self.no_show]
+        self.spared = set(late) - set(gone) if now - self.t_start >= self.no_show else set()
         self.dead.update(gone)
         return gone
 
@@ -4385,6 +4467,7 @@ class Lockstep:
         self.active = False             # our Saturn said GO: its bytes are game frames
         self.go_t = None
         self.boot_retry = None          # when its disc was loaded again (LS_BOOT_RETRY_S)
+        self.alive_t = None             # the session's start, its GO or its reload (bytes from it: feed.last_rx)
         self.reload_sent = False        # ... a Satiator's switchboard was sent its LOAD (once)
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
         self.solo_heard = False         # ... and the host's bundles came after: logged once
@@ -4611,7 +4694,7 @@ class Lockstep:
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
             bytes(12 - len(nm)) + struct.pack(">I", self.game_seed)
         self.start_body = self.pending
-        self.t0 = self.L.clock()
+        self.t0 = self.alive_t = self.L.clock()
         log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
                  "POLL", sid, "seat %d" % (src + 1) if src < seats else "watching", seats, delay, game, width,
                  "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
@@ -4656,7 +4739,7 @@ class Lockstep:
         if not self.pending or game != self.game:
             return False
         self.pending, self.active = None, True
-        self.go_t = self.L.clock()
+        self.go_t = self.alive_t = self.L.clock()
         self.mark = (self.go_t, 0, 0, 0)
         L = self.L
         if self.rcfg and L.want == game:
@@ -4671,14 +4754,27 @@ class Lockstep:
         r = self.L.rooms.room()
         return game_no_show_s(r.title if r is not None and r.game == self.game else "", self.game)
 
+    def alive_at(self):
+        """When our Saturn last showed life in this session: the session's start, its GO, a reload, any byte from it."""
+        return max(self.alive_t, self.feed.last_rx) if self.feed is not None else self.alive_t
+
     def _boot_check(self, now):
-        """Our Saturn said GO LS_BOOT_RETRY_S ago and its game has sent no run: load its disc again, once."""
-        if not self.active or self.feed.run >= 0 or self.boot_retry is not None or now - self.go_t < LS_BOOT_RETRY_S:
+        """Our Saturn's game has sent no run and our Saturn no byte for LS_BOOT_RETRY_S since its GO: load its disc
+        again, once."""
+        if not self.active or self.feed.run >= 0 or self.boot_retry is not None or \
+                now - self.alive_at() < LS_BOOT_RETRY_S:
             return
         self.boot_retry = now
         how = self.L.retry_boot(self.game)
-        log.info("lockstep %08X: our Saturn's game sent no run in %.0f s after GO; %s", self.sid, LS_BOOT_RETRY_S,
-                 "its disc loads again (%s)" % how if how else "nothing here can load its disc again")
+        if how == "load_core":          # a Satiator's LOAD waits for its call back, which is life when it comes
+            self.alive_t = now
+        log.info("lockstep %08X: our Saturn's game sent no run and our Saturn nothing in %.0f s; %s", self.sid,
+                 LS_BOOT_RETRY_S, "its disc loads again (%s)" % how if how else "nothing here can load its disc again")
+
+    def saturn_spoke(self):
+        """A frame from our Saturn on the helper call (its menu or switchboard calling back) is life."""
+        if self.sid is not None and self.alive_t is not None:
+            self.alive_t = max(self.alive_t, self.L.clock())
 
     def reattach(self):
         """Our Saturn is back on the call (HELLO, or its call ended) after the boot retry, its game never having run:
@@ -5085,6 +5181,9 @@ class Lockstep:
             if fl & 4 and off + 16 <= len(body):    # then its Saturn's latest run
                 run = struct.unpack(">I", body[off + 12:off + 16])[0]
                 self.runs[seat] = -1 if run == 0xFFFFFFFF else run
+            if fl & 8 and off + 18 <= len(body):    # then how long ago its Saturn last showed life, 0.1 s
+                quiet = struct.unpack(">H", body[off + 16:off + 18])[0]
+                self.relay.seen_alive(seat, self.L.clock() - quiet / 10.0)
             self.links_of[seat] = link
         if not edge:
             self._emit()
@@ -5108,9 +5207,9 @@ class Lockstep:
         body += struct.pack(">HHHB", f.aux["stalls"] & 0xFFFF, f.aux["drops"] & 0xFFFF, f.aux["rx_bad"] & 0xFFFF,
                             len(hashes)) + b"".join(struct.pack(">IB", fr, h) for fr, h in hashes)
         lk = f.link()
-        body += bytes([int(f.v2) | 6, min(f.need, 255)]) + struct.pack(
-            ">BIBII", lk["waits"] & 0xFF, lk["wait_run"], 0xFF if lk["held"] is None else lk["held"], lk["held_from"],
-            f.run & 0xFFFFFFFF)
+        body += bytes([int(f.v2) | 14, min(f.need, 255)]) + struct.pack(
+            ">BIBIIH", lk["waits"] & 0xFF, lk["wait_run"], 0xFF if lk["held"] is None else lk["held"], lk["held_from"],
+            f.run & 0xFFFFFFFF, min(int((self.L.clock() - self.alive_at()) * 10), 0xFFFE))
         self.L._send(D_LS_IN, body, p)
         self.next_send = self.L.clock() + LS_RESEND_S
 
@@ -5782,9 +5881,15 @@ class Lockstep:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
+            spared = set(self.relay.spared)
             for src in self.relay.check_no_show(self.src):
-                self.seat_left(src, "no pad for its first run in %.0f s" % self.relay.no_show,
-                               ("%s didn't load - playing on without them", "%s didn't load: playing on"))
+                self.seat_left(src, "no pad for its first run and no sign of its console in %.0f s" %
+                               self.relay.no_show, ("%s didn't load - playing on without them",
+                                                    "%s didn't load: playing on"))
+            for src in sorted(self.relay.spared - spared):
+                log.info("lockstep %08X: %s has no first run %.0f s in, but its console showed life %.0f s ago: still "
+                         "booting, waited for", self.sid, self._src_name(src), now - self.relay.t_start,
+                         now - self.relay.alive[src])
             self._adapt_delay()
             self._emit()
             if now >= self.next_health:
@@ -5897,6 +6002,87 @@ def game_no_show_s(title, game=0):
     """How long the host waits for a seat's first run in this game before it plays as an idle pad."""
     g = _room_game(title, game)
     return ROOM_NO_SHOW_S.get(g[0], LS_NO_SHOW_S) if g else LS_NO_SHOW_S
+
+
+class DiscCheck:
+    """A room start's seats' disc ids (D_DISC, our Saturn's HELLO): one line per seat once its ids are known, and a
+    WARNING when two seats' game files differ. It only logs; nothing waits on it."""
+
+    def __init__(self, links):
+        self.L = links
+        self.cur = None
+
+    def begin(self, rid, stamp, game, title, seats):
+        """seats: [(label, helper id)] of everyone the start runs the game on."""
+        self.end()
+        self.cur = dict(head="room %08X start %d %08X %s" % (rid, stamp, game, title), game=game, seats=seats,
+                        t=self.L.clock(), said={}, differ=None)
+        self.check()
+
+    def _name(self, hid):
+        if hid == self.L.hid:
+            return self.L.local["name"] or "us"
+        p = self.L.peers.get(hid)
+        return p.name if p and p.name else hid.hex()[:8]
+
+    def ids(self, hid, game):
+        """((files, whole), how) for a seat on game, ids (0, 0) when its disc has none; None: not heard yet."""
+        d = self.L.disc if hid == self.L.hid else getattr(self.L.peers.get(hid), "disc", None)
+        if d is None or d[0] != game:
+            return None
+        _, sat, here = d
+        if sat[0]:
+            how = "its Saturn's" + ("" if not here[0] else ", the disc file agrees" if here == sat else
+                                    "; the disc file here is disc %08X build %08X" % here)
+            return sat, how
+        if here[0]:
+            return here, "the disc file's; its Saturn sent none (an older disc)"
+        return (0, 0), "its disc predates disc ids"
+
+    def check(self):
+        c = self.cur
+        if c is None:
+            return
+        for label, hid in c["seats"]:
+            if hid in c["said"]:
+                continue
+            got = self.ids(hid, c["game"])
+            if got is None:
+                continue
+            c["said"][hid] = got[0]
+            log.info("%s: %s %s: %s (%s)", c["head"], label, self._name(hid),
+                     "disc %08X build %08X" % got[0] if got[0][0] else "disc unknown", got[1])
+        known = [(label, hid, c["said"][hid]) for label, hid in c["seats"] if c["said"].get(hid, (0,))[0]]
+        files, wholes = {v[0] for _, _, v in known}, {v[1] for _, _, v in known}
+        key = (frozenset(files), frozenset(wholes))
+        if len(wholes) < 2 or key == c["differ"]:
+            return
+        c["differ"] = key
+        rows = ", ".join("%s %s disc %08X build %08X" % (label, self._name(hid), v[0], v[1]) for label, hid, v in known)
+        if len(files) > 1:
+            log.warning("%s: DISCS DIFFER: %s: not the same game files (hook, library or IP); play goes on",
+                        c["head"], rows)
+        else:
+            log.info("%s: same game files, switchboard builds differ (another front or version): %s", c["head"], rows)
+
+    def _unheard(self, why):
+        c = self.cur
+        for label, hid in c["seats"]:
+            if hid not in c["said"]:
+                p = self.L.peers.get(hid)
+                log.info("%s: %s %s: disc not reported %s (%s)", c["head"], label, self._name(hid), why,
+                         "its helper predates disc ids" if hid != self.L.hid and (p is None or p.disc is None) else
+                         "its Saturn did not say HELLO from this game")
+
+    def tick(self, now):
+        if self.cur is not None and now - self.cur["t"] >= DISC_WAIT_S:
+            self._unheard("in %.0f s" % DISC_WAIT_S)
+            self.cur = None
+
+    def end(self):
+        if self.cur is not None and self.cur["said"]:
+            self._unheard("before the start ended")
+        self.cur = None
 
 
 class Room:
@@ -6456,6 +6642,7 @@ class Rooms:
         rid, stamp, game, sid = cur
         L = self.L
         log.info("room %08X: start %d ends here: %s", rid, stamp, why)
+        L.discs.end()
         if L.ls is not None:
             if L.ls.rcfg is not None and L.ls.rcfg["sid"] == sid:
                 L.ls.rcfg = None
@@ -6804,6 +6991,9 @@ class Rooms:
         seat = st["plays"].index(me) if me in st["plays"] else None
         log.info("room %08X starts %08X %s: %s", r.rid, st["game"], r.title,
                  "P%d of %d" % (seat + 1, len(st["plays"])) if seat is not None else "watching")
+        L.discs.begin(r.rid, st["stamp"], st["game"], r.title,
+                      [("P%d" % (i + 1), h) for i, h in enumerate(st["plays"]) if h] +
+                      [("watching", h) for h in st["watchers"]])
         L._update_ready()
         L._info_all()
         self.on_start(st["game"])
@@ -7513,6 +7703,13 @@ def parse_ports(text):
     return tuple(p for p in out if 0 < p < 65536)
 
 
+def ping_in_step(ms, i):
+    """ms still shows as PING_STEPS[i]: inside the step, or past an edge by less than PING_HOLD of it."""
+    lo = PING_STEPS[i - 1] if i else 0
+    hi = PING_STEPS[i]
+    return lo - max(15, int(lo * PING_HOLD)) < ms <= hi + max(15, int(hi * PING_HOLD))
+
+
 class Generations:
     """One-byte generations the Saturn compares with the list it holds: each moves on whenever its content changes,
     so two different contents never share one across a change (a hash of the content did, 1 in 256)."""
@@ -7601,8 +7798,14 @@ def xband_blob(cue):
     return blob
 
 
-def read_disc(cue):
-    """(match id, disc title) from the payload mkdisc.py put in XBAND/XBAND.BIN, or None if it has none."""
+def disc_id(data):
+    """sbc_disc_id: zlib's CRC-32, 0 taken as 1 (0 is "unknown" on the wire)."""
+    return zlib.crc32(data) & 0xFFFFFFFF or 1
+
+
+def read_disc_ids(cue):
+    """(match id, disc title, files id, whole id) from XBAND/XBAND.BIN's payload (mkdisc.py), or None if it has none.
+    The ids are the switchboard's own (main.c disc_ids): from the payload on, and the whole file."""
     blob = xband_blob(cue)
     if blob is None:
         return None
@@ -7615,7 +7818,8 @@ def read_disc(cue):
                 v = struct.unpack(PAYLOAD_FMT, blob[at:at + size])
                 match_id, lib, ip, fld = v[2], v[-3], v[-2], v[-1]
                 if match_id and at + size + extra + sum(-(-n // 4) * 4 for n in (lib, ip, fld)) == len(blob):
-                    return match_id, v[6].split(b"\0", 1)[0].decode("ascii", "replace")
+                    return (match_id, v[6].split(b"\0", 1)[0].decode("ascii", "replace"), disc_id(blob[at:]),
+                            disc_id(blob))
             at = blob.find(magic, at + 1)
     return None
 
@@ -7629,6 +7833,12 @@ def payload_extra(blob, end):
             return None
         return 24 + -(-struct.unpack(">H", blob[end + 22:end + 24])[0] // 4) * 4
     return {b"FDP2": 0, b"FDP3": 4, b"FDP4": 24}.get(magic)
+
+
+def read_disc(cue):
+    """(match id, disc title) from the payload mkdisc.py put in XBAND/XBAND.BIN, or None if it has none."""
+    got = read_disc_ids(cue)
+    return got[:2] if got else None
 
 
 def is_lobby_disc(cue):
@@ -7708,7 +7918,7 @@ class GameShelf:
                     continue
                 key = (st.st_size, st.st_mtime)
                 old = self._seen.get(cue)
-                got, lob = old[2:] if old and old[:2] == key else (read_disc(cue), None)
+                got, lob = old[2:] if old and old[:2] == key else (read_disc_ids(cue), None)
                 if lob is None:
                     lob = not got and is_lobby_disc(cue)
                 seen[cue] = key + (got, lob)
@@ -7716,7 +7926,7 @@ class GameShelf:
                     lobby = cue
                 if got and (got[0] not in found or st.st_mtime > found[got[0]]["mtime"]):
                     found[got[0]] = {"id": got[0], "title": SHORT_TITLES.get(got[0]) or got[1].upper()[:TITLE_MAX] or
-                                     "GAME %08X" % got[0], "cue": cue, "mtime": st.st_mtime}
+                                     "GAME %08X" % got[0], "cue": cue, "mtime": st.st_mtime, "disc": list(got[2:])}
         games = sorted(found.values(), key=lambda g: (g["title"], g["id"]))
         with self.lock:
             self._seen = seen
@@ -9289,6 +9499,20 @@ class Helper:
             self.links.set_local(game=self.game, title=self.title)
         return True
 
+    def _hello_disc(self, body):
+        """Our Saturn's disc ids (HELLO after the title; a disc before them sends none) and its file's here, given to
+        the links for DiscCheck. Returns HELLO's log text."""
+        _, end = _lenstr(body, 9, TITLE_MAX)
+        sat = struct.unpack(">II", body[end:end + 8]) if end + 8 <= len(body) else (0, 0)
+        g = self.shelf.find(self.game) if self.game else None
+        here = tuple((g.get("disc") if g else None) or (0, 0))
+        if self.game and self.links:
+            self.links.set_disc(self.game, sat, here)
+        if sat[0] and here[0] and sat != here:
+            log.info("our Saturn's disc %08X build %08X is not the disc file's here (%08X %08X, %s)", sat[0], sat[1],
+                     here[0], here[1], g["cue"])
+        return "; disc %08X build %08X" % sat if sat[0] else ""
+
     def _save_put(self, call, seq, body):
         """SAVE_PUT total u16, off u16, piece: our Saturn's save for its disc, in order (total 0: it has none)."""
         if len(body) < 4:
@@ -9325,6 +9549,8 @@ class Helper:
 
     def handle(self, call, ftype, seq, body):
         """Reply bytes for one request, or None."""
+        if self.links and self.links.ls:
+            self.links.ls.saturn_spoke()
         if ftype == T_HELLO:
             if len(body) < 5:
                 return self._error(seq, E_BAD_BODY)
@@ -9349,6 +9575,7 @@ class Helper:
             if self.links:
                 self.links.rooms_client = bool(caps & CAP_ROOMS)
                 self.links.pings_client = bool(caps & CAP_PINGS) or self.title == AETHER_TITLE
+                self.links.roster_client = bool(caps & CAP_ROSTER) and ver >= LOBBY_SATURN_VERSION
             was = call.pop("relay_game", 0)
             name = self.player.load()
             returning = self.launch_lobby if self.launch_at is not None else 0
@@ -9392,8 +9619,9 @@ class Helper:
                 log.info("back to the room: our Saturn's switchboard returns to the Satiator menu (LOAD)")
             if self.lab:  # lab mode hook (helper/lab_mode.py): a game step answers the front with T_LOAD (lab_game.py)
                 self.lab.on_hello(caps, self.game)
-            log.info("HELLO ver %d caps %08X game %08X %r; name %r%s", ver, caps, self.game, self.title, name,
-                     "; back from %08X" % was if was else "")
+            disc = self._hello_disc(body)
+            log.info("HELLO ver %d caps %08X game %08X %r; name %r%s%s", ver, caps, self.game, self.title, name,
+                     "; back from %08X" % was if was else "", disc)
             nb = name.encode("ascii")
             caps_out = CAPS if self.links else CAPS & ~(CAP_PEERS | CAP_PLAY)
             if self.launcher and self.launcher.available():
@@ -9467,7 +9695,8 @@ class Helper:
                 return encode(T_STATE, seq, bytes([busy, 0]))
             gen = self.pick_list()[1] if call["ver"] >= LOBBY_SATURN_VERSION else 0
             return encode(T_STATE, seq, self.links.state_body(call["ver"] >= PICK_SATURN_VERSION, busy, call["ver"],
-                                                              body[0] if body else 0, gen))
+                                                              body[0] if body else 0, gen,
+                                                              body[2] if len(body) >= 3 else None))
         if ftype == T_TITLE_Q:
             if len(body) < 4:
                 return self._error(seq, E_BAD_BODY)

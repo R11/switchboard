@@ -238,13 +238,13 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 
 | Type | Dir | Name | Body |
 |---|---|---|---|
-| 01 | S->H | HELLO | ver u8, caps u32, game u32, title len+bytes (<=24) |
+| 01 | S->H | HELLO | ver u8, caps u32, game u32, title len+bytes (<=24); then a game disc's switchboard adds its disc ids: files u32 (CRC-32 of XBAND.BIN from the payload on), whole u32 (all of XBAND.BIN), 0 read as 1 |
 | 02 | H->S | WELCOME | ver u8, caps u32, name len+bytes (0 = none stored), patch_was u32 (game left on re-attach, 0 if none); to version 5, then pending game u32 and partner name len+bytes if a start is agreed and waiting for a disc |
 | 03 | S->H | BYE | reason u8 (local call ending); 2: back to the menu on this call (only to a helper whose WELCOME has caps 0x20000, `--keep-line`: it keeps the call for the menu's HELLO) |
 | 10 | S->H | SET_NAME | name len+bytes (1-12 of `A-Z 0-9 space . ! ? _ -`) -> OK/ERROR |
 | 11 | S->H | MY_GAME | game u32, title len+bytes; a different game ends a pending start (the same game, sent after HELLO, does not) |
-| 12 | S->H | POLL | empty (before version 5), or page start u8, touched u8 (bit 0: a button since the last POLL); sent every 0.5 s and after each input |
-| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each). Before version 5: the first 6 peers. Version 5: 5 rows from the page start, then total u8, start u8, lobby u8, partner peer u8 (0: none), pending game u32, loading u8 (1: this helper is loading it), games gen u8 |
+| 12 | S->H | POLL | empty (before version 5), or page start u8, touched u8 (bit 0: a button since the last POLL); sent every 0.5 s and after each input. Caps 80000 on both sides: then roster gen u8, the gen of the rows the client holds (0: none; only on page 0, and only from a pass that saw one gen on every page, on this call) |
+| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each). Before version 5: the first 6 peers. Version 5: 5 rows from the page start, then total u8, start u8, lobby u8, partner peer u8 (0: none), pending game u32, loading u8 (1: this helper is loading it), games gen u8, rooms gen u8, room gen u8, start secs u8, then for caps 4000 a count u8 and a ping u16 a row. Caps 80000 on both sides: after start secs the roster gen u8 (the rows and pings of every page; never 0), then for caps 4000 a ping u16 a row with no count, in steps (50, 120, 250, 500, 1000, 2000, FFFE ms: the step's top, kept until the ping leaves it by 30%, 15 ms at least). A POLL for page 0 holding the current gen gets n 0 and start 0: the rows it holds stand |
 | 14 | S->H | TITLE? | game u32 |
 | 15 | H->S | TITLE | game u32, title len+bytes (a peer's disc you may not own) |
 | 16 | S->H | GAMES? | start u8 |
@@ -284,7 +284,9 @@ lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends 
 takes LT_GO; client: the link test disc), 2000 menu return (client only: a game disc's switchboard that takes LOAD
 of FFFFFFFF, *Leaving a game* below), 4000 pings (client only: it reads each row's ping in STATE and ROOM, and
 ROOM's Ready mask; Aether's menu, title AETHER, is taken as one without it), 10000 remote pad (helper: run with
-`--debug-remote`, PAD may come; client: it ORs PAD into its pad reads for the fields given). Row flags for a
+`--debug-remote`, PAD may come; client: it ORs PAD into its pad reads for the fields given), 80000 roster gen
+(both sides, in `SB_CAPS`: POLL says the gen held and STATE carries it; an unchanged lobby is one POLL with no rows,
+and pings come in steps). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline
@@ -622,7 +624,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
 | LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
-| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32) and the delay its round trip or loop asks for u8: seat to host on every new pad and every 50 ms |
+| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32; 08: then how long ago its Saturn last showed life u16, 0.1 s) and the delay its round trip or loop asks for u8: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added), then n x the seat's lead u16 (ms its pad for that row's pad frame came in before the last played one; FFFF: not known): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to; FFFFFFFF: back to the room) |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
@@ -634,6 +636,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | LS_SAVE (21) | session u32, total u16, off u16, piece (at most 512): the lockstep host's shared save, beside each LS_START until the seat answers |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
 | NOTE (24) | seq u32, scope u8 (1: to the sender's room, 0: to the lobby), text len+bytes (at most 80, printable ASCII): sent twice; see Notes |
+| DISC (26) | game u32, its Saturn's files u32 and whole u32 (HELLO's), its disc file's files u32 and whole u32 (a MiSTer's shelf); 0: unknown. On a change and beside INFO every 5 s. Each helper in a room start logs every seat's ids once and warns when two seats' files ids differ (older helpers ignore it) |
 
 ### Notes
 
@@ -759,10 +762,13 @@ and the wire are as above whatever the mode (an older lockstep host plays adapti
   the consoles wait as in fixed. The host's report (LS_HEALTH) gives the delay in play, not one waiting for a break.
 A session file takes `"mode": "adaptive" | "fixed" | "breaks"`.
 
-A game that sends no run 30 s after its Saturn's GO is loaded again, once, where the helper can (a MiSTer's
-load_core; a Satiator's LOAD when its switchboard calls back), and the seat's session gives that disc's switchboard
-START again. A seat (never the host's own) with no pad for its first run 90 s into the session (the countdown is not counted), while another seat's is
-in, plays on as an idle pad for the rest of it ("R11 didn't load"), even if its game boots later.
+A game that sends no run, on a Saturn that sent no byte, for 30 s after its GO is loaded again, once, where the
+helper can (a MiSTer's load_core; a Satiator's LOAD when its switchboard calls back), and the seat's session gives
+that disc's switchboard START again. A seat's helper tells the host in LS_IN when its Saturn last showed life: the
+session's start, its GO, its reload, or any byte from it. A seat (never the host's own) with no pad for its first run
+whose console has shown no life for 90 s (180 s for Guardian Heroes, whose intro movie is silent on the line), while
+another seat's is in, plays on as an idle pad for the rest of it ("R11 didn't load"), even if its game boots later. A
+seat whose helper predates the report is judged from the session's start (the countdown is not counted).
 A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.
