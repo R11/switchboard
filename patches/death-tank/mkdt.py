@@ -23,10 +23,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE.parent / "bomberman"))
 sys.path.insert(0, str(HERE.parent / "guardian-heroes"))
+sys.path.insert(0, str(HERE.parent / "common"))
 from mkdisc import SECTOR, USER, Track, find, link_or_copy, parse_cue, records  # noqa: E402
 from mkcue import mode1_sector  # noqa: E402
 from mkbomb import symbols  # noqa: E402
 from mkgh import LIB, LIB_MD5, dir_record, iso_key, path_table  # noqa: E402
+import onlinesave  # noqa: E402
 
 IP_BASE = 0x06002000
 IP_SIZE = 0x2000
@@ -45,6 +47,8 @@ FILES_MD5 = {"BONUS.BIN": "bc10816032c43dc65f393bfa45c6ceac", "BONUS.DAT": "8f39
              "BONUS2.DAT": "d86b64d8cfb783999026cec13b994146"}
 DUKEIP_MD5 = "eb188d9c33d31116fe7d2fcf57c9530b"
 GAME_FILES = ("BONUS.BIN", "BONUS.DAT", "BONUS2.DAT")
+SAVE_NAME, RETAIL_SAVE = b"DEATHTNK_ON", b"_DEATHTANK_"   # mkdisc.py --save DEATHTNK_ON:060FE000:C80
+SAVE_NAME_AT = 0x06018AC0         # the one name string: the save writer's and the boot's Read and Delete
 LITS = (                          # (literal, stock value, hook symbol)
     (0x06004368, 0x06004020, "_hook_vbo"),           # the vblank-out's call of the pad read
     (0x06004174, 0x06026910, "_hook_getper"),        # the pad read's SBL per-get
@@ -129,6 +133,7 @@ def main():
     tip[IP_FIRST_READ:IP_FIRST_READ + 4] = struct.pack(">I", GAME_BASE)
     tip[IP_JUMP_LIT:IP_JUMP_LIT + 4] = struct.pack(">I", GAME_BASE)
     tip[IP_SIZE_FIELD:IP_SIZE_FIELD + 4] = struct.pack(">I", IP_SIZE)
+    onlinesave.rename(game["BONUS.BIN"], SAVE_NAME_AT - GAME_BASE, RETAIL_SAVE, SAVE_NAME)
     hook = sym = None
     if not a.no_hook:
         hook = Path(a.hook).read_bytes()
@@ -260,6 +265,7 @@ def main():
         for addr, stock, name in LITS:
             print("BONUS.BIN    literal %08X: %08X -> %08X (%s)" % (addr, stock, sym[name], name[1:]))
         print("BONUS.BIN    frame wait %08X -> %08X" % (WAIT, sym["_hook_wait"]))
+    print("save         %s (retail %s)" % (SAVE_NAME.decode(), RETAIL_SAVE.decode()))
     print("layout       %s, %d sectors" % ("plain" if a.plain else "XBAND", end + POSTGAP))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
     print("track01      md5 %s" % hashlib.md5(data).hexdigest())

@@ -102,7 +102,7 @@ GAMES = {
                   SB + ["--mailbox", "06003FFC"], "b59904a89be2a0316114afa704f4ec81"),
     "SBTANK": Game("Death Tank Zwei (USA)", "Duke Nukem 3D (USA) (Death Tank Zwei)",
                    "653f4d65c053e2f5b44ab1bd09ceb69a", ("death-tank/mkdt.py", "dt", ["--lib", "{lib}"]),
-                   SB + ["--mailbox", "06003FFC", "--save", "_DEATHTANK_:060FE000:C80"],
+                   SB + ["--mailbox", "06003FFC", "--save", "DEATHTNK_ON:060FE000:C80"],
                    "c667e8aa83e754a06e874ce24fe14ec5"),
     "SBWH4": Game("Winter Heat 4P (USA)", "Winter Heat (USA), retail",
                   "3a10f37b8fec880a0981868242809b28", ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),

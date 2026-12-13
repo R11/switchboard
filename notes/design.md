@@ -825,8 +825,8 @@ data at ADDR for the game's hook, which plays every backup RAM call of the sessi
 patches/common/lssave.h is the hook side of 2 and 3: the game routes its backup RAM calls to `ls_bup(a, b, c, d, op)`
 and defines where the block is, its size, when a session holds one, and how to reach the console's own BUP call. Its
 cost in a hook is about 0x1C0 bytes for the body plus the game's entries (Megamix 3096 of 3096, Winter Heat +52 in
-.text2); Bomberman keeps its own (hook.c), which does the same with fixed free space. Sharing a save with the guests'
-backup RAM later is the `own` word: a value the host's helper sends that also lets a guest write.
+.text2, Death Tank +44); Bomberman keeps its own (hook.c), which does the same with fixed free space. Sharing a save
+with the guests' backup RAM later is the `own` word: a value the host's helper sends that also lets a guest write.
 
 For benches, a file `<session file>.hold` holding a frame number makes the host bundle nothing from that frame on:
 every console stops at the same run (each waits for that bundle) until the file goes.

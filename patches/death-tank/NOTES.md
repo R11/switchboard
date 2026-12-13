@@ -12,7 +12,7 @@ from its own menu once unlocked; this patch never runs Duke.
 HARNESS=1 ./build.sh && DT_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook    # rig/lsharness.py
 /usr/bin/python3 -I mkdt.py "SRC.cue" OUT --name SBTANK               # its own Track 01 + Duke's audio tracks
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBTANK.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
-    --save _DEATHTANK_:060FE000:C80
+    --save DEATHTNK_ON:060FE000:C80
 ```
 
 The disc's title is DEATH TANK ZWEI: rooms give it seven lockstep seats, 2-byte pads, delay 6 (helper/sbhelper.py
@@ -29,10 +29,10 @@ lockstep launch sets to TANK/. TANKIP.BIN is Duke's own IP (DUKEIP.BIN, 0xE2C by
 0x06004000, its jmp literal (0xE28) through hook_boot. Duke's 22 audio tracks stay: a round starts only once CD-DA track
 21 plays (below). Track 01 is 1797 sectors (Duke's was 29827).
 
-## The hook (TANKIP.BIN tail 0x06002E40-; bss 0x06002200; mailbox 0x06003FF8/0x06003FFC; shared save 0x060FE000)
+## The hook (TANKIP.BIN tail 0x06002E40-; bss 0x06002200; mailbox 0x06003FF8/0x06003FFC; session save 0x060FE000)
 
 - Boot (the IP's jmp literal): zeroes the hook's bss, takes START's seed (`4C53 <seats> 02`, 1-7 seats) and the session
-  seed, zeroes 0x060E5AC8-0x06100000 but the shared save, and low RAM, then enters 0x06004000. The game's crt0 clears
+  seed, zeroes 0x060E5AC8-0x06100000 but the session save, and low RAM, then enters 0x06004000. The game's crt0 clears
   only its bss (0x060358EC-0x060E5AC8).
 - Lockstep starts at the title's first frame wait (main's call of the title 0x06018DFC, literal 0x0600C6F4). Before it
   each console boots on its own: BUP read, BONUS.DAT load. At arming the hook sets rand()'s index (0x06031F3C) from the
@@ -51,11 +51,12 @@ lockstep launch sets to TANK/. TANKIP.BIN is Duke's own IP (DUKEIP.BIN, 0xE2C by
   vblank-out unless the step is running.
 - The title takes START only once the CD drive has once reported PAUSE (its call of 0x060175F8, literal 0x060191B4):
   CD time. In a session the hook answers PAUSE from the first step.
-- The shared save: the game's backup RAM calls go through the BIOS's table (*0x06000354) after BUP_Init (*0x06000358).
-  Its four literals for those (0x06018BA0, 0x06018D10; 0x06018D04, 0x06018DA0) point at the hook: in a session
-  (and a switchboard SAV1 at 0x060FE000) BUP_Init never runs and the table is the hook's, Megamix's device: one internal
-  device holding exactly the host's _DEATHTANK_ (3200 bytes: the stats of 100 players), writes landing in RAM only,
-  the date stamp the shared one. Outside a session it calls the BIOS.
+- The session's save (notes/design.md, Online saves; patches/common/lssave.h): the game's backup RAM calls go through
+  the BIOS's table (*0x06000354) after BUP_Init (*0x06000358); its four literals for those (0x06018BA0, 0x06018D10;
+  0x06018D04, 0x06018DA0) point at the hook. BUP_Init is always the BIOS's (its table serves the host's write-back).
+  In a session with a switchboard SAV1 at 0x060FE000 (len at most 0xC80) the table is bup_fake: one internal device
+  holding only the host's DEATHTNK_ON, Read/Delete/Stat/SetDate from the RAM copy, a Write into it and, on the host's
+  console only (own 1), into its own backup RAM too. Outside a session every call is the BIOS's.
 - Pads: SGL-style digital bits active high, `R L D U St A C B | R X Y Z L 0 0 0`; the low 3 bits are never set, so a
   pad never reads as the helper's FFFF / FFFE (both read as no buttons). The wire is Bomberman's v3.
 - Built with `-mhitachi` (hook_vbo runs in the vblank-out interrupt; the game's own interrupt wrapper 0x0602EC90 saves
@@ -83,9 +84,19 @@ lockstep launch sets to TANK/. TANKIP.BIN is Duke's own IP (DUKEIP.BIN, 0xE2C by
 - Slave SH-2: during a round (0x06016D04: SSHOFF, entry 0x06016B20, SSHON; stopped by 0x06016C10 at a round's end) it
   runs a smoke effect over VDP2's bitmap 0x25E40000 and its RAM copy 0x0605AC74-0x06096C74, driven by its own LFSR. The
   master only draws into that copy and smooths it; no game logic reads it.
-- Backup RAM: BIOS BUP. 0x06018BC0 (boot): Init, Stat on both devices, Read `_DEATHTANK_` (comment "stats", 0xC80 bytes
-  into 0x0603CC74), a broken one deleted, a missing one created on the first device with 50 blocks free; 0x06018D24
-  writes it after each game. The date comes from the SMPC RTC in SBL's PER status.
+- Backup RAM: BIOS BUP. 0x06018BC0 (boot, from main 0x0600C59E, before the title and so before lockstep): Init, Stat
+  on both devices, Read the save (retail `_DEATHTANK_`, the online disc's DEATHTNK_ON: mkdt.py renames the one string,
+  0x06018AC0; comment "stats", 0xC80 bytes into 0x0603CC74), a broken one deleted, a missing one created on the first
+  device with 50 blocks free (0x06018AD4); 0x06018D24 writes it after a game's final results (0x0600873E). The date
+  comes from the SMPC RTC in SBL's PER status.
+- The save is the stats page only: 100 records of 32 bytes, the name at +20 (a first byte of 0: an empty record),
+  counts at +0-+0x13 (the stats sort divides +4 by +8, +16 by +8 and +12 by +0: KPR and PPR). A missing save is all
+  zero (crt0's bss, then +20 of every record cleared). Nothing in BONUS.BIN is locked: its only BUP calls are these
+  two functions', no other save name is in it, the only other reader of the save's state is 0x06018BB0 (a device holds
+  it; called from 0x060063E2), and the manual's mystery tank needs a seventh player. LOBOQUAKE__ and __EXHUMED__ are
+  Duke's (DUKE/0 0x0600A6FC: a BUP Dir of each sets 0x0606C840/41; 0x0600A928 answers 1 for either, else tests Duke's
+  own 0x06076B0C, and Duke's menu, 0x0600C81A, then has five entries, DEATH TANK the fifth, not four); this disc never
+  runs Duke. No default save.
 - Memory: low RAM 0x00200000-0x00225800 (the game's allocator) and high RAM up to 0x060E5AC8; 0x060E5AC8-0x06100000 was
   untouched through a 7-player battle in Beetle (crt0's sbrk refuses any heap above the stack).
 
