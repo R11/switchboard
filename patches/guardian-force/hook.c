@@ -177,13 +177,9 @@ unsigned long hook_bup_tbl;
    devices to G.bupcfg only; the kernel's config says one internal device, so its scan finds device 0. */
 static void hook_bup_init(long lib, long work, long cfg)
 {
-    volatile unsigned short *c = (volatile unsigned short *)cfg;
-    int i;
-
     BIOS_BUP_INIT(lib, work, LS_SAVE_ON() ? (long)G.bupcfg : cfg);
     if (LS_SAVE_ON())
-        for (i = 0; i < 6; i++)
-            c[i] = i < 2;
+        gf_bup_config((volatile gf_u16 *)cfg);
     hook_bup_tbl = LS_SAVE_ON() ? (unsigned long)bup_fake : BIOS_BUP_TBL;
 }
 

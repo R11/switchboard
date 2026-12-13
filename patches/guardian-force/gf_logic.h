@@ -11,8 +11,9 @@ typedef unsigned short gf_u16;
 struct gf_per {
     unsigned char id, ext;
     gf_u16 data, push, pull;
-    unsigned long pad[4];
+    unsigned char rest[16];
 };
+typedef char gf_per_is_sbls[sizeof(struct gf_per) == 0x18 ? 1 : -1];
 
 static inline int gf_is_pad(unsigned char id)
 {
@@ -52,6 +53,16 @@ static inline void gf_recs_init(struct gf_per *r)
         r[i].id = i < 2 ? 0x02 : 0xFF;
         r[i].data = 0xFFFF;
     }
+}
+
+/* A session's BUP config for the kernel (unit id, partitions; three devices): one internal device, as 0x0601C5D0's
+   scan reads it. */
+static inline void gf_bup_config(volatile gf_u16 *c)
+{
+    int i;
+
+    for (i = 0; i < 6; i++)
+        c[i] = i < 2;
 }
 
 /* The desync check's word: the generator's index and a sum over its table and both players, the frame count. */

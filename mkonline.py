@@ -114,6 +114,9 @@ GAMES = {
     "SBGAREG": Game("Battle Garegga 2P (Japan)", "Battle Garegga (Japan), Redump",
                     "b0c6d96fe425ac8468f9ea0eff44143d", ("battle-garegga/mkbgg.py", "bgg", ["--lib", "{lib}"]),
                     SB + ["--mailbox", "06003FFC", "--save", "GAREGGA_ON:002FC000:14D0"], None),
+    "SBGFORCE": Game("Guardian Force 2P (Japan)", "Guardian Force (Japan), Redump",
+                     "bcfc800d2697f324f4092d0f3c0b1286", ("guardian-force/mkgf.py", "gf", ["--lib", "{lib}"]),
+                     SB + ["--mailbox", "06003FFC", "--save", "GUARDF_ON:002FC000:1D8"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
@@ -132,7 +135,8 @@ GAMES = {
 # The lockstep discs' published match ids (games.json, sbhelper.py ROOM_GAME_IDS): mkdisc.py's default is a CRC over the
 # game's files, hooks included, so a hook rebuild would move the id. Change one only when the lockstep wire changes.
 MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SBDHL": "FE60B651", "SBTANK": "F3088D4F",
-             "SBWH4": "5AD43FB7", "SBBATS": "402C9A54", "SBGAREG": "3E7A892F"}
+             "SBWH4": "5AD43FB7", "SBBATS": "402C9A54", "SBGAREG": "3E7A892F",
+             "SBGFORCE": "0630E1E1"}
 
 
 def md5(path):

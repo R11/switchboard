@@ -279,6 +279,22 @@
       "track01_md5_aether": null
     },
     {
+      "disc": "SBGFORCE",
+      "match_id": "0630E1E1",
+      "name": "Guardian Force 2P (Japan)",
+      "disc_title": "GUARDIAN FORCE 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Guardian Force (Japan), Redump",
+        "track01_md5": "bcfc800d2697f324f4092d0f3c0b1286"
+      },
+      "track01_md5": "cf2a9cbd306ea7590b502ed3a4035962",
+      "track01_md5_aether": null
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
