@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """No offline-retail hook build keeps anything in Aether's in-game-reset stub (0x06002800-0x06002D47) or guard
-(0x060003C0-0x060003FF): its code, bss, text2 and tail from each build's hook.sym, and its shared save from hook.c.
-The rig's HARNESS mailboxes (LS_MB 0x26002800) are not in hook.sym; they are rig only. Builds not present are skipped.
+(0x060003C0-0x060003FF): its code, bss, text2 and tail from each build's hook.sym, and its shared save (SAVE or
+LS_SAVE_AT) from hook.c. The rig's HARNESS mailboxes (LS_MB 0x26002800) are not in hook.sym; they are rig only.
+Builds not present are skipped.
   /usr/bin/python3 -m unittest -v test_igr_ranges      (after patches/<game>/build.sh, HARNESS=1, PROBE=1)"""
 
 import os
@@ -10,7 +11,8 @@ import unittest
 
 PATCHES = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GAMES = ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank", "keriotosse",
-         "radiant-silvergun", "guardian-force")
+         "radiant-silvergun", "guardian-force",
+         "fighting-vipers", "virtua-fighter-2")
 AETHER = ((0x06002800, 0x06002D48), (0x060003C0, 0x06000400))
 REGIONS = (("_hook_start", "_hook_end"), ("_bss_start", "_bss_end"), ("_text2", "_text2_end"), ("_tail", "_tail_end"))
 

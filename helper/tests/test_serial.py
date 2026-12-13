@@ -9,7 +9,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.environ.get("SB_REPO") or os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = ("main.c", "lobby/main.c", "linktest/main.c")
-HOOKS = ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank")
+HOOKS = ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank", "fighting-vipers")
 
 
 def read(path):

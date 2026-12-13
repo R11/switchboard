@@ -131,6 +131,12 @@ GAMES = {
     "SBDDP": Game("DoDonPachi 2P (Japan)", "DoDonPachi (Japan), Redump",
                   "52a1db1f0a2f60b8dc19e96a0ef39203", ("dodonpachi/mkddp.py", "ddp", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "DODONPAC_ON:002FC000:1C0"], None),
+    "SBFV": Game("Fighting Vipers (Aether)", "Fighting Vipers (USA) (6S), Redump",
+                 "34aa336b0a11b0b29c54ef4e9573c814", ("fighting-vipers/mkfv.py", "fv", ["--lib", "{lib}"]),
+                 SB + ["--mailbox", "06003FFC", "--save", "FVIPER_ON:002FC000:C10"], None),
+    "SBVF2": Game("Virtua Fighter 2 (Aether)", "Virtua Fighter 2 (USA) (RE), Redump",
+                  "59931fdb3d121315268ca2a6348ad8d6", ("virtua-fighter-2/mkvf2.py", "vf2", ["--lib", "{lib}"]),
+                  SB + ["--mailbox", "06003FFC", "--save", "VFIGHTER_ON:002FC000:2CA8"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
@@ -149,7 +155,8 @@ GAMES = {
 MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SBDHL": "FE60B651", "SBTANK": "F3088D4F",
              "SBWH4": "5AD43FB7", "SBKER4": "C1D6678E", "SBWC2": "0B92CDD7",
              "SBBATS": "402C9A54", "SBGAREG": "3E7A892F", "SBGFORCE": "0630E1E1",
-             "SBDDP": "A278D664"}
+             "SBDDP": "A278D664",
+             "SBFV": "0C542E8C", "SBVF2": "6D6A0788"}
 
 
 def disc_name(disc):

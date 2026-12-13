@@ -33,6 +33,8 @@ or Japan.
 | SBWH4 | Winter Heat | 2-4 | Winter Heat (USA), retail |
 | SBKER4 | Keriotosse! | 2-4 | Keriotosse! (Japan), Redump |
 | SBWC2 | WarCraft II | 2 | WarCraft II - The Dark Saga (USA), Redump |
+| SBFV | Fighting Vipers | 2 | Fighting Vipers (USA) (6S), Redump |
+| SBVF2 | Virtua Fighter 2 | 2 | Virtua Fighter 2 (USA) (RE), Redump |
 
 These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)); SBWC2 instead needs
 LikeAGFeld's XBAND build RC2 of its Redump image (`--rc2`, [NOTES](../patches/warcraft-ii/NOTES.md)).
