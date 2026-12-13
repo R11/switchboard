@@ -1032,6 +1032,73 @@ class FirstContactGuard(Security):
         self.link(a, c)
         self.assertIn("CAROL", rows(a)[1])
 
+    def lan_first(self, hid=None):
+        pub = pow(2, random.getrandbits(64) | 2, sb.DH_P).to_bytes(sb.DH_LEN, "big")
+        return self.hello(hid or os.urandom(8), sb.HELLO_FIRST | sb.HELLO_LAN, n=os.urandom(8), extra=pub,
+                          mac=bytes(sb.HELLO_MAC))
+
+    def in_lobby(self, l):
+        l.in_lobby = True
+        l._sendto = lambda data, addr: None         # its HELLOs to LAN addresses go nowhere
+        return l
+
+    def test_strikes_count_per_ip_whatever_the_port(self):
+        a = self.make("ALICE")
+        ip = self.EVIL2[0]
+        for i in range(sb.STRIKES_MAX):                                       # a new source port each time
+            a._datagram(self.hello(os.urandom(8)), (ip, 40000 + i))
+        self.assertTrue(a._blocked((ip, 50000), self.clock()))
+        refused = a.stats["refused"]
+        a._datagram(self.hello(os.urandom(8)), (ip, 50000))
+        self.assertEqual((a.stats["refused"], a.stats["blocked"]), (refused, 1))
+
+    def test_a_linked_peer_keeps_its_ip_blocked_for_others(self):
+        """A linked peer on a blocked IP is exempt, and its own bad packets do not lift the block for a neighbour
+        on that IP (another port)."""
+        a, b = self.make("ALICE"), self.make("BOB")
+        self.link(a, b)
+        p = a.peers[b.hid]
+        for _ in range(sb.STRIKES_MAX):
+            a._datagram(self.hello(os.urandom(8)), self.evil.getsockname())
+        a._datagram(self.hello(os.urandom(8)), p.addr)                       # from the peer: judged, not ignored
+        self.assertEqual(a.stats["blocked"], 0)
+        a._datagram(self.hello(os.urandom(8)), (p.addr[0], 1))                # a neighbour on the same IP
+        self.assertEqual(a.stats["blocked"], 1)
+
+    def test_a_neighbour_on_a_blocked_ip_waits_for_the_block(self):
+        a = self.in_lobby(self.make("ALICE"))
+        for _ in range(sb.STRIKES_MAX):
+            a._datagram(self.hello(os.urandom(8)), ("10.0.0.5", 30000))
+        a._datagram(self.lan_first(), ("10.0.0.5", 20012))                    # a LAN helper on that IP
+        self.assertEqual([c for c in a.cands if c.lobby], [])
+        self.clock.t += sb.STRIKE_BLOCK_S + 1
+        a._datagram(self.lan_first(), ("10.0.0.5", 20012))
+        self.assertEqual([c.addr for c in a.cands if c.lobby], [("10.0.0.5", 20012)])
+
+    def test_lan_candidates_are_capped_per_ip(self):
+        """A full host of helpers (one per LAN port) all become candidates; more ports from that IP in
+        LAN_CAND_WINDOW_S do not, and are not strikes."""
+        a = self.in_lobby(self.make("ALICE"))
+        ip = "192.168.1.20"
+        for i in range(len(sb.LAN_PORTS) * 3):
+            a._datagram(self.lan_first(), (ip, 20011 + i))
+        self.assertEqual(sb.LAN_CAND_IP_MAX, len(sb.LAN_PORTS))
+        self.assertEqual(sorted(c.addr[1] for c in a.cands if c.lobby), list(sb.LAN_PORTS))
+        self.assertEqual(a.stats["lan_capped"], len(sb.LAN_PORTS) * 2)
+        self.assertFalse(a._blocked((ip, 20011), self.clock()))
+        a._datagram(self.lan_first(), ("192.168.1.21", 20011))               # another IP still gets through
+        self.assertEqual(len([c for c in a.cands if c.lobby]), len(sb.LAN_PORTS) + 1)
+        self.clock.t += sb.LAN_CAND_WINDOW_S + 0.1
+        a._datagram(self.lan_first(), (ip, 30000))
+        self.assertIn((ip, 30000), [c.addr for c in a.cands if c.lobby])
+
+    def test_lan_candidates_are_capped_overall(self):
+        a = self.in_lobby(self.make("ALICE"))
+        for i in range(sb.LAN_CAND_MAX * 2):
+            a._datagram(self.lan_first(), ("10.1.%d.%d" % (i // 200, i % 200 + 1), 20011))
+        self.assertEqual(len([c for c in a.cands if c.lobby]), sb.LAN_CAND_MAX)
+        self.assertEqual(a.stats["lan_capped"], sb.LAN_CAND_MAX)
+
     def test_strike_table_is_bounded(self):
         a = self.make("ALICE")
         for i in range(sb.STRIKE_ADDRS_MAX + 50):

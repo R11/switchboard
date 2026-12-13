@@ -155,10 +155,11 @@ DH_P = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020B
            "7096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6"
            "955817183995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF", 16)
 DH_LEN = 256
-# Packets from an address with no link: malformed ones and failed MACs are strikes; STRIKES_MAX in STRIKE_WINDOW_S
-# and that address is ignored for STRIKE_BLOCK_S. A link's own datagrams never look at this (only the failure paths).
+# Packets from an address with no link: malformed ones and failed MACs are strikes, counted per IP (any port);
+# STRIKES_MAX in STRIKE_WINDOW_S and that IP is ignored for STRIKE_BLOCK_S, except for the addresses we know (a link, a
+# recent one, a find, an introduction). A link's own datagrams never look at this (only the failure paths).
 STRIKES_MAX, STRIKE_WINDOW_S, STRIKE_BLOCK_S = 5, 60.0, 600.0
-STRIKE_ADDRS_MAX = 4096     # addresses tracked at once; expired ones go first, then the oldest
+STRIKE_ADDRS_MAX = 4096     # IPs tracked at once; expired ones go first, then the oldest
 DGRAM_ERROR_LOG_S = 10.0    # a datagram that raises is logged with its traceback at most this often
 
 DEFAULT_UDP_PORT = 20011
@@ -178,6 +179,9 @@ MAX_PEERS = 20
 # first-contact Diffie-Hellman (one 2048-bit pow each): at most this many per address, and in all, per DH_WINDOW_S
 # (in all: a full set of peers at once, and a few more)
 DH_ADDR_MAX, DH_GLOBAL_MAX, DH_WINDOW_S = 3, MAX_PEERS + 4, 10.0
+# LAN-lobby first contacts that make a candidate (it is said HELLO to every HELLO_S for CANDIDATE_S): at most one per
+# LAN port from one IP (a host of helpers), and DH_GLOBAL_MAX in all, per LAN_CAND_WINDOW_S
+LAN_CAND_IP_MAX, LAN_CAND_MAX, LAN_CAND_WINDOW_S = len(LAN_PORTS), DH_GLOBAL_MAX, CANDIDATE_S
 OLD_STATE_ROWS = 6          # STATE to a Saturn before version 5: one page, 6 x 20 bytes
 STATE_PAGE = 5              # rows per STATE page to a lobby Saturn, with the trailer
 STUN_MAGIC = 0x2112A442
@@ -846,8 +850,9 @@ class Links:
         self.hs = {}                    # helper id -> Handshake
         self.vouched = []
         self.refused = {}               # (why, address) -> when last logged
-        self.strikes = {}               # address -> [strikes, first strike, ignored until]: addresses with no link
+        self.strikes = {}               # IP -> [strikes, first strike, ignored until]: addresses with no link
         self.dh_starts = collections.deque()    # (when, address): first-contact key agreements in DH_WINDOW_S
+        self.lan_starts = collections.deque()   # (when, IP): LAN-lobby candidates made in LAN_CAND_WINDOW_S
         self.dgram_error_log = 0.0      # when the next datagram error may be logged with its traceback
         self.room = room
         self.matchmaker = matchmaker        # an object, or a callable returning one (lazy import)
@@ -879,7 +884,7 @@ class Links:
         self.notes = Notes(self)
         self.stats = dict(tx=0, rx=0, info_tx=0, info_rx=0, hello_tx=0, bye_tx=0, ignored=0, go_tx=0, data_tx=0,
                           data_rx=0, relinks=0, refused=0, bad_tag=0, replayed=0, intro_tx=0, intro_rx=0, mm=0,
-                          struck=0, blocked=0, dh_capped=0, dgram_errors=0)
+                          struck=0, blocked=0, dh_capped=0, lan_capped=0, dgram_errors=0)
         # the lobby
         self.lobby_on = lobby
         self.online = True              # the player's ONLINE choice
@@ -1728,15 +1733,12 @@ class Links:
                 any(r.get("addr") == addr for r in self.recent.values()))
 
     def _blocked(self, addr, now):
-        e = self.strikes.get(addr)
+        e = self.strikes.get(addr[0])
         return e is not None and now < e[2]
 
     def _ignoring(self, addr, now):
-        """True (and counted) when addr struck out and is not one we know now."""
-        if not self.strikes or not self._blocked(addr, now):
-            return False
-        if self._known(addr):
-            del self.strikes[addr]
+        """True (and counted) when addr's IP struck out and addr is not one we know (its IP stays blocked)."""
+        if not self.strikes or not self._blocked(addr, now) or self._known(addr):
             return False
         self.stats["blocked"] += 1
         return True
@@ -1744,31 +1746,40 @@ class Links:
     def _strike(self, addr, now, why):
         if self._known(addr):
             return
-        e = self.strikes.get(addr)
+        ip = addr[0]
+        e = self.strikes.get(ip)
         if e is None or (now - e[1] > STRIKE_WINDOW_S and now >= e[2]):
             if e is None and len(self.strikes) >= STRIKE_ADDRS_MAX:
                 for a in [a for a, x in self.strikes.items() if now - x[1] > STRIKE_WINDOW_S and now >= x[2]]:
                     del self.strikes[a]
                 while len(self.strikes) >= STRIKE_ADDRS_MAX:
                     del self.strikes[next(iter(self.strikes))]     # the oldest
-            self.strikes.pop(addr, None)
-            e = self.strikes[addr] = [0, now, 0.0]
+            self.strikes.pop(ip, None)
+            e = self.strikes[ip] = [0, now, 0.0]
         e[0] += 1
         self.stats["struck"] += 1
         if e[0] >= STRIKES_MAX and now >= e[2]:
             e[0], e[1], e[2] = 0, now, now + STRIKE_BLOCK_S
-            log.info("%s:%d ignored for %.0f s: %d bad packets (last: %s)", addr[0], addr[1], STRIKE_BLOCK_S,
-                     STRIKES_MAX, why)
+            log.info("%s ignored for %.0f s: %d bad packets (last from port %d: %s)", ip, STRIKE_BLOCK_S,
+                     STRIKES_MAX, addr[1], why)
+
+    @staticmethod
+    def _rate_ok(q, key, now, window, per_key, total):
+        """Room in q (a deque of (when, key)) for one more from key in window: per_key each, total in all."""
+        while q and now - q[0][0] >= window:
+            q.popleft()
+        if len(q) >= total or sum(1 for _, k in q if k == key) >= per_key:
+            return False
+        q.append((now, key))
+        return True
 
     def _dh_ok(self, addr, now):
         """Room for one more first-contact key agreement from addr (DH_ADDR_MAX each, DH_GLOBAL_MAX in all)."""
-        q = self.dh_starts
-        while q and now - q[0][0] >= DH_WINDOW_S:
-            q.popleft()
-        if len(q) >= DH_GLOBAL_MAX or sum(1 for _, a in q if a == addr) >= DH_ADDR_MAX:
-            return False
-        q.append((now, addr))
-        return True
+        return self._rate_ok(self.dh_starts, addr, now, DH_WINDOW_S, DH_ADDR_MAX, DH_GLOBAL_MAX)
+
+    def _lan_cand_ok(self, addr, now):
+        """Room for one more LAN-lobby candidate from addr's IP (LAN_CAND_IP_MAX each, LAN_CAND_MAX in all)."""
+        return self._rate_ok(self.lan_starts, addr[0], now, LAN_CAND_WINDOW_S, LAN_CAND_IP_MAX, LAN_CAND_MAX)
 
     # -- HELLO: first contact (Diffie-Hellman, only to our find's candidate) or proof of a token we hold --
 
@@ -1825,6 +1836,10 @@ class Links:
             if cand is None and self._ignoring(addr, now):
                 return                      # struck out; a find of ours to it still gets through (cand)
             if cand is None and self._lan_ok(addr, flags, echo):
+                if not self._lan_cand_ok(addr, now):
+                    self.stats["lan_capped"] += 1
+                    self._refuse("LAN first contacts arriving too fast", addr)
+                    return
                 cand = Candidate(addr, now, lobby=True)
                 if echo == self.lan_n:
                     cand.n = self.lan_n         # an answer to our announce: it echoes the announce's nonce

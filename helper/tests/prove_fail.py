@@ -38,6 +38,16 @@ MUTATIONS = [
      "\"decide\", \"end\", \"kick\", \"lt_set\")"),
     (PY, "leave: LEAD's leave bit ignored", "        if lead & LS_LEAD_LEAVE and not self.leaving:", "        if False:"),
     (PY, "keep-line bytes: none logged", "                self._kb_in(c, data, now)", "                pass"),
+    (PY, "guard: strikes per IP:port",
+     "        e = self.strikes.get(addr[0])\n        return e is not None and now < e[2]\n",
+     "        e = self.strikes.get(addr)\n        return e is not None and now < e[2]\n"),
+    (PY, "guard: strike table per IP:port", "        ip = addr[0]\n        e = self.strikes.get(ip)\n",
+     "        ip = addr\n        e = self.strikes.get(ip)\n"),
+    (PY, "guard: a known peer lifts its IP's block",
+     "or not self._blocked(addr, now) or self._known(addr):\n            return False\n",
+     "or not self._blocked(addr, now) or self._known(addr) and self.strikes.pop(addr[0]):\n            return False\n"),
+    (PY, "guard: LAN candidates uncapped", "                if not self._lan_cand_ok(addr, now):", "                if False:"),
+    (PY, "guard: LAN cap per IP:port", "self._rate_ok(self.lan_starts, addr[0],", "self._rate_ok(self.lan_starts, addr,"),
     (PY, "keep-line bytes: logged without the flag", "            if self.keep_line_bytes and \"keep_t\" in c:\n"
      "                self._kb_in", "            if \"keep_t\" in c:\n                self._kb_in"),
     (PY, "keep-line bytes: no A5 run seen", "kb[\"a5\"] = b\"\\xA5\\xA5\" in kb[\"tail\"] + data", "kb[\"a5\"] = False"),
@@ -992,6 +1002,8 @@ def main():
                 mods = ["test_sbhelper.KeepLine"]
             elif what.startswith("keep-line bytes:"):
                 mods = ["test_sbhelper.KeepLineBytes", "test_sbhelper.KeepReturn"]
+            elif what.startswith("guard:"):
+                mods = ["test_links.FirstContactGuard"]
             elif what.startswith("igrkeep:"):
                 mods = ["test_igrkeep"]
             elif what.startswith("satret:"):
