@@ -14,7 +14,7 @@ $RIG/.venv/bin/python ../../rig/whphase.py LSH.cue OUT [--spin 300000]          
 ../../rig/whwipe.sh "SRC.cue" OUT [--runs 12000]                      # the frame work in FRT ticks, wipes
 /usr/bin/python3 -I mkwh.py "SRC.cue" OUT --name SBWH4                # XBAND layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBWH4.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
-    --save WINTER_HEAT:002FC000:8C8
+    --save WINTERHT_ON:002FC000:8C8
 ```
 
 The disc's title is WINTER HEAT 4P: rooms give it four lockstep seats, 2-byte pads, delay 6 (helper/sbhelper.py
@@ -77,10 +77,16 @@ hook's is in 0x06002800-0x06002D47: Aether's in-game-reset stub, which the switc
 - The title's countdown to the attract demo (0x06061DC8 against the literal 0x06028BEC, 0x100000) never ends in a
   session: the title waits for START. The soft reset (A+B+C held and a START edge on any player's pad, back to the
   title) is off in a session (its mask, the word literal 0x06025342, 0x0700 -> U+D): the room's restart does that.
-- The shared save: the game's backup RAM calls (SBL BUP 1.25's wrappers; literals 0x0601AA80 BUP_Init, 0x0601AA98 and
-  0x0601AC40 the BIOS table) go through the hook: in a session one internal device holding exactly the host's
-  WINTER_HEAT (0x8C8 bytes: options and records), writes in RAM only, the date stamp the shared one. The game calls
-  Stat, Dir, Read, Write and SetDate.
+- The online save (notes/design.md, Online saves): mkwh.py renames the save's name string (0x0605242C) from
+  WINTER_HEAT to WINTERHT_ON, so the disc never reads or writes the retail save, in a session or not. The game's backup
+  RAM calls (SBL BUP 1.25's wrappers; literals 0x0601AA80 BUP_Init, 0x0601AA98 and 0x0601AC40 the BIOS table) go
+  through the hook: in a session the BIOS's BUP_Init still runs (this console's devices reported to the hook only)
+  and the wrappers reach a table of entries into patches/common/lssave.h's `ls_bup`: one internal device holding
+  exactly the host's WINTERHT_ON, writes landing in RAM, the date stamp the save's own; on the host's console (own 1)
+  a write also goes to its backup RAM through the BIOS's own table. A host with no WINTERHT_ON shares none, and every
+  console's game makes the same fresh save (below), which the host's console then writes. Winter Heat has nothing to
+  unlock that the save holds (its fresh save sets only options, the records' default names and times, and the RTC
+  date in each record), so it has no unlocked default.
 - The UART is read only in main-loop context: at the step, while waiting for a bundle, and through SGL's idle
   callback (gbr+972, which slSynch calls while it waits for the vblank), so the 16-byte FIFO is read through an event's
   two-field frame. No interrupt touches the cart.
@@ -107,6 +113,13 @@ hook's is in 0x06002800-0x06002D47: Aether's in-game-reset stub, which the switc
   downhill and skeleton (one at a time), short track (all four at once), slalom (two at a time), aerial.
 - A+B+C held with a START edge on any player's pad (0x06025228, every main loop frame) goes back to the title.
 - Fields per frame (gbr+18): 1 in menus, 2 in the events.
+- The save (0x0602613C at boot): read into 0x06060D0C, copied to the image 0x06060230 (0x8C8 bytes: CRC-16 at +0, the
+  size at +2, "W_HT0.3" at +4, flags at +0xC, options from +0x10, five 64-byte tables at +0x50, eleven events' five
+  records of 24 bytes at +0x2D0, more tables at +0x7F8, four 8-byte names at +0x8A8). The CRC (0x0602637A) is CRC-16
+  0x8408 reflected, from 0xFFFF, complemented, over +0x10-0x8A7. A missing or bad save is rebuilt fresh (0x06025C08:
+  zeros, the magic, options 29/1/2/1/4, the records from tables at 0x06056D14 and 0x06052104, dated by SGL's RTC).
+  Either way the boot then writes the save (0x060260C2 -> 0x0602659C), as do options and new records (four more
+  callers). Flag +0xC bit 1 is SGL's status word bit 0x200 at +16 (0x0600FFCC).
 
 ## Beetle (no cartridge), one console, rig/lsharness.py
 
@@ -185,4 +198,8 @@ no new file: the game's writes went to the shared save in RAM. R11 had no WINTER
   console that stopped reading). Megamix saw a MiSTer stall in a stage load too (its Open item). Not chased: core repo.
 - The MiSTer sessions ran at 13-20 frames/s in events (full speed 30); the rig ran 29-30.
 - Real Saturn: not run.
+- The online save (host-only write, the rename) is not yet run on the bench: test_hook's save tests. The user saw
+  scores lost between resets on hardware: every session's writes went to RAM only before this.
+- The status word the game reads at +16 for the fresh save's flag is past hook_stat's 16 bytes in a session (G.idle,
+  the same on every console): harmless, not the console's own value.
 - The bobsled heap words (above) are leftovers of uninitialised fields; nothing seen reads them for game state.

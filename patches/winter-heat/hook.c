@@ -62,6 +62,7 @@ static struct {
     struct per tab[PER_N + 1];                         /* [0]: a player with no pad reads record -1 */
     unsigned short status[8];
     unsigned long idle;                                 /* SGL's idle callback before the session's */
+    unsigned short bupcfg[6];                           /* this console's devices from BUP_Init, in a session */
 #ifdef HARNESS
     unsigned long calls;                                /* slSynch calls since boot */
 #endif
@@ -272,134 +273,38 @@ void hook_vbl(void)
         VBL_CB();
 }
 
-/* The shared save (a lockstep session): the switchboard leaves the host's WINTER_HEAT at SAVE_STAGE, hook_boot moves
-   it here, and the game's backup RAM calls see one internal device holding exactly it. */
-#define SAVE_MAGIC 0x53415631       /* "SAV1" */
-#define SAVE_MAX   0x8C8
-struct shared_save {
-    unsigned long magic;
-    unsigned short len, pad;        /* len 0: the host has no save */
-    unsigned char dir[36];          /* BupDir: name 12, comment 11, language, date, datasize, blocksize */
-    unsigned char data[SAVE_MAX];
-};
-#define SAVE ((struct shared_save *)0x06002D48)     /* the IP's area code and AIP, past Aether's stub; mkwh.py */
-#define SAVE_STAGE ((struct shared_save *)0x002FC000)
-#define BUP_NON 1
-#define BUP_NOT_FOUND 5
+/* The session's save (patches/common/lssave.h): the switchboard stages the host's at SAVE_STAGE, hook_boot moves it
+   past Aether's stub (mkwh.py SAVE_ADDR), and the game's BUP calls reach ls_bup through bup_fake. */
+typedef long (*bup4)(long, long, long, long);
+#define LS_SAVE_AT   0x06002D48
+#define LS_SAVE_MAX  0x8C8
+#define LS_SAVE_ATTR T2
+#define LS_SAVE_ON() (S.seats && LS_SAVE->magic == LS_SAVE_MAGIC)
+#define LS_SAVE_REAL(op, a, b, c, d) ((bup4)((unsigned long *)BIOS_BUP_TBL)[op])(a, b, c, d)
+#include "lssave.h"
+#define SAVE_STAGE ((struct ls_save *)0x002FC000)
 
-T2 static int shared(void)
-{
-    return S.seats && SAVE->magic == SAVE_MAGIC;
-}
+extern const unsigned long bup_fake[11];
 
-T2 static int named(const unsigned char *want)
-{
-    int i;
-
-    if (!SAVE->len)
-        return 0;
-    for (i = 0; i < 11 && want[i]; i++)
-        if (want[i] != SAVE->dir[i])
-            return 0;
-    return 1;
-}
-
-T2 static void copy(volatile unsigned char *d, const volatile unsigned char *s, int n)
-{
-    while (n--)
-        *d++ = *s++;
-}
-
-T2 static unsigned long blocks(unsigned long size)
-{
-    unsigned long n = 1;
-
-    for (size += 36; size > 30; size -= 60)
-        n++;
-    return n;
-}
-
-T2 static long bup_none(void)
-{
-    return BUP_NON;
-}
-
-T2 static long bup_stat(long dev, unsigned long size, unsigned long *tb)
-{
-    unsigned long free = 0x1FE - (SAVE->len ? blocks(SAVE->len) : 0);
-
-    if (dev)
-        return BUP_NON;
-    tb[0] = 0x8000;
-    tb[1] = 0x200;
-    tb[2] = 0x40;
-    tb[3] = 58 * free - 30;
-    tb[4] = free;
-    tb[5] = tb[3] > size ? (tb[3] - size) >> 6 : 0;
-    return 0;
-}
-
-T2 static long bup_write(long dev, const unsigned char *dir, const unsigned char *data, long witch)
-{
-    unsigned long size = (unsigned long)dir[28] << 24 | (unsigned long)dir[29] << 16 | dir[30] << 8 | dir[31];
-
-    (void)witch;
-    if (dev)
-        return BUP_NON;
-    if (size > SAVE_MAX)
-        return 4;
-    copy(SAVE->dir, dir, 36);
-    copy(SAVE->data, data, (int)size);
-    SAVE->len = (unsigned short)size;
-    return 0;
-}
-
-T2 static long bup_read(long dev, const unsigned char *name, unsigned char *data)
-{
-    if (dev)
-        return BUP_NON;
-    if (!named(name))
-        return BUP_NOT_FOUND;
-    copy(data, SAVE->data, SAVE->len);
-    return 0;
-}
-
-/* BUP_Dir: the shared save is the only file. */
-T2 static long bup_dir(long dev, const unsigned char *name, unsigned short tbsize, unsigned char *dir)
-{
-    if (dev)
-        return -BUP_NON;
-    if (!named(name))
-        return 0;
-    if (tbsize)
-        copy(dir, SAVE->dir, 36);
-    return 1;
-}
-
-T2 static unsigned long bup_setdate(void)
-{
-    const unsigned char *d = SAVE->dir + 24;
-
-    return (unsigned long)d[0] << 24 | (unsigned long)d[1] << 16 | d[2] << 8 | d[3];
-}
-
-/* The BIOS's table (*0x06000354), entries 0-10: the game calls Stat, Write, Read, Dir and SetDate. */
-static const unsigned long bup_fake[11] T2R = {
-    (unsigned long)bup_none, (unsigned long)bup_none, (unsigned long)bup_none, (unsigned long)bup_stat,
-    (unsigned long)bup_write, (unsigned long)bup_read, (unsigned long)bup_none, (unsigned long)bup_dir,
-    (unsigned long)bup_none, (unsigned long)bup_none, (unsigned long)bup_setdate,
-};
+/* The BIOS's table (*0x06000354), entries 0-10, each passing its index to ls_bup as a fifth argument. */
+__asm__(".section .text2,\"ax\"\n"
+        "_bup_e0: bra 1f\n mov #0,r0\n_bup_e3: bra 1f\n mov #3,r0\n_bup_e4: bra 1f\n mov #4,r0\n"
+        "_bup_e5: bra 1f\n mov #5,r0\n_bup_e6: bra 1f\n mov #6,r0\n_bup_e7: bra 1f\n mov #7,r0\n_bup_e10: mov #10,r0\n"
+        "1:\n  sts.l pr,@-r15\n  mov.l r0,@-r15\n  mov.l 2f,r0\n  jsr @r0\n  nop\n"
+        "  add #4,r15\n  lds.l @r15+,pr\n  rts\n  nop\n"
+        "  .align 2\n2: .long _ls_bup\n"
+        ".global _bup_fake\n"
+        "_bup_fake: .long _bup_e0,_bup_e0,_bup_e0,_bup_e3,_bup_e4,_bup_e5,_bup_e6,_bup_e7,_bup_e0,_bup_e0,_bup_e10\n"
+        ".text\n");
 
 unsigned long hook_bup_tbl;
 
+/* The BIOS's own BUP_Init runs in a session too (its table serves the host's write-back), reporting this console's
+   devices to G.bupcfg only: the game's wrappers then reach bup_fake. */
 T2 static void hook_bup_init(long lib, long work, long cfg)
 {
-    if (!shared()) {
-        BIOS_BUP_INIT(lib, work, cfg);
-        hook_bup_tbl = BIOS_BUP_TBL;
-        return;
-    }
-    hook_bup_tbl = (unsigned long)bup_fake;
+    BIOS_BUP_INIT(lib, work, LS_SAVE_ON() ? (long)G.bupcfg : cfg);
+    hook_bup_tbl = LS_SAVE_ON() ? (unsigned long)bup_fake : BIOS_BUP_TBL;
 }
 
 const unsigned long hook_bup_init_ptr = (unsigned long)hook_bup_init;
@@ -432,10 +337,10 @@ T2 void hook_boot(void)
         G.status[4] = 0x1200;
         hook_stat = (unsigned long)G.status;
     }
-    SAVE->magic = 0;
-    if (S.seats && SAVE_STAGE->magic == SAVE_MAGIC && SAVE_STAGE->len <= SAVE_MAX)
-        copy((volatile unsigned char *)SAVE, (const volatile unsigned char *)SAVE_STAGE,
-             8 + (SAVE_STAGE->len ? 36 + SAVE_STAGE->len : 0));
+    LS_SAVE->magic = 0;
+    if (S.seats && SAVE_STAGE->magic == LS_SAVE_MAGIC && SAVE_STAGE->len <= LS_SAVE_MAX)
+        ls_save_copy((volatile unsigned char *)LS_SAVE, (const volatile unsigned char *)SAVE_STAGE,
+                     8 + (SAVE_STAGE->len ? 36 + SAVE_STAGE->len : 0));
     zero((unsigned long *)0x06059800, (unsigned long *)0x06100000, sp);
     zero((unsigned long *)0x00200000, (unsigned long *)0x00300000, sp);
     GAME_ENTRY();

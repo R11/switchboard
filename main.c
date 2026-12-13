@@ -42,7 +42,8 @@
 /* ---- payload appended by mkdisc.py (big-endian, layout shared with it) ---- */
 
 typedef struct {
-    char     magic[4];          /* "FDP2"; "FDP3": the mailbox address follows fld_size; "FDP4": then the save */
+    char     magic[4];          /* "FDP2"; "FDP3": the mailbox address follows fld_size; "FDP4": then the save;
+                                   "FDP5": then the save's default (bupraw_share) */
     uint32_t game_id;           /* GAMEINFO's, for the record */
     uint32_t match_id;          /* this disc's identity in SIOF and HELLO */
     uint16_t dir_fid;
@@ -68,6 +69,8 @@ static uint16_t g_save_max;
 static uint8_t  g_save[BUPRAW_DIR + 0x1000];
 static int      g_save_len = -1;
 static bool     g_save_own;
+static const uint8_t* g_save_def;
+static int      g_save_deflen;
 
 static uint32_t align4(uint32_t v) { return (v + 3u) & ~3u; }
 
@@ -75,14 +78,19 @@ static bool payload_ok(void)
 {
     P = (const fd_payload_t*)__payload;
     const uint8_t* end = __payload + sizeof(fd_payload_t);
-    if (memcmp(P->magic, "FDP3", 4) == 0 || memcmp(P->magic, "FDP4", 4) == 0) {
+    if (memcmp(P->magic, "FDP3", 4) == 0 || memcmp(P->magic, "FDP4", 4) == 0 || memcmp(P->magic, "FDP5", 4) == 0) {
         g_mailbox = (uint32_t)end[0] << 24 | (uint32_t)end[1] << 16 | (uint32_t)end[2] << 8 | end[3];
         end += 4;
-        if (P->magic[3] == '4') {
+        if (P->magic[3] != '3') {
             memcpy(g_save_name, end, 11);
             g_save_addr = (uint32_t)end[12] << 24 | (uint32_t)end[13] << 16 | (uint32_t)end[14] << 8 | end[15];
             g_save_max = (uint16_t)(end[16] << 8 | end[17]);
             if (g_save_max > sizeof(g_save) - BUPRAW_DIR) return false;
+            if (P->magic[3] == '5') {
+                g_save_deflen = end[18] << 8 | end[19];
+                g_save_def = end + 20;
+                end += align4((uint32_t)g_save_deflen);
+            }
             end += 20;
         }
     } else if (memcmp(P->magic, "FDP2", 4) != 0) {
@@ -612,7 +620,8 @@ static bool helper_hello(void)
     (void)sbc_my_game(P->match_id, my_title());
     if (g_save_addr && (sbc_helper_caps & SB_CAP_SAVE)) {
         int n = bupraw_find(bupraw_internal, g_save_name, g_save, BUPRAW_DIR + g_save_max);
-        (void)sbc_save_put(g_save, n > 0 ? n : 0);   /* a broken one is shared as none */
+        n = bupraw_share(g_save, n, BUPRAW_DIR + g_save_max, g_save_def, g_save_deflen);   /* a broken one: the default */
+        (void)sbc_save_put(g_save, n);
     }
     g_helper = true;
     return true;

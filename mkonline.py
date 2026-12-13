@@ -95,7 +95,7 @@ GAMES = {
                  SB + ["--mailbox", "060033FC"], "1dc88c5ed25b6b072da9f8b9679d532b"),
     "SBMEGA": Game("Fighters Megamix (USA)", "Fighters Megamix (USA) (RE), Redump",
                    "ce4bfcd83a6efdba045d0ced146b9fa4", ("megamix/mkfm.py", "mega", ["--lib", "{lib}"]),
-                   SB + ["--mailbox", "06003FFC", "--save", "FIGHTERS_MM:06003A58:574"],
+                   SB + ["--mailbox", "06003FFC", "--save", "FIGHTERS_ON:06003A58:574"],
                    "f9c708683842f5dfb04b9dcd68e8ad26"),
     "SBDHL": Game("Die Hard Arcade 2P (USA)", "Die Hard Arcade (USA), retail",
                   "cf92e7e4283e4b00a74855d5ec98a35f", ("die-hard/mkdh.py", "dh", ["--lib", "{lib}"]),
@@ -106,7 +106,7 @@ GAMES = {
                    "c667e8aa83e754a06e874ce24fe14ec5"),
     "SBWH4": Game("Winter Heat 4P (USA)", "Winter Heat (USA), retail",
                   "3a10f37b8fec880a0981868242809b28", ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
-                  SB + ["--mailbox", "06003FFC", "--save", "WINTER_HEAT:002FC000:8C8"],
+                  SB + ["--mailbox", "06003FFC", "--save", "WINTERHT_ON:002FC000:8C8"],
                   "a26a1f757988adc0390744990379535d"),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
