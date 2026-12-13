@@ -1,5 +1,6 @@
-/* Keriotosse! (Japan) for four Saturns: Aether's Keriotosse XBAND port K10a with the transport replaced by lockstep
- * (patches/common/lsnet.h), one step per hooked slSynch. Offline (no START seed) it is K10a played locally. */
+/* Keriotosse! (Japan) for four Saturns, from the retail disc: the game logic of LikeAGFeld's Keriotosse XBAND port
+ * (K10a, with K11's GAME5 fix) with the transport replaced by lockstep (patches/common/lsnet.h), one step per hooked
+ * slSynch. Offline (no START seed) it is that port's game played locally. */
 #include "keriotosse.h"
 #include "ker_patches.h"
 #include "ker_cdda.h"
@@ -15,8 +16,22 @@
 #include "lsnet.h"
 #include "ls_vbl.h"
 
-/* The switchboard leaves START's seed at 0x060F3BFC and the session seed before it (the stub keeps 0x060F3BF0-FF). */
+/* The switchboard leaves START's seed at 0x060F3BFC and the session seed before it (hook_boot keeps 0x060F3BF0-FF). */
 #define MAILBOX     ((volatile u32 *)0x060F3BF8UL)
+
+/* The switchboard's --save block (the host's KERIOTOSSO0; own: this console is the host). */
+struct shared_save {
+    unsigned long magic;
+    unsigned short len, own;
+    unsigned char dir[36];
+    unsigned char data[92];
+};
+#define SAVE ((struct shared_save *)0x06003300)
+#define SAVE_MAX   0x5C
+
+/* hook_boot is linked in .text2 (KERIIP.BIN's tail, 0x06003400), the rest at 0x060F6000. */
+#define T2 __attribute__((section(".text2"), noinline, used))
+extern u32 hook_start[], image_end[];          /* hook.ld _hook_start, _image_end */
 
 #define IER 4
 #define LCR 12
@@ -45,6 +60,8 @@ static u32 ker_cold_pending;
 static u32 ker_sel_lock;
 volatile u32 ker_sel_loc;
 static u32 ker_last_idx = 0xFFu;
+static u32 ker_save_magic, ker_save_len, ker_save_own;     /* the shared save, as hook_boot found it */
+static u8 ker_save_data[SAVE_MAX];
 void (*volatile ker_vbl_orig)(void);
 void ker_vbl_isr(void);            /* below */
 
@@ -60,6 +77,42 @@ static u32 (*volatile const g_select)(void) = (u32 (*)(void))KER_VS_SELECT;
 static u32 (*volatile const g_cdplay)(u32) = (u32 (*)(u32))KER_CDPLAY;
 static u32 (*volatile const g_cdstat)(u32) = (u32 (*)(u32))KER_CDSTAT;
 static kl_u32 (*volatile const g_shl)(kl_u32, kl_u32) = (kl_u32 (*)(kl_u32, kl_u32))KER_SHL;
+static u32 (*volatile const g_writer)(void) = (u32 (*)(void))KER_MENU_WRITER;
+
+/* ------------------------------------------------------------- boot ---- */
+
+/* The shared save into the hook's bss; the block is cleared so that a later launch without one never finds it. */
+static inline __attribute__((always_inline)) void ker_take_save(void)
+{
+    volatile struct shared_save *b = (volatile struct shared_save *)XB_CT(SAVE);
+    u32 i;
+
+    ker_save_magic = b->magic;
+    ker_save_len = b->len;
+    ker_save_own = b->magic == K4_SAVE_MAGIC && b->own;
+    for (i = 0; i < SAVE_MAX; i++)
+        ker_save_data[i] = b->data[i];
+    b->magic = 0;
+}
+
+/* Called by the AIP in place of the kernel: copy the hook to 0x060F6000, zero (k4_zero_range), take the save, enter
+ * the kernel. No calls before the copy. */
+void T2 hook_boot(void)
+{
+    const volatile u32 *s = (const volatile u32 *)XB_CT(KER_IMAGE_SRC);
+    volatile u32 *d = (volatile u32 *)hook_start, *p;
+    void (*volatile g_kernel)(void) = (void (*)(void))KER_KERNEL;
+    u32 i, lo, hi, sp;
+
+    while (d < (volatile u32 *)image_end)
+        *d++ = *s++;
+    __asm__ volatile("mov r15,%0" : "=r"(sp));
+    for (i = 0; k4_zero_range(i, (u32)image_end, sp, &lo, &hi); i++)
+        for (p = (volatile u32 *)lo; p < (volatile u32 *)hi; p++)
+            *p = 0;
+    ker_take_save();
+    g_kernel();
+}
 
 static u32 get_vbr(void)
 {
@@ -451,9 +504,10 @@ u32 ker_slinit_wrap(u32 a0, u32 a1, u32 a2)
     return r;
 }
 
-/* Online: no save is read or written; every console starts each MENU from the game's own defaults. */
+/* Online: every console loads the host's record (else MENU's defaults); only the host runs BUP init. */
 void ker_menu_bup_wrap(void)
 {
+    const volatile u8 *src;
     u32 i;
     KER_MAC_SAVE;
     if (!k4_active) {
@@ -461,10 +515,34 @@ void ker_menu_bup_wrap(void)
         KER_MAC_RESTORE;
         return;
     }
+    if (ker_save_own)
+        g_bupinit();
+    src = k4_save_ok(ker_save_magic, ker_save_len, ker_save_data) ? (const volatile u8 *)ker_save_data
+                                                                   : (const volatile u8 *)KER_SAVE_DEFAULTS;
     for (i = 0; i < KER_SAVE_LEN; i++)
-        ((volatile u8 *)KER_SAVE_REC)[i] = ((const volatile u8 *)KER_SAVE_DEFAULTS)[i];
+        ((volatile u8 *)KER_SAVE_REC)[i] = src[i];
     *(volatile u8 *)KER_FLAGS |= KER_FLAG_NOSAVE;
     KER_MAC_RESTORE;
+}
+
+/* MENU's record writer 0x06021924: online only the host writes (KERIOTOSSO0); the checksum byte is kept alike. */
+u32 ker_menu_save_wrap(void)
+{
+    u32 r;
+    u8 sum;
+    KER_MAC_SAVE;
+    r = 0;
+    if (!k4_active)
+        r = g_writer();
+    else if (ker_save_own) {
+        sum = *(volatile u8 *)(KER_SAVE_REC + K4_SAVE_SUM);
+        *(volatile u8 *)KER_FLAGS &= ~KER_FLAG_NOSAVE;
+        (void)g_writer();
+        *(volatile u8 *)KER_FLAGS |= KER_FLAG_NOSAVE;
+        *(volatile u8 *)(KER_SAVE_REC + K4_SAVE_SUM) = sum;
+    }
+    KER_MAC_RESTORE;
+    return r;
 }
 
 void ker_bup_msg_noop(u32 kind)

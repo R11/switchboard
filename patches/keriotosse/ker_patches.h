@@ -27,6 +27,7 @@ static const struct ker_patch ker_chek_splash_skip[] = {
 #define KV_SELWRAP ((u32)ker_select_wrap)
 #define KV_ATAN2   ((u32)ker_atan2_thunk)
 #define KV_G5RAND  ((u32)ker_g5_rand)
+#define KV_SAVEWRAP ((u32)ker_menu_save_wrap)
 
 /* H9: K10a's load barrier trampoline on the kernel load routine (not applied in lockstep); ker_load_orig replays the
  * displaced pushes. */
@@ -70,6 +71,8 @@ static const struct ker_patch ker_menu_always[] = {
     KP(0x060202E4, 2, 0x6110, 0xE105),
     KP(0x06020B0E, 2, 0x6110, 0xE105),
     KP(0x06021348, 2, 0x6110, 0xE105),
+    KP(0x06020B12, 2, 0x7D03, 0x7D04),           /* VS stage count: unlock + 3 -> + 4, so 9 with GAME9 (stage 8 ->
+                                                    module 19; MENU 0x06020F74 returns stage + 11) */
 };
 /* @end */
 
@@ -104,8 +107,13 @@ static const struct ker_patch ker_menu_online[] = {
     KP(0x0601DA14, 4, 0x06013042, KV_PC1),
     KP(0x0602041C, 4, 0x06013042, KV_PC1),
     KP(0x0601D240, 4, 0x0600AE7C, KV_SLINIT),    /* MENU entry re-init -> VBL vector re-install */
-    KP(0x0601D24C, 4, 0x06021778, KV_MENUBUP),   /* MENU entry BUP/record -> record sync */
+    KP(0x0601D24C, 4, 0x06021778, KV_MENUBUP),   /* MENU entry BUP/record -> the host's record or defaults */
     KP(0x06021908, 4, 0x06021B58, KV_BUPNOOP),   /* bad-save dialog (3 sites in 0x06021854) -> no-op */
+    KP(0x06021850, 2, 0x5345, 0x534F),           /* save name KERIOTOSSE0 -> KERIOTOSSO0: the online save */
+    KP(0x0601F6A8, 4, 0x06021924, KV_SAVEWRAP),  /* record writer callers -> the host's console writes */
+    KP(0x0601FDF4, 4, 0x06021924, KV_SAVEWRAP),
+    KP(0x06021B48, 4, 0x06021924, KV_SAVEWRAP),
+    KP(0x06021A60, 4, 0x06021B58, KV_BUPNOOP),   /* the writer's failure dialog -> no-op */
     KP(0x06020948, 4, 0x06009F10, KV_CDSTAT),    /* CD status in 0x06020854 -> deterministic answer */
     KP(0x0601F344, 4, 0x0600A8E0, KV_CDPLAY),    /* CD-DA play -> arm countdown */
     KP(0x06020944, 4, 0x0600A8E0, KV_CDPLAY),    /* CD-DA play -> arm countdown */

@@ -86,4 +86,60 @@ static inline k4_u32 k4_step_pad(k4_u8 *leave, k4_u32 acc, k4_u32 pad)
     return p;
 }
 
+/* ---- the host's online save (the switchboard's --save block: magic, data length, own, BupDir, data) ---- */
+#define K4_SAVE_MAGIC 0x53415631u   /* "SAV1" */
+#define K4_SAVE_LEN   92u           /* MENU's record 0x06018BA0..0x06018BFB; its loader takes datasize 92 only */
+#define K4_SAVE_SUM   9u            /* the byte that holds its checksum */
+
+/* MENU's record checksum (0x06021804): the 92 bytes but the checksum byte, summed, plus 26. */
+static inline __attribute__((always_inline)) k4_u8 k4_save_sum(const volatile k4_u8 *rec)
+{
+    k4_u32 i, s = 26;
+
+    for (i = 0; i < K4_SAVE_LEN; i++)
+        if (i != K4_SAVE_SUM)
+            s += rec[i];
+    return (k4_u8)s;
+}
+
+/* A shared save MENU's loader (0x06021854) would take: the block is there, 92 bytes, its checksum right. */
+static inline __attribute__((always_inline)) k4_u32 k4_save_ok(k4_u32 magic, k4_u32 len, const volatile k4_u8 *data)
+{
+    return magic == K4_SAVE_MAGIC && len == K4_SAVE_LEN && data[K4_SAVE_SUM] == k4_save_sum(data);
+}
+
+/* ---- hook_boot's zero pass (D16): range i into lo/hi, 0 past the last; stops 1 KB under sp. See NOTES.md. ---- */
+#define K4_KERNEL_END  0x060170E8u  /* the retail kernel /0 at 0x06004000 (78,056 bytes) */
+#define K4_MAILBOX_LO  0x060F3BF0u  /* the session seed 0x060F3BF8, START's seed 0x060F3BFC */
+#define K4_MAILBOX_HI  0x060F3C00u
+#define K4_HOOK_BASE   0x060F6000u
+#define K4_HWRAM_END   0x06100000u
+#define K4_LWRAM       0x00200000u
+#define K4_LWRAM_END   0x00300000u
+
+static inline __attribute__((always_inline)) k4_u32 k4_zero_range(k4_u32 i, k4_u32 image_end, k4_u32 sp,
+                                                                  k4_u32 *lo, k4_u32 *hi)
+{
+    k4_u32 cut = (sp - 0x400u) & ~3u;
+
+    if (i == 0) {
+        *lo = K4_KERNEL_END;
+        *hi = K4_MAILBOX_LO;
+    } else if (i == 1) {
+        *lo = K4_MAILBOX_HI;
+        *hi = K4_HOOK_BASE;
+    } else if (i == 2) {
+        *lo = image_end;
+        *hi = K4_HWRAM_END;
+    } else if (i == 3) {
+        *lo = K4_LWRAM;
+        *hi = K4_LWRAM_END;
+    } else {
+        return 0;
+    }
+    if (*lo < sp && cut < *hi)              /* it reaches into the 1 KB under the stack pointer */
+        *hi = cut > *lo ? cut : *lo;
+    return 1;
+}
+
 #endif
