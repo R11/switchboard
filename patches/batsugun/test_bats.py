@@ -207,6 +207,8 @@ def source_failures(src, mk=None, ld=None, online=None):
     arc = c_func(src, "void hook_arcade(void)")
     if not re.search(r"if \(S\.seats && !S\.armed\) \{\s*patch\(0\);", arc) or "ls_arm();" not in arc:
         bad.append(("arming", "the arcade entry does not patch and arm once"))
+    if "L(SPIN) = 0;" not in arc or "L(WAITS) = 0;" not in arc:
+        bad.append(("arming", "arming does not start the spin and wait counts alike on every console"))
     pt = c_func(src, "static void patch(int stock)")
     if "stock ? RESET_CHK : (unsigned long)hook_nop" not in pt or "stock ? 0x2342 : 0x0009" not in pt:
         bad.append(("session_patch", "patch() does not switch the reset check and the spin store"))

@@ -20,6 +20,7 @@
 #define RESET_CHK  0x06023488
 #define SPIN_STORE 0x06021B98                       /* the vblank wait's store of its spin count: mov.l r4,@r3 */
 #define SPIN       0x06020BD4
+#define WAITS      0x06020BC4                       /* vblank waits so far: +1 per wait, read for blinking */
 #define SL_RANDOM  0x060FFF3C
 #define ARC_FRAME  0x060B0E72                       /* the arcade program's frame counter */
 #define ARC_SCENE  0x060B13AE
@@ -121,6 +122,8 @@ void hook_arcade(void)
     if (S.seats && !S.armed) {
         patch(0);
         L(SL_RANDOM) = G.seed;
+        L(SPIN) = 0;                        /* both counted from each console's own boot until now */
+        L(WAITS) = 0;
         ls_arm();
     }
 }

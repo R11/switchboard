@@ -46,6 +46,7 @@ SOURCE_MUTATIONS = [
      "    if (!S.seats) {\n        priv_call(PAD_READ);"),
     ("step_pad", "S.local = local_pad();", "S.local = 0;"),
     ("arming", "        patch(0);\n", ""),
+    ("arming", "        L(WAITS) = 0;\n", ""),
     ("session_patch", "stock ? 0x2342 : 0x0009", "stock ? 0x2342 : 0x2342"),
     ("session_patch", "#define RESET_LIT  0x06023270", "#define RESET_LIT  0x06023274"),
     ("save_layout", "#define LS_SAVE_AT   0x06002500", "#define LS_SAVE_AT   0x06002480"),
