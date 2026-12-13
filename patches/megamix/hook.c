@@ -21,6 +21,8 @@
 
 #define LS_SEATS PLAYERS
 #define LS_PADW  2
+#define LS_SYSRES_SHORT             /* 0 B spare: the old single SYSRES, not lsnet's per-frame one; R11 drops this once
+                                     * the hook is compacted (#20 2026-12-13) */
 #define LS_NO_GUARD                 /* no room for Aether's return: a RESET or lost call is SMPC SYSRES */
 #ifdef HARNESS
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in IP code nothing runs after boot */

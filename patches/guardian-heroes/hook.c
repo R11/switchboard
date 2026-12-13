@@ -33,6 +33,8 @@ typedef int (*load_fn)(const char *name, void *addr);
 
 #define LS_SEATS PLAYERS
 #define LS_PADW  2
+#define LS_SYSRES_SHORT             /* 0 B spare: the old single SYSRES, not lsnet's per-frame one; R11 drops this once
+                                     * the hook is compacted (#20 2026-12-13) */
 #define LS_TX_MASKED
 #define LS_IO_INLINE
 #ifdef HARNESS
