@@ -718,7 +718,7 @@ class Online(unittest.TestCase):
     def test_mkonline_entry(self):
         src = (REPO / "mkonline.py").read_text()
         e = src.split('"SBTDD3": Game(', 1)[1].split("\n    #", 1)[0].split('\n    "', 1)[0]
-        self.assertIn('"Three Dirty Dwarves (Aether)"', e)
+        self.assertTrue(e.startswith(('"Three Dirty Dwarves (Aether)",', 'DISPLAY_NAMES["SBTDD3"],')), e[:40])
         self.assertIn('"%s"' % RETAIL_MD5, e)
         self.assertIn('("three-dirty-dwarves/mk3dd.py", "tdd3", ["--lib", "{lib}"])', e)
         self.assertIn('"--mailbox", "060FC0FC"', e)
