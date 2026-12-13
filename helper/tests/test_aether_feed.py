@@ -79,7 +79,8 @@ class Discs(unittest.TestCase):
 
     def make(self, **kw):
         return mk.make("SBGAME", self.retail, self.built, kw.pop("hardware", "untested"), games=self.games,
-                       feed=self.feed, patches=self.patches, compat=1, ready_set={"SBGAME"}, **kw)
+                       feed=self.feed, patches=self.patches, compat=1, ready_set={"SBGAME"},
+                       display_name=kw.pop("display_name", "Game (Aether)"), **kw)
 
     def check(self, compat=1, ready_set=frozenset({"SBGAME"})):
         return mk.check(self.feed, self.patches, self.games, compat, ready_set)
@@ -116,6 +117,34 @@ class Make(Discs):
         doc["games"][0]["changes"], doc["games"][0]["version"] = "x", "1.0"          # not vN.N
         mk.save_feed(doc, self.feed)
         self.assertTrue(any("version" in b for b in self.check()), self.check())
+
+    def test_check_wants_a_plain_display_name(self):
+        e = self.make()
+        self.assertEqual(e["display_name"], "Game (Aether)")
+        for bad in ("Game", "Game 4P (Aether)", "Game (4P) (Aether)", "Game (Aether) 2P", "", None, "(Aether)"):
+            doc = mk.load_feed(self.feed)
+            if bad is None:
+                del doc["games"][0]["display_name"]
+            else:
+                doc["games"][0]["display_name"] = bad
+            mk.save_feed(doc, self.feed)
+            self.assertTrue(any("display_name" in b for b in self.check()), (bad, self.check()))
+        with self.assertRaises(mk.PatchError):
+            self.make(display_name="Game 2P (Aether)")
+        with self.assertRaises(mk.PatchError):
+            mk.make("SBGAME", self.retail, self.built, "untested", games=self.games, feed=self.feed,
+                    patches=self.patches, compat=1, ready_set={"SBGAME"})                # no name anywhere
+
+    def test_a_names_only_change_needs_no_version_bump(self):
+        self.make()
+        before = mk.load_feed(self.feed)
+        mk.set_names(self.feed, {"SBGAME": "Other (Aether)"})
+        self.assertEqual(mk.load_feed(self.feed)["games"][0]["display_name"], "Other (Aether)")
+        self.assertEqual(mk.check(self.feed, self.patches, self.games, 1, {"SBGAME"}, before=before), [])
+
+    def test_the_committed_names_are_the_table(self):
+        feed = mk.load_feed(os.path.join(REPO, "aether", "games.json"))["games"]
+        self.assertEqual({e["disc"]: e["display_name"] for e in feed}, mk.DISPLAY_NAMES)
 
     def rebuild(self):
         """A new build of the disc: another target md5 for the same game."""

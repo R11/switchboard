@@ -4,6 +4,7 @@
   {
    "disc": "SBBOMB",
    "title": "SATURN BOMBERMAN",
+   "display_name": "Saturn Bomberman (Aether)",
    "match_id": "20EB4DDD",
    "seats": 10,
    "min_players": 2,
@@ -179,6 +180,7 @@
   {
    "disc": "SBDAY",
    "title": "DAYTONA USA CIRCUIT EDITION",
+   "display_name": "Daytona USA Circuit Edition (Aether)",
    "match_id": "3E91E365",
    "seats": 2,
    "min_players": 2,
@@ -369,6 +371,7 @@
   {
    "disc": "SBDEC",
    "title": "DECATHLETE XBAND",
+   "display_name": "Decathlete (Aether)",
    "match_id": "1A0BE2FF",
    "seats": 2,
    "min_players": 2,
@@ -449,6 +452,7 @@
   {
    "disc": "SBDHL",
    "title": "DIE HARD ARCADE 2P",
+   "display_name": "Die Hard Arcade (Aether)",
    "match_id": "FE60B651",
    "seats": 2,
    "min_players": 2,
@@ -689,6 +693,7 @@
   {
    "disc": "SBGH",
    "title": "GUARDIAN HEROES",
+   "display_name": "Guardian Heroes (Aether)",
    "match_id": "E7558C56",
    "seats": 6,
    "min_players": 2,
@@ -834,6 +839,7 @@
   {
    "disc": "SBMEGA",
    "title": "FIGHTERS MEGAMIX",
+   "display_name": "Fighters Megamix (Aether)",
    "match_id": "99C1ECA1",
    "seats": 2,
    "min_players": 2,
@@ -1069,6 +1075,7 @@
   {
    "disc": "SBPB3",
    "title": "PUZZLE BOBBLE3 FOR SEGANET",
+   "display_name": "Puzzle Bobble 3 (Aether)",
    "match_id": "F32C55BD",
    "seats": 2,
    "min_players": 2,
@@ -1174,6 +1181,7 @@
   {
    "disc": "SBPUYO",
    "title": "PUYO PUYO SUN",
+   "display_name": "Puyo Puyo Sun (Aether)",
    "match_id": "871472C4",
    "seats": 2,
    "min_players": 2,
@@ -1209,6 +1217,7 @@
   {
    "disc": "SBRALJ",
    "title": "SEGA RALLY CHAMPIONSHIPPLUS",
+   "display_name": "Sega Rally Championship Plus (Aether)",
    "match_id": "F78CFE65",
    "seats": 2,
    "min_players": 2,
@@ -1319,6 +1328,7 @@
   {
    "disc": "SBTANK",
    "title": "DEATH TANK ZWEI",
+   "display_name": "Death Tank Zwei (Aether)",
    "match_id": "F3088D4F",
    "seats": 7,
    "min_players": 2,
@@ -1459,6 +1469,7 @@
   {
    "disc": "SBTUSK",
    "title": "TUSK GAME",
+   "display_name": "Shadows of the Tusk (Aether)",
    "match_id": "708F32FA",
    "seats": 2,
    "min_players": 2,
@@ -1494,6 +1505,7 @@
   {
    "disc": "SBVFR",
    "title": "VIRTUA FIGHTER REMIX",
+   "display_name": "Virtua Fighter Remix (Aether)",
    "match_id": "267FF9B3",
    "seats": 2,
    "min_players": 2,
@@ -1614,6 +1626,7 @@
   {
    "disc": "SBVON",
    "title": "VIRTUAL-ON",
+   "display_name": "Virtual-On (Aether)",
    "match_id": "EFE3800B",
    "seats": 2,
    "min_players": 2,
@@ -1774,6 +1787,7 @@
   {
    "disc": "SBWH4",
    "title": "WINTER HEAT 4P",
+   "display_name": "Winter Heat (Aether)",
    "match_id": "5AD43FB7",
    "seats": 4,
    "min_players": 2,
@@ -1954,6 +1968,7 @@
   {
    "disc": "SBWWS",
    "title": "SEGA WORLD WIDE SOCCER 98",
+   "display_name": "Sega Worldwide Soccer 98 (Aether)",
    "match_id": "A456ABB8",
    "seats": 2,
    "min_players": 2,

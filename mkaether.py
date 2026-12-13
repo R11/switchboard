@@ -5,13 +5,14 @@
                              [--version vN.N --changes TEXT]   (needed when the disc changed; asked on a terminal)
     python3 mkaether.py source DISC RETAIL.cue    the entry's source.product and source.region from the retail IP.BIN
     python3 mkaether.py ready                     every entry's aether_ready from AETHER_READY
+    python3 mkaether.py names                     every entry's display_name from DISPLAY_NAMES (metadata only: no version bump)
     python3 mkaether.py check                     every entry against its patch, games.json and sbhelper (also a test)
 
 make: RETAIL.cue is the unmodified Redump dump (split tracks), BUILT.cue the disc mkonline.py made from it. Every track
 after Track 01 must be the retail one byte for byte (the Card Manager copies the user's own), and Track 01 must carry
 none of Sega's library data the retail disc lacks (mkdisc.py --zero-unread zeroed it). Track 01's BPS against the
 Redump Track 01 goes to aether/patches/<DISC>.bps, applied back and compared before it is kept, and the entry to
-aether/games.json (replaced if there): disc, title, match_id, seats, min_players, players_per_saturn (games.json's),
+aether/games.json (replaced if there): disc, title, display_name (DISPLAY_NAMES: "<plain retail title> (Aether)", no player-count tag), match_id, seats, min_players, players_per_saturn (games.json's),
 aether_ready (AETHER_READY), aether_compat (helper/sbhelper.py AETHER_COMPAT), source {release (games.json's source
 image), product and region (the retail IP.BIN's product number and area codes), tracks: [{track, md5, size}]}, target {track01_md5 (the built disc's), bps, bps_sha256}, hardware (proven | untested), notes, version and changes (mandatory: a new entry is v0.1,
 "Initial Release"; a changed disc needs a higher version and what changed).
@@ -50,6 +51,26 @@ AREAS = "JTUBKAEL"
 
 # The discs the Card Manager offers. Ready means the user has passed it; SBMEGA waits on a verified dump.
 AETHER_READY = frozenset({"SBBOMB", "SBDHL", "SBWH4", "SBGH"})
+# What a person sees: the plain retail title plus " (Aether)", never a player count or tag. Reviewed by the user.
+DISPLAY_NAMES = {
+    "SBBOMB": "Saturn Bomberman (Aether)",
+    "SBDAY": "Daytona USA Circuit Edition (Aether)",
+    "SBDEC": "Decathlete (Aether)",
+    "SBDHL": "Die Hard Arcade (Aether)",
+    "SBGH": "Guardian Heroes (Aether)",
+    "SBMEGA": "Fighters Megamix (Aether)",
+    "SBPB3": "Puzzle Bobble 3 (Aether)",
+    "SBPUYO": "Puyo Puyo Sun (Aether)",
+    "SBRALJ": "Sega Rally Championship Plus (Aether)",
+    "SBTANK": "Death Tank Zwei (Aether)",
+    "SBTUSK": "Shadows of the Tusk (Aether)",
+    "SBVFR": "Virtua Fighter Remix (Aether)",
+    "SBVON": "Virtual-On (Aether)",
+    "SBWH4": "Winter Heat (Aether)",
+    "SBWWS": "Sega Worldwide Soccer 98 (Aether)",
+}
+NAME_RE = re.compile(r"^(?=\S)[^()]*[^()\s] \(Aether\)$")
+TAG_RE = re.compile(r"(?<![A-Za-z0-9])\d+\s?P(?![A-Za-z0-9])", re.I)
 FIRST_VERSION, FIRST_CHANGES = "v0.1", "Initial Release"     # a new entry's version and changes (both mandatory)
 VERSION_RE = re.compile(r"^v(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
 
@@ -447,8 +468,17 @@ def release(pub):
     return re.sub(r",\s*(Redump|retail)\s*$", "", pub.get("source", {}).get("image") or pub["name"])
 
 
+def name_problem(name):
+    """Why `name` is not "<plain retail title> (Aether)", or None."""
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        return "display_name %r is not '<title> (Aether)'" % (name,)
+    if TAG_RE.search(name):
+        return "display_name %r carries a player-count tag" % (name,)
+    return None
+
+
 def make(disc, retail, built, hardware, ready=None, notes="", games=None, feed=None, patches=None, compat=None,
-         ready_set=AETHER_READY, version=None, changes=None, ask=_tty_ask):
+         ready_set=AETHER_READY, version=None, changes=None, ask=_tty_ask, display_name=None):
     """The entry and patch for one disc; returns the entry. ready None: in ready_set. A new entry is FIRST_VERSION /
     FIRST_CHANGES (unless given); an entry whose target md5 changes needs a higher version and its changes: given, or
     asked (ask(prompt), on a terminal), else PatchError; an unchanged one keeps its own."""
@@ -456,6 +486,10 @@ def make(disc, retail, built, hardware, ready=None, notes="", games=None, feed=N
         raise PatchError("hardware is proven or untested")
     games = games if games is not None else sb_games()
     pub = published(games, disc)
+    display_name = display_name or DISPLAY_NAMES.get(disc)
+    bad = name_problem(display_name)
+    if bad:
+        raise PatchError("%s: %s (add it to DISPLAY_NAMES)" % (disc, bad))
     rt, bt = cue_tracks(retail), cue_tracks(built)
     if [n for n, _ in rt] != [n for n, _ in bt]:
         raise PatchError("the built disc's tracks are not the retail disc's")
@@ -481,7 +515,7 @@ def make(disc, retail, built, hardware, ready=None, notes="", games=None, feed=N
     os.makedirs(pdir, exist_ok=True)
     with open(os.path.join(pdir, disc + ".bps"), "wb") as f:
         f.write(patch)
-    entry = {"disc": disc, "title": pub["disc_title"], "match_id": pub["match_id"], "seats": pub["seats"],
+    entry = {"disc": disc, "title": pub["disc_title"], "display_name": display_name, "match_id": pub["match_id"], "seats": pub["seats"],
              "min_players": pub["min_players"], "players_per_saturn": pub["players_per_saturn"],
              "aether_ready": disc in ready_set if ready is None else bool(ready), "aether_compat": compat if compat is not None else aether_compat(),
              "source": {"release": release(pub), "product": product, "region": region, "tracks": tracks},
@@ -531,6 +565,26 @@ def set_source(disc, retail, feed=None):
     return e
 
 
+def set_names(feed=None, names=None):
+    """Every entry's display_name from DISPLAY_NAMES (metadata only: patches and versions are untouched)."""
+    names = names if names is not None else DISPLAY_NAMES
+    doc = load_feed(feed)
+    out = []
+    for i, e in enumerate(doc["games"]):
+        if e["disc"] not in names:
+            raise PatchError("%s has no DISPLAY_NAMES entry" % e["disc"])
+        new = {}
+        for k, v in e.items():
+            if k != "display_name":
+                new[k] = v
+            if k == "title":
+                new["display_name"] = names[e["disc"]]
+        doc["games"][i] = new
+        out.append(e["disc"])
+    save_feed(doc, feed)
+    return out
+
+
 def set_ready(feed=None, ready_set=AETHER_READY):
     doc = load_feed(feed)
     for e in doc["games"]:
@@ -577,6 +631,11 @@ def check(feed=None, patches=None, games=None, compat=None, ready_set=AETHER_REA
                 out.append("%s: %s %r is not games.json's %r" % (d, k, e.get(k), pub.get(k)))
         if e.get("aether_compat") != compat:
             out.append("%s: aether_compat %r is not sbhelper's %d" % (d, e.get("aether_compat"), compat))
+        bad = name_problem(e.get("display_name"))
+        if bad:
+            out.append("%s: %s" % (d, bad))
+        elif DISPLAY_NAMES.get(d, e["display_name"]) != e["display_name"]:
+            out.append("%s: display_name %r is not DISPLAY_NAMES' %r" % (d, e["display_name"], DISPLAY_NAMES[d]))
         if version_key(e.get("version")) is None:
             out.append("%s: version %r (vN, vN.N or vN.N.N)" % (d, e.get("version")))
         if not e.get("changes"):
@@ -633,6 +692,7 @@ def main(argv=None):
     s.add_argument("disc")
     s.add_argument("retail")
     sub.add_parser("ready")
+    sub.add_parser("names")
     sub.add_parser("check")
     a = ap.parse_args(argv)
     try:
@@ -648,6 +708,9 @@ def main(argv=None):
             return 0
         if a.cmd == "ready":
             print("ready: %s" % " ".join(set_ready()))
+            return 0
+        if a.cmd == "names":
+            print("names: %s" % " ".join(set_names()))
             return 0
         if a.cmd == "check":
             bad = check()
