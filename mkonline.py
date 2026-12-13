@@ -104,6 +104,9 @@ GAMES = {
                    "653f4d65c053e2f5b44ab1bd09ceb69a", ("death-tank/mkdt.py", "dt", ["--lib", "{lib}"]),
                    SB + ["--mailbox", "06003FFC", "--save", "_DEATHTANK_:060FE000:C80"],
                    "c667e8aa83e754a06e874ce24fe14ec5"),
+    "SBRSG": Game("Radiant Silvergun 2P (Japan)", "Radiant Silvergun (Japan), retail",
+                  "86a11ab20e5f78ee4244cadda558cc25", ("radiant-silvergun/mkrsg.py", "rsg", ["--lib", "{lib}"]),
+                  SB + ["--mailbox", "06002FFC", "--game-id", "D9B290D9"], None, False),   # MATCH_IDS once published
     "SBWH4": Game("Winter Heat 4P (USA)", "Winter Heat (USA), retail",
                   "3a10f37b8fec880a0981868242809b28", ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "WINTERHT_ON:002FC000:8C8"],
