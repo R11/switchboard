@@ -6,8 +6,8 @@
 
 ONLINE_DIR holds one folder per release disc (mkonline.py's GAMES made from a retail image, in the folder mkonline.py
 names it: disc_cue), plus SBLOBBY and SBLINK.
-Match ids, disc titles and the switchboard version are read from the discs; names and sources come from
-mkonline.py's GAMES, seats and method from the helper's ROOM_GAMES, fixed_delay (only for a game that has one) from its
+Match ids, disc titles and the switchboard version are read from the discs; names are mkaether.py's DISPLAY_NAMES
+(what a player sees), sources come from mkonline.py's GAMES, seats and method from the helper's ROOM_GAMES, fixed_delay (only for a game that has one) from its
 ROOM_FIXED_DELAY. AETHER_ONLINE_DIR: the same discs made with FRONT=aether, giving track01_md5_aether; each must have
 its default disc's match id. --check: which front each disc in ONLINE_DIR is, by its Track 01 md5 and match id. See
 docs/patch-your-own.md, games.json.
@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "helper"))
-from mkonline import GAMES, disc_cue, track01_md5  # noqa: E402
+from mkonline import GAMES, disc_cue, disc_name, track01_md5  # noqa: E402
 import sbhelper  # noqa: E402
 
 SCHEMA = 2
@@ -59,7 +59,7 @@ def read(online, disc):
     if (method == "lockstep") != bool(g.patch):
         raise SystemExit("%s: title %r gives %s in the helper's ROOM_GAMES, but mkonline.py %s it" %
                          (disc, read[1], method, "hooks" if g.patch else "does not hook"))
-    e = {"disc": disc, "match_id": "%08X" % read[0], "name": g.name, "disc_title": read[1], "method": method,
+    e = {"disc": disc, "match_id": "%08X" % read[0], "name": disc_name(disc), "disc_title": read[1], "method": method,
          "seats": seats, "min_players": MIN_PLAYERS, "players_per_saturn": PER_SATURN}
     fixed = sbhelper.game_fixed_delay(read[1], read[0])
     if fixed is not None:

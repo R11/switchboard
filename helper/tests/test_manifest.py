@@ -76,7 +76,8 @@ class Schema(unittest.TestCase):
             if d["disc"] not in GAMES:
                 continue
             g = GAMES[d["disc"]]
-            self.assertEqual((d["name"], d["source"]), (g.name, {"image": g.source, "track01_md5": g.md5}))
+            self.assertEqual((d["name"], d["source"]), (mkonline.disc_name(d["disc"]),
+                                                        {"image": g.source, "track01_md5": g.md5}))
             seats, kind = sb.game_seats(d["disc_title"])[:2]
             self.assertEqual((d["seats"], d["method"]), (seats, "lockstep" if kind == sb.K_LOCKSTEP else "relay"),
                              d["disc"])
