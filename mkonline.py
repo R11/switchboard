@@ -114,10 +114,10 @@ GAMES = {
     "SBKER4": Game(DISPLAY_NAMES["SBKER4"], "Keriotosse! (Japan), Redump",
                    "dbad4a2f0025e096b9b1033c0fe44d8e", ("keriotosse/mkker4.py", "ker4", ["--lib", "{lib}"]),
                    SB + ["--mailbox", "060F3BFC", "--save", "KERIOTOSSO0:06003300:5C"], None),
-    # kactusken's English built in (patches/fire-pro-s/mkfps.py); not in a release until its hook lands
+    # kactusken's English built in (patches/fire-pro-s/mkfps.py); retail=False until it joins games.json
     "SBFPS": Game("Fire Pro Wrestling S (Aether)", "Fire Prowrestling S - 6Men Scramble (Japan) (2M), Redump",
                   "737e83c03bb52f42a2d1e734cda1117b", ("fire-pro-s/mkfps.py", "fps", ["--lib", "{lib}"]),
-                  SB, None, False),
+                  SB + ["--mailbox", "06003FFC"], None, False),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),

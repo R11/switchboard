@@ -413,7 +413,8 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
               ("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT, 6),   # Aether's: a transport slot, not a pad (the relay
                                                                     # disc WARCRAFT II XBAND takes the default)
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
-              ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
+              ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6),  # Aether's; val12's own title is the relay disc
+              ("FIRE PRO WRESTLING S 6P", 6, K_LOCKSTEP, 2, 6))  # the six-player tap, one player per console
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
 ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 7}
 # LS_NO_SHOW_S for a game whose console is silent on the line longer than that before its first run (keyed as above)
