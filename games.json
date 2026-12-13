@@ -247,6 +247,22 @@
       "track01_md5_aether": "fbb30ce722da2f63a9d8c4bf8ccf97a7"
     },
     {
+      "disc": "SBBATS",
+      "match_id": "402C9A54",
+      "name": "Batsugun 2P (Japan)",
+      "disc_title": "BATSUGUN 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Batsugun (Japan), Redump",
+        "track01_md5": "f926cebcc89bc05f85133987c2dde2da"
+      },
+      "track01_md5": "16cda6d06bf217330177342b70ad1f16",
+      "track01_md5_aether": null
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
