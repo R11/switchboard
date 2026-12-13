@@ -169,17 +169,17 @@
     ]
    },
    "target": {
-    "track01_md5": "c7d9b222f60c808ff6faff7bcd8dd2fd",
+    "track01_md5": "f59a5d206e26cb0dca9397c12b20640e",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "180ba09f7a46e7fcf9a1464b74fda9cc6e02d03d7858b60570efdc7a807c3cba"
+    "bps_sha256": "d47d45eae4381c19d61956aa25ba235d56b210546d683de5853ee5a4bdfc0aa6"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "in-game reset resends SYSRES; disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.4",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBDAY",
-   "title": "DAYTONA USA CIRCUIT EDITION",
+   "title": "DAYTONA USA CE",
    "display_name": "Daytona USA Circuit Edition (Aether)",
    "match_id": "3E91E365",
    "seats": 2,
@@ -360,17 +360,17 @@
     ]
    },
    "target": {
-    "track01_md5": "ea779981427b53e019c6632c45beb549",
+    "track01_md5": "d7e8de95986de7d47d1a1d00548e044c",
     "bps": "patches/SBDAY.bps",
-    "bps_sha256": "8ee038a419559744721cf4576830efbbe1f550e67c94d624cb4ffd571cdbc1ae"
+    "bps_sha256": "7fe7fbba6baa89d618ef608d255a8dcdc91c62c0e601aa3cd350557d89f9d605"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBDEC",
-   "title": "DECATHLETE XBAND",
+   "title": "DECATHLETE",
    "display_name": "Decathlete (Aether)",
    "match_id": "1A0BE2FF",
    "seats": 2,
@@ -441,17 +441,17 @@
     ]
    },
    "target": {
-    "track01_md5": "890c809c3ff30a14f6f1fa84c1237339",
+    "track01_md5": "f73abe77bdb7e9ba3cd2041c81dde84c",
     "bps": "patches/SBDEC.bps",
-    "bps_sha256": "06198a3fee805b09b8af8aa91773da914806d7ce83dca4db3feec80c193014c7"
+    "bps_sha256": "49a4349c750420df7d4cd0e772b13f6fdc5c1cc005e22e006896a28bb062f858"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBDHL",
-   "title": "DIE HARD ARCADE 2P",
+   "title": "DIE HARD ARCADE",
    "display_name": "Die Hard Arcade (Aether)",
    "match_id": "FE60B651",
    "seats": 2,
@@ -682,13 +682,124 @@
     ]
    },
    "target": {
-    "track01_md5": "6840d472fce09c3cae34e8194cba42a9",
+    "track01_md5": "08e125a20ac6e2ae3840d6a739063502",
     "bps": "patches/SBDHL.bps",
-    "bps_sha256": "ab72d148acf36ca26b34f342077f97afecfbc7adb7beba5bde81eab3e55362b4"
+    "bps_sha256": "5459b11278c13728f45fe4b81c1d7e47a9c498973acf35621a7361402eda2242"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "in-game reset resends SYSRES; disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+  },
+  {
+   "disc": "SBFV",
+   "title": "FIGHTING VIPERS",
+   "display_name": "Fighting Vipers (Aether)",
+   "match_id": "0C542E8C",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Fighting Vipers (USA) (6S)",
+    "product": "MK-81041",
+    "region": "U",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "34aa336b0a11b0b29c54ef4e9573c814",
+      "size": 74857104
+     },
+     {
+      "track": 2,
+      "md5": "0b8afda86c2654bc7ee92ce469725395",
+      "size": 26243616
+     },
+     {
+      "track": 3,
+      "md5": "077dff64cefe597e2bf156e4fd049d36",
+      "size": 3864336
+     },
+     {
+      "track": 4,
+      "md5": "43ee0e70e22f2a0680b07a7058a5327b",
+      "size": 1079568
+     },
+     {
+      "track": 5,
+      "md5": "4b634541a7ede440d2034263e902f2c0",
+      "size": 8366064
+     },
+     {
+      "track": 6,
+      "md5": "a5e9d4134838e5ffa6018af7dee49531",
+      "size": 16113552
+     },
+     {
+      "track": 7,
+      "md5": "24d4a44dcebc7bd23c998deb934c3707",
+      "size": 25077024
+     },
+     {
+      "track": 8,
+      "md5": "796488c1c4c5e891385b811eba5661e6",
+      "size": 31145184
+     },
+     {
+      "track": 9,
+      "md5": "580ef01d353a08448cadf10e06001c7f",
+      "size": 27614832
+     },
+     {
+      "track": 10,
+      "md5": "e09ae5a67b8135dc790eb7519bf864fa",
+      "size": 30027984
+     },
+     {
+      "track": 11,
+      "md5": "4c33e6bdffcde9cf9ff4d5ff975c8d4b",
+      "size": 25037040
+     },
+     {
+      "track": 12,
+      "md5": "30b5da43e7fba7336a2d39275003ed2b",
+      "size": 20836368
+     },
+     {
+      "track": 13,
+      "md5": "e0ac6a92afdd58cd82c14abbf5cd969e",
+      "size": 22816752
+     },
+     {
+      "track": 14,
+      "md5": "d4d47451a85d827ca54db14e639f431c",
+      "size": 26196576
+     },
+     {
+      "track": 15,
+      "md5": "647a8c1ecaceb616b1eb179bbd31703d",
+      "size": 25044096
+     },
+     {
+      "track": 16,
+      "md5": "66f0e84ee5eae92b45d51e1a24886a86",
+      "size": 14431872
+     },
+     {
+      "track": 17,
+      "md5": "b3298871f878c2d0b92e28fcd355e5ce",
+      "size": 15290352
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "d86e8c7f3b428abc463590b2a2011dd4",
+    "bps": "patches/SBFV.bps",
+    "bps_sha256": "199ee66f87f56d8a4b6b5d83fa8aefd0e1d8020121bc9af528f17f6d50dec27f"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBGH",
@@ -828,17 +939,17 @@
     ]
    },
    "target": {
-    "track01_md5": "51b99b81dfbdbece0958a71febb19c4f",
+    "track01_md5": "214ec948427162492305ce5e82176c84",
     "bps": "patches/SBGH.bps",
-    "bps_sha256": "309113144b4ff409589ef3b39c88b5d7608cd1ea304f7305cba754dcf483fb73"
+    "bps_sha256": "00a7738a9cc77a0e3882e3edd5e2516bd3ad597fe7c8f381397ac8cab29125de"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "online saves (host's save, own save name), unlocked roster; disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBKER4",
-   "title": "KERIOTOSSE 4P",
+   "title": "KERIOTOSSE",
    "display_name": "Keriotosse (Aether)",
    "match_id": "C1D6678E",
    "seats": 4,
@@ -1234,13 +1345,13 @@
     ]
    },
    "target": {
-    "track01_md5": "0661d6cdf6c18ed8ca62439b41c559a9",
+    "track01_md5": "042e2765274b01241dbbaf6cd42e5a3e",
     "bps": "patches/SBKER4.bps",
-    "bps_sha256": "088a27cd58357fed3751e48d96965ade5f7c26918a10f302a7110011bc2d2a86"
+    "bps_sha256": "970def080c415277a70f9eba08b6217a70853a3399b2d78fddeb2a2f6e4cc247"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBMEGA",
@@ -1470,17 +1581,17 @@
     ]
    },
    "target": {
-    "track01_md5": "54e90198c700dbd426db941f24084b59",
+    "track01_md5": "cd0ef44b9e06830493e561c6c3e71c20",
     "bps": "patches/SBMEGA.bps",
-    "bps_sha256": "5e4e0c0223d1b1feb08d4e61ae554eccf1841ed7d867399d67df4b80e7bdbc60"
+    "bps_sha256": "b1b6a6dce33f1f81f49ca59b0ce78d192e8d65137d05309f658b5c38c3b0b2ea"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "online saves (host's save, own save name), unlocked fighters and courses; RESET returns to Aether; disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBPB3",
-   "title": "PUZZLE BOBBLE3 FOR SEGANET",
+   "title": "PUZZLE BOBBLE 3",
    "display_name": "Puzzle Bobble 3 (Aether)",
    "match_id": "F32C55BD",
    "seats": 2,
@@ -1576,13 +1687,13 @@
     ]
    },
    "target": {
-    "track01_md5": "94d0415d4294312fe6b826264ab9331c",
+    "track01_md5": "10a1e82070393a0c3cdf42802d4d50a2",
     "bps": "patches/SBPB3.bps",
-    "bps_sha256": "dddfb7f88b500904634e1f3fc3d9d4ca1bb03e27cd39737494ac876e2bed0340"
+    "bps_sha256": "82adcad00b9d0f14d2fb5ef939896f835617fe574a4f3e83313405efac51980a"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBPUYO",
@@ -1612,17 +1723,17 @@
     ]
    },
    "target": {
-    "track01_md5": "79b1353c49545c96ed129a558e09a3d0",
+    "track01_md5": "ccefb8441c9b4ffd5178ff5ab5ac3e5c",
     "bps": "patches/SBPUYO.bps",
-    "bps_sha256": "17577d4afbed01ac86f6a256a2d8d49a6a6f9efebf8434ffe1ab09af21ef1ebd"
+    "bps_sha256": "c08845fc27487d84af1ce4c3d3581c1c3c9016ea36080be56e9d40d691d540c8"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBRALJ",
-   "title": "SEGA RALLY CHAMPIONSHIPPLUS",
+   "title": "SEGA RALLY CHAMP. PLUS",
    "display_name": "Sega Rally Championship Plus (Aether)",
    "match_id": "F78CFE65",
    "seats": 2,
@@ -1723,13 +1834,134 @@
     ]
    },
    "target": {
-    "track01_md5": "d0d259491c246140a6280e1311ab30d4",
+    "track01_md5": "cf66e5c51a4ed68bd4c7b8c1b75d6027",
     "bps": "patches/SBRALJ.bps",
-    "bps_sha256": "35d1f7521041bc73d68450ef01a9d958345b3e8e5429c60098da4331cfb823cc"
+    "bps_sha256": "009d5f5c60295787e4ab6c3f236a0e8783f568999f71cfd7a098f9b06832699c"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+  },
+  {
+   "disc": "SBRSG",
+   "title": "RADIANT SILVERGUN",
+   "display_name": "Radiant Silvergun (Aether)",
+   "match_id": "D9B290D9",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Radiant Silvergun (Japan)",
+    "product": "T-32902G",
+    "region": "J",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "86a11ab20e5f78ee4244cadda558cc25",
+      "size": 192158400
+     },
+     {
+      "track": 2,
+      "md5": "94de566fad4efc5151062c0bed949436",
+      "size": 4090128
+     },
+     {
+      "track": 3,
+      "md5": "324b2e803efae6d8cc9e13dd40c6bbf3",
+      "size": 6976032
+     },
+     {
+      "track": 4,
+      "md5": "edcaa5fcb9512ad5fba9b210cecdee0b",
+      "size": 1891008
+     },
+     {
+      "track": 5,
+      "md5": "5b31a4c3176dd4c91b8f82f2c5b0dbcc",
+      "size": 2074464
+     },
+     {
+      "track": 6,
+      "md5": "8251382087010ba25edea5bc85281b8e",
+      "size": 3892560
+     },
+     {
+      "track": 7,
+      "md5": "f1305c224506b3dfcd231180953c6963",
+      "size": 6470352
+     },
+     {
+      "track": 8,
+      "md5": "9ee4df89e141171ca9e2589a65746368",
+      "size": 1571136
+     },
+     {
+      "track": 9,
+      "md5": "b207527bad5ecb37a480e90309cfb4e5",
+      "size": 5129712
+     },
+     {
+      "track": 10,
+      "md5": "bb741b47ce91b91e4811f7e83f3669ac",
+      "size": 10741584
+     },
+     {
+      "track": 11,
+      "md5": "6bbc52cdb9975309e0255b58287fe9d2",
+      "size": 5473104
+     },
+     {
+      "track": 12,
+      "md5": "f666733ba5365255a5eb2e2d35da4d80",
+      "size": 2791824
+     },
+     {
+      "track": 13,
+      "md5": "0eaac426f3b74370108b2cd3d95f3ba5",
+      "size": 1058400
+     },
+     {
+      "track": 14,
+      "md5": "daa154f2608c1c9d32171932c1814700",
+      "size": 1288896
+     },
+     {
+      "track": 15,
+      "md5": "94c4d819413908c1e2279665de54ae35",
+      "size": 4621680
+     },
+     {
+      "track": 16,
+      "md5": "c50c4fe08cf713676c0b2a4ff3de4154",
+      "size": 10600464
+     },
+     {
+      "track": 17,
+      "md5": "53c9448237616e6a976774b7e8a8b4a6",
+      "size": 7566384
+     },
+     {
+      "track": 18,
+      "md5": "7a174891cc291cd1ffa5b88e34ebb77f",
+      "size": 5548368
+     },
+     {
+      "track": 19,
+      "md5": "4cb76ac43894490d99cc670088967675",
+      "size": 15269184
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "b8809b1ba2646dd5b06216aac6cc38d1",
+    "bps": "patches/SBRSG.bps",
+    "bps_sha256": "27744ea2dba9a9a4f241b97263e01783ccab494d1a465af0be3df9dab69fedc2"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBTANK",
@@ -1864,17 +2096,17 @@
     ]
    },
    "target": {
-    "track01_md5": "e38ca014aeb62794df1a475c58a286cd",
+    "track01_md5": "a24aaae2e9ac12fa4b8814e930a8a6dc",
     "bps": "patches/SBTANK.bps",
-    "bps_sha256": "a165cd0ded7e973b372e0d279a42745cc2b96e9cea13d2062d7d23791912e34d"
+    "bps_sha256": "b4218f8d1558eeeeefec6d7f0242affefddeb6b7fd5b81999d3643eeea0c68ed"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "online saves (host's save, own save name); disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBTUSK",
-   "title": "TUSK GAME",
+   "title": "SHADOWS OF THE TUSK",
    "display_name": "Shadows of the Tusk (Aether)",
    "match_id": "708F32FA",
    "seats": 2,
@@ -1900,13 +2132,13 @@
     ]
    },
    "target": {
-    "track01_md5": "b6b7a52df028973bab7041219eafcf75",
+    "track01_md5": "381e4d1795e4d03b3013da72eefbf173",
     "bps": "patches/SBTUSK.bps",
-    "bps_sha256": "ff92666c9ec9db5feb853164a535cad12c90d785d590602fe4e340e8f054a146"
+    "bps_sha256": "0d39e6503b5735f62150ad5f84383fd57a3fce5bad86f8cad0719e8824aa90f5"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBVFR",
@@ -2021,13 +2253,13 @@
     ]
    },
    "target": {
-    "track01_md5": "f6a9dad1333bab52e96e99a4e70b653a",
+    "track01_md5": "021fde758fd48c95e3b68b332ad1eadb",
     "bps": "patches/SBVFR.bps",
-    "bps_sha256": "2e885114f2a53988abe9f1c73a5ef0e5eea8a044e79f2065fe3c804a4964c9b6"
+    "bps_sha256": "e59929b83480f7ddcdf55cb25d0698de194ade6a9011260c01c1de5c7214c298"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBVON",
@@ -2182,17 +2414,17 @@
     ]
    },
    "target": {
-    "track01_md5": "9f4cc613a66af88272a8105703be3c21",
+    "track01_md5": "703ebb9beadec1a54e448829753cf7e9",
     "bps": "patches/SBVON.bps",
-    "bps_sha256": "c8ff4095349c76c5985d33b740ede9a8714f3bca4b601810633be42fb33508a8"
+    "bps_sha256": "4e082d91ea8a169fcaf8388494cdbe5fd88226b8e92e8333f84860d574171256"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBWH4",
-   "title": "WINTER HEAT 4P",
+   "title": "WINTER HEAT",
    "display_name": "Winter Heat (Aether)",
    "match_id": "5AD43FB7",
    "seats": 4,
@@ -2363,17 +2595,17 @@
     ]
    },
    "target": {
-    "track01_md5": "574c8b6db89f6971633af13c69eb3633",
+    "track01_md5": "8b90945f4fe1d7ff3905eced7842f0ad",
     "bps": "patches/SBWH4.bps",
-    "bps_sha256": "968ac9e4e836a1d6db5150ccc7fb6a61e326b12178a9548a1bfab73af1aa85a6"
+    "bps_sha256": "4b47450f1df2c6ae29da921ee205a00559a2a03f5520edca6365edfa1d485b41"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "online saves (host's save, own save name); disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   },
   {
    "disc": "SBWWS",
-   "title": "SEGA WORLD WIDE SOCCER 98",
+   "title": "SEGA WORLDWIDE SOCCER 98",
    "display_name": "Sega Worldwide Soccer 98 (Aether)",
    "match_id": "A456ABB8",
    "seats": 2,
@@ -2419,13 +2651,13 @@
     ]
    },
    "target": {
-    "track01_md5": "436a1cb7759fcf5b0b87fed0f392bd78",
+    "track01_md5": "f3f5ca405512f3d8e9c221d8384a7cbe",
     "bps": "patches/SBWWS.bps",
-    "bps_sha256": "35231642e6980fa350d10d75ce1ebf0528706359d9c1cb0ddfc08cbb992985a1"
+    "bps_sha256": "b50e371af37176a8340a3da11f064c958bc345c232888e87d550a30ad79d7a88"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "disc ids at room start, lobby roster gen, boot retry"
+   "version": "v0.3",
+   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
   }
  ]
 }
