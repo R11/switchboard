@@ -11,10 +11,11 @@ A06F0BFF, Track 01 md5 2aa9b1f2a79adbaa73ebd2c7440c623a), MiSTer MGL `/media/fat
 HARNESS=1 ./build.sh && GH_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook    # the hook in Beetle (rig/lsharness.py)
 /usr/bin/python3 -I mkgh.py "SRC.cue" OUT --name SBGH                 # XBAND layout + hook, untouched audio
                                                                       # --plain: stock boot + hook, for one-console probes
-/usr/bin/python3 -I ../../mkdisc.py OUT/SBGH.cue SB --dial '#199#' --wait '#099#' --mailbox 060033FC
+/usr/bin/python3 -I ../../mkdisc.py OUT/SBGH.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
+    --save GUARDIAN_ON:002FC000:488
 ```
 
-`--mailbox 060033FC` is required: the game's first file covers the default 0x06005FFC (see the switchboard commit).
+`--mailbox 06003FFC` is required: the game's first file covers the default 0x06005FFC (see the switchboard commit).
 A session file names the disc's match id, the seats and `"pad": 2`:
 `{"game": "A06F0BFF", "seats": ["MAC", "R11", "BOT3", "BOT4", "BOT5", "BOT6"], "delay": 6, "pad": 2}`.
 
@@ -32,9 +33,10 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
   LOADER looked for XBAND in the first batch only (sorted, it was record 490 and never started). The game finds its
   files by name.
 
-## The hook (GHIP.BIN tail 0x06003400-, its game state 0x06003300-0x06003348; mailbox 0x060033F8/0x060033FC)
+## The hook (GHIP.BIN tail 0x06003300-; mailbox 0x06003FF8/0x06003FFC; save and bss in the IP's security code)
 
-- Boot (AIP jsr): zeroes 0x0601D6A4-0x06100000 and low RAM below the stack, as a cold boot leaves it; the game reads
+- Boot (AIP jsr): zeroes the hook's bss, moves the session's save from where the switchboard stages it (0x002FC000)
+  to 0x06002100, zeroes 0x0601D6A4-0x06100000 and low RAM below the stack, as a cold boot leaves it; the game reads
   some RAM it never writes, and after a launch that RAM held the switchboard.
 - srand: START's seed `4C53 <seats> 02` in the mailbox makes a session of 1-6 seats seeded with the session seed
   (the same on every seat); otherwise the RTC seed, as stock.
@@ -93,11 +95,11 @@ are sent; measured 240-285 B/s down.
 - The online disc (notes/design.md, Online saves): mkgh.py renames the save to GUARDIAN_ON (0x0601D5F0) and makes the
   fresh save's roster loop store 1 (0x06004B60/68/6E `mov.b r4,@r5` -> `mov.b r14,@r5`): a console with no online
   save starts with every fighter, offline and in a session; the retail save is never read or written. No hook bytes.
-  Not yet: the host's save for everyone and host-only writes. That needs the BUP calls through patches/common/
-  lssave.h (the hook pointing *0x06000358 at an Init that installs a table of entries, as Winter Heat does through
-  literals): about 0x1C0 bytes of ls_bup, 90 of entries and table, 40 of Init, and a 0x4B4-byte block for the session's
-  save that nothing clears from the switchboard's launch to BUP_CHK.BIN's read (the boot zeroes 0x0601D6A4-0x06100000
-  and low RAM below the stack). The hook has 0 bytes free (tail 176): it waits for the compaction.
+  In a session every console plays the host's save and only the host's console writes it back (patches/common/
+  lssave.h): mkgh.py points the literals for 0x06000358 and 0x06000354 in the save's Read and Write (0KRNL.BIN
+  0x06009E68/74, 0x06009FD0/E4) and in BUP_CHK.BIN (+0x168/+0x178) at hook_bup_init_ptr and hook_bup_tbl. The BIOS's
+  Init still runs; in a session the game then sees one internal device (its config 1 1 0 0 0 0) and a table into
+  ls_bup, so BUP_CHK.BIN's checks, prompts and Read come out alike on every console.
 - Soft reset: A+B+C+START on any seat's pad makes the running overlay return -1; 0KRNL then calls 0x06004A5A (from
   0x06004A46 or 0x06004830), which goes back to the title when 0x0601D7C8 or 0x0601D6C4 is set and else jumps through
   SYS_EXECDMP (Beetle, rig/lsharness.py --trap: PR 0x06004A4A at the title). It is not patched out: the overlays' own

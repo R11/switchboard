@@ -27,7 +27,7 @@ typedef int (*load_fn)(const char *name, void *addr);
 #define OVL_BASE   ((unsigned long *)0x06060000)
 #define OVL_CLEAR  ((unsigned long *)0x060F8000)               /* CHR.BIN data lives above */
 #define DEMO_NAME  ((const char *)0x0601C0B4)                  /* "DEMO.BIN" in 0KRNL's overlay table */
-#define MAILBOX    ((volatile unsigned long *)0x060033F8)      /* [0] session seed, [1] START seed 4C53 <seats> 02 */
+#define MAILBOX    ((volatile unsigned long *)0x06003FF8)      /* [0] session seed, [1] START seed 4C53 <seats> 02 */
 
 #define PLAYERS 6
 
@@ -42,7 +42,6 @@ typedef int (*load_fn)(const char *name, void *addr);
 #endif
 #include "lsnet.h"
 
-/* bss lies in the IP tail, which ships as zeros and is copied fresh at every launch; G below the mailbox (hook.ld). */
 static struct {
     unsigned char gap;                                  /* dropped frames since the last step */
     unsigned char framed;                               /* a main-loop frame completed since the last step */
@@ -61,6 +60,48 @@ static unsigned long ls_hash(void)
     v ^= v >> 8;
     return v ^ v >> 6;
 }
+
+/* The session's save (patches/common/lssave.h): the switchboard stages the host's at SAVE_STAGE, hook_boot moves it
+   into the IP's security code, and the game's BUP calls (0KRNL.BIN, BUP_CHK.BIN) reach ls_bup through bup_fake. */
+#define BIOS_BUP_INIT (*(void (**)(long, long, unsigned short *))0x06000358)
+#define BIOS_BUP_TBL  (*(unsigned long *)0x06000354)
+typedef long (*bup4)(long, long, long, long);
+#define LS_SAVE_AT   0x06002100     /* hook.ld: below the bss */
+#define LS_SAVE_MAX  0x488
+#define LS_SAVE_ON() (S.seats && LS_SAVE->magic == LS_SAVE_MAGIC)
+#define LS_SAVE_REAL(op, a, b, c, d) ((bup4)((unsigned long *)BIOS_BUP_TBL)[op])(a, b, c, d)
+#include "lssave.h"
+#define SAVE_STAGE ((struct ls_save *)0x002FC000)
+
+extern const unsigned long bup_fake[11];
+
+/* The BIOS's table, entries 0-10: Stat, Write, Read, Delete, Dir and SetDate to ls_bup (their index a fifth
+   argument), the rest answer 0. */
+__asm__(".text\n"
+        "_bup_e0: rts\n mov #0,r0\n"
+        "_bup_e3: bra 1f\n mov #3,r0\n_bup_e4: bra 1f\n mov #4,r0\n_bup_e5: bra 1f\n mov #5,r0\n"
+        "_bup_e6: bra 1f\n mov #6,r0\n_bup_e7: bra 1f\n mov #7,r0\n_bup_e10: mov #10,r0\n"
+        "1:\n  sts.l pr,@-r15\n  mov.l r0,@-r15\n  mov.l 2f,r0\n  jsr @r0\n  nop\n"
+        "  add #4,r15\n  lds.l @r15+,pr\n  rts\n  nop\n"
+        "  .align 2\n2: .long _ls_bup\n"
+        ".global _bup_fake\n"
+        "_bup_fake: .long _bup_e0,_bup_e0,_bup_e0,_bup_e3,_bup_e4,_bup_e5,_bup_e6,_bup_e7,_bup_e0,_bup_e0,_bup_e10\n");
+
+unsigned long hook_bup_tbl;         /* the game's table pointer (mkgh.py points its literals for 0x06000354 here) */
+
+/* In place of BUP_Init (literals for 0x06000358): in a session the game sees one internal device, whose calls reach
+   bup_fake; the BIOS's own table still serves the host's write-back. */
+static void hook_bup_init(long lib, long work, unsigned short *cfg)
+{
+    BIOS_BUP_INIT(lib, work, cfg);
+    hook_bup_tbl = BIOS_BUP_TBL;
+    if (LS_SAVE_ON()) {
+        hook_bup_tbl = (unsigned long)bup_fake;
+        cfg[0] = cfg[1] = 1;
+        cfg[2] = cfg[3] = cfg[4] = cfg[5] = 0;
+    }
+}
+void (*const hook_bup_init_ptr)(long, long, unsigned short *) = hook_bup_init;
 
 /* The next run's pad goes up if it must, then that run's bundle is waited for with every interrupt masked. */
 static void next_bundle(void)
@@ -214,12 +255,20 @@ int hook_nwfread(void *h, int sectors, void *buf, int bytes)
     return ret;
 }
 
-/* In place of the IP's jsr to 0KRNL.BIN's entry: zero the RAM the switchboard and the XBAND boot left, as a cold
-   boot does, since the game reads some RAM it never writes. The stack may be in low RAM (the LOADER's launch). */
+/* In place of the IP's jsr to 0KRNL.BIN's entry: zero the hook's state, move the session's save out of low RAM, and
+   zero the RAM the switchboard and the XBAND boot left, as a cold boot does, since the game reads some RAM it never
+   writes. The stack may be in low RAM (the LOADER's launch). */
+extern unsigned long bss_start[], bss_end[];        /* hook.ld's _bss_start, _bss_end */
+
 void hook_boot(void)
 {
     unsigned long *p, *top = (unsigned long *)0x00300000, sp;
 
+    for (p = bss_start; p < bss_end; p++)
+        *p = 0;
+    LS_SAVE->magic = 0;
+    if (SAVE_STAGE->magic == LS_SAVE_MAGIC && SAVE_STAGE->len <= LS_SAVE_MAX)
+        ls_save_copy((volatile unsigned char *)LS_SAVE, (const volatile unsigned char *)SAVE_STAGE, sizeof *LS_SAVE);
     __asm__ volatile("mov r15,%0" : "=r"(sp));
     if (sp >= 0x00200000 && sp < 0x00300000)
         top = (unsigned long *)((sp - 0x400) & ~3UL);

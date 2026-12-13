@@ -31,7 +31,7 @@ import sbhelper as sb  # noqa: E402
 MB = 0x06002800             # hook.c HARNESS: rx head, rx tail, tx head; rx ring +0x10, tx ring +0x90, pad log +0xD0,
                             # hold flags +0x150
 GAMES = {
-    "gh": dict(dir="guardian-heroes", hook_base=0x06003400, mailbox=0x060033F8, boot=("a", "start")),
+    "gh": dict(dir="guardian-heroes", hook_base=0x06003300, mailbox=0x06003FF8, boot=("a", "start"), save=0x002FC000),
     "mega": dict(dir="megamix", hook_base=0x06002E40, mailbox=0x06003FF8, boot=()),
     "dh": dict(dir="die-hard", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdh.py"),
     "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py"),

@@ -7,9 +7,10 @@ The layout is Sega's (H2H library XBAND.SCR), as on the XBAND discs the switchbo
 root `0` = XBAND LOADER.BIN (the IP's first read, 0x00280000), XBMAP.BIN, FLD_KNL.BIN, GHIP.BIN (the game's own IP
 with the hook in its tail and its jsr to 0KRNL.BIN through the hook's RAM clear), GHINFO/{GAMEINFO.BIN, XBLIBNET.BIN},
 XBAND/{XBAND.BIN, DRAMDB.BIN, XBAND.DAT} and the game's files, still in the root (its GFS reads the root); GH/ holds
-0KRNL.BIN alone (FLD_KNL loads the game directory's first file). mkdisc.py --mailbox 060033FC then puts the
-switchboard in XBAND.BIN. New files and the new root go after the last game file; the postgap is rebuilt after them.
-Seven 0KRNL.BIN literals point at the hook and both vblank-in handlers stop counting 0x0601D6B8. Never writes to SRC.
+0KRNL.BIN alone (FLD_KNL loads the game directory's first file). mkdisc.py --mailbox 06003FFC --save
+GUARDIAN_ON:002FC000:488 then puts the switchboard in XBAND.BIN. New files and the new root go after the last game
+file; the postgap is rebuilt after them. Eleven 0KRNL.BIN literals and two of BUP_CHK.BIN's point at the hook and both
+vblank-in handlers stop counting 0x0601D6B8. Never writes to SRC.
 --plain keeps the stock boot and layout with the hook in the system IP's tail: for single-console probes.
 """
 
@@ -31,10 +32,11 @@ LIB = HERE.parent.parent / "lib"     # Sega's XBAND H2H library files; never com
 LIB_MD5 = {"LOADER.BIN": "24302e3f9f63a0dcf94ac76704d980e5"}
 IP_BASE = 0x06002000
 IP_SIZE = 0x2000
-MAILBOX = 0x060033F8              # session seed + START seed, written by the switchboard after it copies GHIP.BIN
-HOOK_BASE = 0x06003400
+MAILBOX = 0x06003FF8              # session seed + START seed, written by the switchboard after it copies GHIP.BIN
+HOOK_BASE = 0x06003300
 KRNL_BASE = 0x06004000
 KRNL_MD5 = "ca391411fb206128c13a1840deaf06b3"
+BUPCHK_MD5 = "5e78d7ec2e61de6f9fd7d8c70f44f4d8"
 LOADER_ADDR = 0x00280000
 IP_FIRST_READ = 0xF0
 IP_JUMP_LIT = 0xF98               # the AIP's jsr to the first-read address
@@ -51,7 +53,13 @@ LITS = (                          # (literal, stock value, hook symbol)
     (0x06009384, 0x06012B94, "_hook_nwfread"),  # GFS_NwFread in the background read 0x06009262
     (0x0600439C, 0x060042DA, "_hook_vbi"),      # the gameplay vblank-in handler, as 0x060042B0 installs it
     (0x060043A0, 0x0600432E, "_hook_vbo"),      # the gameplay vblank-out handler
+    (0x06009E68, 0x06000358, "_hook_bup_init_ptr"),     # BUP_Init's vector, in the save's Read 0x06009DCC
+    (0x06009E74, 0x06000354, "_hook_bup_tbl"),          # the BUP table's, there
+    (0x06009FD0, 0x06000358, "_hook_bup_init_ptr"),     # and in its Write 0x06009E40
+    (0x06009FE4, 0x06000354, "_hook_bup_tbl"),
 )
+BUPCHK_LITS = ((0x168, 0x06000358, "_hook_bup_init_ptr"), (0x178, 0x06000354, "_hook_bup_tbl"))
+                                                # BUP_CHK.BIN (file offsets): its device check, before the Read
 VBL_ADDS = (0x060041AC, 0x060042E0)             # `add #1,r3` on 0x0601D6B8 in both vblank-in handlers: the hook counts
 SAVE_NAME, RETAIL_SAVE = b"GUARDIAN_ON", b"GUARDIAN_HE"
 SAVE_NAME_AT = 0x0601D5F0                       # the save's name, for BUP_CHK.BIN's boot check and 0KRNL's Read/Write
@@ -128,10 +136,9 @@ def main():
     ghip = bytearray(sysip)
     hook = Path(a.hook).read_bytes()
     sym = symbols(Path(a.hook).with_suffix(".sym"))
-    if sym["_hook_getper"] != HOOK_BASE or sym["_hook_end"] > IP_BASE + IP_SIZE:
+    if sym["_hook_getper"] != HOOK_BASE or sym["_hook_end"] > MAILBOX:
         raise SystemExit("hook does not sit in the IP tail (%08X-%08X)" % (HOOK_BASE, sym["_hook_end"]))
-    lo, hi = sym.get("_tail", MAILBOX) - IP_BASE, sym["_hook_end"] - IP_BASE     # the hook's bss ships as these zeros
-    if any(ghip[lo:hi]):
+    if any(ghip[HOOK_BASE - IP_BASE:]):
         raise SystemExit("IP tail is not empty")
     ghip[HOOK_BASE - IP_BASE:HOOK_BASE - IP_BASE + len(hook)] = hook
     ghip[IP_JUMP_LIT:IP_JUMP_LIT + 4] = struct.pack(">I", sym["_hook_boot"])     # the AIP's jsr to 0KRNL.BIN
@@ -156,6 +163,15 @@ def main():
     onlinesave.rename(krnl, SAVE_NAME_AT - KRNL_BASE, RETAIL_SAVE, SAVE_NAME)
     onlinesave.poke(krnl, [(a - KRNL_BASE, old, new) for a, old, new in ROSTER_FILL])
     rewrite_file(t1, krec, bytes(krnl))
+    brec = next(r for r in recs if r[1] == "BUP_CHK.BIN")
+    bupchk = bytearray(t1.extent(*brec[2:4]))
+    if hashlib.md5(bupchk).hexdigest() != BUPCHK_MD5:
+        raise SystemExit("BUP_CHK.BIN is not the MK-81035 V1.002 one this patch was written for")
+    for off, old, name in BUPCHK_LITS:
+        if struct.unpack(">I", bupchk[off:off + 4])[0] != old:
+            raise SystemExit("BUP_CHK.BIN +%X is not %08X" % (off, old))
+        bupchk[off:off + 4] = struct.pack(">I", sym[name])
+    rewrite_file(t1, brec, bytes(bupchk))
     if a.plain:
         out = Path(a.outdir)
         out.mkdir(parents=True, exist_ok=True)
@@ -300,10 +316,13 @@ def main():
     assert next(r for r in records(check, gh[2], gh[3]) if r[1] not in (".", ".."))[1] == "0KRNL.BIN"
     assert check.extent(*find(check, gh[2], gh[3], "0KRNL.BIN")[2:4]) == bytes(krnl), "verify failed (krnl)"
     assert check.extent(*find(check, *croot, "GHIP.BIN")[2:4]) == bytes(ghip), "verify failed (GHIP.BIN)"
-    print("GHIP.BIN     hook %d bytes at %08X (bss to %08X), mailbox %08X, AIP jsr %08X -> %08X" % (
+    assert check.extent(*find(check, *croot, "BUP_CHK.BIN")[2:4]) == bytes(bupchk), "verify failed (BUP_CHK.BIN)"
+    print("GHIP.BIN     hook %d bytes at %08X (to %08X), mailbox %08X, AIP jsr %08X -> %08X" % (
         len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX, KRNL_BASE, sym["_hook_boot"]))
     for lit, old, name in LITS:
         print("0KRNL.BIN    literal %08X: %08X -> %08X (%s)" % (lit, old, sym[name], name[1:]))
+    for off, old, name in BUPCHK_LITS:
+        print("BUP_CHK.BIN  literal +%X: %08X -> %08X (%s)" % (off, old, sym[name], name[1:]))
     print("0KRNL.BIN    add #1 -> add #0 at %s" % " ".join("%08X" % x for x in VBL_ADDS))
     print("save         %s (retail %s); the fresh save's roster all 1 at %s" % (
         SAVE_NAME.decode(), RETAIL_SAVE.decode(), " ".join("%08X" % e[0] for e in ROSTER_FILL)))
