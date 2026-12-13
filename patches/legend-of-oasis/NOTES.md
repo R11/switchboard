@@ -21,7 +21,7 @@ camera follows P1, a save never holds the clone.
 ## Build
 
 ```sh
-./build.sh                                                            # build/hook.bin (SB_BUILD_IMAGE=switchboard-build:latest)
+SB_BUILD_IMAGE=switchboard-build:latest ./build.sh                    # build/hook.bin
 /usr/bin/python3 -m unittest -v test_oasis && /usr/bin/python3 prove_fail.py     # host cc
 OASIS_CUE="SRC.cue" OASIS_DISC="OUT/online/SBOASIS/SBOASIS.cue" /usr/bin/python3 -m unittest -v test_oasis
 /usr/bin/python3 -I mkoasis.py "SRC.cue" OUT --name SBOASIS --lib DIR   # Sega's H2H layout + hook, untouched audio
@@ -29,8 +29,9 @@ OASIS_CUE="SRC.cue" OASIS_DISC="OUT/online/SBOASIS/SBOASIS.cue" /usr/bin/python3
     --save OASIS2ONSV0:002FF000:2B8 --zero-unread
 ```
 
-mkonline.py SBOASIS does the last two (the title comes from GAMEINFO.BIN until the merge adds TITLES). `mkoasis.py --plain` keeps the stock boot and layout with OASIP.BIN as the
-system IP (IP size 0x2000): an offline probe disc.
+mkonline.py SBOASIS does the last two (the title comes from GAMEINFO.BIN until the merge adds TITLES).
+`mkoasis.py --plain` keeps the stock boot and layout with OASIP.BIN as the system IP (IP size 0x2000): an offline
+probe disc.
 
 ## The disc
 
@@ -42,7 +43,14 @@ the same records (0TH2.BIN first, for FLD_KNL). CDDA1 names the audio track and 
 (36116). The last two retail sectors (the run-out before the audio track) give way to the new files. The boot IP
 boots every region (JTUBKAEL, as mkker4.py's).
 
-## The hook (OASIP.BIN tail 0x06003000-0x06003FAC, 4012 of 4088 bytes; bss 0x060023E8-0x060024B4, 204 of 1048; save 0x06002100-0x060023E3; mailbox 0x06003FF8)
+## The hook
+
+OASIP.BIN tail 0x06003000-0x06003FAC (4012 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
+0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 7bc382f7c1251a584a56da90cc990e59 gives match id
+**E4225CD8** and, with switchboard.bin 22b38a563e2e172fb14374cb24f4bdbb (main 982e3e8), Track 01 md5
+702344785c9fcab52191e828e510baaa (35,966 sectors; the same from two builds). Both move with any hook or switchboard
+build.
+
 
 - **Boot** (IP+0xEE8, the AIP's jmp to 0TH2.BIN): zeroes its bss, takes START's seed and the session seed. In a session
   it moves the host's save from the stage 0x002FF000 into the IP's dead security code 0x06002100 (no save block: an
@@ -106,3 +114,6 @@ Delay: the room's (not measured).
 - The per-vblank callbacks (0x06093204) are not audited for RNG draws.
 - The spawn runs between frames in the vblank-in, not inside the Z menu as the toggle does.
 - A step's wait in the vblank-in masks every interrupt, as Guardian Heroes' does.
+- No keepalive (as Guardian Heroes): a CD load inside a frame (room changes) is silence on the line.
+- The Game Over restart was followed in Mednafen offline only; the hook assumes it re-runs the boot's init (TH2.LOW
+  load, srand) inside the game, as the SEGA/ANCIENT logos suggest, and not a console reset.
