@@ -8,7 +8,9 @@ static volatile unsigned char *vf2_save_data;
 #include "lssave.h"
 
 #define VF2_SAVE_NAME "VFIGHTER_ON"     /* mkvf2.py SAVE_NAME */
+#ifndef VF2_SAVE_BUF
 #define VF2_SAVE_BUF  0x0023C000        /* the game's save image (mkvf2.py SAVE_BUF) */
+#endif
 #define VF2_B_GETDATE 9
 #define SAVE_HEAD 44                    /* magic, len, own, BupDir: the part of struct ls_save at LS_SAVE_AT */
 
@@ -41,7 +43,7 @@ LS_SAVE_ATTR long vf2_bup(long a, long b, long c, long d, long op)
             if (n[i] != want[i])
                 return LS_BUP_FULL;
     r = ls_bup(a, b, c, d, op);
-    if (op == LS_B_READ && (unsigned long)c == VF2_SAVE_BUF)
+    if (op == LS_B_READ && !r && (unsigned long)c == VF2_SAVE_BUF)
         vf2_save_data = 0;
     return r;
 }
