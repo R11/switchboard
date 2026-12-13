@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """One console's lockstep session in Beetle, in process, for the 2-byte-pad hooks (Guardian Heroes, Fighters Megamix,
-Die Hard Arcade, Death Tank Zwei):
+Die Hard Arcade, Death Tank Zwei, Winter Heat, DoDonPachi):
 a --plain disc built with the HARNESS=1 hook (a RAM mailbox at 0x06002800 in place of the UART), the helper's own host
 relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); the other
 seats are bots (Death Tank: --seats, 2-7).
 
-  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
+  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|ddp PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
                                                                   [--window 2] [--rare] [--save FILE]
 
 --jitter: the fraction of fields the Saturn is sent nothing; --window: the helper's queue for it (a small one makes it
@@ -37,6 +37,8 @@ GAMES = {
     "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py"),
     "wh": dict(dir="winter-heat", hook_base=0x06003640, mailbox=0x06003FF8, boot=(), mk="mkwh.py", mb=0x06003E00,
                save=0x002FC000),
+    "ddp": dict(dir="dodonpachi", hook_base=0x06003300, mailbox=0x06003FF8, boot=("start",), mk="mkddp.py",
+                save=0x002FC000),
 }
 
 
@@ -132,7 +134,35 @@ def wh_bot(frame, seat=1):
     return wh_bits(frame, seat)
 
 
-SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot)}
+DDP_PERIOD = 1500
+
+
+def ddp_bits(run, seat):
+    """DoDonPachi, both seats by run (2-byte pad): seat 1 presses Start at the title twice and A through the selects,
+    seat 2 joins with Start and A, both again every period (a continue or a new game); between, each ship moves its own
+    way, holds A (the laser) in bursts, taps C (shot) and now and then B (bomb). The menu timings are not calibrated."""
+    k = run % DDP_PERIOD
+    if not seat and (k in range(200, 204) or k in range(400, 404)) or seat and k in range(450, 454):
+        return 0x0800
+    if not seat and (k in range(500, 504) or k in range(560, 564)) or seat and k in range(520, 524):
+        return 0x0400
+    if k < 600:
+        return 0
+    d = (0x1000, 0x8000, 0, 0x2000, 0x4000, 0)[((run + 97 * seat) // (20 + 7 * seat)) % 6]
+    fire = 0x0400 if ((run + 31 * seat) // 90) & 1 else (0x0200 if (run + seat) & 1 else 0)
+    return d | fire | (0x0100 if (k + 50 * seat) % 400 < 2 else 0)
+
+
+def ddp_local(run):
+    v = ddp_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def ddp_bot(frame, seat=1):
+    return ddp_bits(frame, seat)
+
+
+SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "ddp": (ddp_local, ddp_bot)}
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
 DH_LOGIC = ((0x06094000, 0x060AB000), (0x060CB970, 0x060F8000))
@@ -150,7 +180,12 @@ DT_NOISE = ((0x0602EDA4, 0x0602EDAC), (0x0602EDB4, 0x0602EDB8), (0x0603C52C, 0x0
 # busy retries, GFS's work area.
 WH_LOGIC = ((0x06052000, 0x060C0000), (0x00200000, 0x00300000), (0x060FFF3C, 0x060FFF40))
 WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
-LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE)}
+# DoDonPachi: 01AAAAAA.BIN's game variables in its data (0x06015000-0x06019000) and its bss. DDP_NOISE is each
+# console's own timing: GFS's work area (GFS_Init's r5 at 0x0601F5F6, 24 files).
+DDP_LOGIC = ((0x06015000, 0x06019000), (0x060AAC10, 0x060C3D8C))
+DDP_NOISE = ((0x060B9670, 0x060BB000),)
+LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE),
+         "ddp": (DDP_LOGIC, DDP_NOISE)}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
