@@ -1,10 +1,10 @@
-/* In GHIP.BIN's tail: copied with the IP's 0x2000 bytes to 0x06002000; the game never writes past 0x06003300. The
-   mailbox is the last 8 bytes. The session's save (hook.c LS_SAVE_AT, 0x4B4 bytes) and the bss are in the IP's security
-   code, dead once hook_boot runs, which zeroes the bss. */
+/* In GHIP.BIN's tail: copied with the IP's 0x2000 bytes to 0x06002000; the IP's own code clears 0x060032BC-0x0600331B
+   before its jsr to the hook. The mailbox is the last 8 bytes. The session's save (0x4B4 bytes) and the bss are in the
+   IP's security code, dead once hook_boot runs. */
 ENTRY(_hook_getper)
 SECTIONS
 {
-    . = 0x06003300;
+    . = 0x06003320;
     _hook_start = .;
     .text : { *(.text.hook_getper) *(.text*) *(.rodata*) }
     .data : { *(.data*) }

@@ -31,7 +31,7 @@ import sbhelper as sb  # noqa: E402
 MB = 0x06002800             # hook.c HARNESS: rx head, rx tail, tx head; rx ring +0x10, tx ring +0x90, pad log +0xD0,
                             # hold flags +0x150
 GAMES = {
-    "gh": dict(dir="guardian-heroes", hook_base=0x06003300, mailbox=0x06003FF8, boot=("a", "start"), save=0x002FC000),
+    "gh": dict(dir="guardian-heroes", hook_base=0x06003320, mailbox=0x06003FF8, boot=("a", "start"), save=0x002FC000),
     "mega": dict(dir="megamix", hook_base=0x06002E40, mailbox=0x06003FF8, boot=()),
     "dh": dict(dir="die-hard", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdh.py"),
     "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py", save=0x060FE000),
@@ -132,7 +132,41 @@ def wh_bot(frame, seat=1):
     return wh_bits(frame, seat)
 
 
+def gh_bits(run, seat):
+    """Guardian Heroes, every seat by run (rig/gh6.py's story timings): seat 1 takes the title (START) and STORY MODE
+    (A), seat 2 joins at player select (START, right, A), seat 1 picks (A); C through the dialogue, then both walk and
+    attack."""
+    hit = lambda at: at <= run < at + 4      # noqa: E731
+    if not seat:
+        if hit(180):
+            return 0x0800
+        if hit(330) or hit(1070):
+            return 0x0400
+    elif hit(930):
+        return 0x0800
+    elif hit(990):
+        return 0x8000
+    elif hit(1030):
+        return 0x0400
+    if run < 2270:
+        return 0
+    if run < 3770:
+        return 0x0200 if run % 30 < 2 else 0
+    d = (0x8000, 0x2000, 0x8000, 0x1000, 0x4000)[(run // 40 + seat) % 5]
+    return d | ((0x0400, 0x0100, 0x0200)[(run // 60) % 3] if run % 20 < 3 else 0)
+
+
+def gh_local(run):
+    v = gh_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def gh_bot(frame, seat=1):
+    return gh_bits(frame, seat)
+
+
 SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot)}
+SCRIPTED_ONLY = {"gh": (gh_local, gh_bot)}     # only with --scripted: the game's other runs keep the default walk
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
 DH_LOGIC = ((0x06094000, 0x060AB000), (0x060CB970, 0x060F8000))
@@ -150,7 +184,9 @@ DT_NOISE = ((0x0602EDA4, 0x0602EDAC), (0x0602EDB4, 0x0602EDB8), (0x0603C52C, 0x0
 # busy retries, GFS's work area.
 WH_LOGIC = ((0x06052000, 0x060C0000), (0x00200000, 0x00300000), (0x060FFF3C, 0x060FFF40))
 WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
-LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE)}
+# Guardian Heroes: NOTES.md's replay values: the RNG state, the step count and the globals, low RAM.
+GH_LOGIC = ((0x0601D6A0, 0x0601D6A4), (0x0601D6B8, 0x0601DFC0), (0x00200000, 0x00300000))
+LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE), "gh": (GH_LOGIC, ())}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
@@ -396,7 +432,10 @@ def main():
         bot = h.bot
         h.bot = lambda f, seat=1: a.abcs_pad if seat == 1 and a.abcs_at <= f < a.abcs_at + 240 else bot(f, seat)
     if a.scripted:
-        h.local = lambda r: dh_pad(SCRIPTS[a.game][0](r))
+        local, bot = {**SCRIPTS, **SCRIPTED_ONLY}[a.game]
+        h.local = lambda r: dh_pad(local(r))
+        if a.game in SCRIPTED_ONLY:
+            h.bot = bot
     if a.idle:
         h.bot = lambda f, seat=1: 0
     h.dump_at = set(a.dump_at)

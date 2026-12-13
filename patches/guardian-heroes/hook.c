@@ -46,7 +46,7 @@ static struct {
     unsigned char gap;                                  /* dropped frames since the last step */
     unsigned char framed;                               /* a main-loop frame completed since the last step */
     unsigned char in_vbo;
-    unsigned long rtc_seed, spurious, sent;             /* sent: runs whose pad was considered for sending */
+    unsigned long sent;                                 /* runs whose pad was considered for sending */
     const char *last_ovl;
     per_rec recs[12];
     unsigned char ports[4];
@@ -166,10 +166,8 @@ void hook_step(void)
         PAD_STEP();
         return;
     }
-    if (!G.framed) {                        /* a vblank-in latched while a stall had interrupts masked: no game frame */
-        G.spurious++;
+    if (!G.framed)                          /* a vblank-in latched while a stall had interrupts masked: no game frame */
         return;
-    }
     G.framed = 0;
     if (S.run && G.gap < 9)
         S.aux[LS_DROPS] += G.gap;
@@ -190,6 +188,7 @@ void hook_step(void)
     PAD_STEP();
     if (PER_WAIT)
         PER_WAIT--;
+    LS_SNAP();
     S.run++;
 }
 
@@ -224,10 +223,10 @@ int hook_ovl(const char *name, void *addr)
         for (p = OVL_BASE; p < OVL_CLEAR; p++)
             *p = 0;
         if (S.seats && !S.armed) {
-            for (i = 0; i < 12; i++)
+            for (i = 0; i < 12; i++) {
                 G.recs[i].size = i < S.seats ? 2 : 0;
-            for (i = 0; i < 12; i++)
                 G.recs[i].data = 0xFFFF;
+            }
             G.ports[0] = 0x10;              /* a six-player tap on port 1, nothing on port 2 */
             G.ports[1] = PLAYERS;
             G.ports[2] = 0xF0;
@@ -282,7 +281,6 @@ void hook_boot(void)
 /* In place of the boot's srand(RTC day/hour/second) at 0x06004094: every console in a session seeds alike. */
 void hook_srand(unsigned long seed)
 {
-    G.rtc_seed = seed;
     if (ls_take_seed(MAILBOX[1]))
         seed = MAILBOX[0];
     MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */

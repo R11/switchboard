@@ -2,7 +2,7 @@
 """The hook in Beetle against the helper's own feed and relay (rig/lsharness.py, one process per run).
 
   HARNESS=1 ./build.sh && GH_CUE="Guardian Heroes (USA).cue" /usr/bin/python3 -m unittest -v test_hook
-(about 2 minutes; skipped without GH_CUE or the kit)"""
+(about 6 minutes; skipped without GH_CUE or the kit)"""
 
 import os
 import sys
@@ -60,6 +60,18 @@ class Hook(unittest.TestCase):
         self.assertGreaterEqual(st["wait_ends"], st["aux"]["stalls"] * 9 // 10)
         self.assertGreaterEqual(st["waits"], st["aux"]["stalls"] * 9 // 10)
 
+
+    def test_two_consoles_play_alike_whatever_their_timing(self):
+        """Story co-op from the title (lsharness.py gh_bits), one console on time and one with CPU cache emulation off,
+        stalled 40% of fields: the game's state (GH_LOGIC) is equal at every run."""
+        a = lsharness.run("gh", self.cue, "--runs", 6000, "--scripted", "--logic")
+        b = lsharness.run("gh", self.cue, "--runs", 6000, "--scripted", "--logic", "--cache", "data_only",
+                          "--jitter", 0.4, "--window", 2, "--seed", 11)
+        self.assertGreater(b["aux"]["stalls"], 200)
+        self.assertEqual(a["logic_runs"], b["logic_runs"])
+        self.assertGreaterEqual(a["logic_runs"], 6000 - 2)
+        bad = [r for r, (x, y) in enumerate(zip(a["logic"], b["logic"])) if x != y]
+        self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
 
     def test_a_fresh_online_save_has_every_fighter(self):
         """A console with no GUARDIAN_ON, in a session and offline: the game's fresh save (0x06004B1C, mkgh.py
