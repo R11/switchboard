@@ -210,11 +210,11 @@ it (BGM_*.DA, BGM_*.ADA) move with the audio tracks. GRIP.BIN is the IP grown to
     fresh-save data, so it holds offline too and costs no hook bytes. A host with no online save shares "none"; every
     console then builds this unlocked default itself, alike (its date words are 0: the RTC copy happens after).
   - In a session every console sees one internal device holding the host's GAREGGA_ON (device 1 answers BUP_NON);
-    only the host's console writes back. The data cannot stay resident: no RAM is free for 5.4 KB all session (the IP
-    tail holds the hook, low RAM holds the logos and the option screens, the SGL buffers hold the game's own replay
-    buffers). Since the game Reads once, at boot, before anything loads into 0x002FC000, the data stays where the
+    only the host's console writes back. The data is not kept all session: the game Reads once, at boot, before
+    anything loads over 0x002FC000, and then holds the image itself at 0x060C6000. So the data stays where the
     switchboard staged it and goes after that Read; lssave.h now takes LS_SAVE_DATA / LS_SAVE_HAS_DATA for this, and
-    later Writes keep only the header (and the host's write-back).
+    later Writes keep only the header (and the host's write-back). The one session-long low RAM home (0x002FD800-
+    0x002FFFFF, 10 KB) carries the body; the 0x14FC-byte block would fit beside it if a later Read ever needs it.
   - The switchboard's save buffer and the helper's SAVE_MAX grow to carry 5,328 bytes.
 
 ### Two players
