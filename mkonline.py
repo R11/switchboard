@@ -212,11 +212,7 @@ def rename_disc(cue, stem):
 
 # Release discs left out of `all`, games.json and the feed until the reason is gone.
 UNBUILT = {"SBWC2": "LikeAGFeld's RC2 and the Redump image are not on the NAS yet",
-           "SBVF2": "its save (0x2CA8) is larger than the switchboard's buffer (0x1600): the disc says No payload",
-           "SBBATS": "the disc stops at the BIOS licence screen (rig, 2026-12-13)",
-           "SBGAREG": "the disc stops at the BIOS licence screen (rig, 2026-12-13)",
-           "SBGFORCE": "the disc stops at the BIOS licence screen (rig, 2026-12-13)",
-           "SBDDP": "the disc stops at the BIOS licence screen (rig, 2026-12-13)"}
+           "SBBATS": "the room hangs at its first lockstep frame in the VDP1 end-of-draw wait (rig, 2026-12-13)"}
 
 
 def utility_discs(out):
