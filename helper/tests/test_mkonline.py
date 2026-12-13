@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "helper"))
 import mkdisc  # noqa: E402
 import mkonline  # noqa: E402
 from mkcue import mode1_sector  # noqa: E402
@@ -248,6 +249,16 @@ class ReleaseNames(unittest.TestCase):
             self.assertTrue(0 < len(t) <= 24 and t == t.upper() and t.isascii(), t)
             self.assertIsNone(re.search(r"\b\d+P\b|XBAND", t), t)
 
+    def test_every_discs_save_fits_the_switchboard_and_the_helper(self):
+        import re
+        import sbhelper
+        m = re.search(r"g_save\[BUPRAW_DIR \+ (0x[0-9A-Fa-f]+)\]", Path(REPO, "main.c").read_text())
+        buf = int(m.group(1), 16)
+        self.assertEqual(sbhelper.SAVE_MAX, 36 + buf)
+        for disc, g in mkonline.GAMES.items():
+            if "--save" in g.args:
+                size = int(g.args[g.args.index("--save") + 1].split(":")[2], 16)
+                self.assertLessEqual(size, buf, disc)
 
     def test_every_release_disc_has_a_name_the_satiator_path_can_hold(self):
         h = Path(REPO, "satlaunch.h").read_text()

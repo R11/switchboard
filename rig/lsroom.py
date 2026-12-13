@@ -4,7 +4,7 @@
 rig/botround.py bots behind --line (rig/hookbot.py) on realsat's local matchmaker. SAT1 hosts; the game's driver plays
 every Beetle console; after --secs the --mixed seats move to --line2 for --secs2.
 
-  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]|rsg|bats|bgg|gf|ddp
+  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]|rsg|bats|bgg|gf|ddp|fv|vf2
                                  [--players 2] [--bots 5] [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60]
                                  [--secs 600] [--secs2 480] [--helper PY] [--media DIR] [--bup1 FILE --bup2 FILE ...]
   /usr/bin/python3 rig/lsroom.py report OUT [--sid SID]
@@ -62,6 +62,8 @@ GAMES = {
     "bomb-save": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
     "bomb-save-full": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
     "rsg": dict(disc="SBRSG", title="RADIANT SILVERGUN", hook="radiant-silvergun", bots="idle"),
+    "fv": dict(disc="SBFV", title="FIGHTING VIPERS", hook="fighting-vipers", bots="idle"),
+    "vf2": dict(disc="SBVF2", title="VIRTUA FIGHTER 2", hook="virtua-fighter-2", bots="idle"),
 }
 # Bomberman, by SAT1's hook run: Normal Game's 2 PLAYER GAME (P2 is SAT2), or bomb10.py's menus to a Wide battle
 BOMB_STORY = [("START", 200, "gamemode"), ("A", 200, "modes"), ("A", 200, "players"), ("DOWN", 30), ("A", 700, "stage")]
@@ -187,7 +189,7 @@ def drive(out, a, g, stop):
         t = threading.Thread(target=bomb_play, args=(out, a, g, [Ctl(p) for p in ports], stop), daemon=True)
         t.start()
         ts.append(t)
-    elif a.game in ("dt", "wh", "dh", "bats", "bgg", "gf", "ddp"):
+    elif a.game in ("dt", "wh", "dh", "bats", "bgg", "gf", "ddp", "fv", "vf2"):
         ctls = [Ctl(p) for p in ports]
 
         class A:
