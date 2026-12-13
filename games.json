@@ -263,6 +263,22 @@
       "track01_md5_aether": "c6d00853b16a8d2abc782f7ac624cbd4"
     },
     {
+      "disc": "SBVF2",
+      "match_id": "6D6A0788",
+      "name": "Virtua Fighter 2 (Aether)",
+      "disc_title": "VIRTUA FIGHTER 2",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Virtua Fighter 2 (USA) (RE), Redump",
+        "track01_md5": "59931fdb3d121315268ca2a6348ad8d6"
+      },
+      "track01_md5": "a4f7ef860329f9f92a0f30828214a859",
+      "track01_md5_aether": "20dc19af23a62ab622c6673f646174c1"
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",

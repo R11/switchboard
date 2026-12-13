@@ -151,7 +151,7 @@ class Save(unittest.TestCase):
         self.assertLessEqual(at, 0x060C8000)                                  # the boot's probe Read buffer
 
     def test_mkonline_pins_the_match_id(self):
-        self.assertEqual(MATCH_IDS["SBVF2"], "2635DF6F")
+        self.assertEqual(MATCH_IDS["SBVF2"], "6D6A0788")
         self.assertIsNone(GAMES["SBVF2"].ref)
         self.assertTrue(GAMES["SBVF2"].retail)
 

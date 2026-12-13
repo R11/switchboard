@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """One console's lockstep session in Beetle, in process, for the 2-byte-pad hooks (Guardian Heroes, Fighters Megamix,
-Die Hard Arcade, Death Tank Zwei, Winter Heat, Fighting Vipers):
+Die Hard Arcade, Death Tank Zwei, Winter Heat, Fighting Vipers, Virtua Fighter 2):
 a --plain disc built with the HARNESS=1 hook (a RAM mailbox at 0x06002800 in place of the UART), the helper's own host
 relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); the other
 seats are bots (Death Tank: --seats, 2-7).
 
-  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|fv PLAIN.cue OUT [--delay 6] [--runs 3000]
+  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|fv|vf2 PLAIN.cue OUT [--delay 6] [--runs 3000]
                                                                   [--jitter 0.2] [--window 2] [--rare] [--save FILE]
 
 --jitter: the fraction of fields the Saturn is sent nothing; --window: the helper's queue for it (a small one makes it
@@ -38,6 +38,8 @@ GAMES = {
     "wh": dict(dir="winter-heat", hook_base=0x06003640, mailbox=0x06003FF8, boot=(), mk="mkwh.py", mb=0x06003E00,
                save=0x002FC000),
     "fv": dict(dir="fighting-vipers", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkfv.py", save=0x002FC000),
+    "vf2": dict(dir="virtua-fighter-2", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkvf2.py",
+                save=0x002FC000),
 }
 
 

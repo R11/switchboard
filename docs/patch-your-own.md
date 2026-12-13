@@ -15,7 +15,7 @@ It never changes your images. The patcher is pure Python 3 (3.7 or newer) and ne
   - `patches/<game>/build.sh` makes each `patches/<game>/build/hook.bin`.
 
   A prebuilt kit has these in `bin/` instead. The patcher uses `bin/` when that folder exists.
-- **For the seven lockstep discs only (SBBOMB, SBGH, SBMEGA, SBDHL, SBTANK, SBWH4, SBFV)**: Sega's XBAND library files,
+- **For the eight lockstep discs only (SBBOMB, SBGH, SBMEGA, SBDHL, SBTANK, SBWH4, SBFV, SBVF2)**: Sega's XBAND library files,
   from Sega's NetLink/XBAND "H2H" developer library. They are Sega's, so they are not in this repo. Put them in
   `lib/`, which git ignores, or pass `--lib DIR` or set `SB_XBAND_LIB`. Copying them off an XBAND game disc does
   not work: most of them differ from disc to disc. The tested files are:

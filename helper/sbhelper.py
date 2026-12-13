@@ -292,7 +292,7 @@ LS_HELD_UP_S = 1.0          # a tick this long after the last: this process was 
 LS_QUIET_WAIT_S = 6.0       # ... unless its last packet said it waits for a bundle (it repeats that only every ~2 s)
 LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
 TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE 2P", "DEATH TANK ZWEI",   # title waits for START
-               "WINTER HEAT 4P", "FIGHTING VIPERS")
+               "WINTER HEAT 4P", "FIGHTING VIPERS", "VIRTUA FIGHTER 2")
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
 LS_RESEND_S = 0.05
 LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for was lost, not in flight
@@ -383,7 +383,7 @@ K_RELAY, K_LOCKSTEP = 1, 2
 ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
               ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE 2P", 2, K_LOCKSTEP, 2, 6),
               ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6),
-              ("FIGHTING VIPERS", 2, K_LOCKSTEP, 2, 6),
+              ("FIGHTING VIPERS", 2, K_LOCKSTEP, 2, 6), ("VIRTUA FIGHTER 2", 2, K_LOCKSTEP, 2, 6),
               ("KERIOTOSSE 4P", 4, K_LOCKSTEP, 2, 6),  # Aether's 4-seat lockstep disc; plain KERIOTOSSE is the relay one
               ("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT, 6),   # Aether's: a transport slot, not a pad (the relay
                                                                     # disc WARCRAFT II XBAND takes the default)
@@ -396,7 +396,7 @@ ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}     # its ~2 minute intro movie play
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
                  0xFE60B651: "DIE HARD ARCADE 2P", 0xF3088D4F: "DEATH TANK ZWEI", 0x5AD43FB7: "WINTER HEAT 4P",
-                 0x0C542E8C: "FIGHTING VIPERS"}
+                 0x0C542E8C: "FIGHTING VIPERS", 0x6D6A0788: "VIRTUA FIGHTER 2"}
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20

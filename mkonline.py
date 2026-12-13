@@ -132,7 +132,7 @@ GAMES = {
 # The lockstep discs' published match ids (games.json, sbhelper.py ROOM_GAME_IDS): mkdisc.py's default is a CRC over the
 # game's files, hooks included, so a hook rebuild would move the id. Change one only when the lockstep wire changes.
 MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SBDHL": "FE60B651", "SBTANK": "F3088D4F",
-             "SBWH4": "5AD43FB7", "SBFV": "0C542E8C", "SBVF2": "2635DF6F"}
+             "SBWH4": "5AD43FB7", "SBFV": "0C542E8C", "SBVF2": "6D6A0788"}
 
 
 def md5(path):

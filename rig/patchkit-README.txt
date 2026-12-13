@@ -27,6 +27,7 @@ version, because a different version would make a disc that does not work online
   SBTANK    Duke Nukem 3D (USA) (Death Tank Zwei)             653f4d65c053e2f5b44ab1bd09ceb69a
   SBWH4     Winter Heat (USA), retail                         3a10f37b8fec880a0981868242809b28
   SBFV      Fighting Vipers (USA) (6S)    [Redump]            34aa336b0a11b0b29c54ef4e9573c814
+  SBVF2     Virtua Fighter 2 (USA) (RE)   [Redump]            59931fdb3d121315268ca2a6348ad8d6
 
   These four need the XBAND build of the game, not the plain retail disc: an image that already
   has the XBAND online patch from the XBAND game patch releases. The plain retail images will
@@ -56,8 +57,8 @@ version, because a different version would make a disc that does not work online
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
-The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL), Death Tank (SBTANK), Winter Heat (SBWH4) and
-Fighting Vipers (SBFV) steps also check the game's main program file inside the image, so a wrong image stops there too. SBTANK
+The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL), Death Tank (SBTANK), Winter Heat (SBWH4),
+Fighting Vipers (SBFV) and Virtua Fighter 2 (SBVF2) steps also check the game's main program file inside the image, so a wrong image stops there too. SBTANK
 is Death Tank Zwei, the bonus game on Duke Nukem 3D: its disc holds only Death Tank's files and Duke's
 music tracks. SBWH4 is Winter Heat for up to four consoles.
 
