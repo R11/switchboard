@@ -1,0 +1,119 @@
+# The Legend of Oasis (USA): the game's own two-player mode, online
+
+Disc: Legend of Oasis, The (USA) MK-81302 V1.002 (Redump, Track 01 81,986,016 bytes, md5
+eb0ba70a984d74fceec62f35b26e999d, one audio track: the CD-player warning). 0TH2.BIN (the first read, 535,552 bytes at
+0x06004000) md5 f66eed9285d076cc3828bd8c35085510; TH2.LOW (149,504 bytes, loaded at 0x002DA000) md5
+a22cec4fc309d67d6c5fbea2a7874e72. Display name "The Legend of Oasis (Aether)", disc SBOASIS, title THE LEGEND OF OASIS,
+two lockstep seats, 2-byte pads. Not in games.json or Aether's feed yet (mkonline.py `retail=False`).
+
+Verdict: built; host tests and the offline boot only. No session has run (no rig, no MiSTer, no Saturn).
+
+## The mode
+
+The game has a hidden co-op: in play, Z opens the menu and L+X there spawns a second Leon driven by pad 2; L+X again
+removes him (community-documented; the check is TH2.LOW 0x002E3474: P1 holds exactly L+X with one of them new). Online
+seat 1 is P1 (Leon, the host) and seat 2 the clone. The clone is permanent: the toggle is blocked (0x002E347C `bf` ->
+`bra`, online only) and the hook spawns him (0x06009BAC, the toggle's own call) whenever his slot (0x06088E44) is
+empty in play. Measured in Mednafen before the build: one HP bar for both (the clone's 0x06088EB6 is a copy of P1's
+0x06088DA2), a Game Over removes the clone and soft-resets to the title, only P1 talks, saves and opens menus, the
+camera follows P1, a save never holds the clone.
+
+## Build
+
+```sh
+SB_BUILD_IMAGE=switchboard-build:latest ./build.sh                    # build/hook.bin
+/usr/bin/python3 -m unittest -v test_oasis && /usr/bin/python3 prove_fail.py     # host cc
+OASIS_CUE="SRC.cue" OASIS_DISC="OUT/online/SBOASIS/SBOASIS.cue" /usr/bin/python3 -m unittest -v test_oasis
+/usr/bin/python3 -I mkoasis.py "SRC.cue" OUT --name SBOASIS --lib DIR   # Sega's H2H layout + hook, untouched audio
+/usr/bin/python3 -I ../../mkdisc.py OUT/SBOASIS.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
+    --save OASIS2ONSV0:002FF000:2B8 --zero-unread
+```
+
+mkonline.py SBOASIS does the last two (the title comes from GAMEINFO.BIN until the merge adds TITLES).
+`mkoasis.py --plain` keeps the stock boot and layout with OASIP.BIN as the system IP (IP size 0x2000): an offline
+probe disc.
+
+## The disc
+
+Root: `0` (LOADER.BIN, the BIOS's first read), OASIS/, the 35 retail files in their stock order, then FLD_KNL.BIN,
+OASINFO/, OASIP.BIN, XBAND/, XBMAP.BIN. The game's GFS reads the root (no reader of the BIOS boot directory
+0x06000CCC in 0TH2) into a table of 40 records (GFS_Init at 0x0600A0E4, `mov #40` at 0x0600A102), so its files sit
+in records 4-38; it opens every file by name ("TH2.LOW" at 0x06081C3C). OASIS/ is the retail root's own sector with
+the same records (0TH2.BIN first, for FLD_KNL). CDDA1 names the audio track and moves with Track 01's new length
+(36116). The last two retail sectors (the run-out before the audio track) give way to the new files. The boot IP
+boots every region (JTUBKAEL, as mkker4.py's).
+
+## The hook
+
+OASIP.BIN tail 0x06003000-0x06003FAC (4012 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
+0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 7bc382f7c1251a584a56da90cc990e59 gives match id
+**E4225CD8** and, with switchboard.bin 22b38a563e2e172fb14374cb24f4bdbb (main 982e3e8), Track 01 md5
+702344785c9fcab52191e828e510baaa (35,966 sectors; the same from two builds). Both move with any hook or switchboard
+build.
+
+
+- **Boot** (IP+0xEE8, the AIP's jmp to 0TH2.BIN): zeroes its bss, takes START's seed and the session seed. In a session
+  it moves the host's save from the stage 0x002FF000 into the IP's dead security code 0x06002100 (no save block: an
+  empty one, so no console reads its own), zeroes HWRAM 0x06086C00-0x06100000 and all of LWRAM (but the 1 KB under
+  the stack), arms the line, patches 0TH2.BIN's poll loops and sets the TRAPA #0x30 vector (VBR+0xC0, the BIOS's
+  default handler in every state measured).
+- **Steps.** In a session the records P1 0x06096A48 / P2 0x06096A52 change only at a step, written by the game's own
+  pad step 0x06004CF8 from a table the hook fills (seat k = entry k, active-low SMPC bytes, A+B+C+Start never all
+  four), so presses, histories and hold counts are the game's. Two kinds of step:
+  - at the vblank-in that commits a finished frame (the frame flag 0x0609653C > 0): every frame loop that uses the
+    flag (the field, the title, the TH2.LOW menus) is parked in its wait then. The clone's spawn and the attract
+    movie's end (its skip flag 0x002FDF24 while its callback 0x002EA0E8 is set; the movie is CD-timed) happen here;
+  - in the main context, at the poll loops that wait without the flag: TRAPA in place of the loop's load, online only
+    (oasis_logic.h `os_low`, `os_krnl`). A spin on a record (10 in TH2.LOW, 8 in 0TH2.BIN) and a vblank-counter wait
+    (4 + 4) each step once after the next vblank, then do the load. Among them the Z menu (0x002E33A4): its entry spin
+    0x002E33C6, its frame wait 0x002E3532, its exit spin 0x002E3562. The two disc-error screens (0x002E21E2,
+    0x002E231C) return to Aether. Loops that also use the frame flag keep their stock vblank wait (no second step).
+  The vblank-out reads only this console's pad (the first connected entry), presses kept to the next step.
+- **RNG**: srand's literal (0x06004374) points at hook_srand, which seeds the session's seed on every console (the
+  game's 0x12345678 offline) and re-applies TH2.LOW's patches: it runs right after each TH2.LOW load (the boot and the
+  soft reset after a Game Over).
+- **Saves** (patches/common/lssave.h): TH2.LOW's names become OASIS2ONSV0-2 and OASIS2ONSYS; its 7 BUP table words and
+  its BUP_Init word point at the hook. In a session the game sees one internal device: OASIS2ONSV0 (slot 0) is the
+  host's shared save (every console loads it, only the host's backup RAM takes the writes); slots 1-2 and the config
+  are never found and their writes are dropped, but the host's own backup RAM takes a config write. Offline: the
+  BIOS's own calls, the online names.
+- **Leave**: A+B+C+Start on this console's pad in one field (lsnet LEAD 0x80); a lost call resets (LS_DROP_RESETS),
+  back to Aether through its guard when it is there.
+- **Offline** (no START seed): the stock pad step, vblank-in and seed, no RAM patch, no trap vector.
+
+## Gates (measured before the build, Mednafen 1.32.1 and static; scratch FINDINGS.md / GATES.md)
+
+Clock 320 in every state (no 352 mode, no SYS_CHGSYSCK needed on the return). First lockstep run at the boot's first
+frame flag (0x060042BA), a few seconds after the licence screen: well under LS_NO_SHOW_S. No CDDA in play; music is
+sequenced; the attract movie streams the drive (ended online at once). Nothing in the 10 code images points into
+Aether's stub or guard, nothing writes 0x0600026C; the lid and fatal file errors reach SYS_EXECDMP by themselves.
+Delay: the room's (not measured).
+
+## Tests
+
+- Host (`test_oasis`, 35 with the disc): the START seed, the local pad, the table entries against the game's own
+  decoder (0x06004086), seat 1 -> P1 and seat 2 -> P2 at the run that carried them, the leave, the spawn rule, the
+  session seed, the movie, the patch tables (Z menu stepped, toggle a `bra`, stock-or-nothing), the trap's load, the
+  save routes, the boot's zero ranges, the check word; source rules (offline untouched, seed, frame-flag step, spawn
+  only there, the trap's vblank then step, records through the game's step, this console's pad only, lsnet knobs);
+  every table word against the retail files (stock value, a poll loop); the built disc.
+- `prove_fail.py`: 50 mutations, 0 survived.
+- Mednafen 1.32.1 (ss.cart none, per-run override config): the --plain disc boots to the title, NEW GAME, the opening
+  dialogue, the house; Z then L+X spawns the clone and pad 2 moves him (offline untouched: no trap, no vector, stock
+  words). The release disc boots the LOADER into the switchboard ("No helper answered").
+- Not yet: the rig, MiSTer, two Saturns; a session; save + CONTINUE; a cutscene; a boss; chapters 2-4; the ending
+  (SET07.BIN replaces 0TH2.BIN: its loops are unpatched).
+
+## Open risks
+
+- The step sites are a static census (every tight loop polling a record or the vblank counter in 0TH2.BIN and
+  TH2.LOW; none in SET00-07). A loop that polls through a call would never see a record change online (a hang on
+  every console alike).
+- 51 readers of the vblank counter 0x06096530: a counter read in game logic (0x06006E80 times a text blink) is
+  per-console.
+- The per-vblank callbacks (0x06093204) are not audited for RNG draws.
+- The spawn runs between frames in the vblank-in, not inside the Z menu as the toggle does.
+- A step's wait in the vblank-in masks every interrupt, as Guardian Heroes' does.
+- No keepalive (as Guardian Heroes): a CD load inside a frame (room changes) is silence on the line.
+- The Game Over restart was followed in Mednafen offline only; the hook assumes it re-runs the boot's init (TH2.LOW
+  load, srand) inside the game, as the SEGA/ANCIENT logos suggest, and not a console reset.

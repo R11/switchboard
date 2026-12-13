@@ -12,7 +12,8 @@ import unittest
 PATCHES = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GAMES = ("winter-heat", "bomberman", "die-hard", "guardian-heroes", "megamix", "death-tank", "keriotosse",
          "radiant-silvergun", "guardian-force",
-         "fighting-vipers", "virtua-fighter-2", "three-dirty-dwarves")
+         "fighting-vipers", "virtua-fighter-2", "three-dirty-dwarves",
+         "legend-of-oasis")
 AETHER = ((0x06002800, 0x06002D48), (0x060003C0, 0x06000400))
 REGIONS = (("_hook_start", "_hook_end"), ("_bss_start", "_bss_end"), ("_text2", "_text2_end"), ("_tail", "_tail_end"))
 

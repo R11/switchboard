@@ -143,6 +143,9 @@ GAMES = {
     "SBTDD3": Game(DISPLAY_NAMES["SBTDD3"], "Three Dirty Dwarves (USA), Redump",
                    "14aad12cee42a5d1119cf3c8560e7d3a", ("three-dirty-dwarves/mk3dd.py", "tdd3", ["--lib", "{lib}"]),
                    SB + ["--mailbox", "060FC0FC", "--save", "3DWARVES_ON:060FC000:10"], None),
+    "SBOASIS": Game(DISPLAY_NAMES["SBOASIS"], "Legend of Oasis, The (USA), Redump",
+                    "eb0ba70a984d74fceec62f35b26e999d", ("legend-of-oasis/mkoasis.py", "oasis", ["--lib", "{lib}"]),
+                    SB + ["--mailbox", "06003FFC", "--save", "OASIS2ONSV0:002FF000:2B8"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
@@ -160,7 +163,7 @@ MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SB
              "SBBATS": "402C9A54", "SBGAREG": "3E7A892F", "SBGFORCE": "0630E1E1",
              "SBDDP": "A278D664",
              "SBFV": "0C542E8C", "SBVF2": "6D6A0788", "SBRSG": "D9B290D9", "SBFPS": "427EBFAF",
-             "SBTDD3": "9CC23CB8"}
+             "SBTDD3": "9CC23CB8", "SBOASIS": "E4225CD8"}
 
 # The title players see on the Saturn and in the helper's lists, which the helper also matches the game on
 # (sbhelper.py ROOM_GAMES): the plain retail title, at most 24 characters (TITLE_MAX); mkdisc.py --title.
@@ -171,7 +174,8 @@ TITLES = {"SBVON": "VIRTUAL-ON", "SBDAY": "DAYTONA USA CE", "SBPB3": "PUZZLE BOB
           "SBDHL": "DIE HARD ARCADE", "SBTANK": "DEATH TANK ZWEI", "SBWH4": "WINTER HEAT", "SBKER4": "KERIOTOSSE",
           "SBWC2": "WARCRAFT II", "SBRSG": "RADIANT SILVERGUN", "SBBATS": "BATSUGUN", "SBGAREG": "BATTLE GAREGGA",
           "SBGFORCE": "GUARDIAN FORCE", "SBDDP": "DODONPACHI", "SBFV": "FIGHTING VIPERS", "SBVF2": "VIRTUA FIGHTER 2",
-          "SBFPS": "FIRE PRO WRESTLING S", "SBTDD3": "THREE DIRTY DWARVES"}
+          "SBFPS": "FIRE PRO WRESTLING S", "SBTDD3": "THREE DIRTY DWARVES",
+          "SBOASIS": "THE LEGEND OF OASIS"}
 
 
 def disc_name(disc):
@@ -212,7 +216,8 @@ def rename_disc(cue, stem):
 
 # Release discs left out of `all`, games.json and the feed until the reason is gone.
 UNBUILT = {"SBWC2": "LikeAGFeld's RC2 and the Redump image are not on the NAS yet",
-           "SBBATS": "the room hangs at its first lockstep frame in the VDP1 end-of-draw wait (rig, 2026-12-13)"}
+           "SBBATS": "the room hangs at its first lockstep frame in the VDP1 end-of-draw wait (rig, 2026-12-13)",
+           "SBOASIS": "the room stops at run 483 on the intro's \"And now\" text, both consoles (rig, 2026-12-13)"}
 
 
 def utility_discs(out):
