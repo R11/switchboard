@@ -39,10 +39,12 @@ cd ../common/tests && FPS_T1=".../(Track 1).bin" python3 -m unittest -v test_vcd
 ## The hook
 
 `hook.c` over `lsnet.h`: `LS_SEATS 6`, `LS_PADW 2` (the game keeps the full 16-bit SMPC word; its X/Y/Z/L/R readers were
-not audited, so the whole word goes), `LS_TX_MASKED`, `LS_KEEPALIVE`, `LS_DROP_RESETS`, `LS_READ2` (ls_vbl.h needs it;
-the hook's vblank-in reads the FIFO itself), `-mhitachi`. Pure logic in `fps_logic.h`, tested on the host.
+not audited, so the whole word goes: a choice, not a measurement), `LS_TX_MASKED`, `LS_KEEPALIVE`, `LS_DROP_RESETS`,
+`LS_READ2` (ls_vbl.h needs it; the hook's vblank-in reads the FIFO and sends keepalives itself, as one masked step,
+so it claims no READ2 capability), `-mhitachi`. `HARNESS=1` builds with the rig's mailbox in the monitor's bss.
+Pure logic in `fps_logic.h`, tested on the host.
 
-- **Home** (R11 agreed, #20 2026-12-13): code and data in FPSIP.BIN's tail 0x06002E40-0x06003FF7 (3,020 of 4,536 bytes;
+- **Home** (R11 agreed, #20 2026-12-13): code and data in FPSIP.BIN's tail 0x06002E40-0x06003FF7 (3,076 of 4,536 bytes;
   the IP's own bytes end at 0x06002E2F, its 0x20 padding there is not data), mailbox 0x06003FF8/0x06003FFC; bss in
   1ST.BIN's unused match monitor 0x06016398-0x06016E7F (560 of 2,792 bytes; 0 references in 1ST/2ND/3RD, canary clean
   in two Mednafen runs, ledger). Aether's guard 0x060003C0 and IGR stub 0x06002800-0x06002D47 are untouched.
@@ -53,7 +55,11 @@ the hook's vblank-in reads the FIFO itself), `-mhitachi`. Pure logic in `fps_log
   (2ND 0x06088240 seeds rand from the first two); the game's own A+B+C+START restart off (0x06004558 `tst r2,r2` ->
   `sett`: the bt/s skips the whole block); the vblank-in chained (the FIFO read and keepalives while the game loads);
   the game's own no-save device, 0x060682E4 = 16, in place of BUP_Init: no backup RAM online (its writers return 16,
-  its loader only clears the RAM images). Without a seed: the stock BUP call, nothing else changes.
+  its loader only clears the RAM images). Without a seed: the stock BUP call, nothing else changes. Denominator: the
+  BUP boot 0x0601A9B8 has one loader (0x06024DE0), the device choice 0x0601AAAC (the writer of 0x060682E4) one
+  (0x0601A9C2, inside it) and its create path 0x0601AD38 one (0x0601AB0C, inside 0x0601AAAC), in 1ST/2ND/3RD; 2ND/3RD's
+  17 loads of 0x060682E4 have no store within the four instructions after them (not traced further). The per-get
+  arms too if a pad step ever runs first, so the first per-get the game sees in a session is the tap.
 - **Step** (`hook_getper`, 1ST literal 0x06005844 in place of SBL's per-get 0x0602DB24, its only loader): the pad step
   0x060055F8 runs once per game frame in the vblank-out. SBL's per-get still runs (it drives the next INTBACK); this
   console's first pad (port 1's connectors, then port 2's) goes up; the run's bundle comes back as a six-player tap on
@@ -88,11 +94,11 @@ return-to-frontend §5a); region and delay not measured (the room's default dela
 
 ## Evidence (2026-12-13)
 
-- `test_vcdiff.py` 26 tests (1 needs `FPS_T1`), `test_fps.py` 8, `prove_fail.py` 27 mutations / 0 survived,
+- `test_vcdiff.py` 26 tests (1 needs `FPS_T1`), `test_fps.py` 8, `prove_fail.py` 28 mutations / 0 survived,
   `test_mkfps.py` 12 (7 need `FPS_CUE`): all pass with the user's image.
 - `mkonline.py SBFPS` from the user's one-.bin image and from the Redump split of it: the same Track 01, md5
-  `a6d8500553c31bb6e561570b71a80ddf` with switchboard.bin `0fae1a11` (another switchboard build gives another Track 01);
-  hook.bin md5 `28dae43c153c9a6cc3906fc8e02e632e`, match id **C1054D45** (read off the disc; it moves with any hook
+  `1145594120b7566bb8cdf5369c0e58b9` with switchboard.bin `0fae1a11` (another switchboard build gives another Track 01);
+  hook.bin md5 `0002c6dc7cb29476d067249534304d78`, match id **FBFD2242** (read off the disc; it moves with any hook
   build until it is pinned in `MATCH_IDS`). The helper's `game_seats` gives 6 seats, lockstep, 2-byte pads.
 - Mednafen 1.32.1 (`ss.cart none`, per-run override config, scratch saves), offline, no seed, `--plain` with the hook:
   boots through `hook_boot` and the hooked per-get and BUP call, plays the intros to the title, the title stays 150 s

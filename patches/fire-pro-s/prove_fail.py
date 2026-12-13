@@ -37,6 +37,7 @@ MUTATIONS = [
 # (source rule, old text in hook.c, new text)
 SOURCE_MUTATIONS = [
     ("stock_path", "    if (!S.armed)\n        return ret;\n    in_step", "    in_step"),            # stock path touched
+    ("arms_first", "    if (S.seats && !S.armed)                /* a pad", "    if (0)                /* a pad"),
     ("fake_out", "    *ports = G.ports;\n", ""),
     ("step_waits_masked", "    sr = ls_mask_irq();\n    ls_next();", "    sr = 0;\n    ls_next();"),
     ("restart_off", "        W16(ABCS_TST) = 0x0018;\n", ""),                                      # restart left on

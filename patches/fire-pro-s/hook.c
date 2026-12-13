@@ -24,7 +24,11 @@
 #define LS_TX_MASKED
 #define LS_KEEPALIVE
 #define LS_DROP_RESETS
-#define LS_READ2
+#define LS_READ2                        /* ls_vbl.h's; the vblank-in reads the FIFO itself (ls_vbl_core) */
+#ifdef HARNESS
+volatile unsigned char mb[0xD0] __attribute__((aligned(4)));    /* rig/lsharness.py's mailbox, in the monitor's bss */
+#define LS_MB    ((unsigned long)mb | 0x20000000)
+#endif
 #include "lsnet.h"
 #include "ls_vbl.h"
 
@@ -97,6 +101,8 @@ int hook_getper(unsigned char **recs, unsigned char **ports)
     int i;
     int ret = SBL_GETPER(recs, ports);
 
+    if (S.seats && !S.armed)                /* a pad step before the BUP call: the first one the game sees is the tap */
+        arm();
     if (!S.armed)
         return ret;
     in_step = 1;

@@ -137,7 +137,9 @@ def body(src, head):
 
 # hook.c's own rules, read from its source (name, what must hold); prove_fail breaks each.
 SOURCE_RULES = {
-    "stock_path": lambda s: "int ret = SBL_GETPER(recs, ports);\n\n    if (!S.armed)\n        return ret;" in
+    "stock_path": lambda s: "    if (!S.armed)\n        return ret;\n    in_step = 1;" in
+                            body(s, "int hook_getper(unsigned char **recs, unsigned char **ports)"),
+    "arms_first": lambda s: "int ret = SBL_GETPER(recs, ports);\n\n    if (S.seats && !S.armed)" in
                             body(s, "int hook_getper(unsigned char **recs, unsigned char **ports)"),
     "fake_out": lambda s: "*recs = G.recs;\n    *ports = G.ports;" in
                           body(s, "int hook_getper(unsigned char **recs, unsigned char **ports)"),
