@@ -169,9 +169,10 @@ for the RAM it clears.
 ## Determinism risks, ranked
 
 1. **Background reads polled per frame** (0x0600A734/0x0600A7DC in every STG file, GAME.BIN, TITLE, RANK). The step
-   that sees "done" follows each console's CD, and stage objects change state on it. Fix: in a session, 0x0600A734
-   runs the read to completion (loop NwExecOne/NwGetStat as 0x0600A650 does), so the first poll returns done
-   everywhere. GH did the same for its background read.
+   that sees "done" follows each console's CD, and stage objects change state on it. Fix as built: in a session the
+   poll's first NwGetStat (literal 0x0600A850) runs NwExecOne until the read is idle, so the first poll returns done
+   everywhere. Finishing the read inside 0x0600A734 instead (the first try) hung Stage 2's entry: STG02's init starts
+   a 431 KB read to 0x00259A88 and then runs its setup (0x06062AF0) in the same step, expecting the read in flight.
 2. **Elapsed fields 0x0601D559.** One reader in GAME.BIN, 0x060469F4: under a state test, an object's
    0x58 accumulator gets `delta * rate` instead of 0x10000. The delta follows slowdown and load time. Fix: pin it
    to 1 at the step. The object was not identified.
@@ -198,8 +199,13 @@ Not seen: no RTC read and no SMPC area-code branch. The only SMPC command the ga
 ## Status
 
 - Done: the loading route, the step-only hook (pad read 0x06009EA8 from the bundle, elapsed fields pinned, background
-  reads completed at start, the attract movie skipped, slAtan(0, 0)), RAM a cold boot leaves zero cleared at boot,
-  the online save name RADIANT_ON (mkrsg.py renames 0BIOS's).
+  reads finished at their first poll, the attract movie skipped, slAtan(0, 0)), RAM a cold boot leaves zero cleared
+  at boot, the online save name RADIANT_ON (mkrsg.py renames 0BIOS's), mkonline's SBRSG (match id D9B290D9, not in a
+  release) and the helper's RADIANT SILVERGUN.
+- Saves, for the next step: 0BIOS calls the BIOS's BUP table (*0x06000354) directly, Write (+16) at 0x0600B478
+  with device byte 0x06041938, the BupDir built on the stack and data 0x06041940, 0x74C bytes (datasize at
+  0x0600B458); Verify (+32) with the name, SetDate (+40) at 0x0600AE0E. No hook home is free for a 0x790-byte SAV1
+  block yet (the IP's security code has 1224 bytes left after the bss).
 - Not done: the host's save in RAM for everyone (lssave.h), a default with everything unlocked, the key config and
   options from the host's save (until then two consoles with different saves can desync), the two-console room rig
   (rig/lsroom.py has no `rsg` driver), the switchboard's registration (mkonline, games.json, the helper's ROOM_GAMES),

@@ -13,8 +13,7 @@
 #define PAD_READ   0x06009EA8                       /* the game's only pad read, once per loop pass */
 #define PAD_LIT    0x06009F38                       /* its pointer to SGL's Smpc_Peripheral */
 #define SGL_PER    0x06003C40
-#define NWF_LIT    0x0600A7D8                       /* GFS_NwFread in the background read 0x0600A734 */
-#define NW_FREAD   ((int (*)(void *, int, void *, int))0x0600EAD8)
+#define POLL_LIT   0x0600A850                       /* GFS_NwGetStat in the background read's poll 0x0600A7DC */
 #define NW_EXEC    ((int (*)(void *))0x0600EDAC)
 #define NW_STAT    ((void (*)(void *, int *, int *))0x0600ED00)
 #define DELTA      0x0601D559                       /* fields since the last pass, set before the pad read */
@@ -129,19 +128,16 @@ void hook_pad(void)
     S.run++;
 }
 
-/* In place of the background read's GFS_NwFread: in a session the read completes here, as the blocking loader's does,
-   so the first poll says done on every console. */
-int hook_nwfread(void *h, int sectors, void *buf, int bytes)
+/* In place of the background read's first GFS_NwGetStat in its poll: in a session the read finishes here, so the first
+   poll says done on every console. Finishing it at the start instead hangs Stage 2's entry. */
+void hook_pollstat(void *h, int *mode, int *got)
 {
-    int ret = NW_FREAD(h, sectors, buf, bytes), mode, got;
-
-    if (S.seats) {
-        do {
-            NW_EXEC(h);
-            NW_STAT(h, &mode, &got);
-        } while (mode != 0 && !(mode == 1 && got >= bytes));
+    for (;;) {
+        NW_STAT(h, mode, got);
+        if (!S.seats || *mode == 0)
+            return;
+        NW_EXEC(h);
     }
-    return ret;
 }
 
 extern unsigned long bss_start[], bss_end[], hook_end[];
@@ -171,7 +167,7 @@ void __attribute__((section(".text.hook_boot"))) hook_boot(void)
         L(PAD_READ) = 0xD001402B;           /* mov.l @(4,pc),r0; jmp @r0; nop; nop; .long hook_pad */
         L(PAD_READ + 4) = 0x00090009;
         L(PAD_READ + 8) = (unsigned long)hook_pad;
-        L(NWF_LIT) = (unsigned long)hook_nwfread;
+        L(POLL_LIT) = (unsigned long)hook_pollstat;
         W(STATE2) = 0x0058;                 /* the attract movie's case -> its tail: back to GAME.BIN's title */
     }
     zero(hook_end, (unsigned long *)0x060FFC00, sp);
