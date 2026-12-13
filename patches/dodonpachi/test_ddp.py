@@ -132,7 +132,8 @@ def plan():
 
     rows, prev, data = [], bytes(4), b""
     for f in range(200):
-        pads = [rng.choice([0, 0xFFFF, 0xFFFE, rng.randrange(0x10000) & 0xFFF8]) for _ in range(2)]
+        pads = [rng.choice([0, 0xFFFF, 0xFFFE, rng.randrange(0x10000) & 0xFFF8, rng.randrange(0xFFFE) | 1])
+                for _ in range(2)]
         row = sb.ls_row(pads, W)
         data += sb.ls_down(f, prev, row, W) if row != prev or not f else sb.ls_span(f, 1)
         prev = row
