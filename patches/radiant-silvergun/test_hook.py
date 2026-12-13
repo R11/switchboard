@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Radiant Silvergun's session save in Beetle (rig/lsharness.py, one process per run). Written, not yet run.
+"""Radiant Silvergun's session save in Beetle (rig/lsharness.py, one process per run).
 
   HARNESS=1 ./build.sh && RSG_CUE="Radiant Silvergun (Japan).cue" /usr/bin/python3 -m unittest -v test_hook
 (skipped without RSG_CUE, the kit or the harness build)."""
@@ -134,7 +134,9 @@ class Save(unittest.TestCase):
                           "--save", Path(b_dir, "host.sav"), "--bup", Path(b_dir, "bup.bin"), "--cache", "data_only",
                           "--jitter", 0.4, "--window", 2, "--seed", 11, out=b_dir)
         self.assertGreaterEqual(min(a["logic_runs"], b["logic_runs"]), runs - 2)
-        bad = [r for r, (x, y) in enumerate(zip(a["logic"], b["logic"])) if x != y]
+        a, b = (dict(zip(x["logic_at"], x["logic"])) for x in (a, b))       # by run: the first held run is each one's own
+        bad = [r for r in sorted(set(a) & set(b)) if a[r] != b[r]]
+        self.assertGreaterEqual(len(set(a) & set(b)), runs - 2)
         self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
 
 

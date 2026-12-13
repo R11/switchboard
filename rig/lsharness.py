@@ -188,11 +188,12 @@ WH_LOGIC = ((0x06052000, 0x060C0000), (0x00200000, 0x00300000), (0x060FFF3C, 0x0
 WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
 # Radiant Silvergun: 0BIOS and everything above it, low RAM, SGL's work. RSG_NOISE is each console's own timing: the
 # vblank count and the main loop's copy of it, the play-time stamps (0BIOS 0x0600B402-), the stack, SGL's field work,
-# the staged save (its own flag is per seat; dead after BACK_CHK's Read), the BIOS's BUP work (only the host writes).
+# the staged save (its own flag is per seat; dead after BACK_CHK's Read), the BIOS's BUP work (only the host writes),
+# GFS's last CD status and position (0x06010014), SGL's SMPC command queue indices (its SMPC interrupt).
 RSG_LOGIC = ((0x06003000, 0x06100000), (0x00200000, 0x00300000))
 RSG_NOISE = ((0x06003C40, 0x06004000), (0x0601AE18, 0x0601AE1C), (0x0601AE40, 0x0601AE58), (0x0601D560, 0x0601D564), (0x0601D920, 0x0601D9A0), (0x060162F4, 0x06016300), (0x06018410, 0x06018414), (0x06076714, 0x06076840), (0x0601CDD0, 0x0601CDD4), (0x0601D54C, 0x0601D550), (0x06041988, 0x0604198C),
              (0x06041994, 0x06041998), (0x060FE000, 0x060FFC00), (0x060FFC20, 0x060FFC24), (0x060FFC34, 0x060FFC38), (0x060FFCB0, 0x060FFCD0), (0x060C0000, 0x060FE000),
-             (0x002FC000, 0x002FC778), (0x060B9000, 0x060C0000))
+             (0x002FC000, 0x002FC778), (0x060B9000, 0x060C0000), (0x06042264, 0x0604226C), (0x060FFF90, 0x060FFFA0))
 LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE),
          "rsg": (RSG_LOGIC, RSG_NOISE)}
 HELD_FIX = {"rsg": rsg_lives}
@@ -359,6 +360,7 @@ class Harness:
         run = self.state()["run"]
         if self.logic is not None:
             self.logic.append(self.logic_hash())
+            self.logic_at.append(run)
             if self.game in HELD_FIX:
                 HELD_FIX[self.game](self)
             if self.snap is True:
@@ -453,7 +455,7 @@ def main():
         h.snap = open(a.snap, "wb")
     h.hold_at = set(a.hold_at)
     if a.logic:
-        h.logic = []
+        h.logic, h.logic_at = [], []
         h.snap = h.snap or True
     save = Path(a.save).read_bytes() if a.save else None
     if a.bup:
@@ -545,7 +547,7 @@ def main():
                changed=sum(1 for r in runs if r and h.taken.get(r - 1) is not None and h.taken[r] != h.taken[r - 1]),
                leaving=getattr(f, "leaving", None), ring_max=h.ring_max)
     if h.logic is not None:
-        out.update(logic=h.logic, logic_runs=len(h.logic))
+        out.update(logic=h.logic, logic_at=h.logic_at, logic_runs=len(h.logic))
     if h.held:
         out.update(held=dict((str(k), v) for k, v in sorted(h.held.items())))
     for p in a.peek:
