@@ -1108,14 +1108,127 @@ class FirstContactGuard(Security):
             a._datagram(sb.DGRAM + bytes(4), ("198.51.%d.%d" % (i >> 8 & 255, i & 255), 1000 + i))
         self.assertLessEqual(len(a.strikes), sb.STRIKE_ADDRS_MAX)
 
+    @staticmethod
+    def junk_ip(i):
+        return ("10.%d.%d.%d" % (i >> 16 & 255, i >> 8 & 255, i & 255), 1000)
+
+    def test_a_flood_of_new_ips_does_not_lift_a_block(self):
+        """Junk from more IPs than the strike table holds: the blocked IP stays blocked."""
+        a = self.make("ALICE")
+        for _ in range(sb.STRIKES_MAX):
+            a._datagram(self.hello(os.urandom(8)), self.EVIL2)
+        self.assertTrue(a._blocked(self.EVIL2, self.clock()))
+        for i in range(sb.STRIKE_ADDRS_MAX + 100):
+            a._datagram(sb.DGRAM + bytes(4), self.junk_ip(i))
+        self.assertLessEqual(len(a.strikes), sb.STRIKE_ADDRS_MAX)
+        self.assertTrue(a._blocked(self.EVIL2, self.clock()))
+
+    def test_strike_table_trims_to_three_quarters_once(self):
+        """Full, a new IP trims the table once to three quarters: the next quarter of new IPs costs no scan."""
+        a = self.make("ALICE")
+        full, keep = sb.STRIKE_ADDRS_MAX, sb.STRIKE_ADDRS_MAX - sb.STRIKE_ADDRS_MAX // 4
+        for i in range(full):
+            a._datagram(sb.DGRAM + bytes(4), self.junk_ip(i))
+        self.assertEqual(len(a.strikes), full)
+        a._datagram(sb.DGRAM + bytes(4), self.junk_ip(full))
+        self.assertEqual(len(a.strikes), keep + 1)
+        sizes = []
+        for i in range(full + 1, full + full // 4):
+            a._datagram(sb.DGRAM + bytes(4), self.junk_ip(i))
+            sizes.append(len(a.strikes))
+        self.assertEqual(sizes, list(range(keep + 2, full + 1)))           # one more each: no trim in between
+
+    def test_strike_table_trim_drops_expired_entries_first(self):
+        a = self.make("ALICE")
+        old = sb.STRIKE_ADDRS_MAX // 4
+        for i in range(old):
+            a._datagram(sb.DGRAM + bytes(4), self.junk_ip(i))
+        self.clock.t += sb.STRIKE_WINDOW_S + 1
+        for i in range(old, sb.STRIKE_ADDRS_MAX + 1):
+            a._datagram(sb.DGRAM + bytes(4), self.junk_ip(i))
+        self.assertEqual(set(a.strikes), {self.junk_ip(i)[0] for i in range(old, sb.STRIKE_ADDRS_MAX + 1)})
+
+    def lan_target_first(self, pub, echo=sb.NO_NONCE, ext_port=40001):
+        head = struct.pack(">BBHH", sb.VERSION, sb.HELLO_FIRST, 0, ext_port) + os.urandom(8) + echo + pub
+        return sb.DGRAM + bytes([sb.D_HELLO]) + os.urandom(8) + head + bytes(sb.HELLO_MAC)
+
+    def test_a_bad_key_by_lan_target_is_a_strike(self):
+        """The one way a bad first-contact key is struck: a LAN address answering for our find's candidate by its
+        external port (the candidate's own address is known, never struck)."""
+        a = self.make("ALICE")
+        self.finding(a)
+        a.cands.append(sb.Candidate(("203.0.113.7", 40001), self.clock(), lan_target=40001))
+        for _ in range(sb.STRIKES_MAX):
+            a._datagram(self.lan_target_first((1).to_bytes(sb.DH_LEN, "big")), ("192.168.1.30", 20011))
+        self.assertTrue(a._blocked(("192.168.1.30", 1), self.clock()))
+
+    def test_a_mismatched_reply_by_lan_target_is_a_strike(self):
+        a = self.make("ALICE")
+        self.finding(a)
+        a.cands.append(sb.Candidate(("203.0.113.7", 40001), self.clock(), lan_target=40001))
+        pub = pow(2, 99991, sb.DH_P).to_bytes(sb.DH_LEN, "big")
+        for _ in range(sb.STRIKES_MAX):
+            a._datagram(self.lan_target_first(pub, echo=os.urandom(8)), ("192.168.1.30", 20011))
+        self.assertTrue(a._blocked(("192.168.1.30", 1), self.clock()))
+
+    def logged(self, fn):
+        """The sbhelper log lines fn() writes (a marker line keeps assertLogs from failing on none)."""
+        with self.assertLogs("sbhelper", "INFO") as got:
+            fn()
+            sb.log.info("-- marker --")
+        return [r.getMessage() for r in got.records][:-1]
+
+    def test_refusals_from_one_ip_on_rotating_ports_log_one_line(self):
+        a = self.make("ALICE")
+
+        def flood():
+            for i in range(500):
+                a._datagram(self.first(), (self.EVIL2[0], 1000 + i))
+        lines = self.logged(flood)
+        self.assertEqual(len(lines), 1)
+        self.assertIn(" ignored: ", lines[0])
+        self.assertEqual(a.stats["refused"], 500)
+        self.assertEqual(len(a.refused), 1)
+
+    def test_refusals_from_many_ips_are_capped_per_window(self):
+        """Rotating source IPs: at most REFUSED_LINES_MAX lines per REFUSED_LOG_S, then one line saying how many
+        more were not logged, before the next one."""
+        a = self.make("ALICE")
+
+        def flood():
+            for i in range(500):
+                a._datagram(self.first(), ("10.9.%d.%d" % (i >> 8, i & 255), 1000))
+        lines = self.logged(flood)
+        self.assertEqual(len(lines), sb.REFUSED_LINES_MAX)
+        self.assertLessEqual(len(a.refused), sb.REFUSED_LINES_MAX)
+        self.clock.t += sb.REFUSED_LOG_S
+        lines = self.logged(lambda: a._datagram(self.first(), ("10.9.200.1", 1000)))
+        self.assertEqual(len(lines), 2)
+        self.assertIn("%d more " % (500 - sb.REFUSED_LINES_MAX), lines[0])
+        self.assertIn(" ignored: ", lines[1])
+
+    def test_suppressed_refusals_are_counted_when_the_window_ends(self):
+        a = self.make("ALICE")
+        for i in range(sb.REFUSED_LINES_MAX + 7):
+            a._datagram(self.first(), ("10.9.0.%d" % (i + 1), 1000))
+        self.clock.t += sb.REFUSED_LOG_S
+        self.assertEqual(len([m for m in self.logged(a.tick) if "7 more " in m]), 1)
+        self.assertEqual([m for m in self.logged(a.tick) if " more " in m], [])      # said once
+
+    def test_a_held_refusal_is_not_counted_as_suppressed(self):
+        a = self.make("ALICE")
+        for _ in range(sb.REFUSED_LINES_MAX * 3):
+            a._datagram(self.first(), self.EVIL2)
+        self.clock.t += sb.REFUSED_LOG_S
+        lines = self.logged(lambda: a._datagram(self.first(), ("10.9.0.1", 1000)))
+        self.assertEqual([m for m in lines if " more " in m], [])
+
     def test_refused_log_table_is_bounded(self):
-        """A first contact from no candidate is refused (not a strike) and its log line held per (reason, IP:port):
-        rotating source ports cannot grow that table past REFUSED_LOG_MAX."""
+        """_log_once's table (refusal and introduction lines) never grows past REFUSED_LOG_MAX keys."""
         a = self.make("ALICE")
         for i in range(sb.REFUSED_LOG_MAX + 50):
-            a._datagram(self.first(), (self.EVIL2[0], 1000 + i))
+            a._log_once(("why", "10.8.%d.%d" % (i >> 8, i & 255)), self.clock(), sb.REFUSED_LOG_S)
         self.assertLessEqual(len(a.refused), sb.REFUSED_LOG_MAX)
-        self.assertEqual(a.stats["refused"], sb.REFUSED_LOG_MAX + 50)
 
     def test_refused_log_table_drops_expired_lines_first(self):
         """Full: the lines whose hold has run out go first (an introduction's 300 s one, older, stays)."""
@@ -1123,26 +1236,27 @@ class FirstContactGuard(Security):
         intro = ("intro of CAROL", ("198.51.100.7", 20011))
         self.assertTrue(a._log_once(intro, self.clock(), 300.0))
         for i in range(sb.REFUSED_LOG_MAX - 1):
-            a._refuse("first contact, but not from the player our find is reaching", (self.EVIL2[0], 1000 + i))
+            a._log_once(("why", "10.8.%d.%d" % (i >> 8, i & 255)), self.clock(), sb.REFUSED_LOG_S)
         self.assertEqual(len(a.refused), sb.REFUSED_LOG_MAX)
         self.clock.t += 11.0
-        new = ("203.0.113.10", 1000)
-        a._refuse("bad first-contact key", new)
-        self.assertEqual(set(a.refused), {intro, ("bad first-contact key", new)})
+        new = ("bad first-contact key", "203.0.113.10")
+        self.assertTrue(a._log_once(new, self.clock(), sb.REFUSED_LOG_S))
+        self.assertEqual(set(a.refused), {intro, new})
         self.assertFalse(a._log_once(intro, self.clock(), 300.0))          # still held
 
     def test_refused_log_table_drops_the_least_recently_logged(self):
         """Full and none expired: the least recently logged go, and a line just logged stays held."""
         a = self.make("ALICE")
-        why = "first contact, but not from the player our find is reaching"
         for i in range(sb.REFUSED_LOG_MAX):
-            a._refuse(why, (self.EVIL2[0], 1000 + i))
+            a._log_once(("why", "10.8.%d.%d" % (i >> 8, i & 255)), self.clock(), sb.REFUSED_LOG_S)
             self.clock.t += 0.001
-        a._refuse("bad first-contact key", ("203.0.113.10", 1000))
+        new = ("bad first-contact key", "203.0.113.10")
+        self.assertTrue(a._log_once(new, self.clock(), sb.REFUSED_LOG_S))
         self.assertLessEqual(len(a.refused), sb.REFUSED_LOG_MAX)
-        self.assertNotIn((why, (self.EVIL2[0], 1000)), a.refused)
-        self.assertIn((why, (self.EVIL2[0], 1000 + sb.REFUSED_LOG_MAX - 1)), a.refused)
-        self.assertFalse(a._log_once(("bad first-contact key", ("203.0.113.10", 1000)), self.clock(), 10.0))
+        self.assertNotIn(("why", "10.8.0.0"), a.refused)
+        last = sb.REFUSED_LOG_MAX - 1
+        self.assertIn(("why", "10.8.%d.%d" % (last >> 8, last & 255)), a.refused)
+        self.assertFalse(a._log_once(new, self.clock(), sb.REFUSED_LOG_S))
 
     def test_dh_starts_are_capped_per_address(self):
         a = self.make("ALICE")

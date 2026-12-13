@@ -160,8 +160,8 @@ DH_LEN = 256
 # STRIKES_MAX in STRIKE_WINDOW_S and that IP is ignored for STRIKE_BLOCK_S, except for the addresses we know (a link, a
 # recent one, a find, an introduction). A link's own datagrams never look at this (only the failure paths).
 STRIKES_MAX, STRIKE_WINDOW_S, STRIKE_BLOCK_S = 5, 60.0, 600.0
-STRIKE_ADDRS_MAX = 4096     # IPs tracked at once; expired ones go first, then the oldest
-# a refused HELLO's log line is held per (reason, IP:port) for REFUSED_LOG_S (an introduction's, INTRO_LOG_S); at most
+STRIKE_ADDRS_MAX = 4096     # IPs tracked at once; full: down to 3/4 in one pass, the expired first, blocked ones last
+# a refused HELLO's log line is held per (reason, IP) for REFUSED_LOG_S (an introduction's, INTRO_LOG_S); at most
 # REFUSED_LOG_MAX held at once: full, the expired go first, then the least recently logged down to three quarters full
 REFUSED_LOG_MAX, REFUSED_LOG_S, INTRO_LOG_S = 4096, 10.0, 300.0
 DGRAM_ERROR_LOG_S = 10.0    # a datagram that raises is logged with its traceback at most this often
@@ -186,6 +186,9 @@ DH_IP_MAX, DH_GLOBAL_MAX, DH_WINDOW_S = len(LAN_PORTS), MAX_PEERS + 4, 10.0
 # LAN-lobby first contacts that make a candidate (it is said HELLO to every HELLO_S for CANDIDATE_S): at most one per
 # LAN port from one IP (a host of helpers), and DH_GLOBAL_MAX in all, per LAN_CAND_WINDOW_S
 LAN_CAND_IP_MAX, LAN_CAND_MAX, LAN_CAND_WINDOW_S = len(LAN_PORTS), DH_GLOBAL_MAX, CANDIDATE_S
+# refused-HELLO lines per REFUSED_LOG_S in all, from any IPs (the rest counted in one line): a full set of peers refused
+# at once is still each logged; a flood from rotating IPs writes at most this many lines per 10 s to the helper's disk
+REFUSED_LINES_MAX = DH_GLOBAL_MAX
 OLD_STATE_ROWS = 6          # STATE to a Saturn before version 5: one page, 6 x 20 bytes
 STATE_PAGE = 5              # rows per STATE page to a lobby Saturn, with the trailer
 STUN_MAGIC = 0x2112A442
@@ -853,7 +856,8 @@ class Links:
         self.dh_pub = pow(2, self.dh_x, DH_P).to_bytes(DH_LEN, "big")
         self.hs = {}                    # helper id -> Handshake
         self.vouched = []
-        self.refused = {}               # (why, address) -> held until (_log_once), least recently logged first
+        self.refused = {}               # (why, IP) -> held until (_log_once), least recently logged first
+        self.refused_lines = [0.0, 0, 0]    # this window's end, refused-HELLO lines in it, and those not logged
         self.strikes = {}               # IP -> [strikes, first strike, ignored until]: addresses with no link
         self.dh_starts = collections.deque()    # (when, IP): first-contact key agreements in DH_WINDOW_S
         self.lan_starts = collections.deque()   # (when, IP): LAN-lobby candidates made in LAN_CAND_WINDOW_S
@@ -1031,8 +1035,27 @@ class Links:
 
     def _refuse(self, why, addr):
         self.stats["refused"] += 1
-        if self._log_once((why, addr), self.clock(), REFUSED_LOG_S):
-            log.info("HELLO from %s:%d ignored: %s", addr[0], addr[1], why)
+        now = self.clock()
+        key = (why, addr[0])
+        if now <= self.refused.get(key, -1e9):
+            return                      # this reason from this IP was logged in the last REFUSED_LOG_S
+        w = self._refused_window(now)
+        if w[1] >= REFUSED_LINES_MAX:
+            w[2] += 1
+            return
+        w[1] += 1
+        self._log_once(key, now, REFUSED_LOG_S)
+        log.info("HELLO from %s:%d ignored: %s", addr[0], addr[1], why)
+
+    def _refused_window(self, now):
+        """[ends, lines, not logged] for refused-HELLO lines this REFUSED_LOG_S; a new window logs the last count."""
+        w = self.refused_lines
+        if now >= w[0]:
+            if w[2]:
+                log.info("%d more refused HELLOs not logged (at most %d lines per %.0f s)", w[2], REFUSED_LINES_MAX,
+                         REFUSED_LOG_S)
+            w[0], w[1], w[2] = now + REFUSED_LOG_S, 0, 0
+        return w
 
     def _log_once(self, key, now, hold):
         """True when key's log line may be written now, and then it is held for hold s (self.refused)."""
@@ -1767,10 +1790,7 @@ class Links:
         e = self.strikes.get(ip)
         if e is None or (now - e[1] > STRIKE_WINDOW_S and now >= e[2]):
             if e is None and len(self.strikes) >= STRIKE_ADDRS_MAX:
-                for a in [a for a, x in self.strikes.items() if now - x[1] > STRIKE_WINDOW_S and now >= x[2]]:
-                    del self.strikes[a]
-                while len(self.strikes) >= STRIKE_ADDRS_MAX:
-                    del self.strikes[next(iter(self.strikes))]     # the oldest
+                self._trim_strikes(now)
             self.strikes.pop(ip, None)
             e = self.strikes[ip] = [0, now, 0.0]
         e[0] += 1
@@ -1779,6 +1799,16 @@ class Links:
             e[0], e[1], e[2] = 0, now, now + STRIKE_BLOCK_S
             log.info("%s ignored for %.0f s: %d bad packets (last from port %d: %s)", ip, STRIKE_BLOCK_S,
                      STRIKES_MAX, addr[1], why)
+
+    def _trim_strikes(self, now):
+        """The strike table full: one pass down to three quarters (a flood of new IPs scans it once per quarter),
+        dropping the expired first, then the oldest, and blocked IPs only when nothing else is left."""
+        old, live, blocked = [], [], []
+        for ip, x in self.strikes.items():
+            (blocked if now < x[2] else old if now - x[1] > STRIKE_WINDOW_S else live).append(ip)
+        for ip in itertools.islice(itertools.chain(old, live, blocked),
+                                   len(self.strikes) - (STRIKE_ADDRS_MAX - STRIKE_ADDRS_MAX // 4)):
+            del self.strikes[ip]
 
     @staticmethod
     def _rate_ok(q, key, now, window, per_key, total):
@@ -1867,7 +1897,7 @@ class Links:
             pub = int.from_bytes(body[22:22 + DH_LEN], "big")
             if not 1 < pub < DH_P - 1:
                 self._refuse("bad first-contact key", addr)
-                self._strike(addr, now, "a bad first-contact key")
+                self._strike(addr, now, "a bad first-contact key")     # struck only from a LAN address (lan_target)
                 return
             if h is None or h.pub != pub:
                 if not self._dh_ok(addr, now):
@@ -1880,7 +1910,7 @@ class Links:
             authed = self._verify_hello(key, hid, head, mac)
             if echo != NO_NONCE and not authed:
                 self._refuse("first-contact reply that does not match", addr)
-                self._strike(addr, now, "a first-contact reply that does not match")
+                self._strike(addr, now, "a first-contact reply that does not match")   # as above: lan_target only
                 return
         elif not authed and key is None:
             v = self._vouch_for(hid, head, mac)
@@ -2474,6 +2504,8 @@ class Links:
         for hid, h in list(self.hs.items()):
             if h.until is not None and now >= h.until:
                 del self.hs[hid]
+        if self.refused_lines[2]:
+            self._refused_window(now)   # the refused-HELLO lines not logged, once their window ends
         for p in list(self.peers.values()):
             if p.state == "linked" and now - p.last_rx > LOSS_S:
                 p.state, p.since = "lost", now
