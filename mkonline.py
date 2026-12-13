@@ -137,6 +137,10 @@ GAMES = {
     "SBVF2": Game(DISPLAY_NAMES["SBVF2"], "Virtua Fighter 2 (USA) (RE), Redump",
                   "59931fdb3d121315268ca2a6348ad8d6", ("virtua-fighter-2/mkvf2.py", "vf2", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "VFIGHTER_ON:002FC000:2CA8"], None),
+    # the game's own two-player mode (a second Leon on pad 2); retail=False until it joins games.json
+    "SBOASIS": Game("The Legend of Oasis (Aether)", "Legend of Oasis, The (USA), Redump",
+                    "eb0ba70a984d74fceec62f35b26e999d", ("legend-of-oasis/mkoasis.py", "oasis", ["--lib", "{lib}"]),
+                    SB + ["--mailbox", "06003FFC", "--save", "OASIS2ONSV0:002FF000:2B8"], None, False),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
@@ -166,7 +170,8 @@ TITLES = {"SBVON": "VIRTUAL-ON", "SBDAY": "DAYTONA USA CE", "SBPB3": "PUZZLE BOB
           "SBBOMB": "SATURN BOMBERMAN", "SBGH": "GUARDIAN HEROES", "SBMEGA": "FIGHTERS MEGAMIX",
           "SBDHL": "DIE HARD ARCADE", "SBTANK": "DEATH TANK ZWEI", "SBWH4": "WINTER HEAT", "SBKER4": "KERIOTOSSE",
           "SBWC2": "WARCRAFT II", "SBRSG": "RADIANT SILVERGUN", "SBBATS": "BATSUGUN", "SBGAREG": "BATTLE GAREGGA",
-          "SBGFORCE": "GUARDIAN FORCE", "SBDDP": "DODONPACHI", "SBFV": "FIGHTING VIPERS", "SBVF2": "VIRTUA FIGHTER 2"}
+          "SBGFORCE": "GUARDIAN FORCE", "SBDDP": "DODONPACHI", "SBFV": "FIGHTING VIPERS", "SBVF2": "VIRTUA FIGHTER 2",
+          "SBOASIS": "THE LEGEND OF OASIS"}
 
 
 def disc_name(disc):
