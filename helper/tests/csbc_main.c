@@ -1,6 +1,8 @@
 /* Host driver for sbc.c, used by test_lobby.py against a real Helper. Usage: csbc IN_FD OUT_FD
  * (the UART). One command per stdin line, one result line on stdout:
  *   hello CAPS TRIES GAME TITLE | hello_sb GAME TITLE  -> "ok NAME CAPS" or "fail ERR"
+ *   hello_disc CAPS TRIES GAME FILES WHOLE TITLE      -> the same, with the two disc ids after the title
+ *   discid HEX                                         -> sbc_disc_id of those bytes, %08X
  *   poll | poll_sb                     -> "1 FLAGS N", "2 GAME MASTER SEED SEED2", "3 GAME WHY TITLE|PARTNER", "0 ERR"
  *   pick GAME                                          -> R
  *   mygames GEN [ID=TITLE ...] (titles use _ for space) -> 1 or 0
@@ -89,6 +91,23 @@ int main(int argc, char** argv)
             }
             if (ok) printf("ok %s %08X\n", name[0] ? name : "-", (unsigned)sbc_helper_caps);
             else printf("fail %d\n", sbc_error);
+        } else if (strcmp(cmd, "hello_disc") == 0) {
+            unsigned long d0 = 0, d1 = 0;
+            uint32_t disc[2];
+            title[0] = '\0';
+            sscanf(rest, "%lx %lu %lx %lx %lx %63[^\n]", &a, &b, &c, &d0, &d1, title);
+            disc[0] = (uint32_t)d0;
+            disc[1] = (uint32_t)d1;
+            if (sbc_hello_disc((uint32_t)a, (int)b, (uint32_t)c, title, disc, name))
+                printf("ok %s %08X\n", name[0] ? name : "-", (unsigned)sbc_helper_caps);
+            else
+                printf("fail %d\n", sbc_error);
+        } else if (strcmp(cmd, "discid") == 0) {
+            static uint8_t buf[512];
+            uint32_t n = 0;
+            unsigned int v;
+            while (n < sizeof(buf) && sscanf(rest + 2 * n, "%2x", &v) == 1) buf[n++] = (uint8_t)v;
+            printf("%08X\n", (unsigned)sbc_disc_id(buf, n));
         } else if (strcmp(cmd, "poll") == 0 || strcmp(cmd, "poll_sb") == 0) {
             sb_start_t start;
             sb_load_t load;

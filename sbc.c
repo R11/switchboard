@@ -119,16 +119,27 @@ void sbc_reattach_marker(void)
 
 /* Inlined so sbc_hello's code stays as it was with its constants folded in. */
 static inline __attribute__((always_inline))
-bool hello(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13])
+bool hello(uint32_t caps, int tries, uint32_t game, const char* title, const uint32_t* disc, char name_out[13])
 {
     uint8_t b[40], r[SB_MAX_BODY];
-    int n = 0;
+    int n = 0, got;
     b[n++] = SB_VERSION;
     b[n++] = (uint8_t)(caps >> 24); b[n++] = (uint8_t)(caps >> 16);
     b[n++] = (uint8_t)(caps >> 8);  b[n++] = (uint8_t)caps;
     n += put_game(b + n, game, title);
     name_out[0] = '\0';
-    int got = request(SB_T_HELLO, b, n, SB_T_WELCOME, r, sizeof(r), tries);
+    if (disc) {             /* its own buffer: a constant 0 folds this away and the other callers stay as they were */
+        uint8_t bd[48];
+        int k;
+        memcpy(bd, b, (size_t)n);
+        for (k = 0; k < 2; k++) {
+            bd[n++] = (uint8_t)(disc[k] >> 24); bd[n++] = (uint8_t)(disc[k] >> 16);
+            bd[n++] = (uint8_t)(disc[k] >> 8);  bd[n++] = (uint8_t)disc[k];
+        }
+        got = request(SB_T_HELLO, bd, n, SB_T_WELCOME, r, sizeof(r), tries);
+    } else {
+        got = request(SB_T_HELLO, b, n, SB_T_WELCOME, r, sizeof(r), tries);
+    }
     if (got < 6 || r[5] > 12 || got < 6 + r[5]) { if (got >= 0) sbc_error = SB_E_BAD_BODY; return false; }
     memcpy(name_out, r + 6, r[5]);
     name_out[r[5]] = '\0';
@@ -148,12 +159,33 @@ bool hello(uint32_t caps, int tries, uint32_t game, const char* title, char name
 
 bool sbc_hello(uint32_t game, const char* title, char name_out[13])
 {
-    return hello(SB_CAPS, 4, game, title, name_out);
+    return hello(SB_CAPS, 4, game, title, 0, name_out);
 }
 
 bool sbc_hello_as(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13])
 {
-    return hello(caps, tries > 1 ? tries : 1, game, title, name_out);
+    return hello(caps, tries > 1 ? tries : 1, game, title, 0, name_out);
+}
+
+bool sbc_hello_disc(uint32_t caps, int tries, uint32_t game, const char* title, const uint32_t disc[2],
+                    char name_out[13])
+{
+    return hello(caps, tries > 1 ? tries : 1, game, title, disc, name_out);
+}
+
+static uint32_t s_crc_table[256];
+
+uint32_t sbc_disc_id(const uint8_t* p, uint32_t n)
+{
+    uint32_t c, i;
+    int k;
+    for (i = 0; i < 256; i++) {
+        for (c = i, k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        s_crc_table[i] = c;
+    }
+    for (c = 0xFFFFFFFFu; n; n--) c = s_crc_table[(c ^ *p++) & 0xFFu] ^ (c >> 8);
+    c = ~c;
+    return c ? c : 1u;
 }
 
 static bool ok_request(uint8_t type, const uint8_t* body, int n)

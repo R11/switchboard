@@ -839,6 +839,20 @@ MUTATIONS = [
     (PY, "agent notes: the lab peer not preferred", "        p = lab.peer() if lab is not None else None\n", "        p = None\n"),
     (PY, "manifest: Winter Heat seats", '("WINTER HEAT 4P", 4,', '("WINTER HEAT 4P", 5,'),
     (PY, "manifest: read_disc's blob cut short", "    return blob\n", "    return blob[:-4]\n"),
+    (PY, "disc ids: the files id from the whole blob", "disc_id(blob[at:]),", "disc_id(blob),"),
+    (PY, "disc ids: zero is an id", "    return zlib.crc32(data) & 0xFFFFFFFF or 1", "    return zlib.crc32(data) & 0xFFFFFFFF"),
+    (PY, "disc ids: HELLO's ids not read", "sat = struct.unpack(\">II\", body[end:end + 8]) if end + 8 <= len(body) else (0, 0)",
+     "sat = (0, 0)"),
+    (PY, "disc ids: never sent to a peer", "        self._send(D_DISC, struct.pack(", "        return\n        self._send(D_DISC, struct.pack("),
+    (PY, "disc ids: D_DISC not taken", "        elif dtype == D_DISC:\n            self._on_disc(p, body)\n", ""),
+    (PY, "disc ids: no warning", "        if len(files) > 1:\n            log.warning(", "        if False:\n            log.warning("),
+    (PY, "disc ids: another front warns", "            log.info(\"%s: same game files", "            log.warning(\"%s: same game files"),
+    (PY, "disc ids: a seat said twice", "            c[\"said\"][hid] = got[0]\n", ""),
+    (PY, "disc ids: an older disc is a mismatch", "if c[\"said\"].get(hid, (0,))[0]]", "if c[\"said\"].get(hid)]"),
+    (PY, "disc ids: the file never stands in", "        if here[0]:\n            return here,", "        if False:\n            return here,"),
+    (PY, "disc ids: an older helper never logged", "            self._unheard(\"in %.0f s\" % DISC_WAIT_S)\n", ""),
+    (SBC, "disc ids: sbc_disc_id table", "0xEDB88320u", "0xEDB88321u"),
+    (SBC, "disc ids: HELLO without the ids", "        got = request(SB_T_HELLO, bd, n, SB_T_WELCOME", "        got = request(SB_T_HELLO, b, n - 8, SB_T_WELCOME"),
     (PY, "notes: the page skips X-Switchboard", "            if headers.get(\"x-switchboard\") != \"1\" or", "            if False and"),
     # lab mode (notes/lab-interface.md): the disc's side on the host (test_lab), its helper codec, the replay
     (LAB["labwire"], "lab: CRC-32 table", "0x1DB71064u", "0x1DB71065u"),
@@ -1008,6 +1022,8 @@ def main():
                 mods = ["test_dial"]
             elif what.startswith("lt:"):
                 mods = ["test_linktest.CCodec"]
+            elif what.startswith("disc ids:"):
+                mods = ["test_disc_ids"]
             elif what.startswith("manifest:"):
                 mods = ["test_manifest", "test_games"]
             elif "idle" in what:

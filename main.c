@@ -71,6 +71,22 @@ static bool     g_save_own;
 
 static uint32_t align4(uint32_t v) { return (v + 3u) & ~3u; }
 
+#define SB_IMAGE_BASE 0x06006000u   /* switchboard.ld: where the LOADER puts XBAND.BIN */
+static uint32_t g_disc[2];          /* sbc_hello_disc's ids of XBAND.BIN as loaded; 0: no payload */
+
+/* Reads only: main() runs it before anything writes .data, so the RAM still equals the file. */
+static void disc_ids(void)
+{
+    const fd_payload_t* p = (const fd_payload_t*)__payload;
+    uint32_t extra = memcmp(p->magic, "FDP4", 4) == 0 ? 24 : memcmp(p->magic, "FDP3", 4) == 0 ? 4 :
+                     memcmp(p->magic, "FDP2", 4) == 0 ? 0 : 1;
+    if (extra == 1) return;
+    const uint8_t* end = __payload + sizeof(fd_payload_t) + extra +
+                         align4(p->lib_size) + align4(p->ip_size) + align4(p->fld_size);
+    g_disc[0] = sbc_disc_id(__payload, (uint32_t)(end - __payload));
+    g_disc[1] = sbc_disc_id((const uint8_t*)SB_IMAGE_BASE, (uint32_t)(end - (const uint8_t*)SB_IMAGE_BASE));
+}
+
 static bool payload_ok(void)
 {
     P = (const fd_payload_t*)__payload;
@@ -593,10 +609,15 @@ static uint32_t hello_caps(void)
            (g_sat > 0 ? SB_CAP_LOADS_DISCS : 0);
 }
 
+static bool hello_here(char name[13])
+{
+    return sbc_hello_disc(hello_caps(), 4, P->match_id, my_title(), g_disc[0] ? g_disc : 0, name);
+}
+
 static bool helper_hello(void)
 {
     char name[13];
-    if (!sbc_hello_as(hello_caps(), 4, P->match_id, my_title(), name))
+    if (!hello_here(name))
         return false;
     {
         char line[IGR_DIAG_MAX];
@@ -605,7 +626,7 @@ static bool helper_hello(void)
     /* a helper that cannot load discs here (no MiSTer): a Satiator can, so say so in a second HELLO */
     if (!g_sat && !(sbc_helper_caps & SB_CAP_LAUNCH)) {
         g_sat = sat_present() ? 1 : -1;
-        if (g_sat > 0 && !sbc_hello_as(hello_caps(), 4, P->match_id, my_title(), name)) return false;
+        if (g_sat > 0 && !hello_here(name)) return false;
     }
     memcpy(g_me, name, sizeof(name));
     g_named = true;
@@ -992,7 +1013,8 @@ static void __attribute__((noreturn)) panel_ui(void)
 
 int main(void)
 {
-    (void)igr_keep();                       /* first: Aether's stub, before a launch copies the game's IP over it */
+    disc_ids();
+    (void)igr_keep();                       /* Aether's stub, before a launch copies the game's IP over it */
     g_fps = (TVSTAT & 0x0001) ? 50 : 60;
     {
         line_t l = { .n = 0 };

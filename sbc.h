@@ -202,6 +202,12 @@ void sbc_reattach_marker(void);
 bool sbc_hello(uint32_t game, const char* title, char name_out[13]);
 /* The same for any client: a menu client adds SB_CAP_LOADS_DISCS. */
 bool sbc_hello_as(uint32_t caps, int tries, uint32_t game, const char* title, char name_out[13]);
+/* sbc_hello_as plus the disc ids after the title: disc[0] the game's files (the payload on), disc[1] all of
+ * XBAND.BIN. Helpers before them ignore the extra bytes. */
+bool sbc_hello_disc(uint32_t caps, int tries, uint32_t game, const char* title, const uint32_t disc[2],
+                    char name_out[13]);
+/* CRC-32 (zlib's) of n bytes, 0 taken as 1: the helper reads 0 as no id. */
+uint32_t sbc_disc_id(const uint8_t* p, uint32_t n);
 bool sbc_set_name(const char* name);
 bool sbc_my_game(uint32_t game, const char* title);
 /* 0: failed; 1: *st holds the helper's STATE (rows from start); 2: *start is a START (answer it with sbc_go).

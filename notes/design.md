@@ -238,7 +238,7 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 
 | Type | Dir | Name | Body |
 |---|---|---|---|
-| 01 | S->H | HELLO | ver u8, caps u32, game u32, title len+bytes (<=24) |
+| 01 | S->H | HELLO | ver u8, caps u32, game u32, title len+bytes (<=24); then a game disc's switchboard adds its disc ids: files u32 (CRC-32 of XBAND.BIN from the payload on), whole u32 (all of XBAND.BIN), 0 read as 1 |
 | 02 | H->S | WELCOME | ver u8, caps u32, name len+bytes (0 = none stored), patch_was u32 (game left on re-attach, 0 if none); to version 5, then pending game u32 and partner name len+bytes if a start is agreed and waiting for a disc |
 | 03 | S->H | BYE | reason u8 (local call ending); 2: back to the menu on this call (only to a helper whose WELCOME has caps 0x20000, `--keep-line`: it keeps the call for the menu's HELLO) |
 | 10 | S->H | SET_NAME | name len+bytes (1-12 of `A-Z 0-9 space . ! ? _ -`) -> OK/ERROR |
@@ -634,6 +634,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | LS_SAVE (21) | session u32, total u16, off u16, piece (at most 512): the lockstep host's shared save, beside each LS_START until the seat answers |
 | LS_HEALTH (18) | session u32, frame u32, frames/s x10 u16, delay u8, n u8, n x {late ms u16, held u16, stalls u16, drops u16, rx errors u16, gone u8} (FFFF: unknown): the lockstep host to every seat and watcher every 2 s, for the companion page |
 | NOTE (24) | seq u32, scope u8 (1: to the sender's room, 0: to the lobby), text len+bytes (at most 80, printable ASCII): sent twice; see Notes |
+| DISC (26) | game u32, its Saturn's files u32 and whole u32 (HELLO's), its disc file's files u32 and whole u32 (a MiSTer's shelf); 0: unknown. On a change and beside INFO every 5 s. Each helper in a room start logs every seat's ids once and warns when two seats' files ids differ (older helpers ignore it) |
 
 ### Notes
 
