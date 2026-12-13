@@ -142,6 +142,12 @@ class Save(unittest.TestCase):
         bad = self.ab(9000, "--mortal", "--abcs-at", 4950, "--abcs-pad", "0800")
         self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
 
+    def test_arcade_mode_plays_alike(self):
+        """GAME CONFIG's Game Mode to ARCADE (STV/'s stages, the same GAME.BIN), a coin (L) and START; seat 2 a coin and
+        START; both play Stage 3's first sections."""
+        bad = self.ab(12000, "--rsg-arcade")
+        self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
+
     def test_host_and_guest_play_alike_from_the_hosts_save(self):
         """The same bundles from the host's save, one console the host (own, an empty backup RAM) and one a guest
         with its own RADIANT_ON, CPU cache emulation off and stalled: the game's state is equal at every run

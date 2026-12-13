@@ -138,9 +138,26 @@ RSG_GO = 900                    # Radiant Silvergun: by this run after the locks
 RSG_JOIN = 2900                 # Saturn mode's Stage 3 is playing by this run
 
 
+RSG_ARCADE = None               # --rsg-arcade: seat 1's presses by run to ARCADE mode and a coin (L), then RSG_ARC_JOIN
+RSG_ARC_MENU = dict([(900, 0x0800), (960, 0x2000), (1000, 0x2000), (1040, 0x0400)] +
+                    [(1200 + 30 * k, 0x1000) for k in range(4)] +
+                    [(1330, 0x0400), (1400, 0x8000), (1450, 0x0100), (1500, 0x0800), (1650, 0x0800), (1720, 0x0008),
+                     (1780, 0x0800), (1830, 0x0400)])
+RSG_ARC_JOIN = 3800
+
+
 def rsg_bits(run, seat):
     """Radiant Silvergun, every seat by run (2-byte pad): seat 1 takes the title (START) and GAME START (A); seat 2
-    joins the stage with START; then both weave and fire A, B and C in turn (each its own weapon)."""
+    joins the stage with START; then both weave and fire A, B and C in turn (each its own weapon). --rsg-arcade:
+    OPTION's GAME CONFIG to ARCADE, a coin and START, seat 2 a coin and START at RSG_ARC_JOIN."""
+    if RSG_ARCADE:
+        if run < RSG_ARC_JOIN - 100:
+            return next((v for r, v in RSG_ARC_MENU.items() if not seat and r <= run < r + 4), 0)
+        if seat and run in range(RSG_ARC_JOIN, RSG_ARC_JOIN + 4):
+            return 0x0008
+        if seat and run in range(RSG_ARC_JOIN + 40, RSG_ARC_JOIN + 44):
+            return 0x0800
+        run -= RSG_ARC_JOIN - RSG_JOIN
     if run < RSG_JOIN - 100:
         return 0x0800 if not seat and run in range(RSG_GO, RSG_GO + 4) else \
             0x0400 if not seat and run in range(RSG_GO + 150, RSG_GO + 154) else 0
@@ -440,6 +457,7 @@ def main():
     ap.add_argument("--local-abcs-at", type=int, help="seat 1 (this console) holds START A B C for 30 runs from this run")
     ap.add_argument("--trap", action="store_true", help="with --abcs-at: SYS_EXECDMP becomes a stub that stores PR at "
                     "0x06002A10 and spins (which call sends the console to the BIOS)")
+    ap.add_argument("--rsg-arcade", action="store_true", help="Radiant Silvergun's script plays ARCADE mode")
     ap.add_argument("--mortal", action="store_true", help="no HELD_FIX (Radiant Silvergun's lives hold): a game over")
     ap.add_argument("--hold-at", type=int, action="append", default=[], help="hash the game's state held at this run "
                     "only (HARNESS hooks that hold), in the summary's held")
@@ -457,6 +475,8 @@ def main():
         h.snap = open(a.snap, "wb")
     h.hold_at = set(a.hold_at)
     h.mortal = a.mortal
+    global RSG_ARCADE
+    RSG_ARCADE = a.rsg_arcade
     if a.logic:
         h.logic, h.logic_at = [], []
         h.snap = h.snap or True

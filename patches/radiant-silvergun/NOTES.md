@@ -261,17 +261,20 @@ The game reads backup RAM once, at boot, and keeps the whole save in RAM after t
   RADIANT SILVERGUN.
 - Sizes: hook code 3356 of 3456 bytes (HARNESS 3360), bss 632 of 1408, entry stub 40 of 440.
 - Tests: test_rsg.py, 26 (logic on the host, the patched BACK_CHK code on an SH-2 model, source agreement, and with
-  RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 33 mutations caught; test_hook.py, 6 in the
+  RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 33 mutations caught; test_hook.py, 7 in the
   Mac Beetle rig (fresh default unlocked and written by the host; every console plays the host's save, options and
   key table; a guest's backup RAM unchanged; offline the retail save untouched; host and guest A/B equal through
-  Stage 3, and through a game over, a continue, the weapon save screen, the ranking and the attract's gameplay demo).
+  Stage 3, through a game over, a continue, the weapon save screen, the ranking and the attract's gameplay demo, and
+  in ARCADE mode).
 - Room (rig/lsroom.py, full layout, Sega's library files from the reference tree): booted on both consoles; checklist
-  items 2 and 3 below pass; 0 desyncs through Stage 3 into Stage 2 (STG02, 85,000 frames, INVINCIBLE on).
-- Not done: arcade mode (STV/), stages past Stage 2, the ending, real hardware (item 4).
+  items 2 and 3 below pass; 0 desyncs through Stage 3 into Stage 2 (STG02, 86,000 frames, INVINCIBLE on).
+- ARCADE mode (GAME CONFIG's Game Mode; STV/ holds the same GAME.BIN, md5 bd65cf9e..., and its own stages): L is
+  the coin, START then starts. It needs no handling beyond the Saturn mode's: the A/B is equal for 12,000 runs.
+- Not done: stages past Stage 2, the ending, real hardware (item 4).
 
 ### Bench checklist
 
-1. `HARNESS=1 ./build.sh && RSG_CUE=... /usr/bin/python3 -m unittest -v test_hook`: all five pass.
+1. `HARNESS=1 ./build.sh && RSG_CUE=... /usr/bin/python3 -m unittest -v test_hook`: all seven pass.
 2. Room (full layout, two Beetles, `rig/lsroom.py run OUT --game rsg --bup1 HOST --bup2 GUEST`), HOST holding a
    `RADIANT_ON` with a non-default difficulty and key config, GUEST its own different one plus a `RADIANT_S_G`:
    both screens show the host's options (difficulty, the special options menu, the buttons); SAT2's backup RAM dump is
