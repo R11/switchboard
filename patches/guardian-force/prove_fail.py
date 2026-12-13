@@ -23,7 +23,7 @@ MUTATIONS = [
     ("padmap", "gf_logic.h", "(gf_u16)(~data & 0xFFF8)", "(gf_u16)(data & 0xFFF8)"),
     ("padmap", "gf_logic.h", "    return (gf_u16)~w;", "    return (gf_u16)(~w & 0xFFF8);"),
     ("latch", "gf_logic.h", "(last ^ ((down ^ last) | (up ^ last)))", "(last ^ ((down ^ last) & (up ^ last)))"),
-    ("latch", "gf_logic.h", "(last ^ ((down ^ last) | (up ^ last)))", "(down)"),
+    ("latch", "gf_logic.h", "(last ^ ((down ^ last) | (up ^ last)))", "(up ^ ((down ^ last) & 0))"),
     ("wire", "gf_logic.h", "(gf_u16)(~data & 0xFFF8)", "(gf_u16)(~data & 0xFFF0)"),
     ("bundle", "gf_logic.h", "b == 0xFFFF || b == 0xFFFE ? 0", "b == 0xFFFF ? 0"),
     ("bundle", "gf_logic.h", ": (gf_u16)(b & 0xFFF8);", ": (gf_u16)(b & 0xFFFF);"),
