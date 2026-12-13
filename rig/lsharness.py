@@ -33,6 +33,7 @@ GAMES = {
     "mega": dict(dir="megamix", hook_base=0x06002E40, mailbox=0x06003FF8, boot=()),
     "dh": dict(dir="die-hard", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdh.py"),
     "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py"),
+    "rsg": dict(dir="radiant-silvergun", hook_base=0x06002E40, mailbox=0x06002FF8, boot=(), mk="mkrsg.py"),
     "wh": dict(dir="winter-heat", hook_base=0x06003640, mailbox=0x06003FF8, boot=(), mk="mkwh.py", mb=0x06003E00,
                save=0x002FC000),
 }
@@ -130,7 +131,41 @@ def wh_bot(frame, seat=1):
     return wh_bits(frame, seat)
 
 
-SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot)}
+RSG_GO = 900                    # Radiant Silvergun: by this run after the lockstep starts (GAME.BIN's logos) the title is up
+RSG_JOIN = 2900                 # Saturn mode's Stage 3 is playing by this run
+
+
+def rsg_bits(run, seat):
+    """Radiant Silvergun, every seat by run (2-byte pad): seat 1 takes the title (START) and GAME START (A); seat 2
+    joins the stage with START; then both weave and fire A, B and C in turn (each its own weapon)."""
+    if run < RSG_JOIN - 100:
+        return 0x0800 if not seat and run in range(RSG_GO, RSG_GO + 4) else \
+            0x0400 if not seat and run in range(RSG_GO + 150, RSG_GO + 154) else 0
+    if seat and run in range(RSG_JOIN, RSG_JOIN + 4):
+        return 0x0800
+    if run < RSG_JOIN + 60:
+        return 0
+    d = (0x8000, 0x1000, 0x4000, 0x2000, 0, 0x9000, 0x6000)[((run + 53 * seat) // 40) % 7]
+    return d | (0x0400, 0x0100, 0x0200, 0x0400)[((run + 97 * seat) // 300) % 4]
+
+
+def rsg_local(run):
+    v = rsg_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def rsg_bot(frame, seat=1):
+    return rsg_bits(frame, seat)
+
+
+def rsg_lives(h):
+    """Both ships' lives held at 2 (a stage's play, not a game over), poked at a held step on every console alike."""
+    for a in (0x06076AB6, 0x06076AB7):
+        if h.s.peek(a, 1)[0] == 1:
+            h.s.poke(a, b"\x02")
+
+
+SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "rsg": (rsg_local, rsg_bot)}
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
 DH_LOGIC = ((0x06094000, 0x060AB000), (0x060CB970, 0x060F8000))
@@ -148,7 +183,14 @@ DT_NOISE = ((0x0602EDA4, 0x0602EDAC), (0x0602EDB4, 0x0602EDB8), (0x0603C52C, 0x0
 # busy retries, GFS's work area.
 WH_LOGIC = ((0x06052000, 0x060C0000), (0x00200000, 0x00300000), (0x060FFF3C, 0x060FFF40))
 WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
-LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE)}
+# Radiant Silvergun: 0BIOS and everything above it, low RAM, SGL's work. RSG_NOISE is each console's own timing: the
+# vblank count and the main loop's copy of it, the play-time stamps (0BIOS 0x0600B402-), the stack, SGL's field work.
+RSG_LOGIC = ((0x06003000, 0x06100000), (0x00200000, 0x00300000))
+RSG_NOISE = ((0x06003C70, 0x06003C88), (0x0601AE18, 0x0601AE1C), (0x0601AE40, 0x0601AE58), (0x0601D560, 0x0601D564), (0x0601CDD0, 0x0601CDD4), (0x0601D54C, 0x0601D550), (0x06041988, 0x0604198C),
+             (0x06041994, 0x06041998), (0x060FE000, 0x060FFC00), (0x060FFC20, 0x060FFC24), (0x060FFCB0, 0x060FFCD0), (0x060D0000, 0x060F0000))
+LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE),
+         "rsg": (RSG_LOGIC, RSG_NOISE)}
+HELD_FIX = {"rsg": rsg_lives}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
@@ -312,6 +354,8 @@ class Harness:
         run = self.state()["run"]
         if self.logic is not None:
             self.logic.append(self.logic_hash())
+            if self.game in HELD_FIX:
+                HELD_FIX[self.game](self)
             if self.snap is True:
                 if run in self.dump_at:
                     (self.s.out / ("ram%06d.bin" % run)).write_bytes(C_ram(self.s))
