@@ -317,7 +317,7 @@ LS_HELD_UP_S = 1.0          # a tick this long after the last: this process was 
                             # silence is counted over that time (our Saturn's, the seats' helpers')
 LS_QUIET_WAIT_S = 6.0       # ... unless its last packet said it waits for a bundle (it repeats that only every ~2 s)
 LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
-TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE", "DEATH TANK ZWEI",   # title waits for START
+TITLE_START = ("SATURN BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE", "DEATH TANK ZWEI",   # title waits for START
                "WINTER HEAT", "RADIANT SILVERGUN",
                "FIGHTING VIPERS", "VIRTUA FIGHTER 2")
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
@@ -407,7 +407,7 @@ AETHER_TITLE = "AETHER"     # the HELLO title of Aether's menu, which reads the 
 ROOM_PINGS = 12             # members whose ping the first ROOM page carries: room left there for a row
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
-ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
+ROOM_GAMES = (("SATURN BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
               ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE", 2, K_LOCKSTEP, 2, 6),
               ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT", 4, K_LOCKSTEP, 2, 6),
               ("FIGHTING VIPERS", 2, K_LOCKSTEP, 2, 6), ("VIRTUA FIGHTER 2", 2, K_LOCKSTEP, 2, 6),
@@ -424,7 +424,7 @@ ROOM_FIXED_DELAY = {"WINTER HEAT": 7}
 # LS_NO_SHOW_S for a game whose console is silent on the line longer than that before its first run (keyed as above)
 ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}     # its ~2 minute intro movie plays unless its player presses Start
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
-ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
+ROOM_GAME_IDS = {0x20EB4DDD: "SATURN BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
                  0xFE60B651: "DIE HARD ARCADE", 0xF3088D4F: "DEATH TANK ZWEI", 0x5AD43FB7: "WINTER HEAT",
                  0xC1D6678E: "KERIOTOSSE", 0x0B92CDD7: "WARCRAFT II",
                  0x402C9A54: "BATSUGUN", 0x3E7A892F: "BATTLE GAREGGA",

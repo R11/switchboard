@@ -78,10 +78,12 @@ class Schema(unittest.TestCase):
             g = GAMES[d["disc"]]
             self.assertEqual((d["name"], d["source"]), (mkonline.disc_name(d["disc"]),
                                                         {"image": g.source, "track01_md5": g.md5}))
-            seats, kind = sb.game_seats(d["disc_title"])[:2]
+            game = int(d["match_id"], 16)
+            seats, kind = sb.game_seats(d["disc_title"], game)[:2]
             self.assertEqual((d["seats"], d["method"]), (seats, "lockstep" if kind == sb.K_LOCKSTEP else "relay"),
                              d["disc"])
-            self.assertEqual(d.get("fixed_delay"), sb.game_fixed_delay(d["disc_title"]), d["disc"])
+            self.assertEqual(d.get("fixed_delay"), sb.game_fixed_delay(d["disc_title"], game), d["disc"])
+            self.assertEqual(d["disc_title"], mkonline.TITLES[d["disc"]], d["disc"])
 
     def test_mkonline_pins_every_lockstep_disc_to_its_published_id(self):
         ids = {d["disc"]: d["match_id"] for d in committed()["discs"] if d["method"] == "lockstep"}
@@ -92,7 +94,7 @@ class Schema(unittest.TestCase):
         ids = {int(d["match_id"], 16): d["disc_title"] for d in committed()["discs"] if d["method"] == "lockstep"}
         self.assertEqual(sorted(sb.ROOM_GAME_IDS), sorted(set(ids) | {int(MATCH_IDS[d], 16) for d in mkonline.UNBUILT}))
         for game, title in ids.items():
-            self.assertEqual(sb.game_seats("", game), sb.game_seats(title), title)
+            self.assertEqual(sb.ROOM_GAME_IDS[game], title)     # the helper keys the game by the disc's own title
 
 
 class Generator(unittest.TestCase):
@@ -186,7 +188,7 @@ class Generator(unittest.TestCase):
 
     def test_title_the_helper_does_not_lockstep_refused(self):
         wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
-        self.disc(wh, title="WINTER HEAT")      # the helper's rooms would give it two relay seats
+        self.disc(wh, title="SOME OTHER GAME", match_id=0x12345678)    # the helper's rooms: two relay seats
         with self.assertRaises(SystemExit):
             mkmanifest.manifest(self.dir, "abc1234")
 
