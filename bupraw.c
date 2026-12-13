@@ -75,3 +75,11 @@ int bupraw_find(uint8_t (*rd)(uint32_t i), const char* name, uint8_t* out, int m
     }
     return 0;
 }
+
+int bupraw_share(uint8_t* save, int n, int max, const uint8_t* def, int deflen)
+{
+    if (n > 0) return n;
+    if (deflen < BUPRAW_DIR || deflen > max) return 0;
+    memcpy(save, def, (size_t)deflen);
+    return deflen;
+}

@@ -285,6 +285,40 @@ def split_cue(cue, outdir):
     return new
 
 
+def payload_extra(blob, end):
+    """Bytes of a payload past PAYLOAD_FMT (which ends at end): FDP3 the mailbox, FDP4 then save_tail, FDP5 with its
+    default; None if it runs past the blob (helper/sbhelper.py's payload_extra is the same)."""
+    magic = blob[end - struct.calcsize(PAYLOAD_FMT):][:4]
+    if magic == b"FDP5":
+        if end + 24 > len(blob):
+            return None
+        return 24 + -(-struct.unpack(">H", blob[end + 22:end + 24])[0] // 4) * 4
+    return {b"FDP2": 0, b"FDP3": 4, b"FDP4": 24}.get(magic)
+
+def bup_dir(name, comment, data, language=0, date=0):
+    """An SBL BupDir (name 12, comment 11, language, date, datasize, blocksize, pad) for data, as bupraw.c reads one."""
+    return (name.encode("ascii")[:11].ljust(12, b"\0") + comment.encode("ascii")[:10].ljust(11, b"\0") +
+            struct.pack(">BIIHH", language, date, len(data), 0, 0))
+
+
+def save_tail(spec, default=None):
+    """The payload's save block after the mailbox: NAME 12, ADDR u32, MAX u16, the default's length u16, then the
+    default (a BupDir and data, FDP5) padded to 4."""
+    name, addr, smax = spec.split(":")
+    name, addr, smax = name.encode("ascii"), int(addr, 16), int(smax, 16)
+    if not 0 < len(name) <= 11:
+        raise SystemExit("save name must be 1-11 characters: %r" % name)
+    default = default or b""
+    if default:
+        if not 36 <= len(default) <= 36 + smax:
+            raise SystemExit("the save's default is %d bytes: a 36-byte BupDir and at most %d data bytes" % (len(default), smax))
+        if default[:12] != name.ljust(12, b"\0"):
+            raise SystemExit("the save's default is named %r, not %r" % (default[:11].rstrip(b"\0"), name))
+        if struct.unpack(">I", default[28:32])[0] != len(default) - 36:
+            raise SystemExit("the save's default BupDir gives a data size other than its own")
+    return name.ljust(12, b"\0") + struct.pack(">IHH", addr, smax, len(default)) + default + b"\0" * (-len(default) % 4)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cue")
@@ -302,6 +336,8 @@ def main():
     ap.add_argument("--save", help="NAME:ADDR:MAX (hex): a lockstep session shares the host's backup RAM save NAME; "
                                    "the switchboard leaves it at ADDR for the game's hook, at most MAX data bytes "
                                    "(needs --mailbox)")
+    ap.add_argument("--save-default", help="FILE: a BupDir (36 bytes) and data the host shares when it has no save "
+                                           "NAME (bup_dir() makes one; needs --save)")
     a = ap.parse_args()
     if len(a.direct) > 4:
         raise SystemExit("at most four --direct numbers")
@@ -359,15 +395,18 @@ def main():
     direct = [field(d, 24) for d in a.direct] + [b""] * (4 - len(a.direct))
     if a.save and not a.mailbox:
         raise SystemExit("--save needs --mailbox")
-    payload = struct.pack(PAYLOAD_FMT, b"FDP4" if a.save else b"FDP3" if a.mailbox else b"FDP2", game_id, match_id, dir_fid, track_no,
+    if a.save_default and not a.save:
+        raise SystemExit("--save-default needs --save")
+    default = Path(a.save_default).read_bytes() if a.save_default else None
+    payload = struct.pack(PAYLOAD_FMT, b"FDP5" if default is not None else b"FDP4" if a.save else b"FDP3" if a.mailbox else b"FDP2",
+                          game_id, match_id, dir_fid, track_no,
                           len(a.direct), title.encode("ascii")[:31], field(a.dial, 24), field(a.wait, 24),
                           b"".join(d.ljust(24, b"\x00") for d in direct),
                           field(a.name.upper(), 13)[:12], len(lib), len(ip), len(fld))
     if a.mailbox:
         payload += struct.pack(">I", int(a.mailbox, 16))
     if a.save:
-        sname, saddr, smax = a.save.split(":")
-        payload += field(sname, 12).ljust(12, b"\x00") + struct.pack(">IHH", int(saddr, 16), int(smax, 16), 0)
+        payload += save_tail(a.save, default)
     image = Path(a.image).read_bytes()
     blob = pad4(image) + payload + pad4(lib) + pad4(ip) + pad4(fld)
     if len(blob) > xb_size:
@@ -416,7 +455,7 @@ def main():
     if a.mailbox:
         print("mailbox  %08X" % int(a.mailbox, 16))
     if a.save:
-        print("save     %s" % a.save)
+        print("save     %s%s" % (a.save, ", default %d B" % len(default) if default is not None else ""))
     print("files    %s %d B, %s %d B, FLD_KNL.BIN %d B" % (lib_name, len(lib), ip_name, len(ip), len(fld)))
     print("XBAND.BIN lba %d: %d -> %d bytes" % (xb_lba, xb_size, len(blob)))
     if a.zero_unread:

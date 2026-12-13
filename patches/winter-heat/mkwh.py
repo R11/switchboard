@@ -23,10 +23,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE.parent / "bomberman"))
 sys.path.insert(0, str(HERE.parent / "guardian-heroes"))
+sys.path.insert(0, str(HERE.parent / "common"))
 from mkdisc import SECTOR, USER, Track, find, link_or_copy, parse_cue, records  # noqa: E402
 from mkcue import mode1_sector  # noqa: E402
 from mkbomb import symbols  # noqa: E402
 from mkgh import LIB, LIB_MD5, dir_record, iso_key, path_table  # noqa: E402
+import onlinesave  # noqa: E402
 
 T1_MD5 = "3a10f37b8fec880a0981868242809b28"
 EXE_MD5 = "402ec3902a283e084ac6f04398f57fb5"
@@ -34,7 +36,9 @@ IP_BASE = 0x06002000
 IP_SIZE = 0x2000
 MAILBOX = 0x06003FF8
 HOOK_BASE = 0x06003640
-SAVE_ADDR, SAVE_MAX = 0x06002D48, 0x8C8    # hook.c's shared save, past Aether's stub (0x06002800-0x06002D47)
+SAVE_ADDR, SAVE_MAX = 0x06002D48, 0x8C8    # hook.c's session save, past Aether's stub (0x06002800-0x06002D47)
+SAVE_NAME, RETAIL_SAVE = b"WINTERHT_ON", b"WINTER_HEAT"   # mkdisc.py --save WINTERHT_ON:002FC000:8C8
+SAVE_NAME_AT = 0x0605242C         # the name the save code passes to BUP Read, Write and Dir
 IGR_STUB_END = 0x06002D48
 EXE_BASE = 0x06004000
 TEXT2, TEXT2_MAX = 0x06018000, 0x06018D74      # 00EXEC.EXE's "SEGA" fill: no literal points into it
@@ -124,6 +128,7 @@ def main():
             sym["_bss_end"] > 0x06002800 or SAVE_ADDR < IGR_STUB_END or SAVE_ADDR + 8 + 36 + SAVE_MAX > HOOK_BASE:
         raise SystemExit("hook does not sit in the IP tail (%08X-%08X)" % (HOOK_BASE, sym["_hook_end"]))
     patch_exe(exe, hook, sym)
+    onlinesave.rename(exe, SAVE_NAME_AT - EXE_BASE, RETAIL_SAVE, SAVE_NAME)
 
     sysip = bytearray(b"".join(t1.user(n) for n in range(16)))
     if u32(sysip, IP_FIRST_READ) != EXE_BASE or u32(sysip, AIP_JUMP_LIT) != IP_BASE + IP_FIRST_READ or \
@@ -290,6 +295,7 @@ def main():
         sym["_text2_end"] - TEXT2, TEXT2, SYNCH, sym["_hook_synch"]))
     for addr, stock, name in LITS:
         print("00EXEC.EXE   literal %08X: %08X -> %08X (%s)" % (addr, stock, sym[name], name[1:]))
+    print("save         %s (retail %s)" % (SAVE_NAME.decode(), RETAIL_SAVE.decode()))
     print("layout       %s, %d sectors" % ("plain" if a.plain else "XBAND", total))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
     print("track01      md5 %s" % hashlib.md5(data).hexdigest())
