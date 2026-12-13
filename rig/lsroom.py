@@ -4,7 +4,7 @@
 rig/botround.py bots behind --line (rig/hookbot.py) on realsat's local matchmaker. SAT1 hosts; the game's driver plays
 every Beetle console; after --secs the --mixed seats move to --line2 for --secs2.
 
-  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]
+  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]|rsg
                                  [--players 2] [--bots 5] [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60]
                                  [--secs 600] [--secs2 480] [--helper PY] [--media DIR] [--bup1 FILE --bup2 FILE ...]
   /usr/bin/python3 rig/lsroom.py report OUT [--sid SID]
@@ -57,6 +57,7 @@ GAMES = {
     "bomb-battle": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
     "bomb-save": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
     "bomb-save-full": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
+    "rsg": dict(disc="SBRSG", title="RADIANT SILVERGUN", hook="radiant-silvergun", bots="idle"),
 }
 # Bomberman, by SAT1's hook run: Normal Game's 2 PLAYER GAME (P2 is SAT2), or bomb10.py's menus to a Wide battle
 BOMB_STORY = [("START", 200, "gamemode"), ("A", 200, "modes"), ("A", 200, "players"), ("DOWN", 30), ("A", 700, "stage")]
@@ -174,7 +175,11 @@ def drive(out, a, g, stop):
     """The game's driver on every Beetle console (threads or a child process); returns what to stop."""
     ports = [rs.PLAYERS[n]["ctl"] for n in range(1, a.players + 1)]
     procs, ts = [], []
-    if a.game.startswith("bomb"):
+    if a.game == "rsg":
+        t = threading.Thread(target=rsg_play, args=(out, a, g, [Ctl(p) for p in ports], stop), daemon=True)
+        t.start()
+        ts.append(t)
+    elif a.game.startswith("bomb"):
         t = threading.Thread(target=bomb_play, args=(out, a, g, [Ctl(p) for p in ports], stop), daemon=True)
         t.start()
         ts.append(t)
@@ -258,6 +263,47 @@ def bomb_play(out, a, g, ctls, stop):
             except (OSError, ValueError):       # the rig stopping under a pad call
                 return
             k += 2
+    for i, c in enumerate(ctls[1:], 1):
+        threading.Thread(target=busy, args=(i, c), daemon=True).start()
+    busy(0, ctls[0])
+
+
+# Radiant Silvergun, by SAT1's hook run: the title's menu (SAVE START FILE 1 is the max-level slot), then OPTION's
+# OPTION+ (INVINCIBLE on, so the room outlives Stage 1), GAME CONFIG and KEY CONFIG, back to the title and GAME START
+RSG_MENUS = [("START", 60), ("DOWN", 40, "rsg-slot"), ("DOWN", 40), ("A", 150)] + [("UP", 20)] * 5 + \
+    [("A", 60, "rsg-optplus")] + [("DOWN", 20)] * 4 + [("RIGHT", 40, "rsg-invincible"), ("B", 40), ("DOWN", 20),
+                                                       ("A", 60, "rsg-gameconfig"), ("B", 40), ("DOWN", 20),
+                                                       ("A", 60, "rsg-keyconfig"), ("START", 150), ("START", 60),
+                                                       ("A", 1900)]
+
+
+def rsg_play(out, a, g, ctls, stop):
+    """Radiant Silvergun: SAT1 walks RSG_MENUS (every console shot at each named step), SAT2 joins the stage with
+    START, then both weave and fire A, B and C in turn (never START again: it pauses)."""
+    until(lambda: all(900 < (run_of(n, g) or 0) < 100000 for n in range(1, a.players + 1)), 600,
+          "every console at the title", out)
+    for btn, wait, *shot in RSG_MENUS + [("START", 120, "rsg-in", 1)]:
+        ctls[shot[1] if len(shot) > 1 else 0](frames=4, buttons=[rs.BTN[btn]])
+        r0 = run_of(1, g) or 0
+        until(lambda: (run_of(1, g) or 0) >= r0 + wait, 900, "SAT1 run +%d" % wait, out)
+        if shot:
+            say(out, shot[0], " ".join("SAT%d %s" % (i + 1, c(frames=1, shot="%s.png" % shot[0]).get("shot"))
+                                       for i, c in enumerate(ctls)))
+    say(out, "both ships in; every pad busy")
+    for c in ctls:                              # whatever the game saved so far: only the host's RADIANT_ON changes
+        c(raw={"dump": "bup"})
+    say(out, "backup RAM dumped")
+
+    def busy(i, c):
+        dirs = (("RIGHT",), ("UP",), ("LEFT",), ("DOWN",), (), ("RIGHT", "UP"), ("LEFT", "DOWN"))
+        k = 0
+        while not stop.is_set():
+            btns = dirs[(k // 10 + 3 * i) % len(dirs)] + (("A", "B", "C", "A")[(k // 75 + i) % 4],)
+            try:
+                c(frames=4, buttons=[rs.BTN[b] for b in btns])
+            except (OSError, ValueError):       # the rig stopping under a pad call
+                return
+            k += 1
     for i, c in enumerate(ctls[1:], 1):
         threading.Thread(target=busy, args=(i, c), daemon=True).start()
     busy(0, ctls[0])

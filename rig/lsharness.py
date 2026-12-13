@@ -36,6 +36,8 @@ GAMES = {
     "dh": dict(dir="die-hard", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdh.py"),
     "dt": dict(dir="death-tank", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkdt.py", save=0x060FE000,
                late_save=True),
+    "rsg": dict(dir="radiant-silvergun", hook_base=0x06002E40, mailbox=0x06002FF8, boot=(), mk="mkrsg.py",
+                save=0x002FC000),
     "wh": dict(dir="winter-heat", hook_base=0x06003640, mailbox=0x06003FF8, boot=(), mk="mkwh.py", mb=0x06003E00,
                save=0x002FC000),
 }
@@ -166,7 +168,66 @@ def gh_bot(frame, seat=1):
     return gh_bits(frame, seat)
 
 
-SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot)}
+RSG_GO = 900                    # Radiant Silvergun: by this run after the lockstep starts (GAME.BIN's logos) the title is up
+RSG_JOIN = 2900                 # Saturn mode's Stage 3 is playing by this run
+
+
+RSG_MENU = None               # seat 1's presses by run (--rsg-arcade: ARCADE mode and a coin, L), then RSG_ARC_JOIN
+RSG_ARC_MENU = dict([(900, 0x0800), (960, 0x2000), (1000, 0x2000), (1040, 0x0400)] +
+                    [(1200 + 30 * k, 0x1000) for k in range(4)] +
+                    [(1330, 0x0400), (1400, 0x8000), (1450, 0x0100), (1500, 0x0800), (1650, 0x0800), (1720, 0x0008),
+                     (1780, 0x0800), (1830, 0x0400)])
+RSG_ARC_JOIN = 3800
+
+
+def rsg_stage_menu(k):
+    """--rsg-stage K: seat 1's presses by run to OPTION+'s Stage Select, RIGHT K times (3, 2, 4, 5, 6), GAME START."""
+    m = [(900, 0x0800), (960, 0x2000), (1000, 0x2000), (1040, 0x0400)] + [(1200 + 30 * i, 0x1000) for i in range(5)]
+    m += [(1360, 0x0400)] + [(1420 + 40 * i, 0x8000) for i in range(k)]
+    t = 1420 + 40 * k
+    return dict(m + [(t + 20, 0x0100), (t + 80, 0x0800), (t + 230, 0x0800), (t + 300, 0x0400)])
+
+
+def rsg_bits(run, seat):
+    """Radiant Silvergun, every seat by run (2-byte pad): seat 1 takes the title (START) and GAME START (A); seat 2
+    joins the stage with START; then both weave and fire A, B and C in turn (each its own weapon). --rsg-arcade:
+    OPTION's GAME CONFIG to ARCADE, a coin and START, seat 2 a coin and START at RSG_ARC_JOIN."""
+    if RSG_MENU:
+        if run < RSG_ARC_JOIN - 100:
+            return next((v for r, v in RSG_MENU.items() if not seat and r <= run < r + 4), 0)
+        if seat and run in range(RSG_ARC_JOIN, RSG_ARC_JOIN + 4):
+            return 0x0008 if RSG_MENU is RSG_ARC_MENU else 0
+        if seat and run in range(RSG_ARC_JOIN + 40, RSG_ARC_JOIN + 44):
+            return 0x0800
+        run -= RSG_ARC_JOIN - RSG_JOIN
+    if run < RSG_JOIN - 100:
+        return 0x0800 if not seat and run in range(RSG_GO, RSG_GO + 4) else \
+            0x0400 if not seat and run in range(RSG_GO + 150, RSG_GO + 154) else 0
+    if seat and run in range(RSG_JOIN, RSG_JOIN + 4):
+        return 0x0800
+    if run < RSG_JOIN + 60:
+        return 0
+    d = (0x8000, 0x1000, 0x4000, 0x2000, 0, 0x9000, 0x6000)[((run + 53 * seat) // 40) % 7]
+    return d | (0x0400, 0x0100, 0x0200, 0x0400)[((run + 97 * seat) // 300) % 4]
+
+
+def rsg_local(run):
+    v = rsg_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def rsg_bot(frame, seat=1):
+    return rsg_bits(frame, seat)
+
+
+def rsg_lives(h):
+    """Both ships' lives held at 2 (a stage's play, not a game over), poked at a held step on every console alike."""
+    for a in (0x06076AB6, 0x06076AB7):
+        if h.s.peek(a, 1)[0] == 1:
+            h.s.poke(a, b"\x02")
+
+
+SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "rsg": (rsg_local, rsg_bot)}
 SCRIPTED_ONLY = {"gh": (gh_local, gh_bot)}     # only with --scripted: the game's other runs keep the default walk
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
@@ -187,7 +248,17 @@ WH_LOGIC = ((0x06052000, 0x060C0000), (0x00200000, 0x00300000), (0x060FFF3C, 0x0
 WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
 # Guardian Heroes: NOTES.md's replay values: the RNG state, the step count and the globals, low RAM.
 GH_LOGIC = ((0x0601D6A0, 0x0601D6A4), (0x0601D6B8, 0x0601DFC0), (0x00200000, 0x00300000))
-LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE), "gh": (GH_LOGIC, ())}
+# Radiant Silvergun: 0BIOS and everything above it, low RAM, SGL's work. RSG_NOISE is each console's own timing: the
+# vblank count and the main loop's copy of it, the play-time stamps (0BIOS 0x0600B402-), the stack, SGL's field work,
+# the staged save (its own flag is per seat; dead after BACK_CHK's Read), the BIOS's BUP work (only the host writes),
+# GFS's last CD status and position (0x06010014), SGL's SMPC command queue indices (its SMPC interrupt).
+RSG_LOGIC = ((0x06003000, 0x06100000), (0x00200000, 0x00300000))
+RSG_NOISE = ((0x06003C40, 0x06004000), (0x0601AE18, 0x0601AE1C), (0x0601AE40, 0x0601AE58), (0x0601D560, 0x0601D564), (0x0601D920, 0x0601D9A0), (0x060162F4, 0x06016300), (0x06018410, 0x06018414), (0x06076714, 0x0607693C), (0x0601CDD0, 0x0601CDD4), (0x0601D54C, 0x0601D550), (0x06041988, 0x0604198C),
+             (0x06041994, 0x06041998), (0x060FE000, 0x060FFC00), (0x060FFC20, 0x060FFC24), (0x060FFC34, 0x060FFC38), (0x060FFCB0, 0x060FFCD0), (0x060C0000, 0x060FE000),
+             (0x002FC000, 0x002FC778), (0x060B9000, 0x060C0000), (0x06042264, 0x0604226C), (0x060FFF90, 0x060FFFA0))
+LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE), "gh": (GH_LOGIC, ()),
+         "rsg": (RSG_LOGIC, RSG_NOISE)}
+HELD_FIX = {"rsg": rsg_lives}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
 
@@ -246,6 +317,7 @@ class Harness:
         self.logic = None               # [logic_hash() at each held step], with --logic
         self.hold_at, self.held = set(), {}
         self.late_save = None           # a save the plain boot's BIOS first-read call would clear: kept until hook_boot
+        self.mortal = False             # HELD_FIX's lives hold off: game over and continue
 
     def u32(self, a):
         return int.from_bytes(self.s.peek(a, 4), "big")
@@ -353,6 +425,9 @@ class Harness:
         run = self.state()["run"]
         if self.logic is not None:
             self.logic.append(self.logic_hash())
+            self.logic_at.append(run)
+            if self.game in HELD_FIX and not self.mortal:
+                HELD_FIX[self.game](self)
             if self.snap is True:
                 if run in self.dump_at:
                     (self.s.out / ("ram%06d.bin" % run)).write_bytes(C_ram(self.s))
@@ -424,6 +499,8 @@ def main():
     ap.add_argument("--idle", action="store_true", help="no seat presses anything (not even a game's script)")
     ap.add_argument("--boot-every", type=int, default=120, help="fields between boot presses (each console's own boot)")
     ap.add_argument("--seed", type=int, default=1, help="the jitter's random seed")
+    ap.add_argument("--stuck", type=int, default=3600, help="stop (stuck.png, stuck.bin) after this many fields with no "
+                    "step; 0: never")
     ap.add_argument("--cache", default="full", help="Beetle's CPU cache emulation (full, data_only, fast): CPU timing")
     ap.add_argument("--reset-at", type=int, help="at this run the helper sends LS_RESET: the console must boot again")
     ap.add_argument("--seats", type=int, default=2, help="the session's seats (Death Tank: 2-7)")
@@ -432,6 +509,9 @@ def main():
     ap.add_argument("--local-abcs-at", type=int, help="seat 1 (this console) holds START A B C for 30 runs from this run")
     ap.add_argument("--trap", action="store_true", help="with --abcs-at: SYS_EXECDMP becomes a stub that stores PR at "
                     "0x06002A10 and spins (which call sends the console to the BIOS)")
+    ap.add_argument("--rsg-arcade", action="store_true", help="Radiant Silvergun's script plays ARCADE mode")
+    ap.add_argument("--rsg-stage", type=int, help="... or Saturn mode from Stage Select after this many RIGHTs")
+    ap.add_argument("--mortal", action="store_true", help="no HELD_FIX (Radiant Silvergun's lives hold): a game over")
     ap.add_argument("--hold-at", type=int, action="append", default=[], help="hash the game's state held at this run "
                     "only (HARNESS hooks that hold), in the summary's held")
     a = ap.parse_args()
@@ -450,8 +530,11 @@ def main():
     if a.snap:
         h.snap = open(a.snap, "wb")
     h.hold_at = set(a.hold_at)
+    h.mortal = a.mortal
+    global RSG_MENU
+    RSG_MENU = RSG_ARC_MENU if a.rsg_arcade else rsg_stage_menu(a.rsg_stage) if a.rsg_stage else None
     if a.logic:
-        h.logic = []
+        h.logic, h.logic_at = [], []
         h.snap = h.snap or True
     save = Path(a.save).read_bytes() if a.save else None
     if a.bup:
@@ -500,6 +583,13 @@ def main():
             h.s.shot("run%06d.png" % st["run"])
         if h.fields - armed_at > a.runs * 8:
             break
+        if st["run"] != getattr(h, "step_run", None):
+            h.step_run, h.step_at = st["run"], h.fields
+        elif a.stuck and h.fields - h.step_at > a.stuck:      # the game stopped stepping (a hang or a wait loop)
+            print("stuck: no step for %d fields from run %d" % (a.stuck, st["run"]), flush=True)
+            h.s.shot("stuck.png")
+            (h.s.out / "stuck.bin").write_bytes(C_ram(h.s))
+            break
         if watch is not None and st["run"] > watch:              # the held pad stopped the steps: say so, stop
             if st["run"] != getattr(h, "last_seen", None):
                 h.last_seen, h.seen_at = st["run"], h.fields
@@ -536,7 +626,7 @@ def main():
                changed=sum(1 for r in runs if r and h.taken.get(r - 1) is not None and h.taken[r] != h.taken[r - 1]),
                leaving=getattr(f, "leaving", None), ring_max=h.ring_max)
     if h.logic is not None:
-        out.update(logic=h.logic, logic_runs=len(h.logic))
+        out.update(logic=h.logic, logic_at=h.logic_at, logic_runs=len(h.logic))
     if h.held:
         out.update(held=dict((str(k), v) for k, v in sorted(h.held.items())))
     for p in a.peek:
