@@ -26,7 +26,7 @@ lists `0`, then the 8 game files, then the XBAND entries. With the XBAND entries
 and the game went back to the CD player (error 2 through the BIOS's 0x0600026C). FM/ lists the game files again,
 1ST_READ.DAT first (FLD_KNL loads the game directory's first file).
 
-## The hook (FMIP.BIN tail, 0x06002E40-0x06003998; bss 0x06002200; shared save 0x06003A58-0x06003FF8; mailbox 0x06003FF8/0x06003FFC)
+## The hook (FMIP.BIN tail, 0x06002E40-0x06003A2C; bss 0x06002200; shared save 0x06003A58-0x06003FF8; mailbox 0x06003FF8/0x06003FFC)
 
 - Boot (the IP's jmp literal 0xE28): zeroes the hook's bss (in the IP's security code, which nothing runs or reads
   once the IP has jumped: 1ST_READ has no literal into 0x06002100-0x06003FFF and its stack is 0x060FFC00), takes
@@ -58,6 +58,8 @@ and the game went back to the CD player (error 2 through the BIOS's 0x0600026C).
   other ways to the CD player are left alone: an open tray or disc change (GFS -23, DCHG) needs the disc
   authenticated again before data reads work (Beetle: a tray opened and closed during a stage load gave 42401 failed
   reads in a row with the exit suppressed), so leaving is still the right answer there.
+- A RESET from the helper goes back to Aether through its in-game-reset guard when it is installed (0x0600026C =
+  0x060003C0), as the other games do; otherwise SMPC SYSRES, sent again about every frame (lsnet.h ls_sysres).
 - Pads: SGL's digital bits active high, `R L D U St A C B | R X Y Z L 0 0 V`, V the VDP1 bit above (the hook strips it
   before the game sees the pad); bits 1-2 are never set, so a pad never reads as the helper's FFFF / FFFE.
 - MACL (checked 2026-11-24; the Bomberman 12-pad crash, patches/bomberman/NOTES.md): no hook code runs in an interrupt,
