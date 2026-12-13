@@ -32,6 +32,7 @@ or Japan.
 | SBTANK | Death Tank Zwei | 2-7 | Duke Nukem 3D (USA) |
 | SBWH4 | Winter Heat | 2-4 | Winter Heat (USA), retail |
 | SBKER4 | Keriotosse! | 2-4 | Keriotosse! (Japan), Redump |
+| SBTDD3 | Three Dirty Dwarves | 2-3 | Three Dirty Dwarves (USA), Redump |
 
 These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)).
 
@@ -40,7 +41,7 @@ These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-o
 A release's discs are made from retail images only, so these are not built or listed in `games.json`. Their
 `mkonline.py` entries and patches stay, to be ported to a retail image: relay SBLB (Last Bronx, H9 IP1), SBTOUGE
 (Touge King The Spirits, H11), SBHERC (Herc's Adventures, H6), SBKERIO (Keriotosse!, val6 rc r2); lockstep SBGG2
-(Gungriffon II, G5), SBTDD3 (Three Dirty Dwarves, val12), SBWC2 (WarCraft II, RC2), whose
+(Gungriffon II, G5), SBWC2 (WarCraft II, RC2), whose
 `patches/<game>/NOTES.md` say what they patch.
 
 ## No game
