@@ -622,7 +622,7 @@ drop them. Every datagram but HELLO then carries a counter u32 and ends with an 
 | DATA | seq u32, payloads (upstream layout) |
 | HANGUP | relay id u32, drop count u16, cause u8 (1: the link went silent): our game's call dropped, drop yours |
 | LS_START (11) | session u32, game u32, seats u8, delay u8, your source u8 (0-based: a seat's is its port, a watcher's past the seats), pad u8, then save length u16 (FFFF: no shared save) and its CRC-32: host to each seat and watcher, every 0.5 s until it answers (a seat expecting a save answers once it has it) |
-| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32) and the delay its round trip or loop asks for u8: seat to host on every new pad and every 50 ms |
+| LS_IN (12) | session u32, source u8, have u32 (bundles held below this frame), first u32, n u8, n pads, then stalls u16, drops u16, rx errors u16, k u8, k x {run u32, hash u8}, then flags u8 (01: a v2 hook, 02: then its waits, wait run, LEAD's fewest and first run, 04: then its Saturn's latest run u32; 08: then how long ago its Saturn last showed life u16, 0.1 s) and the delay its round trip or loop asks for u8: seat to host on every new pad and every 50 ms |
 | LS_BUNDLE (13) | session u32, first u32, n u8, seats u8, n x seats pads, then the host's next pad frame u32 (behind the bundles by the delay it added), then n x the seat's lead u16 (ms its pad for that row's pad frame came in before the last played one; FFFF: not known): host to each seat, the newest 8 on each new frame, up to 32 from what the seat holds every 50 ms |
 | LS_END (14) | session u32, reason u8: a seat leaves (the host plays it as an idle pad), or the host ends it (seats play on alone); reason 2: a switch, then the next game u32 (a hook that can reset its console is told to; FFFFFFFF: back to the room) |
 | ROOM (15) | rid u32, ver u32, host id 8, flags u8 (01 private, 02 playing, 20 closed), game u32, title len+bytes, n u8, n x {id 8, pad u8} (zero id: open), m u8, m x {id 8, flags u8, pads u8, name len+bytes}, k u8, k x invited id 8, r u8, r x {id 8, seat u8}, start stamp u32 (0: none) then sid u32, game u32, kind u8 (1 relay, 2 lockstep), delay u8, pad u8, lockstep host id 8, s u8, s x id 8 per seat (zero: idle), w u8, w x watcher id 8; then phase u8, seconds to the host's question u16, seconds to the lapse u16 (FFFF none), go u8 (01: start without the missing): the host to every linked version 7 helper |
@@ -760,10 +760,13 @@ and the wire are as above whatever the mode (an older lockstep host plays adapti
   the consoles wait as in fixed. The host's report (LS_HEALTH) gives the delay in play, not one waiting for a break.
 A session file takes `"mode": "adaptive" | "fixed" | "breaks"`.
 
-A game that sends no run 30 s after its Saturn's GO is loaded again, once, where the helper can (a MiSTer's
-load_core; a Satiator's LOAD when its switchboard calls back), and the seat's session gives that disc's switchboard
-START again. A seat (never the host's own) with no pad for its first run 90 s into the session (the countdown is not counted), while another seat's is
-in, plays on as an idle pad for the rest of it ("R11 didn't load"), even if its game boots later.
+A game that sends no run, on a Saturn that sent no byte, for 30 s after its GO is loaded again, once, where the
+helper can (a MiSTer's load_core; a Satiator's LOAD when its switchboard calls back), and the seat's session gives
+that disc's switchboard START again. A seat's helper tells the host in LS_IN when its Saturn last showed life: the
+session's start, its GO, its reload, or any byte from it. A seat (never the host's own) with no pad for its first run
+whose console has shown no life for 90 s (180 s for Guardian Heroes, whose intro movie is silent on the line), while
+another seat's is in, plays on as an idle pad for the rest of it ("R11 didn't load"), even if its game boots later. A
+seat whose helper predates the report is judged from the session's start (the countdown is not counted).
 A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host
 plays on alone; a Saturn that loses its call plays on as the stock game. A switchboard HELLO in the stream (reset,
 disc swap) re-attaches as in relay mode.

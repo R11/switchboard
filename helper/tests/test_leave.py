@@ -507,7 +507,7 @@ class NoShow(test_rooms.Rooms):
         self.advance(SLOW_LOAD_S)
         self.run_runs([c], 20)                                          # C's run 0 at last: every console lines up
         self.run_runs(ls, 20)
-        self.run_runs([a, b], 600)                                      # then C loads for 30 s mid-game
+        self.run_runs([a, b], int((sb.LS_NO_SHOW_S + 10) * 20))        # then C loads, silent, mid-game
         self.run_runs(ls, 40)
         rows = self.bundles("A")
         self.assertGreater(len(rows), 40)
@@ -697,7 +697,7 @@ class NoShow(test_rooms.Rooms):
             self.advance(185 - 1)
             self.run_runs([a, b], 20)
         self.assertIn(2, a.ls.relay.dead)
-        self.assertTrue(any("no pad for its first run in 180 s" in m for m in logs.output))
+        self.assertTrue(any("no sign of its console in 180 s" in m for m in logs.output))
         self.assertIn("C didn't load - playing on without them", a.rooms.news[1])
 
     def test_another_game_is_still_given_up_on_at_ls_no_show_s(self):
@@ -707,7 +707,7 @@ class NoShow(test_rooms.Rooms):
             self.advance(sb.LS_NO_SHOW_S + 5)
             self.run_runs([a, b], 20)
         self.assertIn(2, a.ls.relay.dead)
-        self.assertTrue(any("no pad for its first run in 90 s" in m for m in logs.output))
+        self.assertTrue(any("no sign of its console in 90 s" in m for m in logs.output))
 
     def test_a_guardian_heroes_seat_after_its_boot_retry_waits_its_games_wait(self):
         a, b, c = ls = self.room3(game=GH)
@@ -760,6 +760,102 @@ class NoShow(test_rooms.Rooms):
 
     def test_with_sync_edge_another_games_seat_never_heard_is_dropped_after_ls_no_show_s(self):
         self.assertTrue(self.edge_unheard(BM, sb.LS_NO_SHOW_S + sb.LS_LOST_S + 2))
+
+    # The no-show clock runs from the last sign of life of the seat's console (its GO, a reload, any byte from it), as
+    # its helper reports it in LS_IN, not from the session's start
+    def booting(self, c, secs, every=10, others=()):
+        """secs (whole) with no first run from c, its Saturn sending a byte every `every` s (None: nothing) while the
+        others run. Returns when its last byte went."""
+        last = None
+        for i in range(int(secs)):
+            if every is not None and i % every == 0:
+                c.ls.from_saturn(b"\0")
+                last = self.clock()
+            self.run_runs(list(others), 1)
+            self.advance(0.95)
+        return last
+
+    def test_a_seat_booting_150_s_while_its_console_shows_life_is_waited_for(self):
+        a, b, c = ls = self.room3()                                     # Bomberman: LS_NO_SHOW_S
+        with self.assertLogs(sb.log, "INFO") as logs:
+            self.booting(c, 150, others=(a, b))
+        self.assertEqual(a.ls.relay.dead, set())
+        said = [m for m in logs.output if "still booting" in m]
+        self.assertEqual(len(said), 1, said)                            # once, when the old rule would have dropped it
+        self.assertIn("C has no first run 9", said[0])
+        self.run_runs([c], 20)
+        self.run_runs(ls, 40)
+        self.assertEqual(a.ls.relay.dead, set())
+        self.assertNotEqual({row[2] for row in self.bundles("A")}, {0})  # C's pads play
+
+    def test_a_seat_whose_console_goes_silent_is_given_up_on_the_bound_after_its_last_sign(self):
+        a, b, c = ls = self.room3()
+        last = self.booting(c, 61, others=(a, b))                       # its last byte 60 s in
+        self.booting(c, last + sb.LS_NO_SHOW_S - 3 - self.clock(), every=None, others=(a, b))
+        self.assertEqual(a.ls.relay.dead, set())
+        with self.assertLogs(sb.log, "INFO") as logs:
+            self.booting(c, 6, every=None, others=(a, b))
+        self.assertIn(2, a.ls.relay.dead)
+        self.assertTrue(any("no sign of its console in 90 s" in m for m in logs.output))
+        self.assertIn("C didn't load - playing on without them", a.rooms.news[1])
+
+    def test_an_older_seat_helper_is_judged_from_the_session_start_as_before(self):
+        a, b, c = ls = self.room3()
+        send = c._send
+
+        def old(dtype, body, p):                                        # LS_IN without the life trailer (flags 08)
+            if dtype == sb.D_LS_IN:
+                body = bytearray(body[:-2])
+                body[-16] &= ~8
+            return send(dtype, bytes(body), p)
+        c._send = old
+        self.booting(c, sb.LS_NO_SHOW_S + 5, others=(a, b))
+        self.assertIn(2, a.ls.relay.dead)
+
+    def test_an_old_hook_silent_until_its_first_run_is_waited_for_the_bound_from_its_go(self):
+        a, b, c = ls = self.room3()
+        self.booting(c, sb.LS_NO_SHOW_S - 10, every=None, others=(a, b))
+        self.run_runs([c], 20)                                          # its first run, nothing before it
+        self.run_runs(ls, 40)
+        self.assertEqual(a.ls.relay.dead, set())
+        self.assertNotEqual({row[2] for row in self.bundles("A")}, {0})
+
+    def test_a_reloaded_seats_boot_is_waited_for_from_its_new_go(self):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        call = h.new_call()
+        call["hello"], h.game = True, BM
+        self.run_runs([a, b], 10)
+        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
+        self.assertEqual(launcher.loads, 1)
+        h.call_ended(call)                                              # load_core drops the call
+        self.wait(65, h)                                                # back past its first GO + LS_NO_SHOW_S
+        call = h.new_call()
+        self.hello_game(h, call, BM, DISC)
+        self.assertEqual(self.poll(h, call)[0], sb.T_START)
+        h.handle(call, sb.T_GO, 4, bytes([0]) + struct.pack(">I", BM))
+        self.assertTrue(c.ls.active)
+        for _ in range(6):                                              # its game boots 60 s from its new GO
+            self.run_runs([a, b], 10)
+            self.wait(9.5, h)
+        self.assertEqual(a.ls.relay.dead, set())                        # ~160 s into the session
+        self.run_runs([c], 10)
+        self.run_runs(ls, 40)
+        self.assertEqual(a.ls.relay.dead, set())
+        self.assertNotEqual({row[2] for row in self.bundles("A")}, {0})
+
+    def test_a_console_sending_bytes_is_not_loaded_again_until_it_goes_silent(self):
+        a, b, c = ls = self.room3()
+        launcher, shelf = self.mister()
+        h = self.helper(c, launcher, shelf)
+        h.game = BM
+        for _ in range(6):
+            c.ls.from_saturn(b"\0")
+            self.wait(10, h)
+        self.assertEqual(launcher.loads, 0)
+        self.wait(sb.LS_BOOT_RETRY_S - 5, h)
+        self.assertEqual(launcher.loads, 1)
 
     def test_the_no_show_wait_by_game(self):
         self.assertEqual(sb.game_no_show_s("GUARDIAN HEROES"), 180.0)

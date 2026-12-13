@@ -361,7 +361,7 @@ START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelle
 START_COUNT_S = 5.0         # a room's Start counts down this long before the load starts, whoever hosts
 LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends
 LS_BOOT_RETRY_S = 30.0      # our Saturn said GO and its game sent no run in this long: load its disc again, once
-LS_NO_SHOW_S = 90.0         # host: a seat with no pad for its first run this long into the session plays as an idle pad
+LS_NO_SHOW_S = 90.0         # host: a seat with no first run whose console showed no life this long plays as an idle pad
 LS_HEALTH_S = 2.0
 LS_UNKNOWN = 0xFFFF
 SAVE_MAX = 4096             # a disc's shared save (SBL BupDir, 36 bytes, then the data)
@@ -393,7 +393,7 @@ ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCK
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6))  # Aether's; val12's own title is the relay disc
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
 ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 7}
-# how long the host waits for a seat's first run, for a game whose intro runs past LS_NO_SHOW_S (keyed as above)
+# LS_NO_SHOW_S for a game whose console is silent on the line longer than that before its first run (keyed as above)
 ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}     # its ~2 minute intro movie plays unless its player presses Start
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
@@ -3166,6 +3166,8 @@ class LsRelay:
         self.dead = set()               # sources given up on (they never hold a frame)
         self.no_show = LS_NO_SHOW_S     # the session game's wait for a source's first run (game_no_show_s)
         self.heard = [clock()] * self.nsrc  # when each source's helper last spoke on the session
+        self.alive = [clock()] * self.nsrc  # when each source's console last showed life, as its helper says
+        self.spared = set()             # sources with no first run no_show into the session, still showing life
         self.hashes = {}                # frame -> {source: hash}
         self.consoles = set()           # sources a game console plays: they send state hashes
         self.absent = set()             # ports with nobody at the start: their pad is unplugged for the session
@@ -3358,6 +3360,10 @@ class LsRelay:
     def heard_from(self, src):
         self.heard[src] = self.clock()
 
+    def seen_alive(self, src, t):
+        if 0 <= src < self.nsrc:
+            self.alive[src] = max(self.alive[src], t)
+
     def window(self):
         """Per port since the last call, of the source playing it: (mean ms its pads came after the first pad of the
         same frame, or None; frames the host held for it at the head, its pad the last one in)."""
@@ -3379,15 +3385,19 @@ class LsRelay:
         return gone
 
     def check_no_show(self, own):
-        """Sources newly given up on before bundle 0: no pad for their first run self.no_show into the session while
-        another seat's is in (a game that never booted). Never once bundle 0 is out, and never our own."""
-        if self.lined_up or self.clock() - self.t_start < self.no_show:
+        """Sources newly given up on before bundle 0: no pad for their first run while another seat's is in, and no
+        life from their console for self.no_show (a game that never booted). Never once bundle 0 is out, and never
+        our own."""
+        if self.lined_up:
             return []
         gone = self.missing()
         if len(gone) == len(self._played()):
             return []
         # with no source played, emit() would bundle without end
-        gone = [s for s in gone if s != own]
+        now = self.clock()
+        late = [s for s in gone if s != own]
+        gone = [s for s in late if now - self.alive[s] >= self.no_show]
+        self.spared = set(late) - set(gone) if now - self.t_start >= self.no_show else set()
         self.dead.update(gone)
         return gone
 
@@ -4424,6 +4434,7 @@ class Lockstep:
         self.active = False             # our Saturn said GO: its bytes are game frames
         self.go_t = None
         self.boot_retry = None          # when its disc was loaded again (LS_BOOT_RETRY_S)
+        self.alive_t = None             # the session's start, its GO or its reload (bytes from it: feed.last_rx)
         self.reload_sent = False        # ... a Satiator's switchboard was sent its LOAD (once)
         self.solo = False               # the host is gone: our Saturn is fed its own pad alone
         self.solo_heard = False         # ... and the host's bundles came after: logged once
@@ -4650,7 +4661,7 @@ class Lockstep:
         self.pending = struct.pack(">BIBI", 0, game, LS_MASTER, ls_start_seed(seats, width)) + nm + \
             bytes(12 - len(nm)) + struct.pack(">I", self.game_seed)
         self.start_body = self.pending
-        self.t0 = self.L.clock()
+        self.t0 = self.alive_t = self.L.clock()
         log.info("lockstep %08X: %s of %d, delay %d, game %08X, %d-byte pads; %s; START waits for our Saturn's "
                  "POLL", sid, "seat %d" % (src + 1) if src < seats else "watching", seats, delay, game, width,
                  "we are the host" if self.host else "host %s" % host_hid.hex()[:8])
@@ -4695,7 +4706,7 @@ class Lockstep:
         if not self.pending or game != self.game:
             return False
         self.pending, self.active = None, True
-        self.go_t = self.L.clock()
+        self.go_t = self.alive_t = self.L.clock()
         self.mark = (self.go_t, 0, 0, 0)
         L = self.L
         if self.rcfg and L.want == game:
@@ -4710,14 +4721,22 @@ class Lockstep:
         r = self.L.rooms.room()
         return game_no_show_s(r.title if r is not None and r.game == self.game else "", self.game)
 
+    def alive_at(self):
+        """When our Saturn last showed life in this session: the session's start, its GO, a reload, any byte from it."""
+        return max(self.alive_t, self.feed.last_rx) if self.feed is not None else self.alive_t
+
     def _boot_check(self, now):
-        """Our Saturn said GO LS_BOOT_RETRY_S ago and its game has sent no run: load its disc again, once."""
-        if not self.active or self.feed.run >= 0 or self.boot_retry is not None or now - self.go_t < LS_BOOT_RETRY_S:
+        """Our Saturn's game has sent no run and our Saturn no byte for LS_BOOT_RETRY_S since its GO: load its disc
+        again, once."""
+        if not self.active or self.feed.run >= 0 or self.boot_retry is not None or \
+                now - self.alive_at() < LS_BOOT_RETRY_S:
             return
         self.boot_retry = now
         how = self.L.retry_boot(self.game)
-        log.info("lockstep %08X: our Saturn's game sent no run in %.0f s after GO; %s", self.sid, LS_BOOT_RETRY_S,
-                 "its disc loads again (%s)" % how if how else "nothing here can load its disc again")
+        if how:
+            self.alive_t = now
+        log.info("lockstep %08X: our Saturn's game sent no run and our Saturn nothing in %.0f s; %s", self.sid,
+                 LS_BOOT_RETRY_S, "its disc loads again (%s)" % how if how else "nothing here can load its disc again")
 
     def reattach(self):
         """Our Saturn is back on the call (HELLO, or its call ended) after the boot retry, its game never having run:
@@ -5124,6 +5143,9 @@ class Lockstep:
             if fl & 4 and off + 16 <= len(body):    # then its Saturn's latest run
                 run = struct.unpack(">I", body[off + 12:off + 16])[0]
                 self.runs[seat] = -1 if run == 0xFFFFFFFF else run
+            if fl & 8 and off + 18 <= len(body):    # then how long ago its Saturn last showed life, 0.1 s
+                quiet = struct.unpack(">H", body[off + 16:off + 18])[0]
+                self.relay.seen_alive(seat, self.L.clock() - quiet / 10.0)
             self.links_of[seat] = link
         if not edge:
             self._emit()
@@ -5147,9 +5169,9 @@ class Lockstep:
         body += struct.pack(">HHHB", f.aux["stalls"] & 0xFFFF, f.aux["drops"] & 0xFFFF, f.aux["rx_bad"] & 0xFFFF,
                             len(hashes)) + b"".join(struct.pack(">IB", fr, h) for fr, h in hashes)
         lk = f.link()
-        body += bytes([int(f.v2) | 6, min(f.need, 255)]) + struct.pack(
-            ">BIBII", lk["waits"] & 0xFF, lk["wait_run"], 0xFF if lk["held"] is None else lk["held"], lk["held_from"],
-            f.run & 0xFFFFFFFF)
+        body += bytes([int(f.v2) | 14, min(f.need, 255)]) + struct.pack(
+            ">BIBIIH", lk["waits"] & 0xFF, lk["wait_run"], 0xFF if lk["held"] is None else lk["held"], lk["held_from"],
+            f.run & 0xFFFFFFFF, min(int((self.L.clock() - self.alive_at()) * 10), 0xFFFE))
         self.L._send(D_LS_IN, body, p)
         self.next_send = self.L.clock() + LS_RESEND_S
 
@@ -5821,9 +5843,15 @@ class Lockstep:
                     self._send_bundles(hid, self.have.get(hid, 0))
             for src in self.relay.check_lost(self.src):
                 self.seat_left(src, "its helper silent %.0f s" % LS_LOST_S)
+            spared = set(self.relay.spared)
             for src in self.relay.check_no_show(self.src):
-                self.seat_left(src, "no pad for its first run in %.0f s" % self.relay.no_show,
-                               ("%s didn't load - playing on without them", "%s didn't load: playing on"))
+                self.seat_left(src, "no pad for its first run and no sign of its console in %.0f s" %
+                               self.relay.no_show, ("%s didn't load - playing on without them",
+                                                    "%s didn't load: playing on"))
+            for src in sorted(self.relay.spared - spared):
+                log.info("lockstep %08X: %s has no first run %.0f s in, but its console showed life %.0f s ago: still "
+                         "booting, waited for", self.sid, self._src_name(src), now - self.relay.t_start,
+                         now - self.relay.alive[src])
             self._adapt_delay()
             self._emit()
             if now >= self.next_health:

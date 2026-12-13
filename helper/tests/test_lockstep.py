@@ -1571,7 +1571,7 @@ class DelayLoop(unittest.TestCase):
         seat.L, seat.sid, seat.src, seat.width, seat.host_hid, seat.save_buf = L, 7, 1, 1, "H", None
         seat.host_next, seat.host_pnext = 10, 8         # the host has bundled pad frames under 8
         seat.inputs = {fr: 0x10 + fr for fr in range(6, 14)}    # the D_LS_IN with 8-13 was lost
-        seat.feed = sb.LsFeed(1, 2, 2, Clock())
+        seat.feed, seat.alive_t = sb.LsFeed(1, 2, 2, Clock()), 0.0
         seat._send_in()
         t, body = sent[-1]
         first, n = struct.unpack(">IBIIB", body[:14])[3:]
