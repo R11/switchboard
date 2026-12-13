@@ -23,6 +23,7 @@
 #define GAME_RNG   0x06076700
 #define GAME_RET   0x06043086                       /* GAME.BIN's main loop, after its pad read call */
 #define GAME_LIT   0x06043144
+#define SL_ATAN    0x0606A2F0                       /* GAME.BIN's slAtan: the SH-2 divider, which atan(0, 0) divides by zero */
 #define STATE2     0x06008318                       /* the overlay state machine's case 2: OPENING.BIN, the attract */
 
 #define PLAYERS 2
@@ -54,6 +55,13 @@ static unsigned long ls_hash(void)
 }
 
 void stock_pad(void);
+long stock_atan(long y, long x);
+
+/* The divider's result for 0/0 follows CPU timing (a hit spark's direction), so every console takes 0. */
+long hook_atan(long y, long x)
+{
+    return y || x ? stock_atan(y, x) : 0;
+}
 
 /* Port 1 as SGL read it, active high (R L D U St A C B | R X Y Z L 0 0 0); 0 if not a digital pad. */
 static unsigned short digital(void)
@@ -93,7 +101,18 @@ void hook_tasks(void)
                     *q = 0;
             }
 #endif
+#ifdef IMASK
+            {
+                unsigned long sr;
+                __asm__ volatile("stc sr,%0" : "=r"(sr));
+                if (k == IMASK)
+                    __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0));
+                ((void (*)(unsigned long))L(t + 4))(t);
+                __asm__ volatile("ldc %0,sr" : : "r"(sr));
+            }
+#else
             ((void (*)(unsigned long))L(t + 4))(t);
+#endif
             if (S.run == TASKLOG && n < 126) {
                 for (h = 0, a = 0x0601E000; a < 0x06021000; a += 4)
                     h = (h << 5 | h >> 27) ^ L(a);
@@ -162,6 +181,12 @@ void hook_pad(void)
         G.tab[i ? 15 : 0].data = (unsigned short)~(b == LS_PAD_SYNC || b == LS_PAD_ABSENT ? 0 : b);
     }
     B(DELTA) = 1;
+    if (L(GAME_LIT) == PAD_READ && W(SL_ATAN) == 0x4411) {      /* GAME.BIN is in, unpatched */
+        L(SL_ATAN + 4) = 0x00090009;
+        L(SL_ATAN + 8) = (unsigned long)hook_atan;
+        W(SL_ATAN + 2) = 0x402B;
+        W(SL_ATAN) = 0xD001;
+    }
 #ifdef STACKCLR
     {
         unsigned long sp, *p;
@@ -242,6 +267,25 @@ __asm__(
     "    nop\n"
     "    .align 2\n"
     "1:  .long   0x06009EB4\n"
+);
+
+/* slAtan's first 12 bytes, then the rest of it. */
+__asm__(
+    ".text\n"
+    ".align 2\n"
+    ".global _stock_atan\n"
+    "_stock_atan:\n"
+    "    cmp/pz  r4\n"
+    "    bt.s    0f\n"
+    "    mov     #0,r1\n"
+    "    neg     r4,r4\n"
+    "    mov     #4,r1\n"
+    "0:  cmp/pz  r5\n"
+    "    mov.l   1f,r0\n"
+    "    jmp     @r0\n"
+    "    nop\n"
+    "    .align 2\n"
+    "1:  .long   0x0606A2FC\n"
 );
 
 /* The AIP's jmp lands here: the body moves from the IP's second page to its home before 0BIOS can overwrite it. */
