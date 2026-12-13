@@ -267,17 +267,28 @@ def bomb_play(out, a, g, ctls, stop):
     busy(0, ctls[0])
 
 
+# Radiant Silvergun, by SAT1's hook run: the title's menu (SAVE START FILE 1 is the max-level slot), then OPTION's
+# OPTION+ (INVINCIBLE on, so the room outlives Stage 1), GAME CONFIG and KEY CONFIG, back to the title and GAME START
+RSG_MENUS = [("START", 60), ("DOWN", 40, "rsg-slot"), ("DOWN", 40), ("A", 150)] + [("UP", 20)] * 5 + \
+    [("A", 60, "rsg-optplus")] + [("DOWN", 20)] * 4 + [("RIGHT", 40, "rsg-invincible"), ("B", 40), ("DOWN", 20),
+                                                       ("A", 60, "rsg-gameconfig"), ("B", 40), ("DOWN", 20),
+                                                       ("A", 60, "rsg-keyconfig"), ("START", 150), ("START", 60),
+                                                       ("A", 1900)]
+
+
 def rsg_play(out, a, g, ctls, stop):
-    """Radiant Silvergun by SAT1's hook run: SAT1 takes the title (START, then A for GAME START: Saturn mode), SAT2
-    joins the stage with START, then both weave and fire A, B and C in turn (never START again: it pauses)."""
+    """Radiant Silvergun: SAT1 walks RSG_MENUS (every console shot at each named step), SAT2 joins the stage with
+    START, then both weave and fire A, B and C in turn (never START again: it pauses)."""
     until(lambda: all(900 < (run_of(n, g) or 0) < 100000 for n in range(1, a.players + 1)), 600,
           "every console at the title", out)
-    for c, btn, wait in ((ctls[0], "START", 150), (ctls[0], "A", 1900), (ctls[1], "START", 120)):
-        c(frames=4, buttons=[rs.BTN[btn]])
+    for btn, wait, *shot in RSG_MENUS + [("START", 120, "rsg-in", 1)]:
+        ctls[shot[1] if len(shot) > 1 else 0](frames=4, buttons=[rs.BTN[btn]])
         r0 = run_of(1, g) or 0
         until(lambda: (run_of(1, g) or 0) >= r0 + wait, 900, "SAT1 run +%d" % wait, out)
-    say(out, "both ships in; every pad busy", " ".join("SAT%d %s" % (i + 1, c(frames=1, shot="rsg-in.png").get("shot"))
-                                                     for i, c in enumerate(ctls)))
+        if shot:
+            say(out, shot[0], " ".join("SAT%d %s" % (i + 1, c(frames=1, shot="%s.png" % shot[0]).get("shot"))
+                                       for i, c in enumerate(ctls)))
+    say(out, "both ships in; every pad busy")
     for c in ctls:                              # whatever the game saved so far: only the host's RADIANT_ON changes
         c(raw={"dump": "bup"})
     say(out, "backup RAM dumped")
