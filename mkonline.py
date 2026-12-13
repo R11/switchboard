@@ -108,6 +108,9 @@ GAMES = {
                   "3a10f37b8fec880a0981868242809b28", ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "WINTERHT_ON:002FC000:8C8"],
                   "a26a1f757988adc0390744990379535d"),
+    "SBDDP": Game("DoDonPachi 2P (Japan)", "DoDonPachi (Japan), Redump",
+                  "52a1db1f0a2f60b8dc19e96a0ef39203", ("dodonpachi/mkddp.py", "ddp", ["--lib", "{lib}"]),
+                  SB + ["--mailbox", "06003FFC", "--save", "DODONPAC_ON:002FC000:1C0"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
@@ -126,7 +129,7 @@ GAMES = {
 # The lockstep discs' published match ids (games.json, sbhelper.py ROOM_GAME_IDS): mkdisc.py's default is a CRC over the
 # game's files, hooks included, so a hook rebuild would move the id. Change one only when the lockstep wire changes.
 MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SBDHL": "FE60B651", "SBTANK": "F3088D4F",
-             "SBWH4": "5AD43FB7"}
+             "SBWH4": "5AD43FB7", "SBDDP": "A278D664"}
 
 
 def md5(path):
