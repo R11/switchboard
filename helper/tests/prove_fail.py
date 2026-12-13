@@ -472,6 +472,19 @@ MUTATIONS = [
     (SBC, "sbc pick 3 dropped", "r[1] <= 3 ? r[1] : 0", "r[1] <= 2 ? r[1] : 0"),
     (SBC, "sbc MY_GAMES first page only", "    } while (start < total);", "    } while (0);"),
     (SBC, "sbc LOADING status dropped", "failed ? 1 : 0 };", "0 };"),
+    (PY, "roster: the held gen ignored", "            if start == 0 and held == gen:", "            if False:"),
+    (PY, "roster: a held gen answers a later page", "            if start == 0 and held == gen:",
+     "            if held == gen:"),
+    (PY, "roster: raw pings", "pings = [self.ping_stepped(p) for p in everyone]", "pings = [self.ping_ms(p) for p in everyone]"),
+    (PY, "roster: no hold on a step", "        if i is None or not ping_in_step(ms, i):", "        if True:"),
+    (PY, "roster: an old client sent the roster layout", "lobby and self.roster_client", "lobby"),
+    (SBC, "roster: a gen from another call offered", " && st->roster_hello == s_hellos) b[2]", ") b[2]"),
+    (SBC, "roster: a pass that changed is held", "!page || r[t + 13] == st->pass_gen ? r[t + 13] : 0", "r[t + 13]"),
+    (SBC, "roster: an unfinished pass is held", "st->roster_gen = *next ? 0 : st->pass_gen;",
+     "st->roster_gen = st->pass_gen;"),
+    (SBC, "roster: the client's own caps not asked", "(caps & sbc_helper_caps & SB_CAP_ROSTER)",
+     "(sbc_helper_caps & SB_CAP_ROSTER)"),
+    (SBC, "roster: pings read after a count", "s_roster ? (got >= at + 1 + 2 * p[1] ? p[1] : 0) : ", ""),
     (PY, "lobby return: a partner leaving is no game over",
      '                self.on_game_over(pt.game, "%s left the game" % p.label())', "                pass"),
     (PY, "lobby return: a relay ending is no game over", "            self.on_game_over(pt.game, why)\n        return pt.game",
@@ -1015,6 +1028,8 @@ def main():
                 mods = ["test_lobby"]
             elif what.startswith("rooms:"):
                 mods = ["test_rooms"]
+            elif what.startswith("roster:"):
+                mods = ["test_roster"]
             elif what.startswith("sbc room"):
                 mods = ["test_rooms.RoomsC"]
             elif what.startswith("room rules") or what.startswith("sbc rules"):

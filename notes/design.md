@@ -243,8 +243,8 @@ Type numbers are never reused, following lobby's `05-protocol.md` discipline.
 | 03 | S->H | BYE | reason u8 (local call ending); 2: back to the menu on this call (only to a helper whose WELCOME has caps 0x20000, `--keep-line`: it keeps the call for the menu's HELLO) |
 | 10 | S->H | SET_NAME | name len+bytes (1-12 of `A-Z 0-9 space . ! ? _ -`) -> OK/ERROR |
 | 11 | S->H | MY_GAME | game u32, title len+bytes; a different game ends a pending start (the same game, sent after HELLO, does not) |
-| 12 | S->H | POLL | empty (before version 5), or page start u8, touched u8 (bit 0: a button since the last POLL); sent every 0.5 s and after each input |
-| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each). Before version 5: the first 6 peers. Version 5: 5 rows from the page start, then total u8, start u8, lobby u8, partner peer u8 (0: none), pending game u32, loading u8 (1: this helper is loading it), games gen u8 |
+| 12 | S->H | POLL | empty (before version 5), or page start u8, touched u8 (bit 0: a button since the last POLL); sent every 0.5 s and after each input. Caps 80000 on both sides: then roster gen u8, the gen of the rows the client holds (0: none; only on page 0, and only from a pass that saw one gen on every page, on this call) |
+| 13 | H->S | STATE | flags u8 (finding, room busy), n u8, n x {peer u8, where u8, game u32, i_ready u8, they_ready u8, name 12} (20 B each). Before version 5: the first 6 peers. Version 5: 5 rows from the page start, then total u8, start u8, lobby u8, partner peer u8 (0: none), pending game u32, loading u8 (1: this helper is loading it), games gen u8, rooms gen u8, room gen u8, start secs u8, then for caps 4000 a count u8 and a ping u16 a row. Caps 80000 on both sides: after start secs the roster gen u8 (the rows and pings of every page; never 0), then for caps 4000 a ping u16 a row with no count, in steps (50, 120, 250, 500, 1000, 2000, FFFE ms: the step's top, kept until the ping leaves it by 30%, 15 ms at least). A POLL for page 0 holding the current gen gets n 0 and start 0: the rows it holds stand |
 | 14 | S->H | TITLE? | game u32 |
 | 15 | H->S | TITLE | game u32, title len+bytes (a peer's disc you may not own) |
 | 16 | S->H | GAMES? | start u8 |
@@ -284,7 +284,9 @@ lobby disc here), 800 shared save (helper: SAVE_PUT and SAVE?; client: it sends 
 takes LT_GO; client: the link test disc), 2000 menu return (client only: a game disc's switchboard that takes LOAD
 of FFFFFFFF, *Leaving a game* below), 4000 pings (client only: it reads each row's ping in STATE and ROOM, and
 ROOM's Ready mask; Aether's menu, title AETHER, is taken as one without it), 10000 remote pad (helper: run with
-`--debug-remote`, PAD may come; client: it ORs PAD into its pad reads for the fields given). Row flags for a
+`--debug-remote`, PAD may come; client: it ORs PAD into its pad reads for the fields given), 80000 roster gen
+(both sides, in `SB_CAPS`: POLL says the gen held and STATE carries it; an unchanged lobby is one POLL with no rows,
+and pings come in steps). Row flags for a
 version 5 Saturn: i_ready = 01 we asked them, 02 partner, 04 we are ready to start; they_ready =
 01 they asked us (hidden after we decline until they ask again), 02 they declined us (10 s), 04
 they are ready. The lobby byte: 0 not in it, 1 looking, 2 in it, 3 left for idleness, 4 offline

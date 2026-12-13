@@ -66,7 +66,9 @@ CAP_PINGS = 0x4000          # HELLO only: STATE and ROOM add each row's ping, RO
 CAP_DEBUG = 0x10000         # WELCOME: --debug-remote, PAD may come; HELLO: the client ORs PAD into its pad
 CAP_KEEP_LINE = 0x20000     # WELCOME only: --keep-line, BYE_KEEP keeps the call for the menu's re-attach
 CAP_UNATTENDED = 0x40000    # HELLO only: nobody is at this Saturn's pads (a test card driven remotely): never idle
-CAPS = CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE | CAP_LINKTEST
+CAP_ROSTER = 0x80000        # POLL's third byte is the roster gen held: STATE then has no rows while it stands
+CAPS = (CAP_NAME | CAP_GAME | CAP_PEERS | CAP_PLAY | CAP_GAMES | CAP_LOBBY | CAP_MENU | CAP_ROOMS | CAP_SAVE |
+        CAP_LINKTEST | CAP_ROSTER)
 
 SYNC = 0xA5
 ESC = 0x7D
@@ -173,6 +175,8 @@ GONE_KEEP_S = 30.0
 MAX_PEERS = 20
 OLD_STATE_ROWS = 6          # STATE to a Saturn before version 5: one page, 6 x 20 bytes
 STATE_PAGE = 5              # rows per STATE page to a lobby Saturn, with the trailer
+PING_STEPS = (50, 120, 250, 500, 1000, 2000, 0xFFFE)    # a roster client's ping, ms: the step's top, held within
+PING_HOLD = 0.3                                         # 30% (15 ms at least) of a step's edges
 STUN_MAGIC = 0x2112A442
 GO_RESEND_S = 0.5
 DATA_CHUNK = 240            # 5 x (6 + 240) + 4 stays under one 1472-byte UDP payload
@@ -749,6 +753,7 @@ class Peer:
         self.hide_ask = False           # we declined its ask: not shown again until it asks anew
         self.rtt = None                 # the round trip to its helper, s, smoothed; None: not measured
         self.rtt_samples = collections.deque(maxlen=64)     # (when, s) each one unsmoothed, for --sync edge
+        self.ping_step = None           # PING_STEPS index a roster client is shown
         self.echo, self.echo_at = 0, 0.0    # its last INFO stamp (ms), and when it came: echoed in our next INFO
         self.disc = None                # its D_DISC: (game, its Saturn's ids, its disc file's); None: none yet
         self.disc_sent = None           # (our disc, when) last sent to it
@@ -940,6 +945,8 @@ class Links:
         self.save_due = False           # our Saturn said it sends one (HELLO cap) and has not yet
         self.rooms_client = False       # our Saturn's program shows rooms
         self.pings_client = False       # our Saturn says CAP_PINGS (or is Aether's menu): STATE / ROOM carry pings
+        self.roster_client = False      # our Saturn says CAP_ROSTER: STATE's roster gen, pings in PING_STEPS
+        self.roster_gens = Generations()
         self.rooms = Rooms(self)
         self.disc = None                # (game, (files, whole) our Saturn sent, (files, whole) of its file here)
         self.discs = DiscCheck(self)
@@ -1115,6 +1122,17 @@ class Links:
             return 0xFFFF
         return min(0xFFFE, int(round(p.rtt * 1000)))
 
+    def ping_stepped(self, p):
+        """ping_ms as the top of its PING_STEPS step, which moves only once ping_ms leaves it by PING_HOLD."""
+        ms = self.ping_ms(p)
+        if ms == 0xFFFF:
+            p.ping_step = None
+            return ms
+        i = p.ping_step
+        if i is None or not ping_in_step(ms, i):
+            i = p.ping_step = next(k for k, top in enumerate(PING_STEPS) if ms <= top)
+        return PING_STEPS[i]
+
     def _where_out(self):
         where = self.local["where"]
         if self.lobby_on and where == W_SWITCHBOARD and not self.present:
@@ -1223,42 +1241,57 @@ class Links:
             return W_IDLE, game
         return where, game
 
-    def state_body(self, switching=False, flags=0, ver=0, start=0, games_gen=0):
+    def state_body(self, switching=False, flags=0, ver=0, start=0, games_gen=0, held=None):
         """STATE; switching: the Saturn knows W_SWITCHING. A lobby Saturn (ver 5) gets one page from start, flag
-        bytes for asking, and a trailer."""
+        bytes for asking, and a trailer. A roster client's held: the roster gen its POLL says it holds."""
         lobby = ver >= LOBBY_SATURN_VERSION
+        roster = lobby and self.roster_client
         everyone = self.shown()
-        shown = everyone[start:start + STATE_PAGE] if lobby else everyone[:OLD_STATE_ROWS]
         partner = self.partner_peer()
         now = self.clock()
-        rows = b""
-        for p in shown:
-            where, game = self._row_where(p, switching, lobby)
-            where = W_RETURNING if where == W_RECONNECTING else where
-            if lobby:
-                mine = ((R_ASKED if self.ask == p.hid else 0) | (R_PARTNER if partner is p else 0) |
-                        (R_READY if self.ready_for == p.hid else 0))
-                theirs = ((R_THEY_ASKED if p.ask == self.hid and not p.hide_ask else 0) |
-                          (R_DECLINED if now < p.declined_until else 0) | (R_THEY_READY if self._they_ready(p) else 0))
-            else:
-                mine = int(self.ready_for == p.hid or self.ask == p.hid)
-                theirs = int(self._they_ready(p) or (p.state == "linked" and p.ask == self.hid))
-            nm = self.shown_name(p).encode("ascii", "replace")[:12]
-            rows += struct.pack(">BBIBB", p.idx, where, game, mine, theirs) + nm + bytes(12 - len(nm))
+        if roster:
+            rows = [self._state_row(p, switching, lobby, partner, now) for p in everyone]
+            pings = [self.ping_stepped(p) for p in everyone] if self.pings_client else []
+            gen = self.roster_gens("roster", (tuple(rows), tuple(pings)))
+            if start == 0 and held == gen:
+                start = len(everyone)        # no rows: the client's stand
+            shown = everyone[start:start + STATE_PAGE]
+            rows = b"".join(rows[start:start + STATE_PAGE])
+        else:
+            shown = everyone[start:start + STATE_PAGE] if lobby else everyone[:OLD_STATE_ROWS]
+            rows = b"".join(self._state_row(p, switching, lobby, partner, now) for p in shown)
         fl = self.flags | flags | (F_FINDING if self.phase == "look" else 0)
         if self.lobby_on and self.mm_error:
             fl |= F_FIND_ERROR
         body = bytes([fl, len(shown)]) + rows
         if lobby:
-            body += bytes([min(len(everyone), 255), start, self.lobby_state(), partner.idx if partner else 0])
+            body += bytes([min(len(everyone), 255), 0 if roster and not shown else start, self.lobby_state(),
+                           partner.idx if partner else 0])
             body += struct.pack(">IBB", self.want, int(self.want_launch), games_gen & 0xFF)
             body += bytes(self.rooms.gens())    # rooms gen, our room's gen (a client re-reads ROOMS?/ROOM?)
             secs = self.rooms.countdown()
             body += bytes([0xFF if secs is None else min(secs, 0xFE)])
+        if roster:
+            # then the roster gen, and with pings a u16 for each row (no count): five rows fill the 126 bytes
+            return body + bytes([gen]) + b"".join(struct.pack(">H", v) for v in pings[start:start + len(shown)])
         if lobby and self.pings_client:
             # then this page's rows' pings (ms, 0xFFFF unknown): five fill the 126-byte body exactly
             body += bytes([len(shown)]) + b"".join(struct.pack(">H", self.ping_ms(p)) for p in shown)
         return body
+
+    def _state_row(self, p, switching, lobby, partner, now):
+        where, game = self._row_where(p, switching, lobby)
+        where = W_RETURNING if where == W_RECONNECTING else where
+        if lobby:
+            mine = ((R_ASKED if self.ask == p.hid else 0) | (R_PARTNER if partner is p else 0) |
+                    (R_READY if self.ready_for == p.hid else 0))
+            theirs = ((R_THEY_ASKED if p.ask == self.hid and not p.hide_ask else 0) |
+                      (R_DECLINED if now < p.declined_until else 0) | (R_THEY_READY if self._they_ready(p) else 0))
+        else:
+            mine = int(self.ready_for == p.hid or self.ask == p.hid)
+            theirs = int(self._they_ready(p) or (p.state == "linked" and p.ask == self.hid))
+        nm = self.shown_name(p).encode("ascii", "replace")[:12]
+        return struct.pack(">BBIBB", p.idx, where, game, mine, theirs) + nm + bytes(12 - len(nm))
 
     def lobby_state(self):
         if not self.lobby_on:
@@ -7665,6 +7698,13 @@ def parse_ports(text):
     return tuple(p for p in out if 0 < p < 65536)
 
 
+def ping_in_step(ms, i):
+    """ms still shows as PING_STEPS[i]: inside the step, or past an edge by less than PING_HOLD of it."""
+    lo = PING_STEPS[i - 1] if i else 0
+    hi = PING_STEPS[i]
+    return lo - max(15, int(lo * PING_HOLD)) < ms <= hi + max(15, int(hi * PING_HOLD))
+
+
 class Generations:
     """One-byte generations the Saturn compares with the list it holds: each moves on whenever its content changes,
     so two different contents never share one across a change (a hash of the content did, 1 in 256)."""
@@ -9516,6 +9556,7 @@ class Helper:
             if self.links:
                 self.links.rooms_client = bool(caps & CAP_ROOMS)
                 self.links.pings_client = bool(caps & CAP_PINGS) or self.title == AETHER_TITLE
+                self.links.roster_client = bool(caps & CAP_ROSTER) and ver >= LOBBY_SATURN_VERSION
             was = call.pop("relay_game", 0)
             name = self.player.load()
             returning = self.launch_lobby if self.launch_at is not None else 0
@@ -9635,7 +9676,8 @@ class Helper:
                 return encode(T_STATE, seq, bytes([busy, 0]))
             gen = self.pick_list()[1] if call["ver"] >= LOBBY_SATURN_VERSION else 0
             return encode(T_STATE, seq, self.links.state_body(call["ver"] >= PICK_SATURN_VERSION, busy, call["ver"],
-                                                              body[0] if body else 0, gen))
+                                                              body[0] if body else 0, gen,
+                                                              body[2] if len(body) >= 3 else None))
         if ftype == T_TITLE_Q:
             if len(body) < 4:
                 return self._error(seq, E_BAD_BODY)
