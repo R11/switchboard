@@ -22,6 +22,7 @@ import errno
 import hashlib
 import hmac
 import ipaddress
+import itertools
 import json
 import math
 import logging
@@ -160,6 +161,9 @@ DH_LEN = 256
 # recent one, a find, an introduction). A link's own datagrams never look at this (only the failure paths).
 STRIKES_MAX, STRIKE_WINDOW_S, STRIKE_BLOCK_S = 5, 60.0, 600.0
 STRIKE_ADDRS_MAX = 4096     # IPs tracked at once; expired ones go first, then the oldest
+# a refused HELLO's log line is held per (reason, IP:port) for REFUSED_LOG_S (an introduction's, INTRO_LOG_S); at most
+# REFUSED_LOG_MAX held at once: full, the expired go first, then the least recently logged down to three quarters full
+REFUSED_LOG_MAX, REFUSED_LOG_S, INTRO_LOG_S = 4096, 10.0, 300.0
 DGRAM_ERROR_LOG_S = 10.0    # a datagram that raises is logged with its traceback at most this often
 
 DEFAULT_UDP_PORT = 20011
@@ -849,7 +853,7 @@ class Links:
         self.dh_pub = pow(2, self.dh_x, DH_P).to_bytes(DH_LEN, "big")
         self.hs = {}                    # helper id -> Handshake
         self.vouched = []
-        self.refused = {}               # (why, address) -> when last logged
+        self.refused = {}               # (why, address) -> held until (_log_once), least recently logged first
         self.strikes = {}               # IP -> [strikes, first strike, ignored until]: addresses with no link
         self.dh_starts = collections.deque()    # (when, IP): first-contact key agreements in DH_WINDOW_S
         self.lan_starts = collections.deque()   # (when, IP): LAN-lobby candidates made in LAN_CAND_WINDOW_S
@@ -1027,10 +1031,23 @@ class Links:
 
     def _refuse(self, why, addr):
         self.stats["refused"] += 1
-        now = self.clock()
-        if now - self.refused.get((why, addr), -1e9) > 10.0:
-            self.refused[(why, addr)] = now
+        if self._log_once((why, addr), self.clock(), REFUSED_LOG_S):
             log.info("HELLO from %s:%d ignored: %s", addr[0], addr[1], why)
+
+    def _log_once(self, key, now, hold):
+        """True when key's log line may be written now, and then it is held for hold s (self.refused)."""
+        t = self.refused
+        if now <= t.get(key, -1e9):
+            return False
+        if key not in t and len(t) >= REFUSED_LOG_MAX:
+            for k in [k for k, until in t.items() if now > until]:
+                del t[k]
+            if len(t) > REFUSED_LOG_MAX - REFUSED_LOG_MAX // 4:     # a quarter free, so a flood scans this rarely
+                for k in list(itertools.islice(t, len(t) - (REFUSED_LOG_MAX - REFUSED_LOG_MAX // 4))):
+                    del t[k]
+        t.pop(key, None)
+        t[key] = now + hold
+        return True
 
     # -- sending --
 
@@ -2013,8 +2030,7 @@ class Links:
             key = ("intro of " + _ascii(name), addr)        # two helpers behind one public address on one port
             shown = _ascii(name).upper()
             same = owner.name and (shown == owner.name.upper() or shown.startswith(owner.name.upper() + "-"))
-            if not same and now - self.refused.get(key, -1e9) > 300.0:           # re-sent: once
-                self.refused[key] = now
+            if not same and self._log_once(key, now, INTRO_LOG_S):               # re-sent: once
                 log.info("introduction of %s at %s:%d ignored: that address is already %s's (two helpers behind one "
                          "public address on one UDP port? give one its own --udp-port and forward it)",
                          _ascii(name), addr[0], addr[1], owner.label())

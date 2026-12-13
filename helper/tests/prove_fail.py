@@ -49,6 +49,13 @@ MUTATIONS = [
     (PY, "guard: LAN candidates uncapped", "                if not self._lan_cand_ok(addr, now):", "                if False:"),
     (PY, "guard: LAN cap per IP:port", "self._rate_ok(self.lan_starts, addr[0],", "self._rate_ok(self.lan_starts, addr,"),
     (PY, "guard: DH cap per IP:port", "self._rate_ok(self.dh_starts, addr[0],", "self._rate_ok(self.dh_starts, addr,"),
+    (PY, "guard: refused log table unbounded", "        if key not in t and len(t) >= REFUSED_LOG_MAX:",
+     "        if False:"),
+    (PY, "guard: refused log table keeps the expired",
+     "            for k in [k for k, until in t.items() if now > until]:\n                del t[k]\n", ""),
+    (PY, "guard: refused log table drops the newest",
+     "                for k in list(itertools.islice(t, len(t)", "                for k in list(itertools.islice(reversed(list(t)), len(t)"),
+    (PY, "guard: refused log line not held", "        t[key] = now + hold\n", "        t[key] = now\n"),
     (PY, "keep-line bytes: logged without the flag", "            if self.keep_line_bytes and \"keep_t\" in c:\n"
      "                self._kb_in", "            if \"keep_t\" in c:\n                self._kb_in"),
     (PY, "keep-line bytes: no A5 run seen", "kb[\"a5\"] = b\"\\xA5\\xA5\" in kb[\"tail\"] + data", "kb[\"a5\"] = False"),

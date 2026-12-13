@@ -1108,6 +1108,42 @@ class FirstContactGuard(Security):
             a._datagram(sb.DGRAM + bytes(4), ("198.51.%d.%d" % (i >> 8 & 255, i & 255), 1000 + i))
         self.assertLessEqual(len(a.strikes), sb.STRIKE_ADDRS_MAX)
 
+    def test_refused_log_table_is_bounded(self):
+        """A first contact from no candidate is refused (not a strike) and its log line held per (reason, IP:port):
+        rotating source ports cannot grow that table past REFUSED_LOG_MAX."""
+        a = self.make("ALICE")
+        for i in range(sb.REFUSED_LOG_MAX + 50):
+            a._datagram(self.first(), (self.EVIL2[0], 1000 + i))
+        self.assertLessEqual(len(a.refused), sb.REFUSED_LOG_MAX)
+        self.assertEqual(a.stats["refused"], sb.REFUSED_LOG_MAX + 50)
+
+    def test_refused_log_table_drops_expired_lines_first(self):
+        """Full: the lines whose hold has run out go first (an introduction's 300 s one, older, stays)."""
+        a = self.make("ALICE")
+        intro = ("intro of CAROL", ("198.51.100.7", 20011))
+        self.assertTrue(a._log_once(intro, self.clock(), 300.0))
+        for i in range(sb.REFUSED_LOG_MAX - 1):
+            a._refuse("first contact, but not from the player our find is reaching", (self.EVIL2[0], 1000 + i))
+        self.assertEqual(len(a.refused), sb.REFUSED_LOG_MAX)
+        self.clock.t += 11.0
+        new = ("203.0.113.10", 1000)
+        a._refuse("bad first-contact key", new)
+        self.assertEqual(set(a.refused), {intro, ("bad first-contact key", new)})
+        self.assertFalse(a._log_once(intro, self.clock(), 300.0))          # still held
+
+    def test_refused_log_table_drops_the_least_recently_logged(self):
+        """Full and none expired: the least recently logged go, and a line just logged stays held."""
+        a = self.make("ALICE")
+        why = "first contact, but not from the player our find is reaching"
+        for i in range(sb.REFUSED_LOG_MAX):
+            a._refuse(why, (self.EVIL2[0], 1000 + i))
+            self.clock.t += 0.001
+        a._refuse("bad first-contact key", ("203.0.113.10", 1000))
+        self.assertLessEqual(len(a.refused), sb.REFUSED_LOG_MAX)
+        self.assertNotIn((why, (self.EVIL2[0], 1000)), a.refused)
+        self.assertIn((why, (self.EVIL2[0], 1000 + sb.REFUSED_LOG_MAX - 1)), a.refused)
+        self.assertFalse(a._log_once(("bad first-contact key", ("203.0.113.10", 1000)), self.clock(), 10.0))
+
     def test_dh_starts_are_capped_per_address(self):
         a = self.make("ALICE")
         self.finding(a)
