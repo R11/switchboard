@@ -1,8 +1,5 @@
-/* .text/.data: appended to /KERI/0 after the retail kernel (0x060170E8 once loaded); hook_boot copies it to 0x060F6000
-   and zeroes from _image_end (bss included) to 0x06100000, so nothing may lie past 0x060FB790 (the user's ledgered
-   window ends at SGL's TransList 0x060FB800). .text2: hook_boot alone, in KERIIP.BIN's zero tail (the IP's code ends at
-   0x060032AB, its RAM words 0x060032B0/2, the shared save 0x06003300-0x06003387), before the kernel at 0x06004000.
-   0x06002800-0x06002D47 is Aether's in-game-reset stub: nothing here. */
+/* .text/.data/.bss at 0x060F6000-0x060FB790 (hook_boot copies it from /KERI/0's tail); .text2 (hook_boot) in
+   KERIIP.BIN's tail 0x06003388-0x06004000. See NOTES.md. */
 ENTRY(_hook_boot)
 SECTIONS
 {

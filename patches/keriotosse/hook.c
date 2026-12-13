@@ -19,8 +19,7 @@
 /* The switchboard leaves START's seed at 0x060F3BFC and the session seed before it (hook_boot keeps 0x060F3BF0-FF). */
 #define MAILBOX     ((volatile u32 *)0x060F3BF8UL)
 
-/* The session's save, left by the switchboard in KERIIP.BIN's zero tail (own: this console is the host, whose save it
-   is): the host's online record KERIOTOSSO0 (mkonline.py --save KERIOTOSSO0:06003300:5C). hook_boot takes it. */
+/* The switchboard's --save block (the host's KERIOTOSSO0; own: this console is the host). */
 struct shared_save {
     unsigned long magic;
     unsigned short len, own;
@@ -96,10 +95,8 @@ static inline __attribute__((always_inline)) void ker_take_save(void)
     b->magic = 0;
 }
 
-/* In place of the kernel, by the game's own AIP (its jsr literal IP+0xFB4): the hook image appended to /KERI/0 (at the
- * kernel's end, read cache-through: the CD load wrote it) to 0x060F6000; the RAM K10a's stub left zero zeroed
- * (k4_zero_range); the shared save taken; then the kernel, as the AIP would have entered it. No call before the
- * copy: the code at 0x060F6000 is not there yet. */
+/* Called by the AIP in place of the kernel: copy the hook to 0x060F6000, zero (k4_zero_range), take the save, enter
+ * the kernel. No calls before the copy. */
 void T2 hook_boot(void)
 {
     const volatile u32 *s = (const volatile u32 *)XB_CT(KER_IMAGE_SRC);
@@ -507,9 +504,7 @@ u32 ker_slinit_wrap(u32 a0, u32 a1, u32 a2)
     return r;
 }
 
-/* Online, at each MENU entry: every console plays the host's online record (the shared save, when MENU's loader would
- * take it), else MENU's defaults. Only the host's console runs MENU's BUP init (BUP_Init, for its writes; the record
- * it loads is replaced here); flag 0x20 keeps the game's own writers off on every console. */
+/* Online: every console loads the host's record (else MENU's defaults); only the host runs BUP init. */
 void ker_menu_bup_wrap(void)
 {
     const volatile u8 *src;
@@ -530,10 +525,7 @@ void ker_menu_bup_wrap(void)
     KER_MAC_RESTORE;
 }
 
-/* MENU's record writer 0x06021924 (its three callers): online every console goes on as the game does with flag 0x20
- * (0, nothing written); the host's console also writes the session's record to its online save KERIOTOSSO0 (the name
- * ker_menu_online sets), keeping the checksum byte the writer stores, so every console's record stays alike. Its
- * failure dialog is a no-op online (ker_menu_online). */
+/* MENU's record writer 0x06021924: online only the host writes (KERIOTOSSO0); the checksum byte is kept alike. */
 u32 ker_menu_save_wrap(void)
 {
     u32 r;

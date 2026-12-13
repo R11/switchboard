@@ -91,8 +91,10 @@ save's magic: Aether's guard home 0x06000034, SYS_EXECDMP 0x0600026C, guard 0x06
   game.
 - **Hook memory:** 0x060F6000-0x060F85A8 (code, data; bss zeroed by `hook_boot`), in K10a's glue window
   (0x060F6000-0x060FB790, which `hook.ld` asserts; the user's ledger found no pool load into 0x060F0000-0x060FB7FF and
-  0x060F2000-0x060FB7FF untouched under a canary). .text2 (`hook_boot`) 0x06003400-0x06003520 in KERIIP.BIN's tail,
-  dead once the kernel runs.
+  0x060F2000-0x060FB7FF untouched under a canary; SGL's TransList starts at 0x060FB800). .text2 (`hook_boot`)
+  0x06003400-0x06003520 in KERIIP.BIN's tail (the IP's code ends at 0x060032AB, its RAM words are 0x060032B0/2, the
+  shared save 0x06003300-0x06003387; `hook.ld` asserts .text2 between 0x06003388 and the kernel at 0x06004000), dead
+  once the kernel runs. Nothing is linked in Aether's in-game-reset stub 0x06002800-0x06002D47.
 - **The user's choices, all on (the disc is online only):** every character and stage unlocked, GAME9 in VS (below),
   the 60 s VS select timer with auto-pick and CPU fill, straight to the VS select, the intro movie and the TrueMotion
   splash skipped, post-match / pause quit back to the menu, the atan2(0,0) and GAME5 lightning fixes

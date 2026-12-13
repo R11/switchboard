@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""The hook's four-console rules over lsnet.h (as hook.c configures it) against the helper's own encoders and parser
-(helper/sbhelper.py), the hook's source rules, K11's GAME5 fix, mkker4.py, and the built disc's layout.
+"""The hook's rules (host_test.c vs the helper's encoders), its source rules, mkker4.py and the built disc.
 
   /usr/bin/python3 -m unittest -v test_k4p        (from patches/keriotosse; needs a host cc)
   KER4_CUE="Keriotosse! (Japan).cue" KER4_DISC="OUT/online/SBKER4/SBKER4.cue" /usr/bin/python3 -m unittest -v test_k4p    (+ disc)
   /usr/bin/python3 prove_fail.py                   (every mutation must fail its case)
-
-host_test.c is built from ker4_logic.h and patches/common/lsnet.h with the host cc and fed one script; every case's
-lines must match. The layout cases read build/ and the discs (skipped without KER4_CUE, the retail Redump cue, and
-KER4_DISC, the disc mkonline.py made from it). The wire itself is patches/common/tests/test_lsnet.py's."""
+"""
 
 import hashlib
 import importlib.util
@@ -163,8 +159,7 @@ def rec_hex(rec):
 
 
 def case_save():
-    """The shared save (switchboard --save): the session plays the host's record only when it is one MENU's loader
-    0x06021854 takes (92 bytes, its checksum); anything else gives every console MENU's defaults."""
+    """The shared save is played only when MENU's loader would take it; else MENU's defaults."""
     a = [(i * 37 + 5) & 0xFF for i in range(92)]
     b = [0xFF] * 92
     c = [0] * 92
@@ -191,9 +186,7 @@ K10A_ZERO = [(0x00200000, 0x100000), (0x060170E8, 0xCAF18), (0x060E2FC0, 0xBC40)
 
 
 def boot_ok(image_end, sp):
-    """hook_boot's zero pass: K10a's stub zero table, plus its own body (0x060E2000-0x060E2FC0), what K10a left at
-    0x060EEC00-0x060EF000, its XBLIBNET (0x060F3C00-0x060F5DB0) and its glue past the hook; never the mailbox, the
-    hook's image, the IP, the kernel or Aether's guard, stub and cells; never the stack it runs on."""
+    """hook_boot's zero pass covers what K10a's stub zeroed and never the mailbox, image, IP, kernel, guard or stack."""
     def ok(got):
         if not got or got == "-":
             return False
@@ -507,8 +500,7 @@ class Retail(unittest.TestCase):
             mk.keri_ip(bytes(bad), t2, sym)
 
     def test_system_ip_boots_every_region_into_the_loader(self):
-        """The boot IP (sectors 0-15) as the user's K10a has it: area JTUBKAEL, eight area codes, first read and a
-        jump to the XBAND LOADER at 0x00280000; the retail security code."""
+        """The boot IP is K10a's (area JTUBKAEL) with the retail security code."""
         mk = mkker4()
         ip = fake_ip()
         s = mk.system_ip(ip)
@@ -552,8 +544,7 @@ class Retail(unittest.TestCase):
 
 
 class Boot(unittest.TestCase):
-    """hook_boot, in KERIIP.BIN's tail, called by the game's AIP in place of the kernel: the hook to 0x060F6000, the
-    RAM K10a's stub left zero zeroed (ker4_logic.h k4_zero_range, case boot), the shared save taken, the kernel."""
+    """hook_boot: called by the AIP in place of the kernel; copies the hook, zeroes, takes the save."""
 
     def test_order(self):
         b = body(hook_src(), "void T2 hook_boot(void)")
@@ -602,8 +593,7 @@ def tables():
 
 
 class Save(unittest.TestCase):
-    """Online saves are the host's (as SBBOMB v0.2): every console plays the host's online record KERIOTOSSO0 (the
-    switchboard's --save), only the host's console writes it, and never the retail save KERIOTOSSE0."""
+    """Online saves are the host's KERIOTOSSO0 (as SBBOMB v0.2); the retail KERIOTOSSE0 is never written."""
 
     def test_menu_table(self):
         t = {a: (w, o, v) for a, w, o, v in table("ker_menu_online")}

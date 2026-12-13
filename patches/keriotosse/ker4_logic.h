@@ -108,11 +108,7 @@ static inline __attribute__((always_inline)) k4_u32 k4_save_ok(k4_u32 magic, k4_
     return magic == K4_SAVE_MAGIC && len == K4_SAVE_LEN && data[K4_SAVE_SUM] == k4_save_sum(data);
 }
 
-/* ---- hook_boot's zero pass (D16) ----
- * At the kernel's entry the K10a stub had zeroed LWRAM and 0x060170E8-0x06100000 but for its own body, what lay at
- * 0x060EEC00-0x060EF000, XBLIBNET and the glue (the hook). Here every console zeroes all of it but the mailbox's 16
- * bytes and the hook's image (0x060F6000 to image_end), so the RAM the game reads before writing is alike on all.
- * The range holding the stack pointer stops 1 KB below it. Range i into lo/hi; 0 past the last. */
+/* ---- hook_boot's zero pass (D16): range i into lo/hi, 0 past the last; stops 1 KB under sp. See NOTES.md. ---- */
 #define K4_KERNEL_END  0x060170E8u  /* the retail kernel /0 at 0x06004000 (78,056 bytes) */
 #define K4_MAILBOX_LO  0x060F3BF0u  /* the session seed 0x060F3BF8, START's seed 0x060F3BFC */
 #define K4_MAILBOX_HI  0x060F3C00u
