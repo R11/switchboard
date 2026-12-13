@@ -71,6 +71,7 @@ SOURCE_MUTATIONS = [
     ("session_patch", "hook.c", "const unsigned char hook_one = 1;", "const unsigned char hook_one = 0;"),
     ("save_gone", "hook.c", "    if (op == LS_B_READ)\n        G.save_data = 0;\n", ""),
     ("save_gone", "hook.c", "#define LS_SAVE_HAS_DATA() (G.save_data != 0)\n", ""),
+    ("save_taken", "hook.c", "        SAVE_STAGE->magic = 0;              /* a warm reset or a launch with no save must not find it again */\n", ""),
     ("boot_keeps", "hook.c", "        keep = (SAVE_HEAD + LS_SAVE_MAX + 3) & ~3UL;", "        keep = 0;"),
     ("boot_keeps", "hook.c", "    zero(body_end, (unsigned long *)0x00300000, sp);",
      "    zero(body_start, (unsigned long *)0x00300000, sp);"),

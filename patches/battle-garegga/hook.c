@@ -213,6 +213,7 @@ void hook_boot(void)
     LS_SAVE->magic = 0;
     if (S.seats && SAVE_STAGE->magic == LS_SAVE_MAGIC && SAVE_STAGE->len <= LS_SAVE_MAX) {
         ls_save_copy((volatile unsigned char *)LS_SAVE, (const volatile unsigned char *)SAVE_STAGE, SAVE_HEAD);
+        SAVE_STAGE->magic = 0;              /* a warm reset or a launch with no save must not find it again */
         G.save_data = (volatile unsigned char *)SAVE_STAGE + SAVE_HEAD;
         keep = (SAVE_HEAD + LS_SAVE_MAX + 3) & ~3UL;
     }

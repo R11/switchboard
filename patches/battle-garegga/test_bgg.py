@@ -308,6 +308,8 @@ def source_failures(src, mk=None, ld=None, online=None):
             "zero(body_end, (unsigned long *)0x00300000, sp);" not in boot or \
             "keep = (SAVE_HEAD + LS_SAVE_MAX + 3) & ~3UL;" not in boot:
         bad.append(("boot_keeps", "hook_boot zeroes the staged data or the body, or does not keep the data"))
+    if not re.search(r"SAVE_HEAD\);\s*SAVE_STAGE->magic = 0;", boot):
+        bad.append(("save_taken", "hook_boot leaves the staged save valid after copying its header"))
     en = asm_block(src, "_hook_entry")
     for need in ("mov.l   @r4+,r0", "mov.l   r0,@r5", "cmp/hs  r6,r5", "or      #0x10,r0", ".long   _body_lma",
                  ".long   _body_start", ".long   _body_end", ".long   0xFFFFFE92", ".long   _hook_boot"):
