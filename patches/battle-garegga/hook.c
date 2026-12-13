@@ -144,9 +144,8 @@ void hook_arcade(void)
     }
 }
 
-/* The session's save (patches/common/lssave.h): the switchboard stages the host's at SAVE_STAGE; hook_boot keeps its
-   header in the IP's security code and its data where it was staged, which the game's boot logo overwrites after its
-   one Read. The game's BUP calls reach ls_bup through bup_fake. */
+/* The session's save (lssave.h): the header at LS_SAVE_AT, the data where it was staged, valid only until the game's
+   one Read (its boot logo loads over it next). */
 typedef long (*bup4)(long, long, long, long);
 #define LS_SAVE_AT   0x06002700
 #define LS_SAVE_MAX  0x14D0
@@ -200,8 +199,8 @@ static void zero(unsigned long *p, unsigned long *end, unsigned long sp)
             *p = 0;
 }
 
-/* From hook_entry, in place of the IP's jmp to 00GR.BIN: take START's seed, keep the staged save's header, zero the RAM the switchboard
-   and the boot left (as a cold boot finds it) but the staged data in use, enter the game. */
+/* From hook_entry: take START's seed and the staged save's header, zero what the switchboard and the boot left but the
+   staged data and the body, enter the game. */
 void hook_boot(void)
 {
     unsigned long sp, keep = 0;

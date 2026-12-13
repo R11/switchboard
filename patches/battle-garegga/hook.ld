@@ -1,7 +1,5 @@
-/* GRIP.BIN's tail holds the image: copied with the IP's 0x2000 bytes to 0x06003200 (past the IP's boot work RAM,
-   0x06003174-0x060031E5), the mailbox in its last 8 bytes. The game uses 0x06003000-0x06003FFF as a DMA staging
-   buffer, so hook_entry copies the body to low RAM above the boot logos (to 0x002FD7FF) and the option screens' work
-   (to 0x002F8FFF). bss and the shared save's header are in the IP's security code, dead once hook_boot runs. */
+/* The image sits in the IP tail, which the game reuses as a DMA buffer (0x06003000-0x06003FFF), so hook_entry moves
+   the body to low RAM past the boot logos. bss and the save header: the IP's security code. */
 ENTRY(_hook_entry)
 SECTIONS
 {
