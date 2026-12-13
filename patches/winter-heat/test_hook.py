@@ -12,11 +12,34 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "rig"))
+sys.path.insert(0, str(HERE.parent.parent))
 from kit import kit  # noqa: E402
 import lsharness  # noqa: E402
+import mkdisc  # noqa: E402
 
 CUE = os.environ.get("WH_CUE")
 RUNS = 6000                         # title, 11 EVENT HEAT, four joins, speed skiing's two heats, ski jumping
+ONLINE, RETAIL = b"WINTERHT_ON", b"WINTER_HEAT"
+IMAGE = 0x06060230                  # the game's save image, 0x8C8 bytes: CRC, size, "W_HT0.3", options, records
+MARK = 0x2D0                        # the first event's first record: a mark the game only shows
+
+
+def wh_save(data, mark):
+    """data with the record mark set and the game's CRC (0x0602637A: CRC-16 0x8408 reflected over +0x10-0x8A7, then
+    complemented) fixed, as a BupDir and data."""
+    d = bytearray(data)
+    d[MARK:MARK + 4] = mark
+    table = []
+    for i in range(256):
+        c = i
+        for _ in range(8):
+            c = c >> 1 ^ 0x8408 if c & 1 else c >> 1
+        table.append(c)
+    crc = 0xFFFF
+    for b in d[0x10:0x8A8]:
+        crc = crc >> 8 ^ table[(crc ^ b) & 0xFF]
+    d[0:2] = (~crc & 0xFFFF).to_bytes(2, "big")
+    return mkdisc.bup_dir(ONLINE.decode(), "SegaSports", bytes(d)) + bytes(d)
 
 
 @unittest.skipUnless(CUE and (kit() / ".venv/bin/python").exists() and (HERE / "build-harness/hook.bin").exists(),
@@ -69,6 +92,71 @@ class Hook(unittest.TestCase):
         self.assertGreaterEqual(a["logic_runs"], RUNS - 2)
         bad = [r for r, (x, y) in enumerate(zip(a["logic"], b["logic"])) if x != y]
         self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
+
+
+    def boot(self, save, bup, own, out):
+        Path(out, "host.sav").write_bytes(lsharness.sav1(save, own))
+        Path(out, "bup-before.bin").write_bytes(bup)
+        return lsharness.run("wh", self.cue, "--seats", 2, "--runs", 300, "--idle", "--save", Path(out, "host.sav"),
+                             "--bup", Path(out, "bup-before.bin"), "--peek", "%08X:%d" % (IMAGE, 0x8C8), out=out)
+
+    def fresh(self):
+        """A host with no online save (and a retail one the online disc must not read): every console plays the
+        game's own fresh save, and the host's console writes it as WINTERHT_ON at boot."""
+        if not hasattr(Hook, "_fresh"):
+            d = tempfile.mkdtemp(prefix="wh-save-")
+            retail = wh_save(bytes(0x8C8), b"RETL")
+            st = self.boot(b"", lsharness.bup_image([retail[:12].replace(ONLINE, RETAIL) + retail[12:]]), True, d)
+            Hook._fresh = st, Path(d, "bup-before.bin").read_bytes(), Path(d, "bup-after.bin").read_bytes()
+        return Hook._fresh
+
+    def test_a_host_with_no_online_save_starts_fresh_and_keeps_it(self):
+        st, before, after = self.fresh()
+        image = bytes.fromhex(st["peek_%08x" % IMAGE])
+        self.assertEqual(image[2:12], b"\x08\xc8W_HT0.3\0")       # the game's own fresh save, made in RAM
+        self.assertNotEqual(image[MARK:MARK + 4], b"RETL")         # not the retail file's
+        self.assertEqual(lsharness.bup_file(after, ONLINE), image) # the host's console wrote it, as WINTERHT_ON
+        self.assertEqual(lsharness.bup_file(after, RETAIL), lsharness.bup_file(before, RETAIL))
+
+    def test_every_console_plays_the_hosts_save(self):
+        fresh = bytes.fromhex(self.fresh()[0]["peek_%08x" % IMAGE])
+        host, mine = wh_save(fresh, b"HOST"), wh_save(fresh, b"MINE")
+        for own in (True, False):
+            d = tempfile.mkdtemp(prefix="wh-save-")
+            st = self.boot(host, lsharness.bup_image([mine]), own, d)
+            self.assertEqual(bytes.fromhex(st["peek_%08x" % IMAGE])[MARK:MARK + 4], b"HOST", own)
+
+    def test_only_the_host_writes_its_backup_ram(self):
+        """The game writes its save at every boot: the host's console writes it to its own WINTERHT_ON; a guest's
+        backup RAM is byte for byte what it was; the retail file is never touched."""
+        fresh = bytes.fromhex(self.fresh()[0]["peek_%08x" % IMAGE])
+        retail = wh_save(fresh, b"RETL")
+        retail = retail[:12].replace(ONLINE, RETAIL) + retail[12:]
+        for own in (True, False):
+            d = tempfile.mkdtemp(prefix="wh-save-")
+            bup = lsharness.bup_image([wh_save(fresh, b"MINE"), retail])
+            self.boot(wh_save(fresh, b"HOST"), bup, own, d)
+            after = Path(d, "bup-after.bin").read_bytes()
+            if own:
+                self.assertEqual(lsharness.bup_file(after, ONLINE)[MARK:MARK + 4], b"HOST")
+                self.assertEqual(lsharness.bup_file(after, RETAIL), lsharness.bup_file(bup, RETAIL))
+            else:
+                self.assertEqual(after, bup)
+
+    def test_offline_the_disc_keeps_its_own_save_only(self):
+        """No session: a console holding only the retail save boots the online disc, which neither reads it (the
+        game makes its fresh save) nor writes it (the fresh save goes to WINTERHT_ON)."""
+        fresh = bytes.fromhex(self.fresh()[0]["peek_%08x" % IMAGE])
+        retail = wh_save(fresh, b"RETL")
+        bup = lsharness.bup_image([retail[:12].replace(ONLINE, RETAIL) + retail[12:]])
+        d = tempfile.mkdtemp(prefix="wh-save-")
+        Path(d, "bup-before.bin").write_bytes(bup)
+        st = lsharness.run("wh", self.cue, "--offline", 1800, "--bup", Path(d, "bup-before.bin"),
+                           "--peek", "%08X:%d" % (IMAGE, 0x8C8), out=d)
+        self.assertNotEqual(bytes.fromhex(st["peek_%08x" % IMAGE])[MARK:MARK + 4], b"RETL")
+        after = Path(d, "bup-after.bin").read_bytes()
+        self.assertEqual(lsharness.bup_file(after, RETAIL), lsharness.bup_file(bup, RETAIL))
+        self.assertIsNotNone(lsharness.bup_file(after, ONLINE))
 
 
 if __name__ == "__main__":

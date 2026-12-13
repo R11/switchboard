@@ -24,9 +24,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE.parent / "bomberman"))
 sys.path.insert(0, str(HERE.parent / "guardian-heroes"))
+sys.path.insert(0, str(HERE.parent / "common"))
 from mkdisc import SECTOR, USER, Track, find, link_or_copy, mode1_sector, parse_cue, records  # noqa: E402
 from mkbomb import rewrite_file, symbols  # noqa: E402
 from mkgh import LIB, LIB_MD5, dir_record, iso_key, path_table  # noqa: E402
+import onlinesave  # noqa: E402
 
 IP_BASE = 0x06002000
 IP_SIZE = 0x2000                  # FMIP.BIN: the IP's code ends at 0xE2B; the header says 0x8000, all zero past it
@@ -66,7 +68,14 @@ LITS = (                          # (literal, stock value, hook symbol)
     (0x060351CC, 0x060537E0, "_hook_bup_dir"),
     (0x06034AE4, 0x060538CC, "_hook_bup_setdate"),
 )
-SAVE_ADDR, SAVE_MAX = 0x06003A58, 0x574           # hook.c's shared save; mkdisc.py --save FIGHTERS_MM:06003A58:574
+SAVE_ADDR, SAVE_MAX = 0x06003A58, 0x574           # hook.c's session save; mkdisc.py --save FIGHTERS_ON:06003A58:574
+SAVE_NAME, RETAIL_SAVE = b"FIGHTERS_ON", b"FIGHTERS_MM"
+SAVE_NAME_AT = 0x060345E0                          # the save module's name string
+UNLOCKS = (                       # BUP_DATA.DAT, the boot's save image before any read: every fighter, course and extra
+    (0x0A8, bytes.fromhex("07FF85FF"), bytes.fromhex("FFFFFFFF")),     # fighters (the select reads -1 as all)
+    (0x102, bytes.fromhex("060F"), bytes.fromhex("FFFF")),             # courses (the game's own all-courses code)
+    (0x185, bytes(4), bytes.fromhex("01010101")),                      # the four extras the unlock checks set
+)
 
 
 def main():
@@ -95,6 +104,11 @@ def main():
         raise SystemExit("1ST_READ.DAT is not the MK-81073 V1.004 one this patch was written for")
     if mode1_sector(grec[2], t1.user(grec[2])) != bytes(t1.data[grec[2] * SECTOR:(grec[2] + 1) * SECTOR]):
         raise SystemExit("EDC/ECC rebuild does not reproduce the original sector; refusing")
+    onlinesave.rename(game, SAVE_NAME_AT - GAME_BASE, RETAIL_SAVE, SAVE_NAME)
+    brec = find(t1, root_lba, root_size, "BUP_DATA.DAT")
+    bup = bytearray(t1.extent(*brec[2:4]))
+    onlinesave.poke(bup, UNLOCKS)
+    rewrite_file(t1, brec, bytes(bup))
 
     sysip = bytearray(b"".join(t1.user(n) for n in range(IP_SIZE // USER)))
     if struct.unpack(">I", sysip[IP_FIRST_READ:IP_FIRST_READ + 4])[0] != GAME_BASE or \
@@ -256,10 +270,13 @@ def main():
     assert check.extent(*find(check, fm[2], fm[3], "1ST_READ.DAT")[2:4]) == bytes(game), "verify failed (game)"
     assert check.extent(*find(check, *croot, "1ST_READ.DAT")[2:4]) == bytes(game), "verify failed (root game)"
     assert check.extent(*find(check, *croot, "FMIP.BIN")[2:4]) == bytes(fmip), "verify failed (FMIP.BIN)"
+    assert check.extent(*find(check, *croot, "BUP_DATA.DAT")[2:4]) == bytes(bup), "verify failed (BUP_DATA.DAT)"
     print("FMIP.BIN     hook %d bytes at %08X (bss to %08X), mailbox %08X, jmp %08X -> %08X" % (
         len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX, GAME_BASE, sym["_hook_boot"]))
     for lit, old, name in LITS:
         print("1ST_READ.DAT literal %08X: %08X -> %08X (%s)" % (lit, old, sym[name], name[1:]))
+    print("save         %s (retail %s); BUP_DATA.DAT unlocked at %s" % (
+        SAVE_NAME.decode(), RETAIL_SAVE.decode(), ", ".join("+%03X" % e[0] for e in UNLOCKS)))
     print("layout       root at %d, %d new sectors from %d, track %d -> %d sectors" % (root_new, end - last, last, old_end, end + POSTGAP))
     print("track01      md5 %s" % hashlib.md5(t1.data).hexdigest())
 

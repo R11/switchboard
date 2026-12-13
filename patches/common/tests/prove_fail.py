@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Break patches/common/lsnet.h one way at a time and check test_lsnet.py fails each time (about 15 s)."""
+"""Break patches/common/lsnet.h (lssave.h) one way at a time and check test_lsnet.py (test_lssave.py) fails each time
+(about 20 s)."""
 
 import os
 import shutil
@@ -9,6 +10,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER = os.path.join(os.path.dirname(HERE), "lsnet.h")
+SAVE_HEADER = os.path.join(os.path.dirname(HERE), "lssave.h")
 
 MUTATIONS = [
     ("no second mask byte past 8 seats", "            if (S.seats > 8) {", "            if (0) {"),
@@ -64,24 +66,37 @@ MUTATIONS = [
     ("igr diag: the wrong word", "    v[0] = (unsigned int)LS_R32(LS_IGR_EXECDMP);", "    v[0] = (unsigned int)LS_R32(LS_IGR_GUARD);"),
 ]
 
+SAVE_MUTATIONS = [
+    ("save: a session's calls passed on", "    if (!LS_SAVE_ON())\n        return LS_SAVE_REAL", "    if (0)\n        return LS_SAVE_REAL"),
+    ("save: the host never writes back", "        if (LS_SAVE->own)               /* its answer is the host's alone: every console says 0 */\n            LS_SAVE_REAL(op, a, b, c, d);\n", ""),
+    ("save: guests write back too", "        if (LS_SAVE->own)  ", "        if (1)  "),
+    ("save: the host's answer passed on", "            LS_SAVE_REAL(op, a, b, c, d);\n    } else if", "            return LS_SAVE_REAL(op, a, b, c, d);\n    } else if"),
+    ("save: a write past the block kept", "        if (size > LS_SAVE_MAX)\n            return LS_BUP_FULL;\n", ""),
+    ("save: this console's date", "        return LS_BE32(LS_SAVE->dir + 24);", "        return LS_SAVE_REAL(op, a, b, c, d);"),
+    ("save: another device answered", "    if (a)\n        return LS_BUP_NON;\n", ""),
+    ("save: an empty block named", "    if (!LS_SAVE->len)\n        return 0;\n", ""),
+    ("save: free space unsigned underflow", "                size = size > 60 ? size - 60 : 0;", "                size -= 60;"),
+    ("save: the header block not counted", "            for (n--, size", "            for (size"),
+    ("save: Dir with no room says found", "        else if (c < 1)\n            return -1;", "        else if (0)\n            return -1;"),
+]
 
-def main():
-    src = open(HEADER).read()
-    survived = []
-    only = os.environ.get("PROVE_ONLY")          # e.g. PROVE_ONLY="leave,LEAD" to rerun a few
-    for name, old, new in MUTATIONS:
+
+def prove(header, mutations, test, only, survived):
+    src = open(header).read()
+    for name, old, new in mutations:
         if only and not any(o in name for o in only.split(",")):
             continue
         assert src.count(old) == 1, name
         tmp = tempfile.mkdtemp()
         try:
             shutil.copytree(HERE, os.path.join(tmp, "tests"))
-            shutil.copy(os.path.join(os.path.dirname(HERE), "igrdiag.h"), tmp)
-            with open(os.path.join(tmp, "lsnet.h"), "w") as f:
+            for h in ("igrdiag.h", "lsnet.h", "lssave.h"):
+                shutil.copy(os.path.join(os.path.dirname(HERE), h), tmp)
+            with open(os.path.join(tmp, os.path.basename(header)), "w") as f:
                 f.write(src.replace(old, new))
             helper = os.path.join(tmp, "helper")
             os.symlink(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "helper"), helper)
-            r = subprocess.run([sys.executable, "-m", "unittest", "test_lsnet"], cwd=os.path.join(tmp, "tests"),
+            r = subprocess.run([sys.executable, "-m", "unittest", test], cwd=os.path.join(tmp, "tests"),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
                                env=dict(os.environ, LSNET_REPO=tmp))
             print("%-36s %s" % (name, "caught" if r.returncode else "SURVIVED"))
@@ -89,6 +104,13 @@ def main():
                 survived.append(name)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main():
+    survived = []
+    only = os.environ.get("PROVE_ONLY")          # e.g. PROVE_ONLY="leave,LEAD" to rerun a few
+    prove(HEADER, MUTATIONS, "test_lsnet", only, survived)
+    prove(SAVE_HEADER, SAVE_MUTATIONS, "test_lssave", only, survived)
     sys.exit(1 if survived else 0)
 
 

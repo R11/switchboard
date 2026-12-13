@@ -7606,17 +7606,29 @@ def read_disc(cue):
     blob = xband_blob(cue)
     if blob is None:
         return None
-    for magic, extra in ((b"FDP2", 0), (b"FDP3", 4), (b"FDP4", 24)):     # FDP3: a mailbox follows the sizes; FDP4: then the save
-        size = struct.calcsize(PAYLOAD_FMT)
+    size = struct.calcsize(PAYLOAD_FMT)
+    for magic in (b"FDP2", b"FDP3", b"FDP4", b"FDP5"):
         at = blob.find(magic)
         while at >= 0:
-            if at + size + extra <= len(blob):
+            extra = payload_extra(blob, at + size)
+            if extra is not None and at + size + extra <= len(blob):
                 v = struct.unpack(PAYLOAD_FMT, blob[at:at + size])
                 match_id, lib, ip, fld = v[2], v[-3], v[-2], v[-1]
                 if match_id and at + size + extra + sum(-(-n // 4) * 4 for n in (lib, ip, fld)) == len(blob):
                     return match_id, v[6].split(b"\0", 1)[0].decode("ascii", "replace")
             at = blob.find(magic, at + 1)
     return None
+
+
+def payload_extra(blob, end):
+    """Bytes of mkdisc.py's payload past PAYLOAD_FMT (which ends at end): FDP3 a mailbox, FDP4 then the save, FDP5
+    then the save's default (mkdisc.py's payload_extra is the same); None if it runs past the blob."""
+    magic = blob[end - struct.calcsize(PAYLOAD_FMT):][:4]
+    if magic == b"FDP5":
+        if end + 24 > len(blob):
+            return None
+        return 24 + -(-struct.unpack(">H", blob[end + 22:end + 24])[0] // 4) * 4
+    return {b"FDP2": 0, b"FDP3": 4, b"FDP4": 24}.get(magic)
 
 
 def is_lobby_disc(cue):

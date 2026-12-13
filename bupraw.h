@@ -13,6 +13,10 @@
  * is broken or longer than max. */
 int bupraw_find(uint8_t (*rd)(uint32_t i), const char* name, uint8_t* out, int max);
 
+/* The save this console offers a session: its own (n from bupraw_find), else the disc's default (BupDir and data,
+ * deflen bytes), copied to save. Returns the length, 0 for none. */
+int bupraw_share(uint8_t* save, int n, int max, const uint8_t* def, int deflen);
+
 /* The internal backup RAM at 0x00180000. */
 uint8_t bupraw_internal(uint32_t i);
 
