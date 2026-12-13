@@ -1,7 +1,6 @@
-/* A lockstep session's save: the host's online save, left in RAM by the switchboard (notes/design.md, Online saves).
- * The hook defines LS_SAVE_AT (the block's address), LS_SAVE_MAX (its data bytes), LS_SAVE_ON() (a session holds a
- * save), LS_SAVE_REAL(op, a, b, c, d) (the console's own backup RAM call) and as needed LS_SAVE_ATTR and LS_B_* (its
- * entries' op numbers: the BIOS table's by default); then it routes the game's backup RAM calls to ls_bup(). */
+/* A session's save in RAM (notes/design.md, Online saves). The hook defines LS_SAVE_AT, LS_SAVE_MAX, LS_SAVE_ON(),
+ * LS_SAVE_REAL(op, a, b, c, d) (the console's own BUP call), as needed LS_SAVE_ATTR and LS_B_* (its op numbers, the
+ * BIOS table's by default), and routes the game's BUP calls to ls_bup(). */
 
 #define LS_SAVE_MAGIC 0x53415631    /* "SAV1", the switchboard's (xos_launch.c) */
 struct ls_save {
@@ -24,7 +23,7 @@ struct ls_save {
 #define LS_B_SETDATE 10
 #endif
 #ifndef LS_BE32
-#define LS_BE32(p) (*(const unsigned long *)(p))   /* LS_SAVE_AT is 4-aligned, so the date stamp is */
+#define LS_BE32(p) (*(const unsigned long *)(p))   /* the date stamp: LS_SAVE_AT must be 4-aligned */
 #endif
 #define LS_BUP_NON       1
 #define LS_BUP_FULL      4
