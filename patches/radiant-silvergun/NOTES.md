@@ -195,6 +195,14 @@ for the RAM it clears.
     The per-field DMA queue (0x06076714-0x0607683F, read for logic only by STV/OPENING) and SGL's sprite buffer
     pointer 0x060FFC34 are the same kind.
 
+11. **Unset spawn locals.** GAME.BIN's object create 0x06052244 copies a stack record into the object; spawners such as
+    STG01 0x060859D0 leave +12/+16 unset, so the object's +0x20/+0x24 get whatever the stack held (a frame pointer on
+    one console, an SMPC interrupt's 0x80 on the other), and the object lives or dies on it. Found by the rig's A/B
+    (a lasting split from run 10983 of a game-over run). Fixed: in a session GAME.BIN's task runner 0x0600B8FC (literal
+    0x06043148) runs with interrupts masked on a stack zeroed from 0x060FF000 (the deepest seen is 0x060FF694). No added fields
+    per run in the A/B. Still open: the CD's and the sound driver's own code paths inside the runner differ per
+    console too; no split has been traced to them.
+
 Not seen: no RTC read and no SMPC area-code branch. The only SMPC command the game sends itself is 0x07 SNDOFF at
 0x0600B9F8, for the sound driver load.
 
@@ -251,15 +259,15 @@ The game reads backup RAM once, at boot, and keeps the whole save in RAM after t
   at boot, the online save name RADIANT_ON, the host's save for every console with host-only write-back and the
   unlocked fresh save (*Saves*), mkonline's SBRSG (match id D9B290D9, `--save`, not in a release) and the helper's
   RADIANT SILVERGUN.
-- Sizes: hook code 3208 of 3456 bytes (HARNESS 3244), bss 632 of 1408, entry stub 40 of 440.
-- Tests (run here): test_rsg.py, 26 (logic on the host, the patched BACK_CHK code on an SH-2 model, source agreement,
-  and with RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 33 mutations caught.
-- Tests written, not run (the bench was someone else's): test_hook.py (Beetle, rig/lsharness.py `rsg` with
-  `save=0x002FC000`): fresh default unlocked and written by the host; every console plays the host's save, options and
-  key table; a guest's backup RAM unchanged; offline the retail save untouched; host and guest A/B equal from the
-  host's save. rig/lsroom.py `--game rsg --bup1 --bup2` now dumps every console's backup RAM once both ships are in.
-- Not done: the full layout (LOADER, FLD_KNL) built or booted (lib/ not on this machine), the two-console room rig,
-  arcade mode (STV/), later stages, game over and continue in a session.
+- Sizes: hook code 3356 of 3456 bytes (HARNESS 3360), bss 632 of 1408, entry stub 40 of 440.
+- Tests: test_rsg.py, 26 (logic on the host, the patched BACK_CHK code on an SH-2 model, source agreement, and with
+  RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 33 mutations caught; test_hook.py, 6 in the
+  Mac Beetle rig (fresh default unlocked and written by the host; every console plays the host's save, options and
+  key table; a guest's backup RAM unchanged; offline the retail save untouched; host and guest A/B equal through
+  Stage 3, and through a game over, a continue, the weapon save screen, the ranking and the attract's gameplay demo).
+- Room (rig/lsroom.py, full layout, Sega's library files from the reference tree): booted on both consoles; checklist
+  items 2 and 3 below pass; 0 desyncs through Stage 3 into Stage 2 (STG02, 85,000 frames, INVINCIBLE on).
+- Not done: arcade mode (STV/), stages past Stage 2, the ending, real hardware (item 4).
 
 ### Bench checklist
 

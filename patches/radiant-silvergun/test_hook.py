@@ -116,27 +116,37 @@ class Save(unittest.TestCase):
         self.assertEqual(lsharness.bup_file(after, RETAIL), lsharness.bup_file(bup, RETAIL))
         self.assertIsNotNone(lsharness.bup_file(after, ONLINE))
 
-    def test_host_and_guest_play_alike_from_the_hosts_save(self):
-        """The same bundles from the host's save, one console the host (own, an empty backup RAM) and one a guest
-        with its own RADIANT_ON, CPU cache emulation off and stalled: the game's state is equal at every run
-        through the title, GAME START and Stage 3 (rig/lsharness.py rsg_bits)."""
+    def ab(self, runs, *extra):
+        """The same bundles from the host's save (VERY HARD, keys reversed): the host's console (an empty backup RAM)
+        against a guest's (its own RADIANT_ON) with CPU cache emulation off and stalled; the runs whose state differs."""
         fresh = self.image(self.fresh()[0])
         host = rsg_save(fresh, diff=4, keys=range(15, -1, -1))
-        runs = 4000
         a_dir, b_dir = tempfile.mkdtemp(prefix="rsg-ab-"), tempfile.mkdtemp(prefix="rsg-ab-")
         Path(a_dir, "host.sav").write_bytes(lsharness.sav1(host, True))
         Path(b_dir, "host.sav").write_bytes(lsharness.sav1(host, False))
         Path(a_dir, "bup.bin").write_bytes(lsharness.bup_image([]))
         Path(b_dir, "bup.bin").write_bytes(lsharness.bup_image([rsg_save(fresh, diff=0)]))
         a = lsharness.run("rsg", self.cue, "--seats", 2, "--runs", runs, "--scripted", "--logic",
-                          "--save", Path(a_dir, "host.sav"), "--bup", Path(a_dir, "bup.bin"), out=a_dir)
+                          "--save", Path(a_dir, "host.sav"), "--bup", Path(a_dir, "bup.bin"), *extra, out=a_dir)
         b = lsharness.run("rsg", self.cue, "--seats", 2, "--runs", runs, "--scripted", "--logic",
                           "--save", Path(b_dir, "host.sav"), "--bup", Path(b_dir, "bup.bin"), "--cache", "data_only",
-                          "--jitter", 0.4, "--window", 2, "--seed", 11, out=b_dir)
-        self.assertGreaterEqual(min(a["logic_runs"], b["logic_runs"]), runs - 2)
+                          "--jitter", 0.4, "--window", 2, "--seed", 11, *extra, out=b_dir)
         a, b = (dict(zip(x["logic_at"], x["logic"])) for x in (a, b))       # by run: the first held run is each one's own
-        bad = [r for r in sorted(set(a) & set(b)) if a[r] != b[r]]
         self.assertGreaterEqual(len(set(a) & set(b)), runs - 2)
+        self.assertEqual(Path(b_dir, "bup-after.bin").read_bytes(), Path(b_dir, "bup.bin").read_bytes())
+        return [r for r in sorted(set(a) & set(b)) if a[r] != b[r]]
+
+    def test_game_over_and_continue_play_alike(self):
+        """No lives held: both ships die (CONTINUE), seat 2 continues with START at run 4950, plays to game over, the
+        weapon save screen (only the host writes), the ranking, the title and the attract's gameplay demo."""
+        bad = self.ab(9000, "--mortal", "--abcs-at", 4950, "--abcs-pad", "0800")
+        self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
+
+    def test_host_and_guest_play_alike_from_the_hosts_save(self):
+        """The same bundles from the host's save, one console the host (own, an empty backup RAM) and one a guest
+        with its own RADIANT_ON, CPU cache emulation off and stalled: the game's state is equal at every run
+        through the title, GAME START and Stage 3 (rig/lsharness.py rsg_bits)."""
+        bad = self.ab(4000)
         self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
 
 

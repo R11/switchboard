@@ -23,6 +23,8 @@
 #define GAME_RET   0x06043086                       /* GAME.BIN's main loop, after its pad read call */
 #define GAME_LIT   0x06043144
 #define SL_ATAN    0x0606A2F0                       /* GAME.BIN's slAtan: the SH-2 divider, which atan(0, 0) divides by zero */
+#define LOGIC_LIT  0x06043148                       /* GAME.BIN's main loop: its task runner 0x0600B8FC */
+#define LOGIC      0x0600B8FC
 #define STATE2     0x06008318                       /* the overlay state machine's case 2: OPENING.BIN, the attract */
 #define BUP_INIT_LIT 0x0600AD9C                     /* *0x06000358 (BUP_Init) in 0x0600AD58, for BACK_CHK and the save */
 #define BUP_DATE_LIT 0x0600AE2C                     /* *0x06000354 for SetDate; mkrsg.py points BACK_CHK's three */
@@ -92,9 +94,13 @@ static void arm(void)
     ls_arm();
 }
 
+void hook_logic(void);
+
 static void disarm(void)
 {
     L(PAD_LIT) = SGL_PER;
+    if (L(LOGIC_LIT) == (unsigned long)hook_logic)
+        L(LOGIC_LIT) = LOGIC;
     S.armed = 0;
     S.seats = 0;
 }
@@ -129,6 +135,8 @@ void hook_pad(void)
         W(SL_ATAN + 2) = 0x402B;
         W(SL_ATAN) = 0xD001;
     }
+    if (L(GAME_LIT) == PAD_READ && L(LOGIC_LIT) == LOGIC)
+        L(LOGIC_LIT) = (unsigned long)hook_logic;
     stock_pad();
     LS_SNAP();
     S.run++;
@@ -218,6 +226,43 @@ void __attribute__((section(".text.hook_boot"))) hook_boot(void)
     zero((unsigned long *)((unsigned long)SAVE_STAGE + keep), (unsigned long *)0x00300000, sp);
     LS_JMP(BIOS_ENTRY);
 }
+
+/* GAME.BIN's task runner, masked on a stack zeroed from 0x060FF000 (below the deepest seen): object spawns read unset
+   locals, which interrupts and our waits leave different on every console. */
+__asm__(
+    ".text\n"
+    ".align 2\n"
+    "_scrub:\n"
+    "    mov.l   2f,r1\n"
+    "    mov     #0,r0\n"
+    "1:  cmp/hs  r15,r1\n"
+    "    bt      3f\n"
+    "    mov.l   r0,@r1\n"
+    "    bra     1b\n"
+    "    add     #4,r1\n"
+    "3:  rts\n"
+    "    nop\n"
+    "    .align 2\n"
+    "2:  .long   0x060FF000\n"
+    "_hook_logic:\n"
+    "    sts.l   pr,@-r15\n"
+    "    stc     sr,r0\n"
+    "    mov.l   r0,@-r15\n"
+    "    or      #0xF0,r0\n"
+    "    ldc     r0,sr\n"
+    "    bsr     _scrub\n"
+    "    nop\n"
+    "    mov.l   4f,r0\n"
+    "    jsr     @r0\n"
+    "    nop\n"
+    "    ldc.l   @r15+,sr\n"
+    "    lds.l   @r15+,pr\n"
+    "    rts\n"
+    "    nop\n"
+    "    .align 2\n"
+    "4:  .long   0x0600B8FC\n"
+    ".global _hook_logic\n"
+);
 
 /* The 12 bytes hook_boot replaced, then the rest of the stock pad read. */
 __asm__(

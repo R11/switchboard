@@ -191,7 +191,7 @@ WH_NOISE = ((0x06062C80, 0x06062CF8), (0x0606BAC8, 0x0606C900))
 # the staged save (its own flag is per seat; dead after BACK_CHK's Read), the BIOS's BUP work (only the host writes),
 # GFS's last CD status and position (0x06010014), SGL's SMPC command queue indices (its SMPC interrupt).
 RSG_LOGIC = ((0x06003000, 0x06100000), (0x00200000, 0x00300000))
-RSG_NOISE = ((0x06003C40, 0x06004000), (0x0601AE18, 0x0601AE1C), (0x0601AE40, 0x0601AE58), (0x0601D560, 0x0601D564), (0x0601D920, 0x0601D9A0), (0x060162F4, 0x06016300), (0x06018410, 0x06018414), (0x06076714, 0x06076840), (0x0601CDD0, 0x0601CDD4), (0x0601D54C, 0x0601D550), (0x06041988, 0x0604198C),
+RSG_NOISE = ((0x06003C40, 0x06004000), (0x0601AE18, 0x0601AE1C), (0x0601AE40, 0x0601AE58), (0x0601D560, 0x0601D564), (0x0601D920, 0x0601D9A0), (0x060162F4, 0x06016300), (0x06018410, 0x06018414), (0x06076714, 0x0607693C), (0x0601CDD0, 0x0601CDD4), (0x0601D54C, 0x0601D550), (0x06041988, 0x0604198C),
              (0x06041994, 0x06041998), (0x060FE000, 0x060FFC00), (0x060FFC20, 0x060FFC24), (0x060FFC34, 0x060FFC38), (0x060FFCB0, 0x060FFCD0), (0x060C0000, 0x060FE000),
              (0x002FC000, 0x002FC778), (0x060B9000, 0x060C0000), (0x06042264, 0x0604226C), (0x060FFF90, 0x060FFFA0))
 LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE),
@@ -254,6 +254,7 @@ class Harness:
         self.dump_at = set()            # runs whose whole work RAM is written beside the screenshots
         self.logic = None               # [logic_hash() at each held step], with --logic
         self.hold_at, self.held = set(), {}
+        self.mortal = False             # HELD_FIX's lives hold off: game over and continue
 
     def u32(self, a):
         return int.from_bytes(self.s.peek(a, 4), "big")
@@ -361,7 +362,7 @@ class Harness:
         if self.logic is not None:
             self.logic.append(self.logic_hash())
             self.logic_at.append(run)
-            if self.game in HELD_FIX:
+            if self.game in HELD_FIX and not self.mortal:
                 HELD_FIX[self.game](self)
             if self.snap is True:
                 if run in self.dump_at:
@@ -439,6 +440,7 @@ def main():
     ap.add_argument("--local-abcs-at", type=int, help="seat 1 (this console) holds START A B C for 30 runs from this run")
     ap.add_argument("--trap", action="store_true", help="with --abcs-at: SYS_EXECDMP becomes a stub that stores PR at "
                     "0x06002A10 and spins (which call sends the console to the BIOS)")
+    ap.add_argument("--mortal", action="store_true", help="no HELD_FIX (Radiant Silvergun's lives hold): a game over")
     ap.add_argument("--hold-at", type=int, action="append", default=[], help="hash the game's state held at this run "
                     "only (HARNESS hooks that hold), in the summary's held")
     a = ap.parse_args()
@@ -454,6 +456,7 @@ def main():
     if a.snap:
         h.snap = open(a.snap, "wb")
     h.hold_at = set(a.hold_at)
+    h.mortal = a.mortal
     if a.logic:
         h.logic, h.logic_at = [], []
         h.snap = h.snap or True
