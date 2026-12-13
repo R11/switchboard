@@ -22,6 +22,7 @@ import errno
 import hashlib
 import hmac
 import ipaddress
+import itertools
 import json
 import math
 import logging
@@ -158,6 +159,15 @@ DH_P = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020B
            "7096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6"
            "955817183995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF", 16)
 DH_LEN = 256
+# Packets from an address with no link: malformed ones and failed MACs are strikes, counted per IP (any port);
+# STRIKES_MAX in STRIKE_WINDOW_S and that IP is ignored for STRIKE_BLOCK_S, except for the addresses we know (a link, a
+# recent one, a find, an introduction). A link's own datagrams never look at this (only the failure paths).
+STRIKES_MAX, STRIKE_WINDOW_S, STRIKE_BLOCK_S = 5, 60.0, 600.0
+STRIKE_ADDRS_MAX = 4096     # IPs tracked at once; full: down to 3/4 in one pass, the expired first, blocked ones last
+# a refused HELLO's log line is held per (reason, IP) for REFUSED_LOG_S (an introduction's, INTRO_LOG_S); at most
+# REFUSED_LOG_MAX held at once: full, the expired go first, then the least recently logged down to three quarters full
+REFUSED_LOG_MAX, REFUSED_LOG_S, INTRO_LOG_S = 4096, 10.0, 300.0
+DGRAM_ERROR_LOG_S = 10.0    # a datagram that raises is logged with its traceback at most this often
 
 DEFAULT_UDP_PORT = 20011
 LAN_PORTS = tuple(range(20011, 20020))     # where a LAN announce is broadcast: several helpers on one host
@@ -173,6 +183,15 @@ STUN_S = 5.0
 LOST_KEEP_S = 60.0
 GONE_KEEP_S = 30.0
 MAX_PEERS = 20
+# first-contact Diffie-Hellman (one 2048-bit pow each): at most this many per IP (any port: a host of helpers, one per
+# LAN port), and in all, per DH_WINDOW_S (in all: a full set of peers at once, and a few more)
+DH_IP_MAX, DH_GLOBAL_MAX, DH_WINDOW_S = len(LAN_PORTS), MAX_PEERS + 4, 10.0
+# LAN-lobby first contacts that make a candidate (it is said HELLO to every HELLO_S for CANDIDATE_S): at most one per
+# LAN port from one IP (a host of helpers), and DH_GLOBAL_MAX in all, per LAN_CAND_WINDOW_S
+LAN_CAND_IP_MAX, LAN_CAND_MAX, LAN_CAND_WINDOW_S = len(LAN_PORTS), DH_GLOBAL_MAX, CANDIDATE_S
+# refused-HELLO lines per REFUSED_LOG_S in all, from any IPs (the rest counted in one line): a full set of peers refused
+# at once is still each logged; a flood from rotating IPs writes at most this many lines per 10 s to the helper's disk
+REFUSED_LINES_MAX = DH_GLOBAL_MAX
 OLD_STATE_ROWS = 6          # STATE to a Saturn before version 5: one page, 6 x 20 bytes
 STATE_PAGE = 5              # rows per STATE page to a lobby Saturn, with the trailer
 PING_STEPS = (50, 120, 250, 500, 1000, 2000, 0xFFFE)    # a roster client's ping, ms: the step's top, held within
@@ -847,7 +866,12 @@ class Links:
         self.dh_pub = pow(2, self.dh_x, DH_P).to_bytes(DH_LEN, "big")
         self.hs = {}                    # helper id -> Handshake
         self.vouched = []
-        self.refused = {}               # (why, address) -> when last logged
+        self.refused = {}               # (why, IP) -> held until (_log_once), least recently logged first
+        self.refused_lines = [0.0, 0, 0]    # this window's end, refused-HELLO lines in it, and those not logged
+        self.strikes = {}               # IP -> [strikes, first strike, ignored until]: addresses with no link
+        self.dh_starts = collections.deque()    # (when, IP): first-contact key agreements in DH_WINDOW_S
+        self.lan_starts = collections.deque()   # (when, IP): LAN-lobby candidates made in LAN_CAND_WINDOW_S
+        self.dgram_error_log = 0.0      # when the next datagram error may be logged with its traceback
         self.room = room
         self.matchmaker = matchmaker        # an object, or a callable returning one (lazy import)
         self.stun_host = stun
@@ -877,7 +901,8 @@ class Links:
         self.stun_wait = {}
         self.notes = Notes(self)
         self.stats = dict(tx=0, rx=0, info_tx=0, info_rx=0, hello_tx=0, bye_tx=0, ignored=0, go_tx=0, data_tx=0,
-                          data_rx=0, relinks=0, refused=0, bad_tag=0, replayed=0, intro_tx=0, intro_rx=0, mm=0)
+                          data_rx=0, relinks=0, refused=0, bad_tag=0, replayed=0, intro_tx=0, intro_rx=0, mm=0,
+                          struck=0, blocked=0, dh_capped=0, lan_capped=0, dgram_errors=0)
         # the lobby
         self.lobby_on = lobby
         self.online = True              # the player's ONLINE choice
@@ -1025,9 +1050,41 @@ class Links:
     def _refuse(self, why, addr):
         self.stats["refused"] += 1
         now = self.clock()
-        if now - self.refused.get((why, addr), -1e9) > 10.0:
-            self.refused[(why, addr)] = now
-            log.info("HELLO from %s:%d ignored: %s", addr[0], addr[1], why)
+        key = (why, addr[0])
+        if now <= self.refused.get(key, -1e9):
+            return                      # this reason from this IP was logged in the last REFUSED_LOG_S
+        w = self._refused_window(now)
+        if w[1] >= REFUSED_LINES_MAX:
+            w[2] += 1
+            return
+        w[1] += 1
+        self._log_once(key, now, REFUSED_LOG_S)
+        log.info("HELLO from %s:%d ignored: %s", addr[0], addr[1], why)
+
+    def _refused_window(self, now):
+        """[ends, lines, not logged] for refused-HELLO lines this REFUSED_LOG_S; a new window logs the last count."""
+        w = self.refused_lines
+        if now >= w[0]:
+            if w[2]:
+                log.info("%d more refused HELLOs not logged (at most %d lines per %.0f s)", w[2], REFUSED_LINES_MAX,
+                         REFUSED_LOG_S)
+            w[0], w[1], w[2] = now + REFUSED_LOG_S, 0, 0
+        return w
+
+    def _log_once(self, key, now, hold):
+        """True when key's log line may be written now, and then it is held for hold s (self.refused)."""
+        t = self.refused
+        if now <= t.get(key, -1e9):
+            return False
+        if key not in t and len(t) >= REFUSED_LOG_MAX:
+            for k in [k for k, until in t.items() if now > until]:
+                del t[k]
+            if len(t) > REFUSED_LOG_MAX - REFUSED_LOG_MAX // 4:     # a quarter free, so a flood scans this rarely
+                for k in list(itertools.islice(t, len(t) - (REFUSED_LOG_MAX - REFUSED_LOG_MAX // 4))):
+                    del t[k]
+        t.pop(key, None)
+        t[key] = now + hold
+        return True
 
     # -- sending --
 
@@ -1653,15 +1710,25 @@ class Links:
         if sock is self.wake_r:
             self._events()
             return
+        addr = None
         while True:
             try:
                 data, addr = self.udp.recvfrom(2048)
+                self._datagram(data, addr)
             except (BlockingIOError, InterruptedError):
                 return
             except OSError as e:
                 log.debug("recv: %s", e)
                 return
-            self._datagram(data, addr)
+            except Exception:                   # one datagram's bug must not stop the helper
+                self.stats["dgram_errors"] += 1
+                now = self.clock()
+                if now >= self.dgram_error_log:     # the log is on our disk: a traceback now and then
+                    self.dgram_error_log = now + DGRAM_ERROR_LOG_S
+                    log.exception("datagram from %s ignored after an error (%d so far)", addr,
+                                  self.stats["dgram_errors"])
+                if addr is not None:
+                    self._strike(addr, now, "a datagram that raised")
 
     def _datagram(self, data, addr):
         now = self.clock()
@@ -1675,7 +1742,9 @@ class Links:
                 self.stats["ignored"] += 1
             return
         if len(data) < 13:
-            self.stats["ignored"] += 1
+            if not self._ignoring(addr, now):
+                self.stats["ignored"] += 1
+                self._strike(addr, now, "a datagram too short")
             return
         dtype, hid = data[4], bytes(data[5:13])
         if hid == self.hid:
@@ -1688,7 +1757,9 @@ class Links:
             self.stats["ignored"] += 1
             return
         if not hmac.compare_digest(_mac(p.sess, data[:-TAG_LEN])[:TAG_LEN], data[-TAG_LEN:]):
-            self.stats["bad_tag"] += 1
+            if not self._ignoring(addr, now):
+                self.stats["bad_tag"] += 1
+                self._strike(addr, now, "a datagram whose tag does not match")
             return
         if not self._fresh(p, struct.unpack(">I", data[13:17])[0]):
             self.stats["replayed"] += 1
@@ -1764,6 +1835,70 @@ class Links:
         p.rx_mask |= 1 << d
         return True
 
+    # -- strikes and the first-contact cap: packets from addresses with no link only --
+
+    def _known(self, addr):
+        """An address we hold a link to, recently held one, or are reaching (a find, an introduction): never struck."""
+        return (any(p.addr == addr and p.state != "gone" for p in self.peers.values()) or
+                any(c.addr == addr for c in self.cands) or any(v.addr == addr for v in self.vouched) or
+                any(r.get("addr") == addr for r in self.recent.values()))
+
+    def _blocked(self, addr, now):
+        e = self.strikes.get(addr[0])
+        return e is not None and now < e[2]
+
+    def _ignoring(self, addr, now):
+        """True (and counted) when addr's IP struck out and addr is not one we know (its IP stays blocked)."""
+        if not self.strikes or not self._blocked(addr, now) or self._known(addr):
+            return False
+        self.stats["blocked"] += 1
+        return True
+
+    def _strike(self, addr, now, why):
+        if self._known(addr):
+            return
+        ip = addr[0]
+        e = self.strikes.get(ip)
+        if e is None or (now - e[1] > STRIKE_WINDOW_S and now >= e[2]):
+            if e is None and len(self.strikes) >= STRIKE_ADDRS_MAX:
+                self._trim_strikes(now)
+            self.strikes.pop(ip, None)
+            e = self.strikes[ip] = [0, now, 0.0]
+        e[0] += 1
+        self.stats["struck"] += 1
+        if e[0] >= STRIKES_MAX and now >= e[2]:
+            e[0], e[1], e[2] = 0, now, now + STRIKE_BLOCK_S
+            log.info("%s ignored for %.0f s: %d bad packets (last from port %d: %s)", ip, STRIKE_BLOCK_S,
+                     STRIKES_MAX, addr[1], why)
+
+    def _trim_strikes(self, now):
+        """The strike table full: one pass down to three quarters (a flood of new IPs scans it once per quarter),
+        dropping the expired first, then the oldest, and blocked IPs only when nothing else is left."""
+        old, live, blocked = [], [], []
+        for ip, x in self.strikes.items():
+            (blocked if now < x[2] else old if now - x[1] > STRIKE_WINDOW_S else live).append(ip)
+        for ip in itertools.islice(itertools.chain(old, live, blocked),
+                                   len(self.strikes) - (STRIKE_ADDRS_MAX - STRIKE_ADDRS_MAX // 4)):
+            del self.strikes[ip]
+
+    @staticmethod
+    def _rate_ok(q, key, now, window, per_key, total):
+        """Room in q (a deque of (when, key)) for one more from key in window: per_key each, total in all."""
+        while q and now - q[0][0] >= window:
+            q.popleft()
+        if len(q) >= total or sum(1 for _, k in q if k == key) >= per_key:
+            return False
+        q.append((now, key))
+        return True
+
+    def _dh_ok(self, addr, now):
+        """Room for one more first-contact key agreement from addr's IP (DH_IP_MAX each, DH_GLOBAL_MAX in all)."""
+        return self._rate_ok(self.dh_starts, addr[0], now, DH_WINDOW_S, DH_IP_MAX, DH_GLOBAL_MAX)
+
+    def _lan_cand_ok(self, addr, now):
+        """Room for one more LAN-lobby candidate from addr's IP (LAN_CAND_IP_MAX each, LAN_CAND_MAX in all)."""
+        return self._rate_ok(self.lan_starts, addr[0], now, LAN_CAND_WINDOW_S, LAN_CAND_IP_MAX, LAN_CAND_MAX)
+
     # -- HELLO: first contact (Diffie-Hellman, only to our find's candidate) or proof of a token we hold --
 
     def _first_candidate(self, addr, ext_port):
@@ -1789,6 +1924,8 @@ class Links:
 
     def _on_hello(self, hid, addr, body, now):
         if len(body) < 22:
+            if not self._ignoring(addr, now):
+                self._strike(addr, now, "a HELLO too short")
             return
         ver, flags, target, ext_port = struct.unpack(">BBHH", body[:6])
         if target and (self.ext is None or target != self.ext[1]):
@@ -1797,6 +1934,8 @@ class Links:
         n, echo = body[6:14], body[14:22]
         off = 22 + (DH_LEN if first else 0)
         if len(body) != off + HELLO_MAC or n == NO_NONCE:
+            if not self._ignoring(addr, now):
+                self._strike(addr, now, "a malformed HELLO")
             return
         head, mac = body[:off], body[off:]
         p = self.peers.get(hid)
@@ -1812,7 +1951,13 @@ class Links:
                 if cand is not None:
                     self._resolve(live)     # the find reached a player already linked: no second link
                 return
+            if cand is None and self._ignoring(addr, now):
+                return                      # struck out; a find of ours to it still gets through (cand)
             if cand is None and self._lan_ok(addr, flags, echo):
+                if not self._lan_cand_ok(addr, now):
+                    self.stats["lan_capped"] += 1
+                    self._refuse("LAN first contacts arriving too fast", addr)
+                    return
                 cand = Candidate(addr, now, lobby=True)
                 if echo == self.lan_n:
                     cand.n = self.lan_n         # an answer to our announce: it echoes the announce's nonce
@@ -1823,19 +1968,27 @@ class Links:
             pub = int.from_bytes(body[22:22 + DH_LEN], "big")
             if not 1 < pub < DH_P - 1:
                 self._refuse("bad first-contact key", addr)
+                self._strike(addr, now, "a bad first-contact key")     # struck only from a LAN address (lan_target)
                 return
             if h is None or h.pub != pub:
+                if not self._dh_ok(addr, now):
+                    self.stats["dh_capped"] += 1
+                    self._refuse("first contacts arriving too fast", addr)
+                    return
                 h = self.hs[hid] = Handshake(self._pair_key(pub, hid), cand.n, pub=pub, until=now + PENDING_S)
                 h.lan = cand.addr != addr
             key = h.key
             authed = self._verify_hello(key, hid, head, mac)
             if echo != NO_NONCE and not authed:
                 self._refuse("first-contact reply that does not match", addr)
+                self._strike(addr, now, "a first-contact reply that does not match")   # as above: lan_target only
                 return
         elif not authed and key is None:
             v = self._vouch_for(hid, head, mac)
             if v is None:
-                self._refuse("no token we issued or were vouched", addr)
+                if not self._ignoring(addr, now):
+                    self._refuse("no token we issued or were vouched", addr)
+                    self._strike(addr, now, "a HELLO with no token of ours")
                 return
             if self.clock() < self.hung_up.get(hid, 0):
                 self._refuse("introduced, but we hung up on it", addr)
@@ -1844,7 +1997,9 @@ class Links:
             if h is None or h.key != key:
                 h = self.hs[hid] = Handshake(key, v.n, vouch=v, until=v.until)
         elif not authed:
-            self._refuse("wrong token for %s" % hid.hex()[:8], addr)
+            if not self._ignoring(addr, now):
+                self._refuse("wrong token for %s" % hid.hex()[:8], addr)
+                self._strike(addr, now, "a HELLO with the wrong token")
             return
         if h is None or h.key != key:
             h = self.hs[hid] = Handshake(key)
@@ -1976,8 +2131,7 @@ class Links:
             key = ("intro of " + _ascii(name), addr)        # two helpers behind one public address on one port
             shown = _ascii(name).upper()
             same = owner.name and (shown == owner.name.upper() or shown.startswith(owner.name.upper() + "-"))
-            if not same and now - self.refused.get(key, -1e9) > 300.0:           # re-sent: once
-                self.refused[key] = now
+            if not same and self._log_once(key, now, INTRO_LOG_S):               # re-sent: once
                 log.info("introduction of %s at %s:%d ignored: that address is already %s's (two helpers behind one "
                          "public address on one UDP port? give one its own --udp-port and forward it)",
                          _ascii(name), addr[0], addr[1], owner.label())
@@ -2422,6 +2576,8 @@ class Links:
         for hid, h in list(self.hs.items()):
             if h.until is not None and now >= h.until:
                 del self.hs[hid]
+        if self.refused_lines[2]:
+            self._refused_window(now)   # the refused-HELLO lines not logged, once their window ends
         for p in list(self.peers.values()):
             if p.state == "linked" and now - p.last_rx > LOSS_S:
                 p.state, p.since = "lost", now

@@ -38,6 +38,41 @@ MUTATIONS = [
      "\"decide\", \"end\", \"kick\", \"lt_set\")"),
     (PY, "leave: LEAD's leave bit ignored", "        if lead & LS_LEAD_LEAVE and not self.leaving:", "        if False:"),
     (PY, "keep-line bytes: none logged", "                self._kb_in(c, data, now)", "                pass"),
+    (PY, "guard: strikes per IP:port",
+     "        e = self.strikes.get(addr[0])\n        return e is not None and now < e[2]\n",
+     "        e = self.strikes.get(addr)\n        return e is not None and now < e[2]\n"),
+    (PY, "guard: strike table per IP:port", "        ip = addr[0]\n        e = self.strikes.get(ip)\n",
+     "        ip = addr\n        e = self.strikes.get(ip)\n"),
+    (PY, "guard: a known peer lifts its IP's block",
+     "or not self._blocked(addr, now) or self._known(addr):\n            return False\n",
+     "or not self._blocked(addr, now) or self._known(addr) and self.strikes.pop(addr[0]):\n            return False\n"),
+    (PY, "guard: LAN candidates uncapped", "                if not self._lan_cand_ok(addr, now):", "                if False:"),
+    (PY, "guard: LAN cap per IP:port", "self._rate_ok(self.lan_starts, addr[0],", "self._rate_ok(self.lan_starts, addr,"),
+    (PY, "guard: DH cap per IP:port", "self._rate_ok(self.dh_starts, addr[0],", "self._rate_ok(self.dh_starts, addr,"),
+    (PY, "guard: refused log table unbounded", "        if key not in t and len(t) >= REFUSED_LOG_MAX:",
+     "        if False:"),
+    (PY, "guard: refused log table keeps the expired",
+     "            for k in [k for k, until in t.items() if now > until]:\n                del t[k]\n", ""),
+    (PY, "guard: refused log table drops the newest",
+     "                for k in list(itertools.islice(t, len(t)", "                for k in list(itertools.islice(reversed(list(t)), len(t)"),
+    (PY, "guard: refused log line not held", "        t[key] = now + hold\n", "        t[key] = now\n"),
+    (PY, "guard: strike-table trim lifts blocks", "itertools.chain(old, live, blocked)",
+     "itertools.chain(blocked, old, live)"),
+    (PY, "guard: strike-table trim keeps the expired", "itertools.chain(old, live, blocked)",
+     "itertools.chain(live, old, blocked)"),
+    (PY, "guard: strike table trimmed by one", "len(self.strikes) - (STRIKE_ADDRS_MAX - STRIKE_ADDRS_MAX // 4))",
+     "len(self.strikes) - (STRIKE_ADDRS_MAX - 1))"),
+    (PY, "guard: a bad key by lan_target not struck", "self._strike(addr, now, \"a bad first-contact key\")", "None"),
+    (PY, "guard: a mismatched reply by lan_target not struck",
+     "self._strike(addr, now, \"a first-contact reply that does not match\")", "None"),
+    (PY, "guard: refusal lines held per IP:port", "        key = (why, addr[0])\n", "        key = (why, addr)\n"),
+    (PY, "guard: refusal lines uncapped", "        if w[1] >= REFUSED_LINES_MAX:", "        if False:"),
+    (PY, "guard: refusals not logged never counted aloud", "            if w[2]:\n                log.info(",
+     "            if False:\n                log.info("),
+    (PY, "guard: refusals not logged not said at tick", "        if self.refused_lines[2]:\n            self._refused_window",
+     "        if False:\n            self._refused_window"),
+    (PY, "guard: a held refusal counted as not logged",
+     "        if now <= self.refused.get(key, -1e9):\n            return", "        if False:\n            return"),
     (PY, "keep-line bytes: logged without the flag", "            if self.keep_line_bytes and \"keep_t\" in c:\n"
      "                self._kb_in", "            if \"keep_t\" in c:\n                self._kb_in"),
     (PY, "keep-line bytes: no A5 run seen", "kb[\"a5\"] = b\"\\xA5\\xA5\" in kb[\"tail\"] + data", "kb[\"a5\"] = False"),
@@ -1040,6 +1075,8 @@ def main():
                 mods = ["test_sbhelper.KeepLine"]
             elif what.startswith("keep-line bytes:"):
                 mods = ["test_sbhelper.KeepLineBytes", "test_sbhelper.KeepReturn"]
+            elif what.startswith("guard:"):
+                mods = ["test_links.FirstContactGuard"]
             elif what.startswith("igrkeep:"):
                 mods = ["test_igrkeep"]
             elif what.startswith("satret:"):
