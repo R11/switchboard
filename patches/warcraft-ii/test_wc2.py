@@ -2,7 +2,7 @@
 """The library's pure logic against the helper's own code (helper/sbhelper.py), and the built disc's layout.
 
   /usr/bin/python3 -m unittest -v test_wc2        (from patches/warcraft-ii; needs a host cc)
-  WC2_CUE="RC2.cue" WC2_DISC="OUT/online/SBWC2/SBWC2.cue" /usr/bin/python3 -m unittest -v test_wc2    (+ disc)
+  WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" WC2_DISC="OUT/online/WarCraft II (Aether)/WarCraft II (Aether).cue" /usr/bin/python3 -m unittest -v test_wc2
   /usr/bin/python3 prove_fail.py                   (every mutation of the logic must fail a case)
 
 host_test.c is built from run.h, chan.h and ../common/lsnet.h with the host cc and driven line by line. Codec cases
@@ -11,7 +11,7 @@ helper's real LsRelay and LsFeed on one virtual clock and check every pair XBExc
 master's and slave's packet k - LIB_Q (before that, both sides' packet 0: XBLIBNET's prefill), whole, in order, the
 same on both. Faults: up packets lost on the line (the helper plays the run as the run before), a delay raised and
 lowered (bundles repeated, pad frames left out), down bytes lost (the helper goes back). The layout cases read the
-built disc (skipped without WC2_CUE, the RC2 cue, and WC2_DISC, the disc mkonline.py made from it)."""
+built disc (skipped without WC2_CUE, the Redump cue, WC2_RC2, the RC2 cue, and WC2_DISC, the disc mkonline.py made)."""
 
 import importlib.util
 import os
@@ -26,6 +26,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = Path(os.environ.get("WC2_REPO") or HERE.parent.parent)
+sys.path.insert(0, str(REPO))
+import mkdisc  # noqa: E402
 _spec = importlib.util.spec_from_file_location("sbhelper", str(REPO / "helper" / "sbhelper.py"))
 sb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sb)
@@ -523,20 +525,25 @@ class Logic(unittest.TestCase):
 # -------------------------------------------------------------------------------------------------- layout ---
 
 class Layout(unittest.TestCase):
-    """The built disc against RC2 (mkwc2.py): only the library bytes, the stub's one zero entry and GAMEINFO's title
-    changed in RC2's files; the library is build/hook.bin; mkwc2.py refuses RC2 with one bit changed."""
+    """The built disc against RC2 and the Redump image (mkwc2.py): in RC2's files only the library bytes, the stub's one
+    zero entry and GAMEINFO's title changed; the system IP is the retail one with the first read and the AIP's jump at
+    LOADER; no library data the retail disc lacks; the audio tracks are the retail ones."""
 
     @classmethod
     def setUpClass(cls):
-        cls.disc, cls.rc2 = os.environ.get("WC2_DISC"), os.environ.get("WC2_CUE")
-        if not (cls.disc and cls.rc2 and (HERE / "build" / "hook.sym").exists()):
-            raise unittest.SkipTest("needs WC2_CUE (the RC2 cue), WC2_DISC (the SBWC2 cue mkonline.py made) and build/")
+        cls.disc, cls.retail, cls.rc2 = (os.environ.get(k) for k in ("WC2_DISC", "WC2_CUE", "WC2_RC2"))
+        if not (cls.disc and cls.retail and cls.rc2 and (HERE / "build" / "hook.sym").exists()):
+            raise unittest.SkipTest("needs WC2_CUE (Redump), WC2_RC2 (RC2), WC2_DISC (the SBWC2 cue) and build/")
         sys.path.insert(0, str(HERE))
         import mkwc2
         cls.mk = mkwc2
 
     def files(self, cue):
         return self.mk.read_files(Path(cue))
+
+    def tracks(self, cue):
+        cue = Path(cue)
+        return [Path(cue).parent / f for f in mkdisc.parse_cue(cue)]
 
     def test_only_the_library_the_mailbox_hole_and_the_title_changed(self):
         new, old = self.files(self.disc), self.files(self.rc2)
@@ -556,6 +563,32 @@ class Layout(unittest.TestCase):
             if k not in ("RALLY/0", "GAMEINFO/GAMEINFO.BIN"):
                 self.assertEqual(old[k], new[k], k)
 
+    def test_the_system_ip_is_the_retail_one_with_the_first_read_and_the_jump_at_the_loader(self):
+        ret, got = (mkdisc.Track(self.tracks(c)[0]) for c in (self.retail, self.disc))
+        r, g = (b"".join(t.user(n) for n in range(16)) for t in (ret, got))
+        self.assertEqual(r[0xE20:0xE28], bytes.fromhex("d1010009412b0009"))  # mov.l (0xE28),r1; nop; jmp @r1; nop
+        self.assertEqual(struct.unpack_from(">II", r, 0xF0)[0], 0x06004000)
+        self.assertEqual(struct.unpack_from(">I", r, 0xE28)[0], 0x06004000)
+        self.assertEqual(struct.unpack_from(">I", g, 0xF0)[0], 0x00280000)
+        self.assertEqual(struct.unpack_from(">I", g, 0xE28)[0], 0x00280000)
+        back = bytearray(g)
+        back[0xF0:0xF4] = back[0xE28:0xE2C] = struct.pack(">I", 0x06004000)
+        self.assertEqual([hex(i) for i in range(len(r)) if r[i] != back[i]][:40], [])
+        for n in range(16):
+            self.assertEqual(bytes(got.data[n * mkdisc.SECTOR:(n + 1) * mkdisc.SECTOR]),
+                             mkdisc.mode1_sector(n, got.user(n)), n)
+
+    def test_no_library_data_the_retail_disc_lacks(self):
+        import mkaether
+        ret, got = (self.tracks(c)[0].read_bytes() for c in (self.retail, self.disc))
+        self.assertEqual(mkaether.unread_added(ret, got), {})
+
+    def test_the_other_tracks_are_the_retail_ones(self):
+        ret, got = self.tracks(self.retail), self.tracks(self.disc)
+        self.assertEqual(len(ret), len(got))
+        for a, b in zip(ret[1:], got[1:]):
+            self.assertEqual(a.read_bytes(), b.read_bytes(), b)
+
     def test_the_builder_refuses_anything_but_rc2(self):
         old = self.files(self.rc2)
         bad = dict(old)
@@ -565,6 +598,72 @@ class Layout(unittest.TestCase):
         lib = (HERE / "build" / "hook.bin").read_bytes()
         with self.assertRaises(SystemExit):
             self.mk.patch_files(bad, lib, self.mk.symbols(HERE / "build" / "hook.sym"))
+
+
+class Inputs(unittest.TestCase):
+    """mkwc2.py's inputs: the Redump image, RC2 built from it, and the boot IP made from the Redump one."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.retail, cls.rc2 = os.environ.get("WC2_CUE"), os.environ.get("WC2_RC2")
+        if not (cls.retail and cls.rc2 and (HERE / "build" / "hook.sym").exists()):
+            raise unittest.SkipTest("needs WC2_CUE (Redump), WC2_RC2 (RC2) and build/")
+        sys.path.insert(0, str(HERE))
+        import mkwc2
+        cls.mk = mkwc2
+        cue = Path(cls.retail)
+        t1 = mkdisc.Track(cue.parent / mkdisc.parse_cue(cue)[0])
+        cls.ip = b"".join(t1.user(n) for n in range(16))
+
+    def test_the_boot_ip_is_the_retail_one_with_the_first_read_and_the_jump_at_the_loader(self):
+        got = self.mk.boot_ip(self.ip)
+        self.assertEqual(struct.unpack_from(">I", got, 0xF0)[0], 0x00280000)
+        self.assertEqual(struct.unpack_from(">I", got, 0xE28)[0], 0x00280000)
+        back = bytearray(got)
+        back[0xF0:0xF4] = back[0xE28:0xE2C] = struct.pack(">I", 0x06004000)
+        self.assertEqual(bytes(back), self.ip)
+
+    def test_the_boot_ip_refuses_an_ip_that_is_not_the_retail_one(self):
+        ip = bytearray(self.ip)
+        ip[0x41] ^= 1
+        with self.assertRaises(SystemExit):
+            self.mk.boot_ip(bytes(ip))
+
+    def test_the_builder_takes_the_redump_image_and_rc2_only(self):
+        hook = str(HERE / "build" / "hook.bin")
+        for src, rc2, why in ((self.rc2, self.rc2, "is not the Redump image's"), (self.retail, self.retail,
+                                                                                   "is not RC2's")):
+            with tempfile.TemporaryDirectory() as d:
+                r = subprocess.run([sys.executable, str(HERE / "mkwc2.py"), src, d, "--rc2", rc2, "--hook", hook],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn(why, r.stdout)
+                self.assertFalse(list(Path(d).iterdir()), r.stdout)
+
+
+class Online(unittest.TestCase):
+    """mkonline.py's SBWC2: made from the Redump image (the feed's source), RC2 a build-side input like lib/, and the
+    library data nothing reads zeroed (mkdisc.py --zero-unread)."""
+
+    def test_the_entry(self):
+        sys.path.insert(0, str(HERE))
+        import mkonline
+        import mkwc2
+        g = mkonline.GAMES["SBWC2"]
+        self.assertEqual(g.md5, mkwc2.RETAIL_MD5)
+        self.assertEqual(g.md5, "634edb3622c00b75f55bbcf8d377420e")
+        self.assertTrue(g.retail)
+        self.assertNotIn("XBAND build", g.source)
+        self.assertIn("--rc2", g.patch[2])
+        self.assertEqual(mkwc2.RC2_MD5, "5c03a0c3748e338d2cadc5173dd3dbe6")
+
+    def test_zero_unread(self):
+        import mkonline
+        self.assertTrue(mkonline.zero_unread(mkonline.GAMES["SBWC2"].patch))
+        self.assertTrue(mkonline.zero_unread(mkonline.GAMES["SBWH4"].patch))
+        self.assertTrue(mkonline.zero_unread(mkonline.GAMES["SBKER4"].patch))     # retail, laid out with lib/'s files
+        for n in ("SBBOMB", "SBGG2", "SBTDD3", "SBVON"):
+            self.assertFalse(mkonline.zero_unread(mkonline.GAMES[n].patch), n)
 
 
 def touches_mac(asm):

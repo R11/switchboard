@@ -421,7 +421,7 @@ ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}     # its ~2 minute intro movie play
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
                  0xFE60B651: "DIE HARD ARCADE 2P", 0xF3088D4F: "DEATH TANK ZWEI", 0x5AD43FB7: "WINTER HEAT 4P",
-                 0xC1D6678E: "KERIOTOSSE 4P"}
+                 0xC1D6678E: "KERIOTOSSE 4P", 0x0B92CDD7: "WARCRAFT II 2P"}
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20

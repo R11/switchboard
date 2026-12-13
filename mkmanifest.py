@@ -22,14 +22,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "helper"))
-from mkonline import GAMES, disc_cue, disc_name, track01_md5  # noqa: E402
+from mkonline import GAMES, UNBUILT, disc_cue, disc_name, track01_md5  # noqa: E402
 import sbhelper  # noqa: E402
 
 SCHEMA = 2
 MIN_PLAYERS = 2
 PER_SATURN = 1          # one console is one seat (notes/design.md, Rooms)
 NO_GAME = {"SBLOBBY": "Saturn Online", "SBLINK": "Link Test"}
-RELEASE = [d for d, g in GAMES.items() if g.retail]
+RELEASE = [d for d, g in GAMES.items() if g.retail and d not in UNBUILT]
 VERSION = re.compile(rb"\0v(\d{6}|dev)\0")     # main.c's "v" LOBBY_VERSION
 
 

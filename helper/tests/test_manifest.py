@@ -85,11 +85,12 @@ class Schema(unittest.TestCase):
 
     def test_mkonline_pins_every_lockstep_disc_to_its_published_id(self):
         ids = {d["disc"]: d["match_id"] for d in committed()["discs"] if d["method"] == "lockstep"}
+        ids.update((d, MATCH_IDS[d]) for d in mkonline.UNBUILT)     # pinned before its disc is built
         self.assertEqual(MATCH_IDS, ids)
 
     def test_the_helpers_lockstep_ids_are_the_manifests(self):
         ids = {int(d["match_id"], 16): d["disc_title"] for d in committed()["discs"] if d["method"] == "lockstep"}
-        self.assertEqual(sorted(sb.ROOM_GAME_IDS), sorted(ids))
+        self.assertEqual(sorted(sb.ROOM_GAME_IDS), sorted(set(ids) | {int(MATCH_IDS[d], 16) for d in mkonline.UNBUILT}))
         for game, title in ids.items():
             self.assertEqual(sb.game_seats("", game), sb.game_seats(title), title)
 

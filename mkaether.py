@@ -67,6 +67,7 @@ DISPLAY_NAMES = {
     "SBTUSK": "Shadows of the Tusk (Aether)",
     "SBVFR": "Virtua Fighter Remix (Aether)",
     "SBVON": "Virtual-On (Aether)",
+    "SBWC2": "WarCraft II (Aether)",
     "SBWH4": "Winter Heat (Aether)",
     "SBWWS": "Sega Worldwide Soccer 98 (Aether)",
 }

@@ -20,6 +20,7 @@ mk = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mk)
 sys.path.insert(0, REPO)
 import mkdisc  # noqa: E402
+import mkonline  # noqa: E402
 from mkcue import mode1_sector  # noqa: E402
 
 
@@ -144,7 +145,10 @@ class Make(Discs):
 
     def test_the_committed_names_are_the_table(self):
         feed = mk.load_feed(os.path.join(REPO, "aether", "games.json"))["games"]
-        self.assertEqual({e["disc"]: e["display_name"] for e in feed}, mk.DISPLAY_NAMES)
+        names = {e["disc"]: e["display_name"] for e in feed}
+        self.assertEqual(names, {d: mk.DISPLAY_NAMES[d] for d in names})
+        release = {d for d, g in mkonline.GAMES.items() if g.retail}
+        self.assertEqual(set(mk.DISPLAY_NAMES), release)      # a release disc not yet in the feed has its name too
 
     def rebuild(self):
         """A new build of the disc: another target md5 for the same game."""

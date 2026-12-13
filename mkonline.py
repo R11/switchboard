@@ -12,6 +12,7 @@ switchboard mounts to start another game (the Satiator menu writes the same byte
 The switchboard and hooks come from bin/ (the PATCH-YOUR-OWN kit) or build/ and patches/*/build/ (a checkout, after
 ./build.sh and patches/*/build.sh). The lockstep discs made from a retail image also need Sega's XBAND files in lib/
 (--lib, SB_XBAND_LIB); those made from an XBAND build (no {lib} in their patch step's arguments) take them from it.
+SBWC2 is made from the Redump image and LikeAGFeld's XBAND build RC2 of it (--rc2, SB_WC2_RC2: RC2's .cue).
 """
 
 import argparse
@@ -32,6 +33,7 @@ from mkdisc import cue_sheet, needs_split, split_cue, track01_md5  # noqa: E402
 from mkaether import DISPLAY_NAMES  # noqa: E402
 KIT = (HERE / "bin").is_dir()
 H2H_LIB = Path(os.environ.get("SB_XBAND_LIB", str(HERE / "lib")))
+WC2_RC2 = os.environ.get("SB_WC2_RC2")
 H2H_FILES = ("LOADER.BIN", "FLD_KNL.BIN", "XBLIBUS.BIN", "XBAND.BIN", "DRAMDB.BIN", "XBAND.DAT", "GAMEINFO.BIN", "XBMAP.BIN")
 IMAGE = HERE / ("bin/switchboard.bin" if KIT else "build/switchboard.bin")
 # The images the reference Track 01 md5s below were made with (the 2026-11-27 kit); other builds make other bytes.
@@ -121,15 +123,16 @@ GAMES = {
     "SBTDD3": Game("Three Dirty Dwarves 3P (USA)", "Three Dirty Dwarves (USA), XBAND build val12",
                    "d90aadb743651196713b5780a5bb7639", ("three-dirty-dwarves/mk3dd.py", "tdd3", []),
                    SB + ["--mailbox", "060FC0FC"], None, False),
-    "SBWC2": Game("WarCraft II 2P (USA)", "WarCraft II (USA), XBAND build RC2",
-                  "5c03a0c3748e338d2cadc5173dd3dbe6", ("warcraft-ii/mkwc2.py", "wc2", []),
-                  SB + ["--mailbox", "002E5DBC"], None, False),
+    # from the Redump image, with LikeAGFeld's XBAND build RC2 of it as a build-side input (--rc2)
+    "SBWC2": Game(DISPLAY_NAMES["SBWC2"], "WarCraft II - The Dark Saga (USA), Redump",
+                  "634edb3622c00b75f55bbcf8d377420e", ("warcraft-ii/mkwc2.py", "wc2", ["--rc2", "{rc2}"]),
+                  SB + ["--mailbox", "002E5DBC"], None),
 }
 
 # The lockstep discs' published match ids (games.json, sbhelper.py ROOM_GAME_IDS): mkdisc.py's default is a CRC over the
 # game's files, hooks included, so a hook rebuild would move the id. Change one only when the lockstep wire changes.
 MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SBDHL": "FE60B651", "SBTANK": "F3088D4F",
-             "SBWH4": "5AD43FB7", "SBKER4": "C1D6678E"}
+             "SBWH4": "5AD43FB7", "SBKER4": "C1D6678E", "SBWC2": "0B92CDD7"}
 
 
 def disc_name(disc):
@@ -166,6 +169,15 @@ def rename_disc(cue, stem):
     if out != cue:
         cue.unlink()
     return out
+
+
+# Release discs not built yet (their build input is missing): out of `all`, games.json and the feed until it is there.
+UNBUILT = {"SBWC2": "LikeAGFeld's RC2 and the Redump image are not on the NAS yet"}
+
+
+def zero_unread(patch):
+    """mkdisc.py --zero-unread for a disc laid out with library files the retail disc lacks (lib/'s, or RC2's)."""
+    return bool(patch) and any(k in patch[2] for k in ("--lib", "--rc2"))
 
 
 def md5(path):
@@ -208,6 +220,8 @@ def make(name, cue, out, force=False):
             REF_IMAGES.get(short)
         for f in H2H_FILES if any("{lib}" in e for e in extra) else ():   # an XBAND build carries its own
             need(H2H_LIB / f, "Sega's XBAND files go in %s (or --lib DIR); see docs/patch-your-own.md" % H2H_LIB)
+        if any("{rc2}" in e for e in extra):
+            need(WC2_RC2 or "", "the WarCraft II XBAND build RC2's .cue: --rc2 or SB_WC2_RC2 (patches/warcraft-ii)")
     got = track01_md5(cue)
     if got != want_in:
         msg = "%s: Track 01 md5 %s, not %s (%s)" % (cue, got, want_in, title)
@@ -223,10 +237,10 @@ def make(name, cue, out, force=False):
             src = split_cue(src, Path(tmp) / "s")
         if patch:
             run("patches/" + script, src, Path(tmp) / "p", "--hook", h, "--name", name,
-                *[e.format(lib=H2H_LIB) for e in extra])
+                *[e.format(lib=H2H_LIB, rc2=WC2_RC2) for e in extra])
             src = Path(tmp) / "p" / (name + ".cue")
         pin = ["--game-id", MATCH_IDS[name]] if name in MATCH_IDS and not PROBE else []
-        zero = ["--zero-unread"] if patch and "--lib" in patch[2] else []     # laid out from retail with lib/'s files
+        zero = ["--zero-unread"] if zero_unread(patch) else []     # laid out with library files the retail disc lacks
         run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args, *pin, *zero)
         rename_disc(next((Path(tmp) / "d").glob("* SWITCHBOARD.cue")), dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -251,13 +265,16 @@ def main():
     ap.add_argument("outdir", nargs="?")
     ap.add_argument("--force", action="store_true", help="build even if Track 01 is not the tested image")
     ap.add_argument("--lib", help="folder holding Sega's XBAND files (default: lib/ here, or $SB_XBAND_LIB)")
+    ap.add_argument("--rc2", help="WarCraft II: the XBAND build RC2's .cue (default: $SB_WC2_RC2)")
     ap.add_argument("--probe", action="store_true", help="the lag probe hooks (PROBE=1 patches/*/build.sh): a bench "
                     "disc for sbhelper.py --lag-probe, not for games.json")
     a = ap.parse_args()
-    global H2H_LIB, PROBE
+    global H2H_LIB, PROBE, WC2_RC2
     PROBE = a.probe
     if a.lib:
         H2H_LIB = Path(a.lib)
+    if a.rc2:
+        WC2_RC2 = a.rc2
     g = a.game.upper()
     if g == "LIST" or not a.source or not a.outdir:
         for n, v in GAMES.items():
@@ -279,7 +296,9 @@ def main():
             found[n] = cue
     ok = True
     for n in (n for n, v in GAMES.items() if v.retail):
-        if n in found:
+        if n in UNBUILT:
+            print("%-8s not built: %s" % (n, UNBUILT[n]))
+        elif n in found:
             ok &= make(n, found[n], a.outdir)
         else:
             print("%-8s not found (needs %s)" % (n, GAMES[n].source))
