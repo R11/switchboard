@@ -2,8 +2,80 @@
 
 Disc: Batsugun (Japan) T-20605G V1.001 (19960912), NAS `roms/sega/saturn/2_SHMUP/Batsugun (Japan)/` (Track 01 data md5
 f926cebcc89bc05f85133987c2dde2da, 33 CD-DA tracks). First read `00BT.BIN` (688,488 B, md5
-ac2f3a610b3b6e8c27fdc8852a6cda67, loaded at 0x06004000). Static analysis only (disassembly of 00BT.BIN and the IP);
-nothing here has run on a bench yet.
+ac2f3a610b3b6e8c27fdc8852a6cda67, loaded at 0x06004000). The hook, the disc builder and the tests are built (Build,
+below); nothing has run on a bench yet.
+
+## Build
+
+```sh
+./build.sh                                                            # build/hook.bin (HARNESS=1: build-harness/)
+/usr/bin/python3 -m unittest -v test_bats && /usr/bin/python3 prove_fail.py           # host cc only
+BATS_CUE="SRC.cue" BATS_LIB=<Sega's XBAND files> /usr/bin/python3 -m unittest -v test_bats   # + both discs
+HARNESS=1 ./build.sh && BATS_CUE="SRC.cue" /usr/bin/python3 -m unittest -v test_hook   # rig/lsharness.py (Beetle)
+/usr/bin/python3 -I mkbats.py "SRC.cue" OUT --name SBBATS --lib DIR   # lockstep layout + hook, untouched audio
+/usr/bin/python3 -I ../../mkdisc.py OUT/SBBATS.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
+    --save BATSUGUN_ON:002FC000:2D0 --game-id 402C9A54
+/usr/bin/python3 ../../mkonline.py SBBATS "SRC.cue" OUTDIR --lib DIR    # both steps, as a release disc
+```
+
+mkbats.py --plain boots the stock layout with the grown IP as the system IP (no modem; the hook plays as the stock
+game), for one-console probes and rig/lsharness.py. Rooms give BATSUGUN 2P two lockstep seats, 2-byte pads, delay 6
+(helper ROOM_GAMES); the title does not wait for START. Not yet in the Aether feed (mkaether.py DISPLAY_NAMES gets
+"Batsugun (Aether)" when it goes in).
+
+### The disc
+
+Every stock sector of Track 01 stays where it was. The stock root (with CG/, COL/, SND/ under it) becomes the game
+directory BT/; after the last data sector come the path tables (the whole tree), a one-sector root (`0` = LOADER.BIN,
+FLD_KNL.BIN, BTIP.BIN, XBMAP.BIN, BT/, BTINFO/, XBAND/), BTINFO/ and XBAND/. Track 01 grows by 1109 sectors (5173 ->
+6282), so the audio tracks move by as many, and the 33 BT/ records that point past Track 01 (BGM_*.DA, BGM_*.ADA, the
+CD-DA music) move with them. BTIP.BIN is the IP grown to 0x2000 bytes (size field 0x1190 -> 0x2000) with the hook at
++0x1200 and the jmp literal IP+0xF64 -> hook_boot. 00BT.BIN (BT/'s first file: FLD_KNL loads it) is patched in place:
+
+| 00BT.BIN literal | stock | hook |
+|---|---|---|
+| 0x06023294 | 0x060234C8 (the two-player read) | hook_pad_entry: the step |
+| 0x06023554 | 0x0602355C (record -> game pad) | hook_rec: the run's pads in a session |
+| 0x060210C8 | 0x06073820 (the arcade program) | hook_arcade_entry: arms, then tail-jumps |
+| 0x0600F608 | 0x06000358 (BUP_Init) | hook_bup_init_ptr |
+| 0x0600F654, 0x0600F66C, 0x0600F734 | 0x06000354 (BIOS BUP table) | hook_bup_tbl |
+
+and the save name at 0x06021D6C, BATSUGUN___ -> BATSUGUN_ON.
+
+### The hook (BTIP.BIN tail 0x06003200-0x06003DB0; bss 0x06002100-0x060021CC; save 0x06002500; mailbox 0x06003FF8)
+
+- Boot (IP+0xF64): zeroes its bss, takes START's seed and the session seed, moves the shared save from its staging
+  0x002FC000 to 0x06002500 (block 764 B, ending before Aether's stub at 0x06002800), zeroes 0x060AC168-0x06100000 and
+  low RAM, enters 0x06004000.
+- Entries: the shell's private convention (caller pushes PR, callee returns with `rts; lds.l @r15+,pr`); the asm
+  entries keep r7 (0 for the recompiled code), MACH and MACL; C code calls private-convention functions through
+  priv_call. Nothing runs in an interrupt; the UART is read at the step and while waiting.
+- Lockstep starts at the shell's first entry into the arcade program; each console plays its own boot, logos and
+  warnings before it. Arming sets slRandom's state to the session seed, the spin count 0x06020BD4 and the wait count
+  0x06020BC4 to 0, and patches (put back when the call drops): the A+B+C+Start reset check off (literal 0x06023270 ->
+  hook_nop) and the vblank wait's spin store off (0x06021B98 -> nop; the step counts it instead).
+- The step: this console's pad (the record the stock assignment made P1's, wire layout `R L D U St A C B | R X Y Z L
+  0 0 0`) goes up, the bundle comes, then the stock read runs with hook_rec answering P1's and P2's bundle pads in the
+  game's layout, so the stock masks, opposite-direction table and key tables do the rest. A console with no second pad
+  plays P2 like any other.
+- Check: the arcade frame counter 0x060B0E72, the scene 0x060B13AE and a sum over 0x060B0000-0x060B0FFF.
+- Saves: lssave.h behind the BIOS table (Stat, Read, Write, SetDate), as Winter Heat's.
+- Sizes: code 2992 of 3576 bytes (HARNESS 3044), bss 204 of 1024.
+
+### Tests (run here, host only)
+
+- test_bats.py Logic: every record reaches the game as the stock decode 0x0602355C makes it (3,000 random records over
+  five ids plus the extremes; BATS_ALL=1 all 65,536 data values), no record goes up as FFFF/FFFE or with bits 0-2 set,
+  each step's packet decodes in the helper's LsUpParser to its run and pad, 200 bundles from the helper's encoder come
+  out per run as both players' game pads, the check word tells frame, scene and sum apart.
+- test_bats.py Source: the entries keep r7/MACH/MACL and return as the shell's callee, the arcade entry tail-jumps,
+  hook_rec's order and fallback, the step's order, a lost call disarms, arming patches once and zeroes both counts, and
+  the save, staging and session-patch addresses agree across hook.c, hook.ld, mkbats.py and mkonline.py.
+- test_bats.py Disc (retail image): the BGM records keep their offset into their audio track after the move, the
+  audio files are the source's, BT/ is the stock tree and the path table lists every directory, 00BT.BIN differs only
+  at the 7 literals and the save name, both IPs carry the hook and the jmp, the rest of the IP stock.
+- prove_fail.py: 27 mutations, 0 survived.
+- test_hook.py (Beetle, rig/lsharness.py game `bats`) and rig/lsroom.py `--game bats`: written, not run.
 
 ## Verdict
 
@@ -113,9 +185,9 @@ function, every disc read blocks, and the game never calls slRandom. The caveats
   through the SND driver, the end-of-track countdown 0x06020C78 that replays through CDC play 0x0600F798).
 - No background or streaming read: the Nw* calls appear only inside the blocking loops, and STM is never called.
 - GFS_Init (SGL's 0x0601618C from 0x06024340): 24 open files, a 128-record directory table at 0x060B7000. The stock
-  root has 48 records (with . and ..), so a layout that adds `0`, LOADER, FLD_KNL, the IP and the info/helper
-  directories to the root fits (Megamix's 12-record limit does not apply). Directories are opened by absolute path,
-  so the game's files must stay in the root (not moved to a subdirectory as Winter Heat's were).
+  root has 48 records (with . and ..), so either layout fits (Megamix's 12-record limit does not apply). Directories
+  are opened by absolute path, but a leading "/" (SGL's 0x0601623C) goes back to the table GFS_Init loaded, the boot
+  directory, so the game's tree works from BT/ as Winter Heat's does from WH/ (a bench check).
 
 ### Saves
 
@@ -192,21 +264,39 @@ function, every disc read blocks, and the game never calls slRandom. The caveats
    0x06024F9C as noise until something reads them.
 6. **Tray open / disc change** go to the CD player, as on the stock disc.
 
-## Bench checks (Beetle rig, no cart)
+## Bench checklist (in order; none run yet)
 
-1. `--plain` boot with the IP grown to 0x2000 and the hook in the tail: the logos, WARNING screens and the title
-   play as stock (the IP's own boot code and its work RAM at 0x06003184-0x060031F3 untouched).
-2. Two runs from one title state with the same scripted pads, one with stall jitter and a busy loop in the pad hook:
-   hash 0x060B0000-0x060BFFFF, low RAM, 0x06020B90-0x06020E00 every run. They must stay equal through a stage load,
-   a boss, a death and continue, stage clear, name entry and game over, in both ORIGINAL and SPECIAL VER.
-3. The shim A/B: hook_pad passing straight through (no session) against the stock disc over the attract demo.
-4. P2 joins mid-stage with Start on pad 2. Note how credits and continues behave (free play or a credit count).
-5. ABC+Start in a session does nothing; options set on the host show on the guest (a screen-mode change shows at
-   once).
-6. The save: the Mac's backup RAM md5 before and after a session, the host's write-back of BATSUGUN_ON only, and the
-   game's fresh-save path when the host has none.
-7. Which title timer leads into the attract demo, if the title is to wait for START.
-8. On a modem line (as Megamix and Winter Heat): delay, frames/s, desyncs.
+Mac Beetle rig (no cart, `beetle_saturn_cart` none), then the MiSTer. Each step names its referent.
+
+1. **Plain boot.** `HARNESS=1 ./build.sh`; `rig/lsharness.py bats PLAIN.cue OUT --offline 3600 --peek 06003200:16`
+   on a `mkbats.py --plain` disc: the logos, warnings and the arcade title come up as on the stock disc (screenshots
+   against a stock run), and the hook's first 16 bytes are still the build's (nothing in the game wrote the IP tail).
+2. **Hook homes.** Fill 0x06002100-0x060027FF and 0x06003DB0-0x06003FF7 with a pattern at the title, play the first
+   stage and a continue: no word written, screenshots and BATS_LOGIC equal to the run without the fill (the method in
+   patches/radiant-silvergun/NOTES.md, Hook homes).
+3. **The shim, no session.** The plain disc idles into the attract demo and plays a stage with scripted pads:
+   screenshots equal to the stock disc's at the same fields (hook_pad_entry, hook_rec and hook_arcade_entry only pass
+   through).
+4. **test_hook.py**, `BATS_CUE=... /usr/bin/python3 -m unittest -v test_hook`: fast line, slow line, waits, the
+   two-console A/B (BATS_LOGIC equal at every one of 6000 runs, one console with cache data_only and 40% jitter),
+   A+B+C+Start (reset request 0x06020BB4 stays 0), and the four save cases. If the A/B differs, `--dump-at` the first
+   differing run and localise before widening BATS_NOISE: a byte goes into the noise list only with the code that
+   writes it named.
+5. **Longer A/B**: the same pair over a stage clear, a boss, game over with name entry, in ORIGINAL and SPECIAL VER.
+   and in screen mode ARCADE (CG_Y, the rotated pad), from the host's save setting each.
+6. **P2 and credits**: seat 2 joins mid-stage with Start; note whether the Saturn port is free play or counts credits,
+   and what a continue asks for. If the arcade attract demo starts while a seat waits at the title, find the title
+   timer (TITLE_START is not set for BATSUGUN 2P until then).
+7. **The lockstep layout** (`mkonline.py SBBATS`): boot through the switchboard on the rig (rig/macemu.py): FLD_KNL
+   loads BT/00BT.BIN, the game finds its files under BT/ (the GFS "/" is the boot directory), the BGM plays from the
+   moved tracks (stage 1's music and the title's), no CD-player exit.
+8. **Room**: `rig/lsroom.py run OUT --game bats --players 2 --line 14400,15 --mixed SAT2 --line2 14400,60`: desyncs 0,
+   bundle digests equal on both helpers, frames/s per phase.
+9. **Saves on a room**: the host's BATSUGUN_ON options (a screen mode and difficulty) show on the guest; the guest's
+   backup RAM md5 unchanged after the session; the host's written back only when the game writes (leaving OPTION,
+   name entry); the retail BATSUGUN___ untouched on both.
+10. **MiSTer + Mac** session (the NAS disc), then real Saturns: one CKCHG352 note as Megamix's, and the CD-DA music
+    with the call up.
 
 ## Effort
 
