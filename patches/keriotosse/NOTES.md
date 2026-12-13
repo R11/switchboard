@@ -199,8 +199,12 @@ module index = stage + 11).
 
 - The retail build: not run on the rig, MiSTer or hardware. Measure there: the switchboard launch to the first run on
   every console (D18), RAM read before written after `hook_boot` (D16), every return through Aether's guard as host
-  and as guest (the game's AIP writes 22 words through the BIOS pointer at 0x06000260; that it misses the guard is not
-  measured), the host's save written and read back, a US console (the JTUBKAEL boot IP).
+  and as guest, the host's save written and read back, a US console (the JTUBKAEL boot IP).
+- The AIP's 22-word write (0x06002E20: r7 = *0x06000260, the 22 longs at 0x06002E48 to r7, 0x060002DC = r7, the old
+  0x060002DC kept in its copy's last long) lands at 0x06000D00-0x06000D57: 0x06000260 = 0x06000D00 on JP BIOS 1.01 and
+  US BIOS 1.00 (Mednafen, measured 2026-12-13; the IP only reads it). Retail boot, JP, before/after: of 0x06000000-
+  0x06000FFF only BIOS words, 0x060002DC and 0x06000D00-0x06000D57 changed; Aether's 0x06000034-0x0600007F, 0x0600026C,
+  0x06000284, 0x060003C0-0x060003FF and stub 0x06002800-0x06002D47 are outside it. No overlap (emulator tier).
 - GAME9 in VS is the dragon with one player: keep it or not is the user's call.
 - Real hardware: not run.
 - One Saturn left plays on (the helper's rule); the hook takes the helper's RESET if it ever sends one.
