@@ -17,8 +17,7 @@
 #define P2_INDEX   0x060BFD30                       /* P2's record: the first connected one after record 0 */
 #define RNG        0x06016370                       /* the table RNG's index (0x0604D054 and its kin) */
 #define FRAMES     0x06015272                       /* u16: +1 per main loop pass */
-#define FLAGS      0x06015264
-#define WORK       0x060C0000                       /* both players' work */
+#define WORK       0x060C0040                       /* both players' work, 0xB0 bytes each */
 #define RESET_BR   0x060231A0                       /* bf to the A+B+C+Start reset; nop in a session */
 #define EXE_SW     0x06022B1C                       /* mov #1,r10: leaving OPTION re-runs the other mode's exe */
 #define SGL_IDLE   0x060FFFCC                       /* SGL: slSynch's idle callback (gbr+972) */
@@ -56,9 +55,9 @@ static unsigned long ls_hash(void)
     unsigned long sum = 0;
     int i;
 
-    for (i = 0; i < 0x100; i++)
+    for (i = 0; i < 0x2C * PLAYERS; i++)
         sum += p[i];
-    return ls_fold(ddp_check(B(RNG), W(FRAMES), L(FLAGS), sum));
+    return ls_fold(ddp_check(B(RNG), W(FRAMES), sum));
 }
 
 /* This console's pad: port 1's first record, else port 2's. */

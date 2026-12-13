@@ -40,11 +40,10 @@ static inline ddp_u16 ddp_fill(struct ddp_per *p, ddp_u16 b, ddp_u16 held)
     return b;
 }
 
-/* The desync check's word: the table RNG's index, the main loop's frame count, the game state flags, a sum over both
-   players' work (0x060C0000-0x060C03FF). */
-static inline unsigned long ddp_check(unsigned char rng, ddp_u16 frame, unsigned long flags, unsigned long sum)
+/* The desync check's word: the table RNG's index, the main loop's frame count, a sum over both players' work. */
+static inline unsigned long ddp_check(unsigned char rng, ddp_u16 frame, unsigned long sum)
 {
-    return (unsigned long)rng ^ (unsigned long)frame << 8 ^ flags ^ sum;
+    return (unsigned long)rng ^ (unsigned long)frame << 8 ^ sum;
 }
 
 #endif
