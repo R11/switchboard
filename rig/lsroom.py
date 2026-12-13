@@ -4,7 +4,7 @@
 rig/botround.py bots behind --line (rig/hookbot.py) on realsat's local matchmaker. SAT1 hosts; the game's driver plays
 every Beetle console; after --secs the --mixed seats move to --line2 for --secs2.
 
-  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]
+  /usr/bin/python3 rig/lsroom.py run OUT --game dt|wh|dh|fm|gh-story|gh-versus|bomb-story|bomb-battle|bomb-save[-full]|rsg
                                  [--players 2] [--bots 5] [--line 14400,15] [--mixed SAT2,BOT4 --line2 14400,60]
                                  [--secs 600] [--secs2 480] [--helper PY] [--media DIR] [--bup1 FILE --bup2 FILE ...]
   /usr/bin/python3 rig/lsroom.py report OUT [--sid SID]
@@ -56,6 +56,7 @@ GAMES = {
     "bomb-battle": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
     "bomb-save": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
     "bomb-save-full": dict(disc="SBBOMB", title="BOMBERMAN", hook="bomberman", bots="idle"),
+    "rsg": dict(disc="SBRSG", title="RADIANT SILVERGUN", hook="radiant-silvergun", bots="idle"),
 }
 # Bomberman, by SAT1's hook run: Normal Game's 2 PLAYER GAME (P2 is SAT2), or bomb10.py's menus to a Wide battle
 BOMB_STORY = [("START", 200, "gamemode"), ("A", 200, "modes"), ("A", 200, "players"), ("DOWN", 30), ("A", 700, "stage")]
@@ -173,7 +174,11 @@ def drive(out, a, g, stop):
     """The game's driver on every Beetle console (threads or a child process); returns what to stop."""
     ports = [rs.PLAYERS[n]["ctl"] for n in range(1, a.players + 1)]
     procs, ts = [], []
-    if a.game.startswith("bomb"):
+    if a.game == "rsg":
+        t = threading.Thread(target=rsg_play, args=(out, a, g, [Ctl(p) for p in ports], stop), daemon=True)
+        t.start()
+        ts.append(t)
+    elif a.game.startswith("bomb"):
         t = threading.Thread(target=bomb_play, args=(out, a, g, [Ctl(p) for p in ports], stop), daemon=True)
         t.start()
         ts.append(t)
@@ -257,6 +262,33 @@ def bomb_play(out, a, g, ctls, stop):
             except (OSError, ValueError):       # the rig stopping under a pad call
                 return
             k += 2
+    for i, c in enumerate(ctls[1:], 1):
+        threading.Thread(target=busy, args=(i, c), daemon=True).start()
+    busy(0, ctls[0])
+
+
+def rsg_play(out, a, g, ctls, stop):
+    """Radiant Silvergun by SAT1's hook run: SAT1 takes the title (START, then A for GAME START: Saturn mode), SAT2
+    joins the stage with START, then both weave and fire A, B and C in turn (never START again: it pauses)."""
+    until(lambda: all(900 < (run_of(n, g) or 0) < 100000 for n in range(1, a.players + 1)), 600,
+          "every console at the title", out)
+    for c, btn, wait in ((ctls[0], "START", 150), (ctls[0], "A", 1900), (ctls[1], "START", 120)):
+        c(frames=4, buttons=[rs.BTN[btn]])
+        r0 = run_of(1, g) or 0
+        until(lambda: (run_of(1, g) or 0) >= r0 + wait, 900, "SAT1 run +%d" % wait, out)
+    say(out, "both ships in; every pad busy", " ".join("SAT%d %s" % (i + 1, c(frames=1, shot="rsg-in.png").get("shot"))
+                                                     for i, c in enumerate(ctls)))
+
+    def busy(i, c):
+        dirs = (("RIGHT",), ("UP",), ("LEFT",), ("DOWN",), (), ("RIGHT", "UP"), ("LEFT", "DOWN"))
+        k = 0
+        while not stop.is_set():
+            btns = dirs[(k // 10 + 3 * i) % len(dirs)] + (("A", "B", "C", "A")[(k // 75 + i) % 4],)
+            try:
+                c(frames=4, buttons=[rs.BTN[b] for b in btns])
+            except (OSError, ValueError):       # the rig stopping under a pad call
+                return
+            k += 1
     for i, c in enumerate(ctls[1:], 1):
         threading.Thread(target=busy, args=(i, c), daemon=True).start()
     busy(0, ctls[0])

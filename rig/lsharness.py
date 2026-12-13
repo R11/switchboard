@@ -424,6 +424,8 @@ def main():
     ap.add_argument("--idle", action="store_true", help="no seat presses anything (not even a game's script)")
     ap.add_argument("--boot-every", type=int, default=120, help="fields between boot presses (each console's own boot)")
     ap.add_argument("--seed", type=int, default=1, help="the jitter's random seed")
+    ap.add_argument("--stuck", type=int, default=3600, help="stop (stuck.png, stuck.bin) after this many fields with no "
+                    "step; 0: never")
     ap.add_argument("--cache", default="full", help="Beetle's CPU cache emulation (full, data_only, fast): CPU timing")
     ap.add_argument("--reset-at", type=int, help="at this run the helper sends LS_RESET: the console must boot again")
     ap.add_argument("--seats", type=int, default=2, help="the session's seats (Death Tank: 2-7)")
@@ -496,6 +498,13 @@ def main():
             shot_at = st["run"]
             h.s.shot("run%06d.png" % st["run"])
         if h.fields - armed_at > a.runs * 8:
+            break
+        if st["run"] != getattr(h, "step_run", None):
+            h.step_run, h.step_at = st["run"], h.fields
+        elif a.stuck and h.fields - h.step_at > a.stuck:      # the game stopped stepping (a hang or a wait loop)
+            print("stuck: no step for %d fields from run %d" % (a.stuck, st["run"]), flush=True)
+            h.s.shot("stuck.png")
+            (h.s.out / "stuck.bin").write_bytes(C_ram(h.s))
             break
         if watch is not None and st["run"] > watch:              # the held pad stopped the steps: say so, stop
             if st["run"] != getattr(h, "last_seen", None):
