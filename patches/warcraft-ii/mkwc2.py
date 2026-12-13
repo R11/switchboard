@@ -8,7 +8,7 @@ LikeAGFeld's XBAND build RC2 of it (xbandpatcher ba6dc0b against that image, Tra
    build/hook.bin (the library image), padded with zeros: the game and RC2's glue are untouched.
 2. The stub's zero entry for the LWRAM tail above the glue (0x002E5DB0, 0x1A250) starts 16 bytes later, so the front
    end's mailbox (0x002E5DB8/BC) survives the stub; the library's bss lies above it, still zeroed.
-3. GAMEINFO's title becomes WARCRAFT II 2P (the helper and Aether take a game's rules by title) and its text drops
+3. GAMEINFO's title becomes WARCRAFT II and its text drops
    XBAND's dialing.
 4. The system IP is the Redump one with the first read and the AIP's jump literal at LOADER (0x00280000).
 Writes OUTDIR/NAME.cue (RC2's Track 1 changed, the Redump image's other tracks linked or copied). mkdisc.py then puts the switchboard in
@@ -33,7 +33,7 @@ AIP_JUMP = bytes.fromhex("d1010009412b0009")
 EXE_BASE, LOADER_ADDR = 0x06004000, 0x00280000
 RC2_R0_MD5 = "af5f3bee79fccf6bfd3a7f7cc46766fe"     # /RALLY/0, 988,876 bytes
 RC2_LIB_MD5 = "228799d8f5663950b5b79fc89e26844f"    # its library segment (XBLIBNET relocated to 0x002D0200)
-TITLE = b"WARCRAFT II 2P"
+TITLE = b"WARCRAFT II"
 TEXT = b"1 VS 1 SKIRMISH. THE ROOM'S HOST HOSTS THE MAP; EACH PLAYER PICKS A RACE."
 MAILBOX = 0x002E5DBC                    # START's seed; the session seed at MAILBOX - 4 (hook.c MAILBOX)
 LOAD = 0x06009000                       # /RALLY/0's load address

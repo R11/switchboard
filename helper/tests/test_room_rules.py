@@ -51,12 +51,12 @@ class Aether(test_rooms.Rooms):
 
 
 class Games(unittest.TestCase):
-    def test_keriotosse_4p_is_a_four_seat_lockstep_game_and_the_relay_disc_keeps_two(self):
-        self.assertEqual(sb.game_seats("KERIOTOSSE 4P"), (4, sb.K_LOCKSTEP, 2, 6))
-        self.assertEqual(sb.game_seats("KERIOTOSSE")[:2], (2, sb.K_RELAY))     # the two-seat relay disc's title
+    def test_keriotosse_is_a_four_seat_lockstep_game_and_the_relay_disc_of_that_title_keeps_two(self):
+        self.assertEqual(sb.game_seats("KERIOTOSSE", 0xC1D6678E), (4, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("KERIOTOSSE", 0x15899F14)[:2], (2, sb.K_RELAY))     # the XBAND relay disc
 
-    def test_warcraft_ii_2p_takes_a_transport_slot_and_the_relay_disc_keeps_the_default(self):
-        self.assertEqual(sb.game_seats("WARCRAFT II 2P"), (2, sb.K_LOCKSTEP, sb.LS_TRANSPORT, 6))
+    def test_warcraft_ii_takes_a_transport_slot_and_the_relay_disc_keeps_the_default(self):
+        self.assertEqual(sb.game_seats("WARCRAFT II", 0x0B92CDD7), (2, sb.K_LOCKSTEP, sb.LS_TRANSPORT, 6))
         self.assertEqual(sb.game_seats("WARCRAFT II XBAND")[:2], (2, sb.K_RELAY))
 
     def test_gungriffon_ii_2p_is_lockstep_on_two_byte_pads_and_the_relay_disc_is_not(self):

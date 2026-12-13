@@ -61,7 +61,7 @@ POSTGAP = 150
 GAME_DIR, INFO_DIR = "GF", "GFINFO"
 IP_FILE = "GFIP.BIN"
 GAME_ID = 0x00475201
-TITLE = "GUARDIAN FORCE 2P"
+TITLE = "GUARDIAN FORCE"
 LITS = (                          # (literal in KERNEL.BIN, stock value, hook symbol)
     (0x06016B68, 0x060108E6, "_hook_step"),         # the frame function's slSynch, before its latch: the step
     (0x06016930, 0x0601E0A8, "_hook_vbl_pad"),      # the vblank handler's pad read

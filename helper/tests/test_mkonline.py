@@ -217,7 +217,38 @@ class DisplayNames(SingleFileCue):
         return d / "SBTEST.cue"
 
 
+class UtilityDiscs(unittest.TestCase):
+    def test_the_lobby_and_link_test_discs_are_copied_under_their_display_names(self):
+        tmp = Path(tempfile.mkdtemp(prefix="sb-utility-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        for code in mkonline.UTILITY:
+            (tmp / "build" / code).mkdir(parents=True)
+            (tmp / "build" / code / (code + ".bin")).write_bytes(code.encode() * 100)
+            (tmp / "build" / code / (code + ".cue")).write_text('FILE "%s.bin" BINARY\n  TRACK 01 MODE1/2352\n'
+                                                                '    INDEX 01 00:00:00\n' % code)
+        for name, value in (("HERE", tmp), ("KIT", False)):
+            old = getattr(mkonline, name)
+            setattr(mkonline, name, value)
+            self.addCleanup(setattr, mkonline, name, old)
+        (tmp / "out").mkdir()
+        self.assertEqual(mkonline.utility_discs(tmp / "out"), list(mkonline.UTILITY))
+        for code, name in (("SBLOBBY", "Switchboard Lobby (Aether)"), ("SBLINK", "Link Test (Aether)")):
+            d = tmp / "out" / "online" / name
+            self.assertEqual(sorted(os.listdir(str(d))), [name + " (Track 1).bin", name + ".cue"])
+            self.assertEqual((d / (name + " (Track 1).bin")).read_bytes(), code.encode() * 100)
+            self.assertEqual(mkonline.disc_cue(tmp / "out" / "online", code), d / (name + ".cue"))
+
+
 class ReleaseNames(unittest.TestCase):
+    def test_every_release_disc_has_a_plain_title_that_fits(self):
+        import re
+        release = {d for d, g in mkonline.GAMES.items() if g.retail}
+        self.assertEqual(set(mkonline.TITLES), release)
+        for disc, t in mkonline.TITLES.items():
+            self.assertTrue(0 < len(t) <= 24 and t == t.upper() and t.isascii(), t)
+            self.assertIsNone(re.search(r"\b\d+P\b|XBAND", t), t)
+
+
     def test_every_release_disc_has_a_name_the_satiator_path_can_hold(self):
         h = Path(REPO, "satlaunch.h").read_text()
         dir_max = int(h.split("#define SAT_DIR_MAX", 1)[1].split()[0])

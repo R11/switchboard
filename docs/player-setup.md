@@ -44,7 +44,8 @@ SD card layout:
 
 ```
 /menu.bin                 a menu with "Online play" (ours: R11/satiator-menu), or keep your own
-/online/SBLOBBY/          SBLOBBY.cue + .bin (from build/SBLOBBY/)
+/online/Switchboard Lobby (Aether)/
+                          the lobby disc (mkonline.py all copies it there from build/SBLOBBY/)
 /online/Saturn Bomberman (Aether)/
                           "Saturn Bomberman (Aether).cue", its "(Track NN).bin" files, out.desc
 /online/<NAME>/           one folder per disc, exactly as mkonline.py wrote it

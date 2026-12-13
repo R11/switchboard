@@ -22,13 +22,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "helper"))
-from mkonline import GAMES, UNBUILT, disc_cue, disc_name, track01_md5  # noqa: E402
+from mkonline import GAMES, UNBUILT, UTILITY, disc_cue, disc_name, track01_md5  # noqa: E402
 import sbhelper  # noqa: E402
 
 SCHEMA = 2
 MIN_PLAYERS = 2
 PER_SATURN = 1          # one console is one seat (notes/design.md, Rooms)
-NO_GAME = {"SBLOBBY": "Saturn Online", "SBLINK": "Link Test"}
+NO_GAME = UTILITY
 RELEASE = [d for d, g in GAMES.items() if g.retail and d not in UNBUILT]
 VERSION = re.compile(rb"\0v(\d{6}|dev)\0")     # main.c's "v" LOBBY_VERSION
 
@@ -45,7 +45,7 @@ def read(online, disc):
     t1 = track01_md5(cue)
     read = sbhelper.read_disc(str(cue))
     if disc in NO_GAME:
-        return {"disc": disc, "match_id": "%08X" % read[0] if read else None, "name": NO_GAME[disc],
+        return {"disc": disc, "match_id": "%08X" % read[0] if read else None, "name": disc_name(disc),
                 "disc_title": read[1] if read else None, "method": "none", "seats": None, "min_players": None,
                 "players_per_saturn": None, "source": None, "track01_md5": t1}, None
     if read is None:
@@ -54,7 +54,7 @@ def read(online, disc):
     if not g.retail:
         raise SystemExit("%s: made from %s, not a retail release; a release's discs are made from retail images only" %
                          (disc, g.source))
-    seats, kind = sbhelper.game_seats(read[1])[:2]
+    seats, kind = sbhelper.game_seats(read[1], read[0])[:2]
     method = "lockstep" if kind == sbhelper.K_LOCKSTEP else "relay"
     if (method == "lockstep") != bool(g.patch):
         raise SystemExit("%s: title %r gives %s in the helper's ROOM_GAMES, but mkonline.py %s it" %

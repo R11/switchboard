@@ -35,9 +35,15 @@ or Japan.
 | SBWC2 | WarCraft II | 2 | WarCraft II - The Dark Saga (USA), Redump |
 | SBFV | Fighting Vipers | 2 | Fighting Vipers (USA) (6S), Redump |
 | SBVF2 | Virtua Fighter 2 | 2 | Virtua Fighter 2 (USA) (RE), Redump |
+| SBRSG | Radiant Silvergun | 2 | Radiant Silvergun (Japan), retail |
+| SBBATS | Batsugun | 2 | Batsugun (Japan), Redump |
+| SBGAREG | Battle Garegga | 2 | Battle Garegga (Japan), Redump |
+| SBGFORCE | Guardian Force | 2 | Guardian Force (Japan), Redump |
+| SBDDP | DoDonPachi | 2 | DoDonPachi (Japan), Redump |
 
 These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)); SBWC2 instead needs
-LikeAGFeld's XBAND build RC2 of its Redump image (`--rc2`, [NOTES](../patches/warcraft-ii/NOTES.md)).
+LikeAGFeld's XBAND build RC2 of its Redump image (`--rc2`, [NOTES](../patches/warcraft-ii/NOTES.md)); it is not
+built yet (mkonline.py UNBUILT) and so not in `games.json`.
 
 ## Not in a release: made from XBAND builds
 
@@ -50,8 +56,8 @@ A release's discs are made from retail images only, so these are not built or li
 
 | Disc | What | Made by |
 |---|---|---|
-| SBLOBBY | SATURN ONLINE: the lobby on its own, full screen | `./build.sh` (`build/SBLOBBY/`) |
-| SBLINK | LINK TEST: measures the call to the helper and the other players | `./build.sh` (`build/SBLINK/`) |
+| SBLOBBY | Switchboard Lobby (Aether): the lobby on its own, full screen | `./build.sh` (`build/SBLOBBY/`); `mkonline.py all` copies it to `online/Switchboard Lobby (Aether)/` |
+| SBLINK | Link Test (Aether): measures the call to the helper and the other players | `./build.sh` (`build/SBLINK/`); `mkonline.py all` copies it to `online/Link Test (Aether)/` |
 
 ## What has run on real hardware
 

@@ -57,7 +57,7 @@ POSTGAP = 150
 GAME_DIR, INFO_DIR = "DD", "DDINFO"
 IP_FILE = "DDIP.BIN"
 GAME_ID = 0x00444401
-TITLE = "DODONPACHI 2P"
+TITLE = "DODONPACHI"
 LITS = (                          # (literal in 01AAAAAA.BIN, stock value, hook symbol)
     (0x06004024, 0x0601F260, "_hook_main"),         # crt0's jump to main
     (0x0601F4C4, 0x0601F9B0, "_hook_step"),         # the main loop's first call: the step

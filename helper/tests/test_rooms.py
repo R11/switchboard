@@ -63,7 +63,7 @@ class Basics(Rooms):
     def test_a_game_with_fewer_seats_puts_the_extras_next_up_and_keeps_watchers_watching(self):
         """Picking a game with fewer seats than are taken keeps everyone seated in
         order; the seats past the game's (used()) are the NEXT UP line, and a member watching by choice stays a watcher."""
-        games = {BM: "SATURN BOMBERMAN", DHL: "DIE HARD ARCADE 2P"}
+        games = {BM: "SATURN BOMBERMAN", DHL: "DIE HARD ARCADE"}
         a, b, c, d = self.group("A", "B", "C", "D", games=games)
         a.rooms.create()
         a.rooms.set_game(BM)
@@ -248,8 +248,8 @@ class DelayMode(Rooms):
         return a, b
 
     def test_a_game_with_its_own_delay_starts_at_it_whatever_the_rooms_mode(self):
-        a, b = self.started(WH4, "WINTER HEAT 4P")
-        d = sb.ROOM_FIXED_DELAY["WINTER HEAT 4P"]          # the table, not a copy of it: 10 -> 8 -> 7 broke the copy
+        a, b = self.started(WH4, "WINTER HEAT")
+        d = sb.ROOM_FIXED_DELAY["WINTER HEAT"]          # the table, not a copy of it: 10 -> 8 -> 7 broke the copy
         self.assertEqual((a.ls.delay, b.ls.delay, a.ls.game_fixed, a.ls.relay.delay_now()), (d, d, d, d))
         self.assertEqual(a.ls.relay.breaks, 0)                              # Breaks is not acted on
 
@@ -585,7 +585,7 @@ class Grace(Rooms):
         self.assertEqual(self.seats(a)[:3], ["A", "B", "C"])                  # its seat stays for the next game
 
     def test_a_lockstep_start_never_waits_for_a_watcher_that_is_off(self):
-        a, b, c = self.group("A", "B", "C", games={DHL: "DIE HARD ARCADE 2P"})
+        a, b, c = self.group("A", "B", "C", games={DHL: "DIE HARD ARCADE"})
         a.rooms.create()
         a.rooms.set_game(DHL)
         self.advance(2.5)
@@ -1263,7 +1263,7 @@ class SlowCallBack(Rooms):
     def test_the_discs_two_hellos_after_the_countdown_keep_the_room_start(self):
         self.addCleanup(setattr, sb, "START_COUNT_S", sb.START_COUNT_S)
         sb.START_COUNT_S = 5.0
-        a, b = self.group("A", "B", games={DHL: "DIE HARD ARCADE 2P"})
+        a, b = self.group("A", "B", games={DHL: "DIE HARD ARCADE"})
         hs = [self.satiator(a), self.satiator(b)]
         def run(secs):
             for _ in range(int(secs / 0.5)):
@@ -1286,7 +1286,7 @@ class SlowCallBack(Rooms):
             h.handle(h.call, sb.T_LOADING, 3, struct.pack(">IB", DHL, 0))
             h.call_ended(h.call)
             h.call = h.new_call()
-        hello = lambda caps: bytes([5]) + struct.pack(">II", caps, DHL) + b"\x12DIE HARD ARCADE 2P"
+        hello = lambda caps: bytes([5]) + struct.pack(">II", caps, DHL) + b"\x0fDIE HARD ARCADE"
         for h in hs:
             h.handle(h.call, sb.T_HELLO, 1, hello(0x225F))
         run(1.0)

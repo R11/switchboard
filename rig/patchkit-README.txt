@@ -29,6 +29,11 @@ version, because a different version would make a disc that does not work online
   SBKER4    Keriotosse! (Japan)           [Redump]            dbad4a2f0025e096b9b1033c0fe44d8e
   SBFV      Fighting Vipers (USA) (6S)    [Redump]            34aa336b0a11b0b29c54ef4e9573c814
   SBVF2     Virtua Fighter 2 (USA) (RE)   [Redump]            59931fdb3d121315268ca2a6348ad8d6
+  SBRSG     Radiant Silvergun (Japan), retail                 86a11ab20e5f78ee4244cadda558cc25
+  SBBATS    Batsugun (Japan)              [Redump]            f926cebcc89bc05f85133987c2dde2da
+  SBGAREG   Battle Garegga (Japan)        [Redump]            b0c6d96fe425ac8468f9ea0eff44143d
+  SBGFORCE  Guardian Force (Japan)        [Redump]            bcfc800d2697f324f4092d0f3c0b1286
+  SBDDP     DoDonPachi (Japan)            [Redump]            52a1db1f0a2f60b8dc19e96a0ef39203
 
   These four need the XBAND build of the game, not the plain retail disc: an image that already
   has the XBAND online patch from the XBAND game patch releases. The plain retail images will

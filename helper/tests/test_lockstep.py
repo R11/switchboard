@@ -602,19 +602,18 @@ class Feed(unittest.TestCase):
         self.assertIsNone(sb.game_fixed_delay("VIRTUA FIGHTER 2"))
         self.assertTrue(any(k in "VIRTUA FIGHTER 2" for k in sb.TITLE_START))
 
-    def test_winter_heat_4p_is_a_four_seat_lockstep_title(self):
-        d = sb.ROOM_FIXED_DELAY["WINTER HEAT 4P"]          # the table, not a copy of it (10 -> 8 -> 7 broke the copies)
-        self.assertEqual(sb.game_seats("WINTER HEAT 4P"), (4, sb.K_LOCKSTEP, 2, d))    # starts at its fixed delay
+    def test_winter_heat_is_a_four_seat_lockstep_game_by_its_match_id(self):
+        d = sb.ROOM_FIXED_DELAY["WINTER HEAT"]          # the table, not a copy of it (10 -> 8 -> 7 broke the copies)
+        self.assertEqual(sb.game_seats("WINTER HEAT", 0x5AD43FB7), (4, sb.K_LOCKSTEP, 2, d))   # its fixed delay
         self.assertEqual(sb.game_seats("", 0x5AD43FB7), (4, sb.K_LOCKSTEP, 2, d))
-        self.assertEqual((sb.game_fixed_delay("WINTER HEAT 4P"), sb.game_fixed_delay("", 0x5AD43FB7)), (d, d))
-        self.assertEqual(sb.game_seats("WINTER HEAT"), (2, sb.K_RELAY, 1, 0))         # the XBAND build relays
-        self.assertIsNone(sb.game_fixed_delay("WINTER HEAT"))
-        self.assertTrue(any(k in "WINTER HEAT 4P" for k in sb.TITLE_START))
-        self.assertFalse(any(k in "WINTER HEAT" for k in sb.TITLE_START))
+        self.assertEqual(sb.game_fixed_delay("", 0x5AD43FB7), d)
+        self.assertEqual(sb.game_seats("WINTER HEAT", 0x3FF25F22), (2, sb.K_RELAY, 1, 0))   # the XBAND build relays
+        self.assertIsNone(sb.game_fixed_delay("WINTER HEAT", 0x3FF25F22))
+        self.assertTrue(any(k in "WINTER HEAT" for k in sb.TITLE_START))
 
-    def test_die_hard_lockstep_is_its_own_title(self):
-        self.assertEqual(sb.game_seats("DIE HARD ARCADE 2P"), (2, sb.K_LOCKSTEP, 2, 6))
-        self.assertEqual(sb.game_seats("DIE HARD ARCADE"), (2, sb.K_RELAY, 1, 0))     # the XBAND build relays
+    def test_die_hard_lockstep_is_its_match_id(self):
+        self.assertEqual(sb.game_seats("DIE HARD ARCADE", 0xFE60B651), (2, sb.K_LOCKSTEP, 2, 6))
+        self.assertEqual(sb.game_seats("DIE HARD ARCADE", 0xA007FED9), (2, sb.K_RELAY, 1, 0))   # the XBAND build
 
     def test_aux_counters_unwrap_and_hashes_pass_on(self):
         f = sb.LsFeed(0, 1, 4)
@@ -2041,7 +2040,7 @@ class LowerRule(AdaptDelay):
         """#19 with #34: a fixed-delay game (Winter Heat 4P at 10) never takes the spike rule's round trip, the
         floor, the pace-setter's share or LEAD's lowering: through spikes, a 300 ms spell and a LAN pair it stays at
         10 from its first frame."""
-        fixed = sb.game_fixed_delay("WINTER HEAT 4P")
+        fixed = sb.game_fixed_delay("", 0x5AD43FB7)
         quiet, lan = self.modem(4, base=0.050, mean=0.004, cap=0.080), self.lan(56)
         spell, spell2 = self.modem(5, base=0.300, mean=0.010, cap=0.360), self.modem(6, base=0.300, mean=0.010, cap=0.360)
         line = lambda n: spell(n) if 60 * 60 <= n < 80 * 60 else quiet(n)     # noqa: E731
@@ -2189,8 +2188,8 @@ class DelayModes(AdaptDelay):
 
     def test_a_game_with_its_own_delay_plays_at_it_from_frame_0_and_nothing_moves_it(self):
         for m in (sb.DM_ADAPTIVE, sb.DM_FIXED, sb.DM_BREAKS):
-            ls, clock = self.ls(sb.game_seats("WINTER HEAT 4P")[3])
-            ls.game_fixed = sb.game_fixed_delay("WINTER HEAT 4P")
+            ls, clock = self.ls(sb.game_seats("", 0x5AD43FB7)[3])
+            ls.game_fixed = sb.game_fixed_delay("", 0x5AD43FB7)
             self.mode(ls, m)
             r = ls.relay
             self.assertEqual(r.delay_now(), 7, m)           # the start's delay is the game's
@@ -2336,7 +2335,7 @@ class Transport(unittest.TestCase):
         for w in (3, 8, 11, 13):
             self.assertNotIn(w, sb.LS_WIDTHS)
         self.assertEqual(sb.ls_start_seed(2, self.W), 0x4C53020C)
-        self.assertEqual(sb.game_seats("WARCRAFT II 2P"), (2, sb.K_LOCKSTEP, self.W, 6))
+        self.assertEqual(sb.game_seats("WARCRAFT II", 0x0B92CDD7), (2, sb.K_LOCKSTEP, self.W, 6))
         self.assertEqual(sb.game_seats("WARCRAFT II XBAND"), (2, sb.K_RELAY, 1, 0))     # the relay disc
 
     def test_twelve_byte_up_packets_survive_garbage_and_a_cut(self):

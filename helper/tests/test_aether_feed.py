@@ -148,7 +148,7 @@ class Make(Discs):
         names = {e["disc"]: e["display_name"] for e in feed}
         self.assertEqual(names, {d: mk.DISPLAY_NAMES[d] for d in names})
         release = {d for d, g in mkonline.GAMES.items() if g.retail}
-        self.assertEqual(set(mk.DISPLAY_NAMES), release)      # a release disc not yet in the feed has its name too
+        self.assertEqual(set(mk.DISPLAY_NAMES), release | set(mkonline.UTILITY))   # and the discs with no game
 
     def rebuild(self):
         """A new build of the disc: another target md5 for the same game."""

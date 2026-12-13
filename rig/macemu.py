@@ -42,6 +42,7 @@ from padserver import Pad, listen, lid, say, serve_ctl, swap, wait_port  # noqa:
 import padserver  # noqa: E402
 sys.path.insert(0, str(SWB))
 from mkonline import disc_name  # noqa: E402
+LOBBY = ("SBLOBBY", disc_name("SBLOBBY").upper())     # the lobby disc's folder, either name
 
 NLB = Path(os.environ.get("NLB", "/Users/r11/Projects/retro/mister/cores/Saturn_NetLink/netlink/bridge"))
 DL, CTL, UDP, WEB, CALL = 7792, 7793, 20012, 7927, 20011
@@ -54,7 +55,7 @@ def discs(online):
         cues = sorted(d.glob("*.cue")) if d.is_dir() else []
         if cues:
             out.append(cues[0])
-    out.sort(key=lambda c: c.parent.name.upper() != "SBLOBBY")
+    out.sort(key=lambda c: c.parent.name.upper() not in LOBBY)
     return out
 
 
@@ -87,7 +88,7 @@ def start(a):
             raise SystemExit("%s/online/%s: no disc to boot" % (a.satiator, a.boot))
     else:
         ds = discs(a.online)
-    if not ds or not (a.satiator or a.cd) and ds[0].parent.name.upper() != "SBLOBBY":
+    if not ds or not (a.satiator or a.cd) and ds[0].parent.name.upper() not in LOBBY:
         raise SystemExit("%s: needs an SBLOBBY folder (build/SBLOBBY) and the game discs" % a.online)
     (M / "discs.m3u").write_text("".join("%s\n" % d for d in ds))
     (M / "discs.json").write_text(json.dumps([str(d) for d in ds]))

@@ -53,7 +53,7 @@ POSTGAP = 150
 GAME_DIR, INFO_DIR = "BT", "BTINFO"
 IP_FILE = "BTIP.BIN"
 GAME_ID = 0x00425401
-TITLE = "BATSUGUN 2P"
+TITLE = "BATSUGUN"
 LITS = (                          # (literal in 00BT.BIN, stock value, hook symbol)
     (0x06023294, 0x060234C8, "_hook_pad_entry"),    # 0x0602322C's call of the two-player read: the step
     (0x06023554, 0x0602355C, "_hook_rec"),          # the read's record conversion, both players

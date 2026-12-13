@@ -740,7 +740,7 @@ class Layout(unittest.TestCase):
         ip = mk.system_area(CUE)
         self.assertEqual(f["KERIIP.BIN"], mk.keri_ip(ip, t2, self.sym))
         self.assertEqual(mk.system_area(DISC), mk.system_ip(ip))
-        self.assertEqual(f["GAMEINFO/GAMEINFO.BIN"][8:8 + 14], b"KERIOTOSSE 4P" + bytes(1))
+        self.assertEqual(f["GAMEINFO/GAMEINFO.BIN"][8:8 + 11], b"KERIOTOSSE" + bytes(1))
         self.assertEqual(f["GAMEINFO/GAMEINFO.BIN"][0xC8:0xD3], b"KERIIP.BIN\x00")
         self.assertEqual(hashlib.md5(f["0"]).hexdigest(), "24302e3f9f63a0dcf94ac76704d980e5")    # XBAND LOADER.BIN
         self.assertEqual(self.built["KERI/0"][2], 2)          # the game directory's first file (after . and ..)

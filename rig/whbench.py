@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Winter Heat rooms on the realsat rig: N Satiator-menu players (rig/realsat.py, 2-4), every call on one line model, a
-room created on SAT1's companion page, joined by the rest, WINTER HEAT 4P started; every console plays as rig/whplay.py;
+room created on SAT1's companion page, joined by the rest, WINTER HEAT started; every console plays as rig/whplay.py;
 after --secs the lines change to --line2 for --secs2.
 
   /usr/bin/python3 rig/whbench.py run OUT --players 4 --line 14400,15 [--line2 14400,60] [--secs 600] [--secs2 480]
@@ -32,7 +32,7 @@ from dh2 import Ctl  # noqa: E402
 import whplay  # noqa: E402
 
 MENU = rs.MENU
-TITLE = "WINTER HEAT 4P"
+TITLE = "WINTER HEAT"
 
 
 def say(out, *a):

@@ -40,7 +40,7 @@ MENU = rs.MENU
 MEDIA = "/tmp/macemu/online"
 GAMES = {
     "bomberman": dict(disc="SBBOMB", title="BOMBERMAN", pad=("06006070", 2, 0, 0x01), runs=("06005D24", "06005FF8")),
-    "diehard": dict(disc="SBDHL", title="DIE HARD ARCADE 2P", pad=("0609FCB8", 2, None, None), runs=("06002200", "06002300"),
+    "diehard": dict(disc="SBDHL", title="DIE HARD ARCADE", pad=("0609FCB8", 2, None, None), runs=("06002200", "06002300"),
                     handed=("06002200", 0xD0), step=("0609FC1C", 4)),
 }
 B_MASK = 1 << rs.BTN["B"]

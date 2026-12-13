@@ -62,7 +62,7 @@ POSTGAP = 150
 GAME_DIR, INFO_DIR = "GR", "GRINFO"
 IP_FILE = "GRIP.BIN"
 GAME_ID = 0x00475201
-TITLE = "BATTLE GAREGGA 2P"
+TITLE = "BATTLE GAREGGA"
 LITS = (                          # (literal in 00GR.BIN, stock value, hook symbol)
     (0x0601C71C, 0x0601CA54, "_hook_pad_entry"),    # 0x0601C690's call of the two-player read: the step
     (0x0601CAF0, 0x0601CB00, "_hook_rec"),          # the read's record conversion, both players

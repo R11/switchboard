@@ -109,9 +109,9 @@ GAMES = {
                    "653f4d65c053e2f5b44ab1bd09ceb69a", ("death-tank/mkdt.py", "dt", ["--lib", "{lib}"]),
                    SB + ["--mailbox", "06003FFC", "--save", "DEATHTNK_ON:060FE000:C80"],
                    "c667e8aa83e754a06e874ce24fe14ec5"),
-    "SBRSG": Game("Radiant Silvergun 2P (Japan)", "Radiant Silvergun (Japan), retail",
+    "SBRSG": Game(DISPLAY_NAMES["SBRSG"], "Radiant Silvergun (Japan), retail",
                   "86a11ab20e5f78ee4244cadda558cc25", ("radiant-silvergun/mkrsg.py", "rsg", ["--lib", "{lib}"]),
-                  SB + ["--mailbox", "06002FFC", "--save", "RADIANT_ON:002FC000:74C", "--game-id", "D9B290D9"], None, False),   # MATCH_IDS once published
+                  SB + ["--mailbox", "06002FFC", "--save", "RADIANT_ON:002FC000:74C"], None),
     "SBWH4": Game(DISPLAY_NAMES["SBWH4"], "Winter Heat (USA), retail",
                   "3a10f37b8fec880a0981868242809b28", ("winter-heat/mkwh.py", "wh", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "WINTERHT_ON:002FC000:8C8"],
@@ -119,22 +119,22 @@ GAMES = {
     "SBKER4": Game(DISPLAY_NAMES["SBKER4"], "Keriotosse! (Japan), Redump",
                    "dbad4a2f0025e096b9b1033c0fe44d8e", ("keriotosse/mkker4.py", "ker4", ["--lib", "{lib}"]),
                    SB + ["--mailbox", "060F3BFC", "--save", "KERIOTOSSO0:06003300:5C"], None),
-    "SBBATS": Game("Batsugun 2P (Japan)", "Batsugun (Japan), Redump",
+    "SBBATS": Game(DISPLAY_NAMES["SBBATS"], "Batsugun (Japan), Redump",
                    "f926cebcc89bc05f85133987c2dde2da", ("batsugun/mkbats.py", "bats", ["--lib", "{lib}"]),
                    SB + ["--mailbox", "06003FFC", "--save", "BATSUGUN_ON:002FC000:2D0"], None),
-    "SBGAREG": Game("Battle Garegga 2P (Japan)", "Battle Garegga (Japan), Redump",
+    "SBGAREG": Game(DISPLAY_NAMES["SBGAREG"], "Battle Garegga (Japan), Redump",
                     "b0c6d96fe425ac8468f9ea0eff44143d", ("battle-garegga/mkbgg.py", "bgg", ["--lib", "{lib}"]),
                     SB + ["--mailbox", "06003FFC", "--save", "GAREGGA_ON:002FC000:14D0"], None),
-    "SBGFORCE": Game("Guardian Force 2P (Japan)", "Guardian Force (Japan), Redump",
+    "SBGFORCE": Game(DISPLAY_NAMES["SBGFORCE"], "Guardian Force (Japan), Redump",
                      "bcfc800d2697f324f4092d0f3c0b1286", ("guardian-force/mkgf.py", "gf", ["--lib", "{lib}"]),
                      SB + ["--mailbox", "06003FFC", "--save", "GUARDF_ON:002FC000:1D0"], None),
-    "SBDDP": Game("DoDonPachi 2P (Japan)", "DoDonPachi (Japan), Redump",
+    "SBDDP": Game(DISPLAY_NAMES["SBDDP"], "DoDonPachi (Japan), Redump",
                   "52a1db1f0a2f60b8dc19e96a0ef39203", ("dodonpachi/mkddp.py", "ddp", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "DODONPAC_ON:002FC000:1C0"], None),
-    "SBFV": Game("Fighting Vipers (Aether)", "Fighting Vipers (USA) (6S), Redump",
+    "SBFV": Game(DISPLAY_NAMES["SBFV"], "Fighting Vipers (USA) (6S), Redump",
                  "34aa336b0a11b0b29c54ef4e9573c814", ("fighting-vipers/mkfv.py", "fv", ["--lib", "{lib}"]),
                  SB + ["--mailbox", "06003FFC", "--save", "FVIPER_ON:002FC000:C10"], None),
-    "SBVF2": Game("Virtua Fighter 2 (Aether)", "Virtua Fighter 2 (USA) (RE), Redump",
+    "SBVF2": Game(DISPLAY_NAMES["SBVF2"], "Virtua Fighter 2 (USA) (RE), Redump",
                   "59931fdb3d121315268ca2a6348ad8d6", ("virtua-fighter-2/mkvf2.py", "vf2", ["--lib", "{lib}"]),
                   SB + ["--mailbox", "06003FFC", "--save", "VFIGHTER_ON:002FC000:2CA8"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
@@ -156,7 +156,17 @@ MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SB
              "SBWH4": "5AD43FB7", "SBKER4": "C1D6678E", "SBWC2": "0B92CDD7",
              "SBBATS": "402C9A54", "SBGAREG": "3E7A892F", "SBGFORCE": "0630E1E1",
              "SBDDP": "A278D664",
-             "SBFV": "0C542E8C", "SBVF2": "6D6A0788"}
+             "SBFV": "0C542E8C", "SBVF2": "6D6A0788", "SBRSG": "D9B290D9"}
+
+# The title players see on the Saturn and in the helper's lists, which the helper also matches the game on
+# (sbhelper.py ROOM_GAMES): the plain retail title, at most 24 characters (TITLE_MAX); mkdisc.py --title.
+TITLES = {"SBVON": "VIRTUAL-ON", "SBDAY": "DAYTONA USA CE", "SBPB3": "PUZZLE BOBBLE 3",
+          "SBWWS": "SEGA WORLDWIDE SOCCER 98", "SBTUSK": "SHADOWS OF THE TUSK", "SBRALJ": "SEGA RALLY CHAMP. PLUS",
+          "SBVFR": "VIRTUA FIGHTER REMIX", "SBDEC": "DECATHLETE", "SBPUYO": "PUYO PUYO SUN",
+          "SBBOMB": "SATURN BOMBERMAN", "SBGH": "GUARDIAN HEROES", "SBMEGA": "FIGHTERS MEGAMIX",
+          "SBDHL": "DIE HARD ARCADE", "SBTANK": "DEATH TANK ZWEI", "SBWH4": "WINTER HEAT", "SBKER4": "KERIOTOSSE",
+          "SBWC2": "WARCRAFT II", "SBRSG": "RADIANT SILVERGUN", "SBBATS": "BATSUGUN", "SBGAREG": "BATTLE GAREGGA",
+          "SBGFORCE": "GUARDIAN FORCE", "SBDDP": "DODONPACHI", "SBFV": "FIGHTING VIPERS", "SBVF2": "VIRTUA FIGHTER 2"}
 
 
 def disc_name(disc):
@@ -197,6 +207,29 @@ def rename_disc(cue, stem):
 
 # Release discs not built yet (their build input is missing): out of `all`, games.json and the feed until it is there.
 UNBUILT = {"SBWC2": "LikeAGFeld's RC2 and the Redump image are not on the NAS yet"}
+
+
+def utility_discs(out):
+    """The lobby and link test discs (build.sh's build/SBLOBBY and build/SBLINK, or the kit's bin/) copied into
+    out/online/ under their display names; returns the codes copied."""
+    done = []
+    for code in UTILITY:
+        src = HERE / ("bin" if KIT else "build") / code
+        if not (src / (code + ".cue")).is_file():
+            continue
+        dest = Path(out) / "online" / disc_name(code)
+        if dest.exists():
+            raise SystemExit("%s already exists; remove it or pick another OUTDIR" % dest)
+        with tempfile.TemporaryDirectory(dir=str(out)) as tmp:
+            shutil.copytree(str(src), str(Path(tmp) / "d"))
+            rename_disc(Path(tmp) / "d" / (code + ".cue"), dest.name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(Path(tmp) / "d"), str(dest))
+        done.append(code)
+    return done
+
+
+UTILITY = ("SBLOBBY", "SBLINK")     # build.sh's discs with no game
 
 
 def zero_unread(patch):
@@ -265,7 +298,8 @@ def make(name, cue, out, force=False):
             src = Path(tmp) / "p" / (name + ".cue")
         pin = ["--game-id", MATCH_IDS[name]] if name in MATCH_IDS and not PROBE else []
         zero = ["--zero-unread"] if zero_unread(patch) else []     # laid out with library files the retail disc lacks
-        run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args, *pin, *zero)
+        title = ["--title", TITLES[name]] if name in TITLES else []
+        run("mkdisc.py", src, Path(tmp) / "d", "--image", IMAGE, *args, *pin, *zero, *title)
         rename_disc(next((Path(tmp) / "d").glob("* SWITCHBOARD.cue")), dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(Path(tmp) / "d"), str(dest))
@@ -326,6 +360,9 @@ def main():
             ok &= make(n, found[n], a.outdir)
         else:
             print("%-8s not found (needs %s)" % (n, GAMES[n].source))
+    copied = utility_discs(a.outdir)
+    for n in UTILITY:
+        print("%-8s %s" % (n, Path(a.outdir) / "online" / disc_name(n) if n in copied else "not found (run ./build.sh)"))
     sys.exit(0 if ok else 1)
 
 

@@ -70,6 +70,15 @@ DISPLAY_NAMES = {
     "SBWC2": "WarCraft II (Aether)",
     "SBWH4": "Winter Heat (Aether)",
     "SBWWS": "Sega Worldwide Soccer 98 (Aether)",
+    "SBLOBBY": "Switchboard Lobby (Aether)",
+    "SBLINK": "Link Test (Aether)",
+    "SBRSG": "Radiant Silvergun (Aether)",
+    "SBBATS": "Batsugun (Aether)",
+    "SBGAREG": "Battle Garegga (Aether)",
+    "SBDDP": "DoDonPachi (Aether)",
+    "SBFV": "Fighting Vipers (Aether)",
+    "SBVF2": "Virtua Fighter 2 (Aether)",
+    "SBGFORCE": "Guardian Force (Aether)",
 }
 NAME_RE = re.compile(r"^(?=\S)[^()]*[^()\s] \(Aether\)$")
 TAG_RE = re.compile(r"(?<![A-Za-z0-9])\d+\s?P(?![A-Za-z0-9])", re.I)

@@ -327,6 +327,8 @@ def main():
     ap.add_argument("--wait", help="matchmaking wait number (default: #0nn# for that route)")
     ap.add_argument("--direct", action="append", default=[], help="extra dial numbers (C, X, Y, Z)")
     ap.add_argument("--name", default="SATURN-IO")
+    ap.add_argument("--title", help="the title players see and the helper matches on (at most 24 characters; default: "
+                    "GAMEINFO's)")
     ap.add_argument("--game-id", help="hex ID that SIOF and AT*NLG= carry (default: CRC32 of the game's files)")
     ap.add_argument("--image", default=str(HERE / "build" / "switchboard.bin"))
     ap.add_argument("--mailbox", help="hex address where a lockstep launch leaves START's seed for the game's hook "
@@ -359,6 +361,10 @@ def main():
     assert len(gameinfo) == 288, "GAMEINFO must be 288 bytes"
     game_id = struct.unpack(">I", gameinfo[0:4])[0]
     title = cstr(gameinfo[8:72])
+    if a.title is not None:
+        if not 0 < len(a.title) <= 24 or not all(" " <= c <= "~" for c in a.title):
+            raise SystemExit("--title is 1-24 printable ASCII characters: %r" % a.title)
+        title = a.title
     ip_name, lib_name = cstr(gameinfo[0xC8:0xD8]), cstr(gameinfo[0xD8:0xE8])
 
     lib = t1.extent(*find(t1, info_rec[2], info_rec[3], lib_name)[2:4])

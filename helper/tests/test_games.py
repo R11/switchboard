@@ -172,7 +172,7 @@ class Shelf(unittest.TestCase):
         got = [(g["id"], g["title"]) for g in shelf.scan()]
         self.assertEqual(shelf.searched(), [os.path.join(self.root, "Online"), os.path.join(usb, "ONLINE")])
         self.assertFalse(shelf.plain())
-        self.assertEqual(got, [(DIE_HARD, "DIE HARD ARCADE"), (LAST_BRONX, "LAST BRONX"), (OTHER, "MY TEST GAME")])
+        self.assertEqual(got, [(DIE_HARD, "DIE HARD XBAND H7"), (LAST_BRONX, "LAST BRONX USA"), (OTHER, "MY TEST GAME")])
         self.assertEqual(shelf.mgl_path(shelf.find(LAST_BRONX)["cue"]), "Online/SBLB/SBLB.cue")
         self.assertEqual(shelf.mgl_path(shelf.find(DIE_HARD)["cue"]), "ONLINE/SBDH/SBDH.cue")
         self.assertIsNone(shelf.find(0x0BADF00D))
@@ -280,7 +280,7 @@ class PickBase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.root = os.path.join(self.dir, "Saturn")
-        make_disc(os.path.join(self.root, "online", "SBLB"), "SBLB", LAST_BRONX)
+        make_disc(os.path.join(self.root, "online", "SBLB"), "SBLB", LAST_BRONX, "LAST BRONX")
         make_disc(os.path.join(self.root, "online", "SBDH"), "SBDH", DIE_HARD)
         self.shelf = sb.GameShelf(roots=[self.root])
         self.shelf.scan()

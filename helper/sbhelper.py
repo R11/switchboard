@@ -317,8 +317,8 @@ LS_HELD_UP_S = 1.0          # a tick this long after the last: this process was 
                             # silence is counted over that time (our Saturn's, the seats' helpers')
 LS_QUIET_WAIT_S = 6.0       # ... unless its last packet said it waits for a bundle (it repeats that only every ~2 s)
 LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
-TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE 2P", "DEATH TANK ZWEI",   # title waits for START
-               "WINTER HEAT 4P", "RADIANT SILVERGUN",
+TITLE_START = ("BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE", "DEATH TANK ZWEI",   # title waits for START
+               "WINTER HEAT", "RADIANT SILVERGUN",
                "FIGHTING VIPERS", "VIRTUA FIGHTER 2")
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
 LS_RESEND_S = 0.05
@@ -408,30 +408,31 @@ ROOM_PINGS = 12             # members whose ping the first ROOM page carries: ro
 K_RELAY, K_LOCKSTEP = 1, 2
 # seats by title (any title containing the key); every other game: two seats through the relay
 ROOM_GAMES = (("BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6, K_LOCKSTEP, 2, 6),
-              ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE 2P", 2, K_LOCKSTEP, 2, 6),
-              ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT 4P", 4, K_LOCKSTEP, 2, 6),
+              ("FIGHTERS MEGAMIX", 2, K_LOCKSTEP, 2, 6), ("DIE HARD ARCADE", 2, K_LOCKSTEP, 2, 6),
+              ("DEATH TANK ZWEI", 7, K_LOCKSTEP, 2, 6), ("WINTER HEAT", 4, K_LOCKSTEP, 2, 6),
               ("FIGHTING VIPERS", 2, K_LOCKSTEP, 2, 6), ("VIRTUA FIGHTER 2", 2, K_LOCKSTEP, 2, 6),
-              ("KERIOTOSSE 4P", 4, K_LOCKSTEP, 2, 6),  # Aether's 4-seat lockstep disc; plain KERIOTOSSE is the relay one
-              ("WARCRAFT II 2P", 2, K_LOCKSTEP, LS_TRANSPORT, 6),   # Aether's: a transport slot, not a pad (the relay
-                                                                    # disc WARCRAFT II XBAND takes the default)
+              ("KERIOTOSSE", 4, K_LOCKSTEP, 2, 6),
+              ("WARCRAFT II", 2, K_LOCKSTEP, LS_TRANSPORT, 6),   # a transport slot, not a pad
               ("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2, 6),  # Aether's; G5's own title is the relay disc
               ("THREE DIRTY DWARVES 3P", 3, K_LOCKSTEP, 2, 6),  # Aether's; val12's own title is the relay disc
               ("RADIANT SILVERGUN", 2, K_LOCKSTEP, 2, 6),
-              ("BATSUGUN 2P", 2, K_LOCKSTEP, 2, 6), ("BATTLE GAREGGA 2P", 2, K_LOCKSTEP, 2, 6),
-              ("GUARDIAN FORCE 2P", 2, K_LOCKSTEP, 2, 6),
-              ("DODONPACHI 2P", 2, K_LOCKSTEP, 2, 6))
+              ("BATSUGUN", 2, K_LOCKSTEP, 2, 6), ("BATTLE GAREGGA", 2, K_LOCKSTEP, 2, 6),
+              ("GUARDIAN FORCE", 2, K_LOCKSTEP, 2, 6),
+              ("DODONPACHI", 2, K_LOCKSTEP, 2, 6))
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
-ROOM_FIXED_DELAY = {"WINTER HEAT 4P": 7}
+ROOM_FIXED_DELAY = {"WINTER HEAT": 7}
 # LS_NO_SHOW_S for a game whose console is silent on the line longer than that before its first run (keyed as above)
 ROOM_NO_SHOW_S = {"GUARDIAN HEROES": 180.0}     # its ~2 minute intro movie plays unless its player presses Start
 # the lockstep discs by match id (games.json; test_manifest keeps them equal)
 ROOM_GAME_IDS = {0x20EB4DDD: "BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 0x99C1ECA1: "FIGHTERS MEGAMIX",
-                 0xFE60B651: "DIE HARD ARCADE 2P", 0xF3088D4F: "DEATH TANK ZWEI", 0x5AD43FB7: "WINTER HEAT 4P",
-                 0xC1D6678E: "KERIOTOSSE 4P", 0x0B92CDD7: "WARCRAFT II 2P",
-                 0x402C9A54: "BATSUGUN 2P", 0x3E7A892F: "BATTLE GAREGGA 2P",
-                 0x0630E1E1: "GUARDIAN FORCE 2P",
-                 0xA278D664: "DODONPACHI 2P",
-                 0x0C542E8C: "FIGHTING VIPERS", 0x6D6A0788: "VIRTUA FIGHTER 2"}
+                 0xFE60B651: "DIE HARD ARCADE", 0xF3088D4F: "DEATH TANK ZWEI", 0x5AD43FB7: "WINTER HEAT",
+                 0xC1D6678E: "KERIOTOSSE", 0x0B92CDD7: "WARCRAFT II",
+                 0x402C9A54: "BATSUGUN", 0x3E7A892F: "BATTLE GAREGGA",
+                 0x0630E1E1: "GUARDIAN FORCE",
+                 0xA278D664: "DODONPACHI",
+                 0x0C542E8C: "FIGHTING VIPERS", 0x6D6A0788: "VIRTUA FIGHTER 2", 0xD9B290D9: "RADIANT SILVERGUN"}
+# titles a relay disc also carries (the XBAND builds'): these games are known by their match id alone
+ROOM_ID_ONLY = ("DIE HARD ARCADE", "WINTER HEAT", "KERIOTOSSE", "WARCRAFT II")
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told
 RF_PRIVATE, RF_PLAYING, RF_MINE, RF_HOST, RF_INVITED, RF_CLOSED = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 M_NO_GAME, M_HOST, M_WANTS, M_DETACHED, M_LOST, M_OLD = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -449,17 +450,7 @@ PH_IDLE, PH_LOADING, PH_WAITING, PH_PLAYING = 0, 1, 2, 3   # a room's start: non
 RQ_JOIN, RQ_LEAVE, RQ_TAKE, RQ_DETACH, RQ_REQUEST, RQ_DECLINE = 1, 2, 3, 4, 5, 6
 RQ_WAIT, RQ_UNWAIT = 7, 8
 RQ_READY, RQ_UNREADY = 9, 10
-# Short titles by match id (the switchboard's k_titles holds the first six).
-SHORT_TITLES = {0xA007FED9: "DIE HARD ARCADE", 0x299ABC16: "LAST BRONX", 0xACDC7656: "TOUGE KING",
-                0xF9E58058: "HERC'S ADVENTURES", 0x3FF25F22: "WINTER HEAT", 0x15899F14: "KERIOTOSSE",
-                0xEFE3800B: "VIRTUAL-ON", 0x3E91E365: "DAYTONA USA CE",
-                0xF32C55BD: "PUZZLE BOBBLE 3",
-                0xA456ABB8: "WORLDWIDE SOCCER 98",
-                0x708F32FA: "SHADOWS OF THE TUSK",
-                0xF78CFE65: "SEGA RALLY PLUS",
-                0x267FF9B3: "VIRTUA FIGHTER REMIX",
-                0x1A0BE2FF: "DECATHLETE",
-                0x871472C4: "PUYO PUYO SUN"}
+
 
 log = logging.getLogger("sbhelper")
 
@@ -6146,8 +6137,11 @@ class Lockstep:
 # -- rooms: a host, a game picked in the room, and seats; the host's helper holds the room (notes/design.md) --
 
 def _room_game(title, game=0):
-    t = ROOM_GAME_IDS.get(game) or (title or "").upper()
-    return next((g for g in ROOM_GAMES if g[0] in t), None)
+    key = ROOM_GAME_IDS.get(game)
+    if key:
+        return next(g for g in ROOM_GAMES if g[0] == key)
+    t = (title or "").upper()
+    return next((g for g in ROOM_GAMES if g[0] in t and g[0] not in ROOM_ID_ONLY), None)
 
 
 def game_seats(title, game=0):
@@ -7347,8 +7341,7 @@ class Rooms:
         if r.phase != PH_IDLE or r.count_end is not None:
             self._cancel(r, "the host picked another game", send=False)
         r.game = game
-        r.title = title if title is not None else (self.title_of(game) or self.L.title_for(game) or
-                                                   SHORT_TITLES.get(game, ""))
+        r.title = title if title is not None else (self.title_of(game) or self.L.title_for(game) or "")
         self._set_seats(r, self._nseats(r))
         moves = self._seat_owners(r)
         if moves:
@@ -7596,7 +7589,7 @@ class Rooms:
             return E_NO_GAME, 0
         L, st = self.L, r.start
         name = self.name_of(L.hid)
-        title = r.title if game == r.game else (self.title_of(game) or L.title_for(game) or SHORT_TITLES.get(game, ""))
+        title = r.title if game == r.game else (self.title_of(game) or L.title_for(game))
         what = "restarts %s" % (title or "the game") if game == r.game else "switches everyone to %s" % (
             title or "%08X" % game)
         if r.phase == PH_PLAYING and st:
@@ -8092,7 +8085,7 @@ class GameShelf:
                 if lob and lobby is None:
                     lobby = cue
                 if got and (got[0] not in found or st.st_mtime > found[got[0]]["mtime"]):
-                    found[got[0]] = {"id": got[0], "title": SHORT_TITLES.get(got[0]) or got[1].upper()[:TITLE_MAX] or
+                    found[got[0]] = {"id": got[0], "title": got[1].upper()[:TITLE_MAX] or
                                      "GAME %08X" % got[0], "cue": cue, "mtime": st.st_mtime, "disc": list(got[2:])}
         games = sorted(found.values(), key=lambda g: (g["title"], g["id"]))
         with self.lock:
@@ -9356,7 +9349,7 @@ class Helper:
             return None
         r = L.rooms.room()
         title = (r.title if r is not None and r.game == L.want else "") or L.rooms.title_of(L.want) or \
-            L.title_for(L.want) or SHORT_TITLES.get(L.want, "") or "%08X" % L.want
+            L.title_for(L.want) or "%08X" % L.want
         in_game = L.reset_needed or (L.local["where"] == W_PLAYING and not (L.ls is not None and L.ls.active))
         if L.want == self.game:
             return "Press Reset on your Saturn to restart %s" % title
@@ -9576,7 +9569,7 @@ class Helper:
                               self.pick == game):
             self.load = None
             return None
-        title = (self.client_games or {}).get(game) or (L.title_for(game) if L else "") or SHORT_TITLES.get(game, "")
+        title = (self.client_games or {}).get(game) or (L.title_for(game) if L else "")
         return (struct.pack(">IB", game, why) + _pack_str(title, TITLE_MAX) +
                 _pack_str(L.shown_name(p) if p is not None else "", 12))
 
@@ -10121,7 +10114,7 @@ class Companion:
         self.cost_s, self.builds = 0.0, 0
 
     def _title(self, game):
-        return (self.L.title_for(game) or SHORT_TITLES.get(game, "") or "%08X" % game) if game else ""
+        return (self.L.title_for(game) or "%08X" % game) if game else ""
 
     def _where(self, where, game):
         t = self._title(game)
@@ -11276,7 +11269,7 @@ class DebugRemote:
             if gid == want or (want is None and re.sub(r"[^0-9A-Z]", "", title.upper()) == key):
                 return gid, title
         if want is not None:
-            return want, SHORT_TITLES.get(want, "")
+            return want, ""
         return None, None
 
     def note(self, text):

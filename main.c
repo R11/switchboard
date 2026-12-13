@@ -206,30 +206,12 @@ static uint16_t pad_read(void)
 #define LOBBY_VERSION "dev"
 #endif
 
-static const struct { uint32_t id; const char* title; } k_titles[] = {
-    { 0xA007FED9u, "DIE HARD ARCADE" },
-    { 0x299ABC16u, "LAST BRONX" },
-    { 0xACDC7656u, "TOUGE KING" },
-    { 0xF9E58058u, "HERC'S ADVENTURES" },
-    { 0x3FF25F22u, "WINTER HEAT" },
-    { 0x15899F14u, "KERIOTOSSE" },
-};
-
-static const char* known_title(uint32_t id)
-{
-    for (unsigned i = 0; i < sizeof(k_titles) / sizeof(k_titles[0]); i++)
-        if (k_titles[i].id == id) return k_titles[i].title;
-    return 0;
-}
-
-/* This disc's title as players see it: the short one when we know it. */
+/* This disc's title as players see it (mkdisc.py --title). */
 static const char* my_title(void)
 {
     static char t[25];
-    const char* k = known_title(P->match_id);
     line_t l = { .n = 0 };
-    if (k) ls(&l, k);
-    else lsn(&l, P->title, 24);
+    lsn(&l, P->title, 24);
     lout(&l, t, sizeof(t));
     return t;
 }
@@ -239,7 +221,7 @@ static char         g_pn_footer[40];
 static const char*  g_offline[2 + 4];
 static char         g_offline_text[4][PANEL_ROW_W + 1];
 
-static const char* pn_title(void* u, uint32_t id) { (void)u; return id == P->match_id ? my_title() : known_title(id); }
+static const char* pn_title(void* u, uint32_t id) { (void)u; return id == P->match_id ? my_title() : 0; }
 
 static panel_host_t g_pn_host = { 0, pn_title, 0, 0, " None in the online folder", g_pn_footer, 0, 0, 1, 2,
                                    "Back to the Satiator menu", g_offline, 0 };

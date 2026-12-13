@@ -12,7 +12,7 @@ retail file at its retail LBA but `0`: the retail kernel with three hook words, 
 build/hook.bin) after it. KERIIP.BIN is the retail IP with hook_boot (.text2) in its zero tail and the AIP's jsr
 literal (IP+0xFB4) on it: hook_boot copies the image to 0x060F6000, zeroes the RAM K10a's stub left zero, takes the
 shared save (0x06003300) and enters the kernel. The boot IP (sectors 0-15) is K10a's kind: area JTUBKAEL, a jump to
-the LOADER. GAMEINFO's title is KERIOTOSSE 4P (the helper and Aether take a game's rules by title). mkdisc.py then puts
+the LOADER. GAMEINFO's title is KERIOTOSSE. mkdisc.py then puts
 the switchboard in XBAND/XBAND.BIN (--mailbox 060F3BFC --save KERIOTOSSO0:06003300:5C). New sectors go after the last
 retail file, with a fresh postgap. Every changed sector gets fresh EDC/ECC; the audio tracks are linked or copied.
 Never writes to the source."""
@@ -43,7 +43,7 @@ LOADER_ADDR = 0x00280000
 POSTGAP = 150
 GAME_DIR, INFO_DIR, IP_NAME = "KERI", "GAMEINFO", "KERIIP.BIN"
 GAME_ID = 0x004B4534
-TITLE = b"KERIOTOSSE 4P"
+TITLE = b"KERIOTOSSE"
 LIB_MD5 = {"LOADER.BIN": "24302e3f9f63a0dcf94ac76704d980e5"}
 # kernel pool words -> retail value, hook symbol (the user's K10a yaml ptr_swap sites)
 HOOKS = [(0x060040A4, 0x0600B024, "_ker_early_init"), (0x060042E0, 0x06012570, "_ker_main_top"),
