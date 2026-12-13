@@ -311,6 +311,22 @@
       "track01_md5_aether": null
     },
     {
+      "disc": "SBDDP",
+      "match_id": "A278D664",
+      "name": "DoDonPachi 2P (Japan)",
+      "disc_title": "DODONPACHI 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "DoDonPachi (Japan), Redump",
+        "track01_md5": "52a1db1f0a2f60b8dc19e96a0ef39203"
+      },
+      "track01_md5": "6448cc4dd63bacac5a451878f35337cd",
+      "track01_md5_aether": null
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
