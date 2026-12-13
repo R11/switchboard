@@ -26,6 +26,7 @@ version, because a different version would make a disc that does not work online
   SBDHL     Die Hard Arcade (USA), retail                     cf92e7e4283e4b00a74855d5ec98a35f
   SBTANK    Duke Nukem 3D (USA) (Death Tank Zwei)             653f4d65c053e2f5b44ab1bd09ceb69a
   SBWH4     Winter Heat (USA), retail                         3a10f37b8fec880a0981868242809b28
+  SBKER4    Keriotosse! (Japan)           [Redump]            dbad4a2f0025e096b9b1033c0fe44d8e
 
   These four need the XBAND build of the game, not the plain retail disc: an image that already
   has the XBAND online patch from the XBAND game patch releases. The plain retail images will
@@ -55,10 +56,10 @@ version, because a different version would make a disc that does not work online
 
   SBLOBBY (SATURN ONLINE, the lobby disc) has no game in it. Copy it from the online folder.
 
-The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL), Death Tank (SBTANK) and Winter Heat (SBWH4)
-steps also check the game's main program file inside the image, so a wrong image stops there too. SBTANK
-is Death Tank Zwei, the bonus game on Duke Nukem 3D: its disc holds only Death Tank's files and Duke's
-music tracks. SBWH4 is Winter Heat for up to four consoles.
+The Bomberman, Guardian Heroes, Megamix, Die Hard (SBDHL), Death Tank (SBTANK), Winter Heat (SBWH4) and
+Keriotosse (SBKER4) steps also check the game's main program file inside the image, so a wrong image stops
+there too. SBTANK is Death Tank Zwei, the bonus game on Duke Nukem 3D: its disc holds only Death Tank's files
+and Duke's music tracks. SBWH4 is Winter Heat for up to four consoles, SBKER4 Keriotosse! for up to four.
 
 Make them
 ---------

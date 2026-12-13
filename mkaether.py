@@ -58,6 +58,7 @@ DISPLAY_NAMES = {
     "SBDEC": "Decathlete (Aether)",
     "SBDHL": "Die Hard Arcade (Aether)",
     "SBGH": "Guardian Heroes (Aether)",
+    "SBKER4": "Keriotosse (Aether)",
     "SBMEGA": "Fighters Megamix (Aether)",
     "SBPB3": "Puzzle Bobble 3 (Aether)",
     "SBPUYO": "Puyo Puyo Sun (Aether)",
