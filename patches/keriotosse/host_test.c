@@ -127,6 +127,29 @@ int main(void)
             for (i = 0; i < (unsigned)ntx; i++)
                 printf("%02x", tx[i]);
             printf("%s\n", ntx ? "" : "-");
+        } else if (!strcmp(cmd, "savesum") || !strcmp(cmd, "saveok")) {
+            /* savesum <92 bytes hex>: the checksum; saveok <magic> <len> <92 bytes hex>: 1 if the session takes it */
+            k4_u8 rec[K4_SAVE_LEN];
+            const char *p = strchr(line, ' ');
+            int sum = !strcmp(cmd, "savesum");
+            if (!sum)
+                sscanf(line, "%*s %x %u", &a[0], &a[1]);
+            p = sum ? p + 1 : strchr(strchr(p + 1, ' ') + 1, ' ') + 1;
+            for (i = 0; i < K4_SAVE_LEN; i++, p += 2) {
+                sscanf(p, "%2x", &a[2]);
+                rec[i] = (k4_u8)a[2];
+            }
+            if (sum)
+                printf("%02x\n", k4_save_sum(rec));
+            else
+                printf("%u\n", k4_save_ok(a[0], a[1], rec));
+        } else if (!strcmp(cmd, "bootzero")) {  /* bootzero <image end> <sp>: hook_boot's zero ranges */
+            unsigned lo, hi;
+            sscanf(line, "%*s %x %x", &a[0], &a[1]);
+            for (i = n = 0; k4_zero_range(i, a[0], a[1], &lo, &hi); i++)
+                if (lo < hi)
+                    printf("%s%08X-%08X", n++ ? " " : "", lo, hi);
+            printf("%s\n", n ? "" : "-");
         } else {
             printf("? %s\n", cmd);
         }

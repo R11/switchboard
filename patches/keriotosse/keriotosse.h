@@ -1,5 +1,5 @@
-/* keriotosse.h: Keriotosse! (Japan) addresses and the hook's entry points; the addresses are the K10a XBAND port's,
- * measured from the original disc. */
+/* keriotosse.h: Keriotosse! (Japan) addresses and the hook's entry points; the addresses are the user's K10a XBAND
+ * port's, measured from the retail disc (whose files K10a carries unchanged). */
 #ifndef KER_KERIOTOSSE_H
 #define KER_KERIOTOSSE_H
 
@@ -33,6 +33,9 @@ typedef unsigned int   u32;
 #define KER_VS_SELECT    0x060202C4UL  /* MENU: the VS character select */
 #define KER_SEL_CHARS    0x06018BFCUL  /* chosen character per player (u8[4]) */
 #define KER_SHL          0x0600BB88UL  /* kernel: r4 << r5 */
+#define KER_MENU_WRITER  0x06021924UL  /* MENU: the record writer (BUP_Write of KERIOTOSSE0; skips on flag 0x20) */
+#define KER_KERNEL       0x06004000UL  /* the kernel /0's load address and entry (the retail IP's first read) */
+#define KER_IMAGE_SRC    0x060170E8UL  /* /KERI/0 past the retail kernel (78,056 bytes): the hook image */
 
 #define KER_FLAG_NOSAVE  0x20u
 
@@ -50,6 +53,8 @@ void ker_dispatch(void);
 void ker_synch(void);
 u32  ker_slinit_wrap(u32 a0, u32 a1, u32 a2);
 void ker_menu_bup_wrap(void);
+u32  ker_menu_save_wrap(void);
+void hook_boot(void);
 void ker_bup_msg_noop(u32 kind);
 u32  ker_cdstat_wrap(u32 buf);
 u32  ker_cdplay_wrap(u32 ply);
