@@ -2,7 +2,7 @@
   "schema": 2,
   "switchboard": {
     "version": "261213",
-    "commit": "e681087"
+    "commit": "b6ae584"
   },
   "discs": [
     {
@@ -18,8 +18,8 @@
         "image": "Virtual-On for SegaNet (Japan)",
         "track01_md5": "9a7754533f9ff9fe8715b0e57655a04e"
       },
-      "track01_md5": "2d5f0509c6cc2f428b6a337869b66d77",
-      "track01_md5_aether": "703ebb9beadec1a54e448829753cf7e9"
+      "track01_md5": "ca1e8e7a81d950fec14b9c5c7e9e5fc9",
+      "track01_md5_aether": "a0390840126ed5327552f1700dabc28d"
     },
     {
       "disc": "SBDAY",
@@ -34,8 +34,8 @@
         "image": "Daytona USA Circuit Edition (Japan)",
         "track01_md5": "e6809cf3f2feb49d7ca59a2a5ee651e4"
       },
-      "track01_md5": "8d4c9b46746400959c461e48513aaadc",
-      "track01_md5_aether": "d7e8de95986de7d47d1a1d00548e044c"
+      "track01_md5": "09d6c8aa77a429b1caf1e63d50fb33e9",
+      "track01_md5_aether": "012b940773ca5adab3b87bc74775e5a0"
     },
     {
       "disc": "SBPB3",
@@ -50,8 +50,8 @@
         "image": "Puzzle Bobble 3 for SegaNet (Japan)",
         "track01_md5": "bcb5eaa2fa33c83582e711bb05f67b14"
       },
-      "track01_md5": "35754869452ddf9760516e195f2ff96b",
-      "track01_md5_aether": "10a1e82070393a0c3cdf42802d4d50a2"
+      "track01_md5": "66f6ee3373294f349feb4edd0286f1d5",
+      "track01_md5_aether": "888f22b8a93f3ec1b87147a15f8eae1f"
     },
     {
       "disc": "SBWWS",
@@ -66,8 +66,8 @@
         "image": "Sega Worldwide Soccer 98 (Japan)",
         "track01_md5": "764ac185df0074cf9e38235f1a0d7505"
       },
-      "track01_md5": "c17c67539456ecd66354fcceb5cfe8d5",
-      "track01_md5_aether": "f3f5ca405512f3d8e9c221d8384a7cbe"
+      "track01_md5": "a38cb601e715bea4e5af7cda3a47ef8b",
+      "track01_md5_aether": "37870cc75e64a4a2758e1240751f4750"
     },
     {
       "disc": "SBTUSK",
@@ -82,8 +82,8 @@
         "image": "Shadows of the Tusk (Japan)",
         "track01_md5": "f474b0c3418a7516a77ad05ab7ee6ba2"
       },
-      "track01_md5": "027cd1aca028980596c7f0653e2628f4",
-      "track01_md5_aether": "381e4d1795e4d03b3013da72eefbf173"
+      "track01_md5": "d8e5abae1537c3a334cc697221277f8d",
+      "track01_md5_aether": "daf2918bf2dbbeb994249dc446cd1a36"
     },
     {
       "disc": "SBRALJ",
@@ -98,8 +98,8 @@
         "image": "Sega Rally Championship Plus (Japan)",
         "track01_md5": "18ef32c494da9957aea796ce04e2abf5"
       },
-      "track01_md5": "06a014faa23bf23cd9a51bd4ed39acfe",
-      "track01_md5_aether": "cf66e5c51a4ed68bd4c7b8c1b75d6027"
+      "track01_md5": "d872c591edfcf210ce7186d46bdcfe10",
+      "track01_md5_aether": "a7c44b3e5f35c6d82f03109eae16f842"
     },
     {
       "disc": "SBVFR",
@@ -114,8 +114,8 @@
         "image": "Virtua Fighter Remix for SegaNet (Japan)",
         "track01_md5": "f205e50169703a8a00adc8d54717f73c"
       },
-      "track01_md5": "834a1f509f298bc1bd932d06ea07aa7b",
-      "track01_md5_aether": "021fde758fd48c95e3b68b332ad1eadb"
+      "track01_md5": "7e59dde6e663dd68d62db9f20ac8779b",
+      "track01_md5_aether": "a56700cc29cc8b64036192951dccb522"
     },
     {
       "disc": "SBDEC",
@@ -130,8 +130,8 @@
         "image": "Decathlete for SegaNet (Japan)",
         "track01_md5": "1a0b6e9a5e8214b6b3b390fda106e06a"
       },
-      "track01_md5": "d9bf212ef8705049d2b4f20f69e5433c",
-      "track01_md5_aether": "f73abe77bdb7e9ba3cd2041c81dde84c"
+      "track01_md5": "a50857fde8a824c1b48708b67038fd89",
+      "track01_md5_aether": "bf74c1fa996254a0cf2cdbf5f38e0a9c"
     },
     {
       "disc": "SBPUYO",
@@ -146,8 +146,8 @@
         "image": "Puyo Puyo Sun for SegaNet (Japan)",
         "track01_md5": "9e6bf1712a802ead8d2d1d87cbe37a5d"
       },
-      "track01_md5": "d534b01ab2a81ee5e54e6b72a79be3c3",
-      "track01_md5_aether": "ccefb8441c9b4ffd5178ff5ab5ac3e5c"
+      "track01_md5": "ae27b7c2a22d072ef51950439d381616",
+      "track01_md5_aether": "7545339d464697fae5ef74a6af069403"
     },
     {
       "disc": "SBBOMB",
@@ -162,8 +162,8 @@
         "image": "Saturn Bomberman (USA) (1S), Redump",
         "track01_md5": "b0911243c1b96bdab6ecb5a641e81b4b"
       },
-      "track01_md5": "05a67c0c9cc7aa828a23d51992f2fccf",
-      "track01_md5_aether": "f59a5d206e26cb0dca9397c12b20640e"
+      "track01_md5": "969bacdbb8ac6f14906eaf2155e55983",
+      "track01_md5_aether": "e7953ef4c6a6d971b4f343e7594d42c9"
     },
     {
       "disc": "SBGH",
@@ -178,8 +178,8 @@
         "image": "Guardian Heroes (USA), Redump",
         "track01_md5": "bfd0671f56d4580627f3a607cf1044a8"
       },
-      "track01_md5": "074fbb74c65fbedca57221b127d50373",
-      "track01_md5_aether": "214ec948427162492305ce5e82176c84"
+      "track01_md5": "46bd83f84f6ff71715dd3ceb0e9bd0b0",
+      "track01_md5_aether": "f847b0bbd3914889b7351fb7a11b9d90"
     },
     {
       "disc": "SBMEGA",
@@ -194,8 +194,8 @@
         "image": "Fighters Megamix (USA) (RE), Redump",
         "track01_md5": "ce4bfcd83a6efdba045d0ced146b9fa4"
       },
-      "track01_md5": "1e6125e66c34b6d5ffd047c86abdb5da",
-      "track01_md5_aether": "cd0ef44b9e06830493e561c6c3e71c20"
+      "track01_md5": "6a7893f223893f997d546b6b6aa1e7ed",
+      "track01_md5_aether": "dfe544a6d430f53c1961b31b34d38624"
     },
     {
       "disc": "SBDHL",
@@ -210,8 +210,8 @@
         "image": "Die Hard Arcade (USA), retail",
         "track01_md5": "cf92e7e4283e4b00a74855d5ec98a35f"
       },
-      "track01_md5": "869c747dce2ea1162e1a8e18778d1112",
-      "track01_md5_aether": "08e125a20ac6e2ae3840d6a739063502"
+      "track01_md5": "435b46e50291a1f05ecb1280c1e7893b",
+      "track01_md5_aether": "ef2b0f569eca73a4bb4543b2b57581ad"
     },
     {
       "disc": "SBTANK",
@@ -226,8 +226,8 @@
         "image": "Duke Nukem 3D (USA) (Death Tank Zwei)",
         "track01_md5": "653f4d65c053e2f5b44ab1bd09ceb69a"
       },
-      "track01_md5": "06634acceb8e17fd1ef26140842116d9",
-      "track01_md5_aether": "a24aaae2e9ac12fa4b8814e930a8a6dc"
+      "track01_md5": "2d651696821d8f7c90b0442115a57f1f",
+      "track01_md5_aether": "ebeae0680d6dd984069a64ef872b7e17"
     },
     {
       "disc": "SBRSG",
@@ -242,8 +242,8 @@
         "image": "Radiant Silvergun (Japan), retail",
         "track01_md5": "86a11ab20e5f78ee4244cadda558cc25"
       },
-      "track01_md5": "e8954628eb802980ddc91f1eca18c14c",
-      "track01_md5_aether": "b8809b1ba2646dd5b06216aac6cc38d1"
+      "track01_md5": "01546478ca8c137ff6162580a3e50155",
+      "track01_md5_aether": "463be0af412b78bd65e07dcade38a074"
     },
     {
       "disc": "SBWH4",
@@ -259,8 +259,8 @@
         "image": "Winter Heat (USA), retail",
         "track01_md5": "3a10f37b8fec880a0981868242809b28"
       },
-      "track01_md5": "99c8d3c20fb3a43919238bebcd23e9b7",
-      "track01_md5_aether": "8b90945f4fe1d7ff3905eced7842f0ad"
+      "track01_md5": "c139e034bc67832116bfb9a385134e3e",
+      "track01_md5_aether": "bf831d7eb37ea1ac47bd459dc1b67cf9"
     },
     {
       "disc": "SBKER4",
@@ -275,8 +275,56 @@
         "image": "Keriotosse! (Japan), Redump",
         "track01_md5": "dbad4a2f0025e096b9b1033c0fe44d8e"
       },
-      "track01_md5": "2dbce33a3608bccfc42a0c8dc08597d3",
-      "track01_md5_aether": "042e2765274b01241dbbaf6cd42e5a3e"
+      "track01_md5": "5afcdbb00773721e18fa74d7efdeb4b6",
+      "track01_md5_aether": "8e8a4892c1525e3bc959d4f78e3953cf"
+    },
+    {
+      "disc": "SBGAREG",
+      "match_id": "3E7A892F",
+      "name": "Battle Garegga (Aether)",
+      "disc_title": "BATTLE GAREGGA",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Battle Garegga (Japan), Redump",
+        "track01_md5": "b0c6d96fe425ac8468f9ea0eff44143d"
+      },
+      "track01_md5": "80d68d8d26f8fd3d21b703fed7066038",
+      "track01_md5_aether": "c27b36fa344c98a8ae791b47d7548e5e"
+    },
+    {
+      "disc": "SBGFORCE",
+      "match_id": "0630E1E1",
+      "name": "Guardian Force (Aether)",
+      "disc_title": "GUARDIAN FORCE",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Guardian Force (Japan), Redump",
+        "track01_md5": "bcfc800d2697f324f4092d0f3c0b1286"
+      },
+      "track01_md5": "b6b4e6c8b12cbd9ffd7a14f79597b931",
+      "track01_md5_aether": "02167c095b612493363e32fea96bdb8c"
+    },
+    {
+      "disc": "SBDDP",
+      "match_id": "A278D664",
+      "name": "DoDonPachi (Aether)",
+      "disc_title": "DODONPACHI",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "DoDonPachi (Japan), Redump",
+        "track01_md5": "52a1db1f0a2f60b8dc19e96a0ef39203"
+      },
+      "track01_md5": "23448913a05caf00618b3d949093af33",
+      "track01_md5_aether": "2db684d535706eec5914630effec5871"
     },
     {
       "disc": "SBFV",
@@ -291,8 +339,56 @@
         "image": "Fighting Vipers (USA) (6S), Redump",
         "track01_md5": "34aa336b0a11b0b29c54ef4e9573c814"
       },
-      "track01_md5": "0a3f0bf49e5929ff797a47b3508725ac",
-      "track01_md5_aether": "d86e8c7f3b428abc463590b2a2011dd4"
+      "track01_md5": "b11596f056e47f30fcde7bfc59f066e2",
+      "track01_md5_aether": "86303f73fc5dd00c95c7ede11aa3739b"
+    },
+    {
+      "disc": "SBVF2",
+      "match_id": "6D6A0788",
+      "name": "Virtua Fighter 2 (Aether)",
+      "disc_title": "VIRTUA FIGHTER 2",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Virtua Fighter 2 (USA) (RE), Redump",
+        "track01_md5": "59931fdb3d121315268ca2a6348ad8d6"
+      },
+      "track01_md5": "09fba287e38e61485b1601884e609f7d",
+      "track01_md5_aether": "cca1cf3417bccd291b09f7ac47e9a68d"
+    },
+    {
+      "disc": "SBFPS",
+      "match_id": "427EBFAF",
+      "name": "Fire Pro Wrestling S (Aether)",
+      "disc_title": "FIRE PRO WRESTLING S",
+      "method": "lockstep",
+      "seats": 6,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Fire Prowrestling S - 6Men Scramble (Japan) (2M), Redump",
+        "track01_md5": "737e83c03bb52f42a2d1e734cda1117b"
+      },
+      "track01_md5": "18675e8d9c776dfb0d3d8ff8857c3136",
+      "track01_md5_aether": "230a6fee3492d8d4e03ad96c98d1c46e"
+    },
+    {
+      "disc": "SBTDD3",
+      "match_id": "9CC23CB8",
+      "name": "Three Dirty Dwarves (Aether)",
+      "disc_title": "THREE DIRTY DWARVES",
+      "method": "lockstep",
+      "seats": 3,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Three Dirty Dwarves (USA), Redump",
+        "track01_md5": "14aad12cee42a5d1119cf3c8560e7d3a"
+      },
+      "track01_md5": "c9e89587c41195bc61bdb89ad186bd9c",
+      "track01_md5_aether": "03a8db7981330013f24abdb443ac502e"
     },
     {
       "disc": "SBLOBBY",
@@ -317,8 +413,8 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "31d7a0f34135582dbb4692dd2b6bbb45",
-      "track01_md5_aether": "31d7a0f34135582dbb4692dd2b6bbb45"
+      "track01_md5": "3dc8c9ee54c4ba08a54c89c0552f79b2",
+      "track01_md5_aether": "3dc8c9ee54c4ba08a54c89c0552f79b2"
     }
   ]
 }

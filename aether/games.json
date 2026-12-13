@@ -169,13 +169,13 @@
     ]
    },
    "target": {
-    "track01_md5": "f59a5d206e26cb0dca9397c12b20640e",
+    "track01_md5": "e7953ef4c6a6d971b4f343e7594d42c9",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "d47d45eae4381c19d61956aa25ba235d56b210546d683de5853ee5a4bdfc0aa6"
+    "bps_sha256": "c19818560cc342fcb1d86acbf9e3e73aa546650202cdce9ab4ff64a3db119b32"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.5",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBDAY",
@@ -360,13 +360,104 @@
     ]
    },
    "target": {
-    "track01_md5": "d7e8de95986de7d47d1a1d00548e044c",
+    "track01_md5": "012b940773ca5adab3b87bc74775e5a0",
     "bps": "patches/SBDAY.bps",
-    "bps_sha256": "7fe7fbba6baa89d618ef608d255a8dcdc91c62c0e601aa3cd350557d89f9d605"
+    "bps_sha256": "20e0e8828821569955302e2d3b68c8b6fffc88170608ffbd4ec2a43b1d16d73a"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+  },
+  {
+   "disc": "SBDDP",
+   "title": "DODONPACHI",
+   "display_name": "DoDonPachi (Aether)",
+   "match_id": "A278D664",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "DoDonPachi (Japan)",
+    "product": "T-14419G",
+    "region": "J",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "52a1db1f0a2f60b8dc19e96a0ef39203",
+      "size": 27254976
+     },
+     {
+      "track": 2,
+      "md5": "9ea5da3f5355ba5fab21d8585a7d6621",
+      "size": 9723168
+     },
+     {
+      "track": 3,
+      "md5": "6976ecfddf36198c62de0af67ea228eb",
+      "size": 63529872
+     },
+     {
+      "track": 4,
+      "md5": "c583e99cc715f05e90232f729a526759",
+      "size": 75139344
+     },
+     {
+      "track": 5,
+      "md5": "6bb6d549a550ddeb4a834515773b2e2f",
+      "size": 65028096
+     },
+     {
+      "track": 6,
+      "md5": "0dfaad6f33868d09068f69627c7cffe0",
+      "size": 66385200
+     },
+     {
+      "track": 7,
+      "md5": "02d89b574bf0261378f89d88ab60f326",
+      "size": 69859104
+     },
+     {
+      "track": 8,
+      "md5": "ad7e243f55b7945c6a145ef7c2f07df0",
+      "size": 69144096
+     },
+     {
+      "track": 9,
+      "md5": "39788c56f8f31ff16364e0d36b014adf",
+      "size": 16005360
+     },
+     {
+      "track": 10,
+      "md5": "50ea32372d82349865bbcec803fc7c3f",
+      "size": 16231152
+     },
+     {
+      "track": 11,
+      "md5": "6eea2f429c79a57471545b1397526c49",
+      "size": 24265584
+     },
+     {
+      "track": 12,
+      "md5": "65893b90fd50ca3a8183debbec17cdda",
+      "size": 10847424
+     },
+     {
+      "track": 13,
+      "md5": "59b57004536dd64fc58b08cf64a76307",
+      "size": 17124912
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "2db684d535706eec5914630effec5871",
+    "bps": "patches/SBDDP.bps",
+    "bps_sha256": "2ddecae9e6ad50aa4acecc962c064a9dcfe50a70683a1f9fd424a227fc21512f"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBDEC",
@@ -441,13 +532,13 @@
     ]
    },
    "target": {
-    "track01_md5": "f73abe77bdb7e9ba3cd2041c81dde84c",
+    "track01_md5": "bf74c1fa996254a0cf2cdbf5f38e0a9c",
     "bps": "patches/SBDEC.bps",
-    "bps_sha256": "49a4349c750420df7d4cd0e772b13f6fdc5c1cc005e22e006896a28bb062f858"
+    "bps_sha256": "7020c3c6a8544741a806eeff114cf2eafddc17c8e4096825351d2c27c37b2a3f"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBDHL",
@@ -682,13 +773,49 @@
     ]
    },
    "target": {
-    "track01_md5": "08e125a20ac6e2ae3840d6a739063502",
+    "track01_md5": "ef2b0f569eca73a4bb4543b2b57581ad",
     "bps": "patches/SBDHL.bps",
-    "bps_sha256": "5459b11278c13728f45fe4b81c1d7e47a9c498973acf35621a7361402eda2242"
+    "bps_sha256": "b207ad40817221de172ca9079c53b7dffb102a5a5fa2f6755bf87909cc593968"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+  },
+  {
+   "disc": "SBFPS",
+   "title": "FIRE PRO WRESTLING S",
+   "display_name": "Fire Pro Wrestling S (Aether)",
+   "match_id": "427EBFAF",
+   "seats": 6,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Fire Prowrestling S - 6Men Scramble (Japan) (2M)",
+    "product": "T-4308G",
+    "region": "J",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "737e83c03bb52f42a2d1e734cda1117b",
+      "size": 488802048
+     },
+     {
+      "track": 2,
+      "md5": "ee75a0501ddb1992f6308399d93ef753",
+      "size": 1625232
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "230a6fee3492d8d4e03ad96c98d1c46e",
+    "bps": "patches/SBFPS.bps",
+    "bps_sha256": "bae1bfc757d4f4db43a361cb682243da721eb86f0e188f7dddc9b9a8718e92f0"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBFV",
@@ -793,9 +920,236 @@
     ]
    },
    "target": {
-    "track01_md5": "d86e8c7f3b428abc463590b2a2011dd4",
+    "track01_md5": "86303f73fc5dd00c95c7ede11aa3739b",
     "bps": "patches/SBFV.bps",
-    "bps_sha256": "199ee66f87f56d8a4b6b5d83fa8aefd0e1d8020121bc9af528f17f6d50dec27f"
+    "bps_sha256": "8ebeff6b7acf5927dbb452807f918102ec091d5f41e217b9c5dad29ccbc70a07"
+   },
+   "hardware": "untested",
+   "version": "v0.2",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+  },
+  {
+   "disc": "SBGAREG",
+   "title": "BATTLE GAREGGA",
+   "display_name": "Battle Garegga (Aether)",
+   "match_id": "3E7A892F",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Battle Garegga (Japan)",
+    "product": "T-10627G",
+    "region": "J",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "b0c6d96fe425ac8468f9ea0eff44143d",
+      "size": 17322480
+     },
+     {
+      "track": 2,
+      "md5": "00689fb6cae638c60d5ba5d7854a26f7",
+      "size": 1060752
+     },
+     {
+      "track": 3,
+      "md5": "d9cf4232d258ab86b56849ba5146ed12",
+      "size": 3292800
+     },
+     {
+      "track": 4,
+      "md5": "e43e0faec8246148544b2364f232334c",
+      "size": 8293152
+     },
+     {
+      "track": 5,
+      "md5": "536ee7e80487b303e9cd9f08cdcfc08a",
+      "size": 15763104
+     },
+     {
+      "track": 6,
+      "md5": "e9a8b95d43a16c98b59996e4087b26fb",
+      "size": 23287152
+     },
+     {
+      "track": 7,
+      "md5": "9d8e5c6ced03c8cc0b58f42ba68c7e2b",
+      "size": 28049952
+     },
+     {
+      "track": 8,
+      "md5": "ca46e1b6a75da81b0fa238164a700f9e",
+      "size": 22581552
+     },
+     {
+      "track": 9,
+      "md5": "a96589263cc9eb0f60705684b8fe70a7",
+      "size": 39744096
+     },
+     {
+      "track": 10,
+      "md5": "098d5ce70b0e6997a197c2b0a21b8230",
+      "size": 33826464
+     },
+     {
+      "track": 11,
+      "md5": "b1c75afe9e0c28ce50dc377a5501a211",
+      "size": 24818304
+     },
+     {
+      "track": 12,
+      "md5": "e956f05afcfd7b891240ef2e1ace3c9b",
+      "size": 39014976
+     },
+     {
+      "track": 13,
+      "md5": "93d611b2c20fb7ace9ae5b8b967a248b",
+      "size": 32845680
+     },
+     {
+      "track": 14,
+      "md5": "a810c1e8e7b9b2eb9eb0876cdb915e3e",
+      "size": 26815152
+     },
+     {
+      "track": 15,
+      "md5": "3ad94f1de120fa4c5cd57754110f8e9b",
+      "size": 1291248
+     },
+     {
+      "track": 16,
+      "md5": "d5a4d9bd1b6967b22c740ecb02a8a852",
+      "size": 8293152
+     },
+     {
+      "track": 17,
+      "md5": "fda625c935cdd2b46e5d3e79657c876c",
+      "size": 7900368
+     },
+     {
+      "track": 18,
+      "md5": "f16e0835c47b3d1041e1b5a985b48900",
+      "size": 1058400
+     },
+     {
+      "track": 19,
+      "md5": "068bb5e4929ed288f3371ce5b14d14df",
+      "size": 3405696
+     },
+     {
+      "track": 20,
+      "md5": "108b21122f854518adafad3ee8b00a0f",
+      "size": 10972080
+     },
+     {
+      "track": 21,
+      "md5": "d61adae1949e0505665a79295c7292c4",
+      "size": 16583952
+     },
+     {
+      "track": 22,
+      "md5": "d6880597562ed0ee0200d86c04171429",
+      "size": 22155840
+     },
+     {
+      "track": 23,
+      "md5": "b9d03f4f7e147111381b7ef33bcf4357",
+      "size": 29517600
+     },
+     {
+      "track": 24,
+      "md5": "c8b24730d9aec798d121b7b44047027c",
+      "size": 25702656
+     },
+     {
+      "track": 25,
+      "md5": "a6343e080a30df615204e1f4281d7e86",
+      "size": 35461104
+     },
+     {
+      "track": 26,
+      "md5": "f906e528c88f636f4370d5e42645f73f",
+      "size": 34386240
+     },
+     {
+      "track": 27,
+      "md5": "f5c181a7c0c1faf46144b127ebdc001e",
+      "size": 23061360
+     },
+     {
+      "track": 28,
+      "md5": "074d544e2ae71aa57f1aedfd0a7f5707",
+      "size": 30249072
+     },
+     {
+      "track": 29,
+      "md5": "591ec2add8dc5cc02ae98c099c7ad629",
+      "size": 31926048
+     },
+     {
+      "track": 30,
+      "md5": "2da94335877e30919f834ba98a7a07b7",
+      "size": 26699904
+     },
+     {
+      "track": 31,
+      "md5": "d60bea3bfcd888d8b352ca62469f0271",
+      "size": 1058400
+     },
+     {
+      "track": 32,
+      "md5": "735153f8fb4fdcacd264048eb719656d",
+      "size": 9066960
+     },
+     {
+      "track": 33,
+      "md5": "0d85c79db8d0f8b7c5d3345b237721b5",
+      "size": 8128512
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "c27b36fa344c98a8ae791b47d7548e5e",
+    "bps": "patches/SBGAREG.bps",
+    "bps_sha256": "ff36e1c389872ef40842dcbd8f886a82e65a83fd8334c58067abc0a43fdcee9a"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
+  },
+  {
+   "disc": "SBGFORCE",
+   "title": "GUARDIAN FORCE",
+   "display_name": "Guardian Force (Aether)",
+   "match_id": "0630E1E1",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Guardian Force (Japan)",
+    "product": "T-9905G",
+    "region": "J",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "bcfc800d2697f324f4092d0f3c0b1286",
+      "size": 21076272
+     },
+     {
+      "track": 2,
+      "md5": "d97dfba2f4a1e0d1272ca1f54eaea63d",
+      "size": 1764000
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "02167c095b612493363e32fea96bdb8c",
+    "bps": "patches/SBGFORCE.bps",
+    "bps_sha256": "e701df76b54483b623630dc2008b35ecac91de2fd5f6b503aae0d5d1cbaaee81"
    },
    "hardware": "untested",
    "version": "v0.1",
@@ -939,13 +1293,13 @@
     ]
    },
    "target": {
-    "track01_md5": "214ec948427162492305ce5e82176c84",
+    "track01_md5": "f847b0bbd3914889b7351fb7a11b9d90",
     "bps": "patches/SBGH.bps",
-    "bps_sha256": "00a7738a9cc77a0e3882e3edd5e2516bd3ad597fe7c8f381397ac8cab29125de"
+    "bps_sha256": "490b4e7c19a192d444a3511df193151d9ee6685c873f8ca9ec13475f5263d640"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBKER4",
@@ -1345,13 +1699,13 @@
     ]
    },
    "target": {
-    "track01_md5": "042e2765274b01241dbbaf6cd42e5a3e",
+    "track01_md5": "8e8a4892c1525e3bc959d4f78e3953cf",
     "bps": "patches/SBKER4.bps",
-    "bps_sha256": "970def080c415277a70f9eba08b6217a70853a3399b2d78fddeb2a2f6e4cc247"
+    "bps_sha256": "14efcd3ccf411af95b5857f8290aa6b3c5ac5317a91a729a27950641073582ff"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.3",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBMEGA",
@@ -1581,13 +1935,13 @@
     ]
    },
    "target": {
-    "track01_md5": "cd0ef44b9e06830493e561c6c3e71c20",
+    "track01_md5": "dfe544a6d430f53c1961b31b34d38624",
     "bps": "patches/SBMEGA.bps",
-    "bps_sha256": "b1b6a6dce33f1f81f49ca59b0ce78d192e8d65137d05309f658b5c38c3b0b2ea"
+    "bps_sha256": "ca4ab21b0997925f24acaacbb6ca3967d34ea88d8aa8a56258ea7811cac7e670"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBPB3",
@@ -1687,13 +2041,13 @@
     ]
    },
    "target": {
-    "track01_md5": "10a1e82070393a0c3cdf42802d4d50a2",
+    "track01_md5": "888f22b8a93f3ec1b87147a15f8eae1f",
     "bps": "patches/SBPB3.bps",
-    "bps_sha256": "82adcad00b9d0f14d2fb5ef939896f835617fe574a4f3e83313405efac51980a"
+    "bps_sha256": "efea7f768eb3954697ac6d1efd976ea2a758dece8f20b25d7b938127639a2d92"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBPUYO",
@@ -1723,13 +2077,13 @@
     ]
    },
    "target": {
-    "track01_md5": "ccefb8441c9b4ffd5178ff5ab5ac3e5c",
+    "track01_md5": "7545339d464697fae5ef74a6af069403",
     "bps": "patches/SBPUYO.bps",
-    "bps_sha256": "c08845fc27487d84af1ce4c3d3581c1c3c9016ea36080be56e9d40d691d540c8"
+    "bps_sha256": "0ab069f76b13bc47af4ebd75241bd7427a3fc25d4c0ee9a8bf13669c50c95bdb"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBRALJ",
@@ -1834,13 +2188,13 @@
     ]
    },
    "target": {
-    "track01_md5": "cf66e5c51a4ed68bd4c7b8c1b75d6027",
+    "track01_md5": "a7c44b3e5f35c6d82f03109eae16f842",
     "bps": "patches/SBRALJ.bps",
-    "bps_sha256": "009d5f5c60295787e4ab6c3f236a0e8783f568999f71cfd7a098f9b06832699c"
+    "bps_sha256": "44dbaca68a7c93d44d432bcd336d6116f03ebd0efd7701ff70d44faf4f1912b2"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBRSG",
@@ -1955,13 +2309,13 @@
     ]
    },
    "target": {
-    "track01_md5": "b8809b1ba2646dd5b06216aac6cc38d1",
+    "track01_md5": "463be0af412b78bd65e07dcade38a074",
     "bps": "patches/SBRSG.bps",
-    "bps_sha256": "27744ea2dba9a9a4f241b97263e01783ccab494d1a465af0be3df9dab69fedc2"
+    "bps_sha256": "f1e98782e35870855f1eda2ce72b140382a0e15ace4136ba6512a9c49c643a4d"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBTANK",
@@ -2096,13 +2450,84 @@
     ]
    },
    "target": {
-    "track01_md5": "a24aaae2e9ac12fa4b8814e930a8a6dc",
+    "track01_md5": "ebeae0680d6dd984069a64ef872b7e17",
     "bps": "patches/SBTANK.bps",
-    "bps_sha256": "b4218f8d1558eeeeefec6d7f0242affefddeb6b7fd5b81999d3643eeea0c68ed"
+    "bps_sha256": "685365557907be46d518ed59ce61806ba21621bf9c4e36aa7e7d8f1ae6359215"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+  },
+  {
+   "disc": "SBTDD3",
+   "title": "THREE DIRTY DWARVES",
+   "display_name": "Three Dirty Dwarves (Aether)",
+   "match_id": "9CC23CB8",
+   "seats": 3,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Three Dirty Dwarves (USA)",
+    "product": "T-30401H",
+    "region": "UT",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "14aad12cee42a5d1119cf3c8560e7d3a",
+      "size": 190095696
+     },
+     {
+      "track": 2,
+      "md5": "e84a37c3467a8b0665460a6a99a43c71",
+      "size": 38556336
+     },
+     {
+      "track": 3,
+      "md5": "42d156f563b4ded0891339c2c56ab74e",
+      "size": 33193776
+     },
+     {
+      "track": 4,
+      "md5": "c8d942b2afa3ccfd64cd9030e118911b",
+      "size": 34398000
+     },
+     {
+      "track": 5,
+      "md5": "5d2a68ff6bfba3e4e319cf5b144600d7",
+      "size": 29959776
+     },
+     {
+      "track": 6,
+      "md5": "d118f105b35c129a15c57efb8b8af500",
+      "size": 32163600
+     },
+     {
+      "track": 7,
+      "md5": "e91a8d8c2496f0d198916e99e754b8d1",
+      "size": 28400400
+     },
+     {
+      "track": 8,
+      "md5": "aca0227a167dbafa35d2d8046aaa8260",
+      "size": 38718624
+     },
+     {
+      "track": 9,
+      "md5": "0517b1c5d27c157d4fe9d2dc497846b3",
+      "size": 31295712
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "03a8db7981330013f24abdb443ac502e",
+    "bps": "patches/SBTDD3.bps",
+    "bps_sha256": "350061ae865545c9f58f31732c6f47c84c8d250f8f6276d3487650b49fec3e47"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBTUSK",
@@ -2132,13 +2557,209 @@
     ]
    },
    "target": {
-    "track01_md5": "381e4d1795e4d03b3013da72eefbf173",
+    "track01_md5": "daf2918bf2dbbeb994249dc446cd1a36",
     "bps": "patches/SBTUSK.bps",
-    "bps_sha256": "0d39e6503b5735f62150ad5f84383fd57a3fce5bad86f8cad0719e8824aa90f5"
+    "bps_sha256": "85c7758ed20fe88d0773cefd206713eb019e1f9d0d2b24c7030942e3c9b953a6"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+  },
+  {
+   "disc": "SBVF2",
+   "title": "VIRTUA FIGHTER 2",
+   "display_name": "Virtua Fighter 2 (Aether)",
+   "match_id": "6D6A0788",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Virtua Fighter 2 (USA) (RE)",
+    "product": "MK-81014",
+    "region": "U",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "59931fdb3d121315268ca2a6348ad8d6",
+      "size": 60267648
+     },
+     {
+      "track": 2,
+      "md5": "07683eb9fd420644b7db4eda0f7c5946",
+      "size": 14403648
+     },
+     {
+      "track": 3,
+      "md5": "50810936fd2ecfe528a40e617e2336a2",
+      "size": 16870896
+     },
+     {
+      "track": 4,
+      "md5": "35e36d12dbf4629e2f6ee374d894b3c4",
+      "size": 14575344
+     },
+     {
+      "track": 5,
+      "md5": "2ccedbcfd6c0d3b928456c07acc9084e",
+      "size": 14643552
+     },
+     {
+      "track": 6,
+      "md5": "7cb174c4c913a96df2d653856b45474f",
+      "size": 13528704
+     },
+     {
+      "track": 7,
+      "md5": "313358f4c0dcca31e96e8c6053a62bfa",
+      "size": 17745840
+     },
+     {
+      "track": 8,
+      "md5": "b3c2be0042908bc479968c4c00725fe6",
+      "size": 16659216
+     },
+     {
+      "track": 9,
+      "md5": "9312f1b066e6adda9fa6e6a7d35a9032",
+      "size": 16506336
+     },
+     {
+      "track": 10,
+      "md5": "ac7c16bf082250e59e05c4ee28b6ebcd",
+      "size": 17063760
+     },
+     {
+      "track": 11,
+      "md5": "6792ece1e42e0d8721cfab60d02a7666",
+      "size": 13622784
+     },
+     {
+      "track": 12,
+      "md5": "2189e13bf0574cb06950996470434581",
+      "size": 16826208
+     },
+     {
+      "track": 13,
+      "md5": "391cd073963bba6b21e6ac8f3cbf72a4",
+      "size": 13643952
+     },
+     {
+      "track": 14,
+      "md5": "234ecc5fd1285a28a5226f64f7876cf5",
+      "size": 6343344
+     },
+     {
+      "track": 15,
+      "md5": "ddff85373529c38c5494624a40ea660f",
+      "size": 1411200
+     },
+     {
+      "track": 16,
+      "md5": "d6ca856883520e413207343614833bd6",
+      "size": 3339840
+     },
+     {
+      "track": 17,
+      "md5": "9bd0168225b4bab95b2e08b194d11163",
+      "size": 8951712
+     },
+     {
+      "track": 18,
+      "md5": "3378a2ca6ad9a4cb98a1ae94a9b6b9cb",
+      "size": 1766352
+     },
+     {
+      "track": 19,
+      "md5": "59785945e2dcb8c3600e1f3b040c9225",
+      "size": 1970976
+     },
+     {
+      "track": 20,
+      "md5": "be972e293e7aee43ca11678290103219",
+      "size": 2787120
+     },
+     {
+      "track": 21,
+      "md5": "6b0196835b4c3bdd4df40187b361f442",
+      "size": 32415264
+     },
+     {
+      "track": 22,
+      "md5": "ec83a7cd08cb84ae2009a027dc332adf",
+      "size": 27492528
+     },
+     {
+      "track": 23,
+      "md5": "feffdc944fa0a4f19dac1c107ef9a618",
+      "size": 32180064
+     },
+     {
+      "track": 24,
+      "md5": "588d464d5ed225982472224e2167bb02",
+      "size": 31062864
+     },
+     {
+      "track": 25,
+      "md5": "1c4f5fe3fa05303d46a39c05e705f0c9",
+      "size": 27530160
+     },
+     {
+      "track": 26,
+      "md5": "9621689e65d55bb40e4f8fdaf2990a0c",
+      "size": 30463104
+     },
+     {
+      "track": 27,
+      "md5": "8afc3981d4a8c4c2c7d6a5530dbe9962",
+      "size": 38720976
+     },
+     {
+      "track": 28,
+      "md5": "0cbf9c7ada266c2b8063d3452b26e57a",
+      "size": 30681840
+     },
+     {
+      "track": 29,
+      "md5": "3172b3c135a6631cca9246479abb4802",
+      "size": 24851232
+     },
+     {
+      "track": 30,
+      "md5": "76bdcd061eb321f8a5dcafc60dc3e6af",
+      "size": 25763808
+     },
+     {
+      "track": 31,
+      "md5": "7b47b18a029b70a27990fbb0bd035c7b",
+      "size": 26789280
+     },
+     {
+      "track": 32,
+      "md5": "92f300ecdcba72ff1f3c1d3301d7a64e",
+      "size": 28278096
+     },
+     {
+      "track": 33,
+      "md5": "cc8dcb9a0a632a385f75325ce51f173e",
+      "size": 14918736
+     },
+     {
+      "track": 34,
+      "md5": "67a19bee2b2f4e56381dcf5f46b35b13",
+      "size": 13634544
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "cca1cf3417bccd291b09f7ac47e9a68d",
+    "bps": "patches/SBVF2.bps",
+    "bps_sha256": "406a6fc9ea2608aacf864d6ec697a51685a37f72dc4a67069ce943f23dc8217e"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
   },
   {
    "disc": "SBVFR",
@@ -2253,13 +2874,13 @@
     ]
    },
    "target": {
-    "track01_md5": "021fde758fd48c95e3b68b332ad1eadb",
+    "track01_md5": "a56700cc29cc8b64036192951dccb522",
     "bps": "patches/SBVFR.bps",
-    "bps_sha256": "e59929b83480f7ddcdf55cb25d0698de194ade6a9011260c01c1de5c7214c298"
+    "bps_sha256": "a751b96e660a7760d9746e73ae54798217473012718652ec01146f42147b934e"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBVON",
@@ -2414,13 +3035,13 @@
     ]
    },
    "target": {
-    "track01_md5": "703ebb9beadec1a54e448829753cf7e9",
+    "track01_md5": "a0390840126ed5327552f1700dabc28d",
     "bps": "patches/SBVON.bps",
-    "bps_sha256": "4e082d91ea8a169fcaf8388494cdbe5fd88226b8e92e8333f84860d574171256"
+    "bps_sha256": "558743af1268cef996942568ecc1d0c8ad535e7e6f4930dd62458e10c5ef9079"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBWH4",
@@ -2595,13 +3216,13 @@
     ]
    },
    "target": {
-    "track01_md5": "8b90945f4fe1d7ff3905eced7842f0ad",
+    "track01_md5": "bf831d7eb37ea1ac47bd459dc1b67cf9",
     "bps": "patches/SBWH4.bps",
-    "bps_sha256": "4b47450f1df2c6ae29da921ee205a00559a2a03f5520edca6365edfa1d485b41"
+    "bps_sha256": "67972d0ecce6730c4aba6e69b24e1eafc7acb18ad2e094f43d02af8e37a92587"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
    "disc": "SBWWS",
@@ -2651,13 +3272,13 @@
     ]
    },
    "target": {
-    "track01_md5": "f3f5ca405512f3d8e9c221d8384a7cbe",
+    "track01_md5": "37870cc75e64a4a2758e1240751f4750",
     "bps": "patches/SBWWS.bps",
-    "bps_sha256": "b50e371af37176a8340a3da11f064c958bc345c232888e87d550a30ad79d7a88"
+    "bps_sha256": "bfb0ee745dafc418dcd8f4c27abaca722265d0b42a9bfb6ba42c55411c9d1901"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the game's plain title on screen and in the lists (no player-count tag)"
+   "version": "v0.4",
+   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   }
  ]
 }
