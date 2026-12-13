@@ -498,7 +498,7 @@ class Builder(unittest.TestCase):
                                                     src).group(1), 16))
         self.assertEqual(int(size, 16), int(re.search(r"#define LS_SAVE_MAX\s+(0x[0-9A-F]+)", src).group(1), 16))
         self.assertTrue(SAVE_STAGE[0] >= 0x002FE800)    # above TH2.LOW (0x002DA000 + 149,504)
-        self.assertEqual(mkonline.TITLES["SBOASIS"], "THE LEGEND OF OASIS")
+        self.assertNotIn("SBOASIS", mkonline.TITLES)    # the release's discs only: GAMEINFO's title meanwhile
         self.assertIn(("THE LEGEND OF OASIS", 2, sb.K_LOCKSTEP, 2, 6), sb.ROOM_GAMES)
 
 

@@ -26,10 +26,10 @@ camera follows P1, a save never holds the clone.
 OASIS_CUE="SRC.cue" OASIS_DISC="OUT/online/SBOASIS/SBOASIS.cue" /usr/bin/python3 -m unittest -v test_oasis
 /usr/bin/python3 -I mkoasis.py "SRC.cue" OUT --name SBOASIS --lib DIR   # Sega's H2H layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBOASIS.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
-    --save OASIS2ONSV0:002FF000:2B8 --zero-unread --title "THE LEGEND OF OASIS"
+    --save OASIS2ONSV0:002FF000:2B8 --zero-unread
 ```
 
-mkonline.py SBOASIS does the last two. `mkoasis.py --plain` keeps the stock boot and layout with OASIP.BIN as the
+mkonline.py SBOASIS does the last two (the title comes from GAMEINFO.BIN until the merge adds TITLES). `mkoasis.py --plain` keeps the stock boot and layout with OASIP.BIN as the
 system IP (IP size 0x2000): an offline probe disc.
 
 ## The disc
