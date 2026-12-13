@@ -25,7 +25,7 @@ def ranges(game, build):
         src = f.read()
     save = re.search(r"#define SAVE \(\(struct shared_save \*\)(0x[0-9A-Fa-f]+)\)", src)
     if save:
-        n = int(re.search(r"#define SAVE_MAX\s+(0x[0-9A-Fa-f]+)", src).group(1), 16)
+        n = int(re.search(r"#define SAVE_MAX\s+((?:0x)?[0-9A-Fa-f]+)\b", src).group(1), 0)
         out.append(("SAVE", "", int(save.group(1), 16), int(save.group(1), 16) + 8 + 36 + n))
     return out
 
