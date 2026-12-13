@@ -74,6 +74,9 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.run_("stage %d 0 1" % MAX), ["keep %d data 44" % (44 + MAX)])
         self.assertEqual(self.run_("stage 0 1 1"), ["keep %d data 44" % (44 + MAX)])      # a host with no save
 
+    def test_a_block_is_taken_once(self):
+        self.assertEqual(self.run_("stage %d 0 1" % MAX, "retake 1"), ["keep %d data 44" % (44 + MAX), "keep 0"])
+
     def test_a_block_that_is_not_the_sessions_is_not_taken(self):
         for cmd in ("stage %d 0 0" % MAX, "stage %d 0 1 53415632" % MAX, "stage %d 0 1" % (MAX + 1)):
             out = self.run_(cmd, "read 0 RADIANT_ON")

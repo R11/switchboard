@@ -4,6 +4,7 @@
  *   stage LEN OWN SESSION [MAGIC]   the switchboard's block (SAV1 or MAGIC, LEN data bytes k*7+1, BupDir RADIANT_ON
  *                                   dated 12345678), then hook_boot's take: "keep N data D" (D: the data's offset in
  *                                   the block, or -1)
+ *   retake SESSION                  hook_boot's take again on the same block (a warm reset): "keep N"
  *   stat DEV SIZE                   "= ret tb0..tb5"
  *   read DEV NAME                   hook_bup Read into a buffer of 0xEE: "= ret sum" over LS_SAVE_MAX bytes
  *   write DEV SIZE                  hook_bup Write of SIZE bytes 0x5A: "= ret len block-sum"
@@ -70,6 +71,8 @@ int main(void)
             session = (int)ses;
             keep = rsg_take(stage, session);
             printf("keep %lu data %ld\n", keep, rsg_save_data ? (long)(rsg_save_data - raw) : -1L);
+        } else if (sscanf(line, "retake %u", &ses) == 1) {
+            printf("keep %lu\n", rsg_take(stage, (int)ses));
         } else if (sscanf(line, "stat %ld %u", &dev, &size) == 2) {
             memset(tb, 0xEE, sizeof tb);
             r = hook_bup(dev, (long)size, (long)tb, 0, LS_B_STAT);

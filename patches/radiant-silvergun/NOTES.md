@@ -251,9 +251,9 @@ The game reads backup RAM once, at boot, and keeps the whole save in RAM after t
   at boot, the online save name RADIANT_ON, the host's save for every console with host-only write-back and the
   unlocked fresh save (*Saves*), mkonline's SBRSG (match id D9B290D9, `--save`, not in a release) and the helper's
   RADIANT SILVERGUN.
-- Sizes: hook code 3204 of 3456 bytes (HARNESS 3240), bss 632 of 1408, entry stub 40 of 440.
-- Tests (run here): test_rsg.py, 25 (logic on the host, the patched BACK_CHK code on an SH-2 model, source agreement,
-  and with RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 32 mutations caught.
+- Sizes: hook code 3208 of 3456 bytes (HARNESS 3244), bss 632 of 1408, entry stub 40 of 440.
+- Tests (run here): test_rsg.py, 26 (logic on the host, the patched BACK_CHK code on an SH-2 model, source agreement,
+  and with RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 33 mutations caught.
 - Tests written, not run (the bench was someone else's): test_hook.py (Beetle, rig/lsharness.py `rsg` with
   `save=0x002FC000`): fresh default unlocked and written by the host; every console plays the host's save, options and
   key table; a guest's backup RAM unchanged; offline the retail save untouched; host and guest A/B equal from the

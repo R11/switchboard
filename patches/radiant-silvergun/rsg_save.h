@@ -16,6 +16,7 @@ static unsigned long rsg_take(volatile struct ls_save *stage, int session)
     if (!session || stage->magic != LS_SAVE_MAGIC || stage->len > LS_SAVE_MAX)
         return 0;
     ls_save_copy((volatile unsigned char *)LS_SAVE, (const volatile unsigned char *)stage, SAVE_HEAD);
+    stage->magic = 0;                       /* a warm reset or a launch with no save must not find it again */
     rsg_save_data = (volatile unsigned char *)stage + SAVE_HEAD;
     return (SAVE_HEAD + LS_SAVE_MAX + 3) & ~3UL;
 }

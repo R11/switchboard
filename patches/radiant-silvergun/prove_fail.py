@@ -22,6 +22,7 @@ MUTATIONS = [
     ("data_in_place", GAME + "rsg_save.h", "(SAVE_HEAD + LS_SAVE_MAX + 3) & ~3UL", "(LS_SAVE_MAX + 3) & ~3UL"),
     ("data_in_place", GAME + "rsg_save.h", "(volatile unsigned char *)stage + SAVE_HEAD;",
      "(volatile unsigned char *)stage + 8;"),
+    ("taken_once", GAME + "rsg_save.h", "    stage->magic = 0;  ", "    (void)stage;  "),
     ("not_the_sessions", GAME + "rsg_save.h", "if (!session || stage->magic", "if (stage->magic"),
     ("not_the_sessions", GAME + "rsg_save.h", " || stage->len > LS_SAVE_MAX", ""),
     ("not_the_sessions", GAME + "rsg_save.h", "stage->magic != LS_SAVE_MAGIC", "!stage->magic"),
