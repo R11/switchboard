@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""mkwc2.py: the WarCraft II 2P online disc from the XBAND build RC2 (Track 01 md5 5c03a0c3748e338d2cadc5173dd3dbe6).
+"""mkwc2.py: the WarCraft II 2P online disc for the Redump image (Track 01 md5 634edb3622c00b75f55bbcf8d377420e), from
+LikeAGFeld's XBAND build RC2 of it (xbandpatcher ba6dc0b against that image, Track 01 md5 5c03a0c3...).
 
-  mkwc2.py RC2.cue OUTDIR [--hook build/hook.bin] [--name SBWC2]     (mkonline.py SBWC2 runs it, then mkdisc.py)
+  mkwc2.py REDUMP.cue OUTDIR --rc2 RC2.cue [--hook build/hook.bin] [--name SBWC2]   (mkonline.py SBWC2, then mkdisc.py)
 
 1. /RALLY/0's library segment (the 0x21B0 bytes the stub copies to 0x002D0200, XBLIBNET relocated there) becomes
    build/hook.bin (the library image), padded with zeros: the game and RC2's glue are untouched.
@@ -9,7 +10,8 @@
    end's mailbox (0x002E5DB8/BC) survives the stub; the library's bss lies above it, still zeroed.
 3. GAMEINFO's title becomes WARCRAFT II 2P (the helper and Aether take a game's rules by title) and its text drops
    XBAND's dialing.
-Writes OUTDIR/NAME.cue (Track 1 changed, the audio tracks linked or copied). mkdisc.py then puts the switchboard in
+4. The system IP is the Redump one with the first read and the AIP's jump literal at LOADER (0x00280000).
+Writes OUTDIR/NAME.cue (RC2's Track 1 changed, the Redump image's other tracks linked or copied). mkdisc.py then puts the switchboard in
 XBAND/XBAND.BIN with --mailbox 002E5DBC. Every word it changes is checked against RC2's first; every changed sector
 gets fresh EDC/ECC (mkcue.py); nothing else on the disc changes. Never writes to the source."""
 
@@ -23,7 +25,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 import mkdisc  # noqa: E402
 from mkdisc import link_or_copy, mode1_sector  # noqa: E402
+RETAIL_MD5 = "634edb3622c00b75f55bbcf8d377420e"   # Redump "WarCraft II - The Dark Saga (USA)" Track 01
+RETAIL_IP_MD5 = "6e77fab907ad0fa01a082b9f2d56e69d" # its system IP, sectors 0-15
 RC2_MD5 = "5c03a0c3748e338d2cadc5173dd3dbe6"
+IP_FIRST_READ, AIP_JUMP_LIT = 0xF0, 0xE28           # the AIP at 0xE20 is mov.l (0xE28),r1; nop; jmp @r1; nop
+AIP_JUMP = bytes.fromhex("d1010009412b0009")
+EXE_BASE, LOADER_ADDR = 0x06004000, 0x00280000
 RC2_R0_MD5 = "af5f3bee79fccf6bfd3a7f7cc46766fe"     # /RALLY/0, 988,876 bytes
 RC2_LIB_MD5 = "228799d8f5663950b5b79fc89e26844f"    # its library segment (XBLIBNET relocated to 0x002D0200)
 TITLE = b"WARCRAFT II 2P"
@@ -107,6 +114,16 @@ def patch_files(files, lib, sym):
 
 
 
+def boot_ip(ip):
+    """The Redump system IP (16 sectors of user data) with the first read and the AIP's jump at LOADER."""
+    if hashlib.md5(ip).hexdigest() != RETAIL_IP_MD5 or ip[0xE20:0xE28] != AIP_JUMP or             u32(ip, IP_FIRST_READ) != EXE_BASE or u32(ip, AIP_JUMP_LIT) != EXE_BASE:
+        raise SystemExit("not the Redump image's system IP")
+    b = bytearray(ip)
+    put32(b, IP_FIRST_READ, LOADER_ADDR)
+    put32(b, AIP_JUMP_LIT, LOADER_ADDR)
+    return bytes(b)
+
+
 def _track(cue):
     files = mkdisc.parse_cue(cue)
     return files, mkdisc.Track(cue.parent / files[0])
@@ -134,23 +151,31 @@ def read_files(cue):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cue", help="the RC2 disc's .cue")
+    ap.add_argument("cue", help="the Redump image's .cue")
     ap.add_argument("outdir")
+    ap.add_argument("--rc2", required=True, help="the RC2 disc's .cue (built from that Redump image)")
     ap.add_argument("--hook", default=str(HERE / "build" / "hook.bin"), help="the library image (hook.sym beside it)")
     ap.add_argument("--name", default="SBWC2")
     a = ap.parse_args()
 
     src = Path(a.cue).resolve()
-    files, t1 = _track(src)
+    files, ret = _track(src)
+    md5 = hashlib.md5(ret.data).hexdigest()
+    if md5 != RETAIL_MD5:
+        raise SystemExit("Track 01 md5 %s is not the Redump image's %s" % (md5, RETAIL_MD5))
+    rc2_files, t1 = _track(Path(a.rc2).resolve())
     md5 = hashlib.md5(t1.data).hexdigest()
     if md5 != RC2_MD5:
-        raise SystemExit("Track 01 md5 %s is not RC2's %s" % (md5, RC2_MD5))
+        raise SystemExit("RC2 Track 01 md5 %s is not RC2's %s" % (md5, RC2_MD5))
+    if len(rc2_files) != len(files):
+        raise SystemExit("RC2 and the Redump image have different tracks")
+    ip = boot_ip(b"".join(ret.user(n) for n in range(16)))
     lib = Path(a.hook).read_bytes()
     sym = symbols(Path(a.hook).with_suffix(".sym"))
     recs = _recs(t1)
-    o = recs["RALLY/0"][2] * mkdisc.SECTOR
-    if mode1_sector(recs["RALLY/0"][2], t1.user(recs["RALLY/0"][2])) != bytes(t1.data[o:o + mkdisc.SECTOR]):
-        raise SystemExit("EDC/ECC rebuild does not reproduce the original sector; refusing")
+    for lba in (0, recs["RALLY/0"][2]):
+        if mode1_sector(lba, t1.user(lba)) != bytes(t1.data[lba * mkdisc.SECTOR:(lba + 1) * mkdisc.SECTOR]):
+            raise SystemExit("EDC/ECC rebuild does not reproduce the original sector; refusing")
 
     def write_file(lba, data):
         tail = t1.extent(lba, len(data) + (-len(data) % mkdisc.USER))[len(data):]   # keep the last sector's tail
@@ -161,9 +186,13 @@ def main():
 
     old = {n: t1.extent(r[2], r[3]) for n, r in recs.items()}
     new = patch_files(old, lib, sym)
+    ipo = RC2_COPY[0][1] - LOAD                     # the stub copies the system IP's copy to 0x06002000
+    if old["RALLY/0"][ipo:ipo + RC2_COPY[0][2]] != b"".join(ret.user(n) for n in range(16)):
+        raise SystemExit("RC2's copy of the system IP is not the Redump image's: not built from it")
     for n in ("RALLY/0", "GAMEINFO/GAMEINFO.BIN"):
         assert len(new[n]) == len(old[n])
         write_file(recs[n][2], new[n])
+    write_file(0, ip)
 
     out = Path(a.outdir)
     out.mkdir(parents=True, exist_ok=True)

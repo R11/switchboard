@@ -247,6 +247,22 @@
       "track01_md5_aether": "fbb30ce722da2f63a9d8c4bf8ccf97a7"
     },
     {
+      "disc": "SBWC2",
+      "match_id": "0B92CDD7",
+      "name": "WarCraft II 2P (USA)",
+      "disc_title": "WARCRAFT II 2P",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "WarCraft II - The Dark Saga (USA), Redump",
+        "track01_md5": "634edb3622c00b75f55bbcf8d377420e"
+      },
+      "track01_md5": "447c5ee5957cff05b5cb1c186343622a",
+      "track01_md5_aether": "9e5acbe8533724f6272fecbdb2224de1"
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Saturn Online",
