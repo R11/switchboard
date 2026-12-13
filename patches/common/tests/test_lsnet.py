@@ -463,10 +463,15 @@ class TransportSlot(unittest.TestCase):
 
 class Sysres(unittest.TestCase):
     """ls_sysres (sysres_host.c): with Aether's guard installed (0x0600026C = 0x060003C0) HIRQ DCHG is cleared and the
-    console jumps to the guard; otherwise, or with LS_NO_GUARD, it is SMPC SYSRES as before."""
+    console jumps to the guard; otherwise, or with LS_NO_GUARD, SMPC SYSRES as Aether's igrstub sends it: a continuing
+    INTBACK broken first (SR bit 5: IREG0 = 0x40), the command 6 HBLANK-IN edges after a fresh V-BLANK-IN (300 us,
+    SMPC manual p.28), and again every frame until the console resets. LS_SYSRES_SHORT (Bomberman) keeps one SYSRES."""
 
-    SYSRES = ["r8 20100063"] * 3 + ["w8 20100063 01", "w8 2010001f 0d"]
+    SF, SR = "r8 20100063", "r8 20100061"
+    SEND = ["w8 20100063 01", "w8 2010001f 0d"]
+    OLD = [SF] * 3 + SEND
     GUARD = ["r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"]
+    BUILDS = ("", "-DLS_NO_GUARD", "-DLS_IGR_DIAG", "-DLS_SYSRES_SHORT")
 
     @classmethod
     def setUpClass(cls):
@@ -474,20 +479,36 @@ class Sysres(unittest.TestCase):
             raise unittest.SkipTest("no host cc")
         cls.tmp = tempfile.mkdtemp()
         cls.exe = {}
-        for flag in ("", "-DLS_NO_GUARD", "-DLS_IGR_DIAG"):
+        for flag in cls.BUILDS:
             exe = os.path.join(cls.tmp, "sysres" + flag)
+            flags = ["-DLS_NO_GUARD", flag] if flag == "-DLS_SYSRES_SHORT" else [flag] * bool(flag)
             subprocess.check_call([shutil.which("cc"), "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-o", exe] +
-                                  [flag] * bool(flag) + [os.path.join(HERE, "sysres_host.c")])
+                                  flags + [os.path.join(HERE, "sysres_host.c")])
             cls.exe[flag] = exe
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def lines(self, word, flag="", home="sealed"):
-        out = subprocess.run([self.exe[flag], "%08x" % word, home], stdout=subprocess.PIPE, universal_newlines=True,
+    def lines(self, word, flag="", home="sealed", ignored=0, sr=0, line=0, stuck=False):
+        out = subprocess.run([self.exe[flag], "%08x" % word, home, str(ignored), "%x" % sr, str(line)] +
+                             ["stuck"] * stuck, stdout=subprocess.PIPE, universal_newlines=True, timeout=20,
                              check=True).stdout
         return out.strip().split("\n")
+
+    @classmethod
+    def sysres(cls, tries=1, intback=False):
+        """The accesses of `tries` SYSRES commands, the console resetting on the last ("at" lines left out)."""
+        out = [cls.SF] * 3 + [cls.SR] + (["w8 20100001 40"] + [cls.SF] * 4) * intback + cls.SEND
+        return out + ([cls.SF] * 4 + [cls.SR] + cls.SEND) * (tries - 1)
+
+    def split(self, out):
+        """(the accesses, [(frame, HBLANK-IN edges since its V-BLANK-IN)] at each command); each command in V-BLANK."""
+        at = [tuple(int(x) for x in l.split()[1:]) for l in out if l.startswith("at ")]
+        for frame, hbl in at:
+            self.assertGreaterEqual(hbl, 6, at)                 # >= 300 us after V-BLANK-IN
+            self.assertLess(hbl, 263 - 224, at)                 # still in that V-BLANK
+        return [l for l in out if not l.startswith("at ")], at
 
     def diag(self, word, home="sealed"):
         """(the report's bytes, the accesses after it) of an LS_IGR_DIAG build."""
@@ -500,21 +521,63 @@ class Sysres(unittest.TestCase):
     def test_the_guard_installed_clears_dchg_then_jumps_to_it(self):
         self.assertEqual(self.lines(0x060003C0), ["mask", "r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"])
 
-    def test_no_guard_is_sysres_as_before(self):
+    def test_no_guard_is_sysres(self):
         for word in (0x00001A40, 0, 0x060003C4, 0x060003BF, 0xFFFFFFFF):     # a BIOS SYS_EXECDMP, nothing, near misses
-            self.assertEqual(self.lines(word), ["mask", "r32 0600026c"] + self.SYSRES, hex(word))
+            out, at = self.split(self.lines(word))
+            self.assertEqual(out, ["mask", "r32 0600026c"] + self.sysres(), hex(word))
+            self.assertEqual(at, [(0, 6)], hex(word))
 
     def test_ls_no_guard_never_looks_and_is_sysres(self):
-        self.assertEqual(self.lines(0x060003C0, "-DLS_NO_GUARD"), ["mask"] + self.SYSRES)
+        out, at = self.split(self.lines(0x060003C0, "-DLS_NO_GUARD"))
+        self.assertEqual(out, ["mask"] + self.sysres())
+        self.assertEqual(at, [(0, 6)])
+
+    def test_sysres_waits_for_a_fresh_vblank_in(self):
+        """Started in active display, a line before a V-BLANK (its SF and SR reads take that line), at its start, inside
+        it or late in it: the next V-BLANK-IN."""
+        for line, frame in ((0, 0), (222, 0), (224, 1), (230, 1), (258, 1), (262, 1)):
+            for flag in ("", "-DLS_NO_GUARD"):
+                _, at = self.split(self.lines(0, flag, line=line))
+                self.assertEqual(at, [(frame, 6)], (line, flag))
+
+    def test_a_continuing_intback_is_broken_first(self):
+        for flag, head in (("", ["mask", "r32 0600026c"]), ("-DLS_NO_GUARD", ["mask"])):
+            out, at = self.split(self.lines(0, flag, sr=0x20))
+            self.assertEqual(out, head + self.sysres(intback=True), flag)
+            self.assertEqual(at, [(0, 6)], flag)
+            out, _ = self.split(self.lines(0, flag, sr=0xDF))           # every other SR bit: no break
+            self.assertEqual(out, head + self.sysres(), flag)
+
+    def test_sysres_again_every_frame_until_the_console_resets(self):
+        for flag, head in (("", ["mask", "r32 0600026c"]), ("-DLS_NO_GUARD", ["mask"])):
+            for ignored in (1, 2, 5):
+                out, at = self.split(self.lines(0, flag, ignored=ignored))
+                self.assertEqual(out, head + self.sysres(ignored + 1), (flag, ignored))
+                self.assertEqual(at, [(f, 6) for f in range(ignored + 1)], (flag, ignored))
+
+    def test_a_stuck_smpc_still_gets_the_command_each_try(self):
+        out, at = self.split(self.lines(0, "-DLS_NO_GUARD", ignored=2, stuck=True))
+        self.assertEqual(out, ["mask"] + (self.SEND) * 3)               # SF and SR reads are not printed when stuck
+        self.assertEqual(len(at), 3)
+        self.assertEqual(sorted(set(f for f, _ in at)), [f for f, _ in at])     # a later frame each time
+
+    def test_sysres_short_is_the_old_single_sysres(self):
+        """Bomberman's hook (no room): SF waited, SF = 1, COMREG = SYSRES once; no SR, no TVSTAT."""
+        self.assertEqual(self.lines(0x060003C0, "-DLS_SYSRES_SHORT"), ["mask"] + self.OLD)
+        self.assertEqual(self.lines(0, "-DLS_SYSRES_SHORT", sr=0x20, line=230), ["mask"] + self.OLD)
 
     def test_igr_diag_reports_the_guard_and_the_stub_then_leaves_as_before(self):
         last = (0xFFFFFFA5 - sum(0x2F00 * i + 0x4F22 for i in range(0x151))) & 0xFFFFFFFF
         cases = ((0x060003C0, "sealed", "060003C0 (guard)", "FFFFFFA5 (sealed)", self.GUARD),
                  (0x060003C0, "broken", "060003C0 (guard)", "000000A5 (BROKEN)", self.GUARD),
-                 (0x00001A40, "sealed", "00001A40 (NOT the guard)", "FFFFFFA5 (sealed)", self.SYSRES))
+                 (0x00001A40, "sealed", "00001A40 (NOT the guard)", "FFFFFFA5 (sealed)", None))
         for word, home, g, s, rest in cases:
             line, after = self.diag(word, home)
-            self.assertEqual(after, ["r32 0600026c"] + rest if rest is self.SYSRES else rest, (word, home))
+            if rest is None:
+                after, at = self.split(after)
+                rest = ["r32 0600026c"] + self.sysres()
+                self.assertEqual(at, [(0, 6)])
+            self.assertEqual(after, rest, (word, home))
             self.assertEqual(sb.IgrDiag().feed(line), ["IGR diag: leave execdmp=%s stub sum=%s first=00004F22 last=%08X"
                                                        % (g, s, last)], (word, home))
             self.assertFalse(set(line) & {0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0x7D, 0x2B}, line)

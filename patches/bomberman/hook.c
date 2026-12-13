@@ -70,6 +70,8 @@ static const unsigned short patch_val[NPATCH] = { 0x000B, 0xE000, 0xE000, 0xD001
 #ifdef LS_LAG_PROBE
 #define LS_NO_GUARD                 /* no room beside the probe: a RESET or lost call is SMPC SYSRES */
 #endif
+#define LS_SYSRES_SHORT             /* 0 B spare: the old single SYSRES, not lsnet's per-frame one; R11 drops this once
+                                       this hook is compacted */
 #ifdef HARNESS
 volatile unsigned char mb[0xD0] __attribute__((aligned(4)));    /* harness.py's mailbox: it finds _mb in hook.sym */
 #define LS_MB    ((unsigned long)mb | 0x20000000)
