@@ -176,9 +176,9 @@ STUN_S = 5.0
 LOST_KEEP_S = 60.0
 GONE_KEEP_S = 30.0
 MAX_PEERS = 20
-# first-contact Diffie-Hellman (one 2048-bit pow each): at most this many per address, and in all, per DH_WINDOW_S
-# (in all: a full set of peers at once, and a few more)
-DH_ADDR_MAX, DH_GLOBAL_MAX, DH_WINDOW_S = 3, MAX_PEERS + 4, 10.0
+# first-contact Diffie-Hellman (one 2048-bit pow each): at most this many per IP (any port: a host of helpers, one per
+# LAN port), and in all, per DH_WINDOW_S (in all: a full set of peers at once, and a few more)
+DH_IP_MAX, DH_GLOBAL_MAX, DH_WINDOW_S = len(LAN_PORTS), MAX_PEERS + 4, 10.0
 # LAN-lobby first contacts that make a candidate (it is said HELLO to every HELLO_S for CANDIDATE_S): at most one per
 # LAN port from one IP (a host of helpers), and DH_GLOBAL_MAX in all, per LAN_CAND_WINDOW_S
 LAN_CAND_IP_MAX, LAN_CAND_MAX, LAN_CAND_WINDOW_S = len(LAN_PORTS), DH_GLOBAL_MAX, CANDIDATE_S
@@ -851,7 +851,7 @@ class Links:
         self.vouched = []
         self.refused = {}               # (why, address) -> when last logged
         self.strikes = {}               # IP -> [strikes, first strike, ignored until]: addresses with no link
-        self.dh_starts = collections.deque()    # (when, address): first-contact key agreements in DH_WINDOW_S
+        self.dh_starts = collections.deque()    # (when, IP): first-contact key agreements in DH_WINDOW_S
         self.lan_starts = collections.deque()   # (when, IP): LAN-lobby candidates made in LAN_CAND_WINDOW_S
         self.dgram_error_log = 0.0      # when the next datagram error may be logged with its traceback
         self.room = room
@@ -1774,8 +1774,8 @@ class Links:
         return True
 
     def _dh_ok(self, addr, now):
-        """Room for one more first-contact key agreement from addr (DH_ADDR_MAX each, DH_GLOBAL_MAX in all)."""
-        return self._rate_ok(self.dh_starts, addr, now, DH_WINDOW_S, DH_ADDR_MAX, DH_GLOBAL_MAX)
+        """Room for one more first-contact key agreement from addr's IP (DH_IP_MAX each, DH_GLOBAL_MAX in all)."""
+        return self._rate_ok(self.dh_starts, addr[0], now, DH_WINDOW_S, DH_IP_MAX, DH_GLOBAL_MAX)
 
     def _lan_cand_ok(self, addr, now):
         """Room for one more LAN-lobby candidate from addr's IP (LAN_CAND_IP_MAX each, LAN_CAND_MAX in all)."""

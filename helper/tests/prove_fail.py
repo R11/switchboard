@@ -48,6 +48,7 @@ MUTATIONS = [
      "or not self._blocked(addr, now) or self._known(addr) and self.strikes.pop(addr[0]):\n            return False\n"),
     (PY, "guard: LAN candidates uncapped", "                if not self._lan_cand_ok(addr, now):", "                if False:"),
     (PY, "guard: LAN cap per IP:port", "self._rate_ok(self.lan_starts, addr[0],", "self._rate_ok(self.lan_starts, addr,"),
+    (PY, "guard: DH cap per IP:port", "self._rate_ok(self.dh_starts, addr[0],", "self._rate_ok(self.dh_starts, addr,"),
     (PY, "keep-line bytes: logged without the flag", "            if self.keep_line_bytes and \"keep_t\" in c:\n"
      "                self._kb_in", "            if \"keep_t\" in c:\n                self._kb_in"),
     (PY, "keep-line bytes: no A5 run seen", "kb[\"a5\"] = b\"\\xA5\\xA5\" in kb[\"tail\"] + data", "kb[\"a5\"] = False"),

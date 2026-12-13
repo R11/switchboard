@@ -194,7 +194,10 @@ class Links(LinkTest):
     def test_peer_cap(self):
         a = self.make("ALICE")
         for i in range(sb.MAX_PEERS):
+            if i and i % sb.DH_IP_MAX == 0:
+                self.advance(sb.DH_WINDOW_S)        # every helper here is on 127.0.0.1: DH_IP_MAX first contacts each
             self.link(a, self.make("P%d" % i))
+        self.assertEqual(len(a.peers), sb.MAX_PEERS)
         extra = self.make("EXTRA")
         self.assertFalse(a.start_find(None, sb.ROLE_DIRECT, self.addr(extra)))
         extra.start_find(None, sb.ROLE_DIRECT, self.addr(a))
@@ -1110,12 +1113,31 @@ class FirstContactGuard(Security):
         self.finding(a)
         a.cands.append(sb.Candidate(self.EVIL2, self.clock()))
         calls = self.dh_counter(a)
-        for _ in range(sb.DH_ADDR_MAX * 5):                                   # a new key each time: a flood
+        for _ in range(sb.DH_IP_MAX * 5):                                   # a new key each time: a flood
             a._datagram(self.first(), self.EVIL2)
-        self.assertEqual(len(calls), sb.DH_ADDR_MAX)
+        self.assertEqual(len(calls), sb.DH_IP_MAX)
         self.clock.t += sb.DH_WINDOW_S + 0.1
         a._datagram(self.first(), self.EVIL2)
-        self.assertEqual(len(calls), sb.DH_ADDR_MAX + 1)
+        self.assertEqual(len(calls), sb.DH_IP_MAX + 1)
+
+    def test_dh_starts_are_capped_per_ip_whatever_the_port(self):
+        """One IP rotating its source port gets DH_IP_MAX key agreements (a host of helpers, one per LAN port), not
+        all DH_GLOBAL_MAX; the rest are refused and counted, and another IP still gets through."""
+        self.assertEqual(sb.DH_IP_MAX, len(sb.LAN_PORTS))
+        a = self.make("ALICE")
+        self.finding(a)
+        calls = self.dh_counter(a)
+        ip = self.EVIL2[0]
+        for i in range(sb.DH_IP_MAX * 3):
+            addr = (ip, 40000 + i)
+            a.cands.append(sb.Candidate(addr, self.clock()))
+            a._datagram(self.first(), addr)
+        self.assertEqual(len(calls), sb.DH_IP_MAX)
+        self.assertEqual(a.stats["dh_capped"], sb.DH_IP_MAX * 2)
+        other = ("203.0.113.10", 40000)
+        a.cands.append(sb.Candidate(other, self.clock()))
+        a._datagram(self.first(), other)
+        self.assertEqual(len(calls), sb.DH_IP_MAX + 1)
 
     def test_a_repeated_first_contact_costs_one_key(self):
         """A real candidate says the same first-contact HELLO every HELLO_S: one Diffie-Hellman, never capped."""
@@ -1124,7 +1146,7 @@ class FirstContactGuard(Security):
         a.cands.append(sb.Candidate(self.EVIL2, self.clock()))
         calls = self.dh_counter(a)
         hid, pub = os.urandom(8), pow(2, 99991, sb.DH_P).to_bytes(sb.DH_LEN, "big")
-        for _ in range(sb.DH_ADDR_MAX * 5):
+        for _ in range(sb.DH_IP_MAX * 5):
             a._datagram(self.first(hid=hid, pub=pub), self.EVIL2)
         self.assertEqual(len(calls), 1)
 
