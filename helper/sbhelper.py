@@ -420,7 +420,8 @@ ROOM_GAMES = (("SATURN BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6,
               ("GUARDIAN FORCE", 2, K_LOCKSTEP, 2, 6),
               ("DODONPACHI", 2, K_LOCKSTEP, 2, 6),
               ("FIRE PRO WRESTLING S", 6, K_LOCKSTEP, 2, 6),  # the six-player tap, one player per console
-              ("THE LEGEND OF OASIS", 2, K_LOCKSTEP, 2, 6))
+              ("THE LEGEND OF OASIS", 2, K_LOCKSTEP, 2, 6),
+              ("CHO ANIKI", 2, K_LOCKSTEP, 2, 6))
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
 ROOM_FIXED_DELAY = {"WINTER HEAT": 7}
 # LS_NO_SHOW_S for a game whose console is silent on the line longer than that before its first run (keyed as above)

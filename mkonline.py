@@ -146,6 +146,10 @@ GAMES = {
     "SBOASIS": Game(DISPLAY_NAMES["SBOASIS"], "Legend of Oasis, The (USA), Redump",
                     "eb0ba70a984d74fceec62f35b26e999d", ("legend-of-oasis/mkoasis.py", "oasis", ["--lib", "{lib}"]),
                     SB + ["--mailbox", "06003FFC", "--save", "OASIS2ONSV0:002FF000:2B8"], None),
+    # the game's own two-player co-op (Idaten and Benten); retail=False until it joins games.json; no save
+    "SBCHO": Game("Cho Aniki (Aether)", "Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan), Redump",
+                  "4cfc765d24e06db5872f599c05d7d7bd", ("cho-aniki/mkcho.py", "cho", ["--lib", "{lib}"]),
+                  SB + ["--mailbox", "06003FFC"], None, False),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
