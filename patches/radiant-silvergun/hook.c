@@ -25,7 +25,13 @@
 #define SL_ATAN    0x0606A2F0                       /* GAME.BIN's slAtan: the SH-2 divider, which atan(0, 0) divides by zero */
 #define LOGIC_LIT  0x06043148                       /* GAME.BIN's main loop: its task runner 0x0600B8FC */
 #define LOGIC      0x0600B8FC
-#define STATE2     0x06008318                       /* the overlay state machine's case 2: OPENING.BIN, the attract */
+#define OPEN_RET   0x060431A6                       /* OPENING.BIN's (the attract movie) pad read call returns here */
+#define OPEN_LIT   0x06043278                       /* its skip test 0x0600A054, called after the movie's task */
+#define OPEN_END   0x06093A50                       /* nonzero: its loop ends after this pass */
+#define END_RET    0x06043092                       /* the same three for ENDING.BIN */
+#define END_LIT    0x060431AC
+#define END_END    0x0604A2D0
+#define SKIP_TEST  0x0600A054
 #define BUP_INIT_LIT 0x0600AD9C                     /* *0x06000358 (BUP_Init) in 0x0600AD58, for BACK_CHK and the save */
 #define BUP_DATE_LIT 0x0600AE2C                     /* *0x06000354 for SetDate; mkrsg.py points BACK_CHK's three */
 #define BUP_SAVE_LIT 0x0600B4C4                     /* *0x06000354 for the save's Stat, Write and Verify */
@@ -36,6 +42,7 @@
 
 #define LS_SEATS PLAYERS
 #define LS_PADW  2
+#define LS_SENDS_SYNC               /* a console whose movie ended holds it with LS_PAD_SYNC until every seat's has */
 #ifdef HARNESS
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in Aether's stub home (no Aether in the rig) */
 #define LS_PADLOG
@@ -54,6 +61,8 @@ static struct {
     struct per *tabp;               /* the pad read's records in a session: port 1 is [0], port 2 is [15] */
     struct per tab[16];
     unsigned short bupcfg[6];       /* this console's devices from BUP_Init, in a session */
+    unsigned long end_at, end;      /* the movie's end flag; the value its own end left there (held) */
+    unsigned char ended, all;       /* our movie is over (held); this run's bundle has every seat's over */
 } G;
 
 static unsigned long ls_hash(void)
@@ -64,8 +73,10 @@ static unsigned long ls_hash(void)
 void stock_pad(void);
 long stock_atan(long y, long x);
 
+#define T2 __attribute__((section(".text2"), noinline))     /* hook_boot copies it before the game runs */
+
 /* The divider's result for 0/0 follows CPU timing (a hit spark's direction), so every console takes 0. */
-long hook_atan(long y, long x)
+long T2 hook_atan(long y, long x)
 {
     return y || x ? stock_atan(y, x) : 0;
 }
@@ -105,13 +116,29 @@ static void disarm(void)
     S.seats = 0;
 }
 
+/* In place of a movie's skip test, after its task: a skip (any seat's Start, from the bundle) ends it on every
+   console at once; a movie that ends by itself is held, LS_PAD_SYNC up, until the run whose bundle says every seat's
+   has, so every console leaves it at one run with the same passes run. */
+int T2 hook_skip(void)
+{
+    if (((int (*)(void))SKIP_TEST)())
+        return 1;
+    if (L(G.end_at) && !G.ended) {
+        G.end = L(G.end_at);
+        G.ended = 1;
+    }
+    L(G.end_at) = G.ended && G.all ? G.end : 0;
+    return 0;
+}
+
 /* In place of the pad read (its first 12 bytes jump here): a session's step, then the stock read of the bundle. */
 void hook_pad(void)
 {
+    unsigned long ret = (unsigned long)__builtin_return_address(0), lit = 0;
     unsigned short b;
-    int i;
+    int i, all;
 
-    if (S.seats && !S.armed && (unsigned long)__builtin_return_address(0) == GAME_RET && L(GAME_LIT) == PAD_READ)
+    if (S.seats && !S.armed && ret == GAME_RET && L(GAME_LIT) == PAD_READ)
         arm();
     if (!S.armed) {
         stock_pad();
@@ -119,16 +146,28 @@ void hook_pad(void)
     }
     S.local = digital();
     ls_leave_watch((S.local & LS_LEAVE) == LS_LEAVE);
+    if (ret == OPEN_RET || ret == END_RET) {
+        lit = ret == OPEN_RET ? OPEN_LIT : END_LIT;
+        if (L(lit) == SKIP_TEST) {          /* the movie's first pass */
+            L(lit) = (unsigned long)hook_skip;
+            G.end_at = ret == OPEN_RET ? OPEN_END : END_END;
+            G.ended = 0;
+        }
+        if (G.ended)
+            S.local = LS_PAD_SYNC;
+    }
     ls_next();
     if (!S.seats) {
         disarm();
         stock_pad();
         return;
     }
-    for (i = 0; i < PLAYERS; i++) {
+    for (all = 1, i = 0; i < PLAYERS; i++) {
         b = ls_pad_of(i);
+        all &= b >= LS_PAD_ABSENT;
         G.tab[i ? 15 : 0].data = (unsigned short)~(b == LS_PAD_SYNC || b == LS_PAD_ABSENT ? 0 : b);
     }
+    G.all = all;
     B(DELTA) = 1;
     if (L(GAME_LIT) == PAD_READ && W(SL_ATAN) == 0x4411) {      /* GAME.BIN is in, unpatched */
         L(SL_ATAN + 4) = 0x00090009;
@@ -139,13 +178,15 @@ void hook_pad(void)
     if (L(GAME_LIT) == PAD_READ && L(LOGIC_LIT) == LOGIC)
         L(LOGIC_LIT) = (unsigned long)hook_logic;
     stock_pad();
-    LS_SNAP();
+    if (!lit) {                             /* a movie's passes hold its decoder's state, which the drive paces */
+        LS_SNAP();
+    }
     S.run++;
 }
 
 /* In place of the background read's first GFS_NwGetStat in its poll: in a session the read finishes here, so the first
    poll says done on every console. Finishing it at the start instead hangs Stage 2's entry. */
-void hook_pollstat(void *h, int *mode, int *got)
+void T2 hook_pollstat(void *h, int *mode, int *got)
 {
     for (;;) {
         NW_STAT(h, mode, got);
@@ -181,7 +222,7 @@ unsigned long hook_bup_tbl;             /* read through BUP_DATE_LIT, BUP_SAVE_L
 
 /* The BIOS's own BUP_Init runs in a session too (its table serves the host's write-back), reporting this console's
    devices to G.bupcfg only: the game's calls then reach bup_fake. */
-static void hook_bup_init(long lib, long work, long cfg)
+static void T2 hook_bup_init(long lib, long work, long cfg)
 {
     BIOS_BUP_INIT(lib, work, LS_SAVE_ON() ? (long)G.bupcfg : cfg);
     hook_bup_tbl = LS_SAVE_ON() ? (unsigned long)bup_fake : BIOS_BUP_TBL;
@@ -189,7 +230,7 @@ static void hook_bup_init(long lib, long work, long cfg)
 
 const unsigned long hook_bup_init_ptr = (unsigned long)hook_bup_init;
 
-extern unsigned long bss_start[], bss_end[], hook_end[];
+extern unsigned long bss_start[], bss_end[], hook_end[], text2[], text2_end[], text2_load[];
 
 static void zero(unsigned long *p, unsigned long *end, unsigned long sp)
 {
@@ -211,6 +252,8 @@ void __attribute__((section(".text.hook_boot"))) hook_boot(void)
         G.seed = MAILBOX[0];
     MAILBOX[0] = MAILBOX[1] = 0;            /* a warm reset must not find it again */
     keep = rsg_take(SAVE_STAGE, S.seats);
+    for (s = (unsigned long *)((unsigned long)text2_load | 0x20000000), d = text2; d < text2_end;)
+        *d++ = *s++;
     for (s = (unsigned long *)(FLD_TEMP | 0x20000000), d = (unsigned long *)BIOS_ENTRY; d < (unsigned long *)(BIOS_ENTRY + FLD_SIZE);)
         *d++ = *s++;
     L(BUP_INIT_LIT) = (unsigned long)&hook_bup_init_ptr;
@@ -220,7 +263,6 @@ void __attribute__((section(".text.hook_boot"))) hook_boot(void)
         L(PAD_READ + 4) = 0x00090009;
         L(PAD_READ + 8) = (unsigned long)hook_pad;
         L(POLL_LIT) = (unsigned long)hook_pollstat;
-        W(STATE2) = 0x0058;                 /* the attract movie's case -> its tail: back to GAME.BIN's title */
     }
     zero(hook_end, (unsigned long *)0x060FFC00, sp);
     zero((unsigned long *)0x00200000, (unsigned long *)SAVE_STAGE, sp);

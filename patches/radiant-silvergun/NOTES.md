@@ -255,11 +255,17 @@ The game reads backup RAM once, at boot, and keeps the whole save in RAM after t
 ## Status
 
 - Done: the loading route, the step-only hook (pad read 0x06009EA8 from the bundle, elapsed fields pinned, background
-  reads finished at their first poll, the attract movie skipped, slAtan(0, 0)), RAM a cold boot leaves zero cleared
+  reads finished at their first poll, slAtan(0, 0), the movies in step: below), RAM a cold boot leaves zero cleared
   at boot, the online save name RADIANT_ON, the host's save for every console with host-only write-back and the
   unlocked fresh save (*Saves*), mkonline's SBRSG (match id D9B290D9, `--save`, not in a release) and the helper's
   RADIANT SILVERGUN.
-- Sizes: hook code 3356 of 3456 bytes (HARNESS 3360), bss 632 of 1408, entry stub 40 of 440.
+- Movies (OPENING.BIN, the attract; ENDING.BIN): one run per pass, as in play, so either seat's Start is the skip
+  test's press at one run on every console. A movie that ends by itself is held: its loop's end flag (0x06093A50,
+  0x0604A2D0) is cleared after the decoder sets it and put back at the run whose bundle has every seat SYNC; this
+  console's pad goes up as LS_PAD_SYNC meanwhile. hook_skip takes each overlay's skip-test literal (0x06043278,
+  0x060431AC) at its first pass. Their passes are not hashed (LS_SNAP): the decoder's state follows the drive.
+- Sizes: hook code 3332 of 3456 bytes (HARNESS 3384), bss 648, .text2 284 at 0x06002520 (copied by hook_boot from
+  after the body in the IP's second page), entry stub 40 of 440.
 - Tests: test_rsg.py, 26 (logic on the host, the patched BACK_CHK code on an SH-2 model, source agreement, and with
   RSG_CUE the retail disc and the disc mkrsg.py writes); prove_fail.py, 33 mutations caught; test_hook.py, 8 in the
   Mac Beetle rig (fresh default unlocked and written by the host; every console plays the host's save, options and

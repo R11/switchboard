@@ -132,7 +132,8 @@ class Save(unittest.TestCase):
                           "--save", Path(b_dir, "host.sav"), "--bup", Path(b_dir, "bup.bin"), "--cache", "data_only",
                           "--jitter", 0.4, "--window", 2, "--seed", 11, *extra, out=b_dir)
         a, b = (dict(zip(x["logic_at"], x["logic"])) for x in (a, b))       # by run: the first held run is each one's own
-        self.assertGreaterEqual(len(set(a) & set(b)), runs - 2)
+        movie = set(range(1, runs)) - set(a) - set(b)       # a movie's passes are not hashed (hook.c)
+        self.assertGreaterEqual(len(set(a) & set(b)), runs - 2 - len(movie))
         self.assertEqual(Path(b_dir, "bup-after.bin").read_bytes(), Path(b_dir, "bup.bin").read_bytes())
         return [r for r in sorted(set(a) & set(b)) if a[r] != b[r]]
 
