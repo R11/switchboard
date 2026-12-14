@@ -45,8 +45,8 @@ or Japan.
 | SBOASIS | The Legend of Oasis | 2 | Legend of Oasis, The (USA), Redump |
 
 These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)); SBWC2 instead needs
-LikeAGFeld's XBAND build RC2 of its Redump image (`--rc2`, [NOTES](../patches/warcraft-ii/NOTES.md)). SBWC2,
-SBBATS and SBOASIS are not built yet (mkonline.py UNBUILT says why) and so not in `games.json`.
+LikeAGFeld's XBAND build RC2 of its Redump image (`--rc2`, [NOTES](../patches/warcraft-ii/NOTES.md)). SBBATS
+and SBOASIS are not built yet (mkonline.py UNBUILT says why) and so not in `games.json`.
 
 ## Not in a release: made from XBAND builds
 

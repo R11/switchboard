@@ -662,7 +662,8 @@ class Online(unittest.TestCase):
         self.assertTrue(mkonline.zero_unread(mkonline.GAMES["SBWC2"].patch))
         self.assertTrue(mkonline.zero_unread(mkonline.GAMES["SBWH4"].patch))
         self.assertTrue(mkonline.zero_unread(mkonline.GAMES["SBKER4"].patch))     # retail, laid out with lib/'s files
-        for n in ("SBBOMB", "SBGG2", "SBTDD3", "SBVON"):
+        self.assertTrue(mkonline.zero_unread(mkonline.GAMES["SBTDD3"].patch))     # the same since 5b778ac
+        for n in ("SBBOMB", "SBGG2", "SBVON"):
             self.assertFalse(mkonline.zero_unread(mkonline.GAMES[n].patch), n)
 
 
