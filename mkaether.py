@@ -84,6 +84,7 @@ DISPLAY_NAMES = {
     "SBOASIS": "The Legend of Oasis (Aether)",
     "SBCHO": "Cho Aniki (Aether)",
     "SBCOTTON": "Cotton Boomerang (Aether)",
+    "SBSFA": "Street Fighter Alpha (Aether)",
 }
 NAME_RE = re.compile(r"^(?=\S)[^()]*[^()\s] \(Aether\)$")
 TAG_RE = re.compile(r"(?<![A-Za-z0-9])\d+\s?P(?![A-Za-z0-9])", re.I)

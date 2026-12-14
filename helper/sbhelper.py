@@ -319,7 +319,7 @@ LS_QUIET_WAIT_S = 6.0       # ... unless its last packet said it waits for a bun
 LS_START_BIT = 0x08         # START in a pad's first byte (1 byte: the game's high byte; 2 bytes: R L D U St A C B)
 TITLE_START = ("SATURN BOMBERMAN", "FIGHTERS MEGAMIX", "DIE HARD ARCADE", "DEATH TANK ZWEI",   # title waits for START
                "WINTER HEAT", "RADIANT SILVERGUN",
-               "FIGHTING VIPERS", "VIRTUA FIGHTER 2")
+               "FIGHTING VIPERS", "VIRTUA FIGHTER 2", "STREET FIGHTER ALPHA")
 LS_REDUNDANT = 8            # frames repeated in each D_LS_IN / D_LS_BUNDLE (UDP loss)
 LS_RESEND_S = 0.05
 LS_NAK_S = 0.4              # a bundle sent this long ago and still asked for was lost, not in flight
@@ -422,7 +422,8 @@ ROOM_GAMES = (("SATURN BOMBERMAN", 10, K_LOCKSTEP, 1, 6), ("GUARDIAN HEROES", 6,
               ("FIRE PRO WRESTLING S", 6, K_LOCKSTEP, 2, 6),  # the six-player tap, one player per console
               ("THE LEGEND OF OASIS", 2, K_LOCKSTEP, 2, 6),
               ("CHO ANIKI", 2, K_LOCKSTEP, 2, 6),
-              ("COTTON BOOMERANG", 2, K_LOCKSTEP, 2, 6))
+              ("COTTON BOOMERANG", 2, K_LOCKSTEP, 2, 6),
+              ("STREET FIGHTER ALPHA", 2, K_LOCKSTEP, 2, 6))
 # input delay a game always plays at from its first frame, whatever the room's mode (games.json fixed_delay)
 ROOM_FIXED_DELAY = {"WINTER HEAT": 7}
 # LS_NO_SHOW_S for a game whose console is silent on the line longer than that before its first run (keyed as above)
@@ -437,7 +438,7 @@ ROOM_GAME_IDS = {0x20EB4DDD: "SATURN BOMBERMAN", 0xE7558C56: "GUARDIAN HEROES", 
                  0x0C542E8C: "FIGHTING VIPERS", 0x6D6A0788: "VIRTUA FIGHTER 2", 0xD9B290D9: "RADIANT SILVERGUN",
                  0x427EBFAF: "FIRE PRO WRESTLING S", 0x9CC23CB8: "THREE DIRTY DWARVES",
                  0xE4225CD8: "THE LEGEND OF OASIS",
-                 0x11659EE9: "CHO ANIKI", 0x1CD04323: "COTTON BOOMERANG"}
+                 0x11659EE9: "CHO ANIKI", 0x1CD04323: "COTTON BOOMERANG", 0xE074E35A: "STREET FIGHTER ALPHA"}
 # titles a relay disc also carries (the XBAND builds'): these games are known by their match id alone
 ROOM_ID_ONLY = ("DIE HARD ARCADE", "WINTER HEAT", "KERIOTOSSE", "WARCRAFT II", "THREE DIRTY DWARVES")
 REQ_WAIT_S = 30.0           # a seat request the host has not answered is withdrawn and the guest told

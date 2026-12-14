@@ -2526,6 +2526,282 @@
    "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
+   "disc": "SBSFA",
+   "title": "STREET FIGHTER ALPHA",
+   "display_name": "Street Fighter Alpha (Aether)",
+   "match_id": "E074E35A",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Street Fighter Alpha - Warriors' Dreams (USA)",
+    "product": "T-1206H",
+    "region": "U",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "bdc3ac318f0b249b07399d7a7c4eeea4",
+      "size": 26535264
+     },
+     {
+      "track": 2,
+      "md5": "a81c7cbfd9616308ce93d283e9c4bba8",
+      "size": 4762800
+     },
+     {
+      "track": 3,
+      "md5": "0b91088da0a353073bc60efe6508c5b3",
+      "size": 10252368
+     },
+     {
+      "track": 4,
+      "md5": "ba4b21d652d9d4e1183849edb662ab2b",
+      "size": 1477056
+     },
+     {
+      "track": 5,
+      "md5": "122899348f092faf4f2614f107d03eb7",
+      "size": 1498224
+     },
+     {
+      "track": 6,
+      "md5": "55485b50cf985770cc920e86521b4a1e",
+      "size": 6110496
+     },
+     {
+      "track": 7,
+      "md5": "6e6509123e98dbed619c51bd8b78a34e",
+      "size": 1074864
+     },
+     {
+      "track": 8,
+      "md5": "70b4718b31f87b2db2ac7b27bf49819d",
+      "size": 3022320
+     },
+     {
+      "track": 9,
+      "md5": "7ad8add81ccf1b8835ba6175a3a0cb86",
+      "size": 1390032
+     },
+     {
+      "track": 10,
+      "md5": "96f8bb282f7cd3b28a028f8aed59c3d9",
+      "size": 10993248
+     },
+     {
+      "track": 11,
+      "md5": "0b0830b980331a60b4b71e80275e7ad4",
+      "size": 11811744
+     },
+     {
+      "track": 12,
+      "md5": "bfaf67a4085b70ec8f14f813e1dee90d",
+      "size": 11402496
+     },
+     {
+      "track": 13,
+      "md5": "cdcffe28757adf90aebd1012d4ce076a",
+      "size": 11400144
+     },
+     {
+      "track": 14,
+      "md5": "31e5af65c49cb37da04cf45916ce06ed",
+      "size": 11249616
+     },
+     {
+      "track": 15,
+      "md5": "e35beafd644743984a3880797a5fa3eb",
+      "size": 12362112
+     },
+     {
+      "track": 16,
+      "md5": "14eaf7b5880deb9b05bd23852ea79cf1",
+      "size": 13347600
+     },
+     {
+      "track": 17,
+      "md5": "5d1f1fb287e64022195ebf4698afaf1f",
+      "size": 13780368
+     },
+     {
+      "track": 18,
+      "md5": "02f36c2a7e7330f3c02ff3e017bfa626",
+      "size": 10748640
+     },
+     {
+      "track": 19,
+      "md5": "473390ba0b51d47f82474a61f1c3d425",
+      "size": 15160992
+     },
+     {
+      "track": 20,
+      "md5": "fdfe001b96b38b285e1bf283146d65b0",
+      "size": 11976384
+     },
+     {
+      "track": 21,
+      "md5": "2f0a34907f71b2adec58ad53e4865ed7",
+      "size": 18169200
+     },
+     {
+      "track": 22,
+      "md5": "5d35ebde64695a94ad3c84fe905f4071",
+      "size": 16386384
+     },
+     {
+      "track": 23,
+      "md5": "300fd7586be11f2966ec41d178b7e1d3",
+      "size": 17839920
+     },
+     {
+      "track": 24,
+      "md5": "c7be306172c6afc57ca1fb18e107e90a",
+      "size": 21040992
+     },
+     {
+      "track": 25,
+      "md5": "baaf99b86129c3315410227001e81989",
+      "size": 13700400
+     },
+     {
+      "track": 26,
+      "md5": "51e6481500ace361d87d81706fabd958",
+      "size": 25189920
+     },
+     {
+      "track": 27,
+      "md5": "af32545a24eff11c9b47f952c7c7185b",
+      "size": 24164448
+     },
+     {
+      "track": 28,
+      "md5": "50b7e11a3c53afa95405750d9f601a69",
+      "size": 22101744
+     },
+     {
+      "track": 29,
+      "md5": "c3e4a8a12f9a09871a93a62ea528d225",
+      "size": 16066512
+     },
+     {
+      "track": 30,
+      "md5": "ec66cd4475e8b0ec03f1f359e5907dbf",
+      "size": 23160144
+     },
+     {
+      "track": 31,
+      "md5": "a2bb33ce6e41a82ef63f2e6576f4c162",
+      "size": 23216592
+     },
+     {
+      "track": 32,
+      "md5": "654db69e25c1abf7426275e2b2d06539",
+      "size": 16238208
+     },
+     {
+      "track": 33,
+      "md5": "cd89abd7a097563a62658d29bbf0279f",
+      "size": 23679936
+     },
+     {
+      "track": 34,
+      "md5": "4df3302e5a9304aa507357d93a7c7af8",
+      "size": 18707808
+     },
+     {
+      "track": 35,
+      "md5": "7d6bda25d96edaa1f76afecea062a426",
+      "size": 18070416
+     },
+     {
+      "track": 36,
+      "md5": "c73a319fc2ad6f9d4f52205427440f64",
+      "size": 6091680
+     },
+     {
+      "track": 37,
+      "md5": "23b63d40c3bf7f6ee95a40de5248baa1",
+      "size": 7879200
+     },
+     {
+      "track": 38,
+      "md5": "4c0b1e0f7b368607428dc3355b15eb53",
+      "size": 4381776
+     },
+     {
+      "track": 39,
+      "md5": "2f887149b8b83ca4b676a8abb7bfa1dc",
+      "size": 6860784
+     },
+     {
+      "track": 40,
+      "md5": "d0dfc472f934a740314f28f0507b6e40",
+      "size": 19192320
+     },
+     {
+      "track": 41,
+      "md5": "8aaa924f45d520ec683f5beede80e66f",
+      "size": 5750640
+     },
+     {
+      "track": 42,
+      "md5": "d3b936aa821e4f7745436c0bdebfd56e",
+      "size": 4668720
+     },
+     {
+      "track": 43,
+      "md5": "513f6023ac17b68e75709dd6374303cb",
+      "size": 5821200
+     },
+     {
+      "track": 44,
+      "md5": "a5c0953ef810863f1f583018a0904a14",
+      "size": 5080320
+     },
+     {
+      "track": 45,
+      "md5": "b6bdb1aa49d9e961c417e415fb23d4ae",
+      "size": 6091680
+     },
+     {
+      "track": 46,
+      "md5": "bd158315522e3c315a2699eb90f1f12e",
+      "size": 4280640
+     },
+     {
+      "track": 47,
+      "md5": "ae8332bc4b3638c125599cc146688fbe",
+      "size": 5538960
+     },
+     {
+      "track": 48,
+      "md5": "fd5d1ba8c5fda49833442e75e2cdba16",
+      "size": 7869792
+     },
+     {
+      "track": 49,
+      "md5": "55cc8e44aad16688297c9ff1a3cc1380",
+      "size": 15685488
+     },
+     {
+      "track": 50,
+      "md5": "cc17277460b3b2c2f95111075641482a",
+      "size": 15692544
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "3fbf77e90ba17f5f2e9274673ab6fec6",
+    "bps": "patches/SBSFA.bps",
+    "bps_sha256": "439a177d186554115f0e31d69d776fe362559326efec4e262f860060c789bfd5"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
+  },
+  {
    "disc": "SBTANK",
    "title": "DEATH TANK ZWEI",
    "display_name": "Death Tank Zwei (Aether)",
