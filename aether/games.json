@@ -3555,13 +3555,13 @@
     ]
    },
    "target": {
-    "track01_md5": "b2d879e46c9293d12379ca1faf140347",
+    "track01_md5": "31933b74bb52db973bfff646efc4b254",
     "bps": "patches/SBWC2.bps",
-    "bps_sha256": "25633d903b6ef9d7e1707422835fa9f13505dcbbf8927319663507fca4b60735"
+    "bps_sha256": "1ebffd019612c805c7ca6e81cb9fa5ba40cd4f03a2f09ffa8e0d5c97e9026431"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "Rebuilt for the single switchboard image"
+   "version": "v0.3",
+   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
   },
   {
    "disc": "SBWH4",
