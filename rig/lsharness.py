@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """One console's lockstep session in Beetle, in process, for the 2-byte-pad hooks (Guardian Heroes, Fighters Megamix,
 Die Hard Arcade, Death Tank Zwei, Winter Heat, Batsugun, Battle Garegga, Guardian Force, DoDonPachi,
-Fighting Vipers, Virtua Fighter 2):
+Fighting Vipers, Virtua Fighter 2, Cotton Boomerang):
 a --plain disc built with the HARNESS=1 hook (a RAM mailbox at 0x06002800 in place of the UART), the helper's own host
 relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); the other
 seats are bots (Death Tank: --seats, 2-7).
 
-  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|bats|bgg|gf|ddp|fv|vf2 PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
+  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|bats|bgg|gf|ddp|fv|vf2|cb PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
                                                                   [--window 2] [--rare] [--save FILE]
 
 --jitter: the fraction of fields the Saturn is sent nothing; --window: the helper's queue for it (a small one makes it
@@ -52,6 +52,8 @@ GAMES = {
     "fv": dict(dir="fighting-vipers", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkfv.py", save=0x002FC000),
     "vf2": dict(dir="virtua-fighter-2", hook_base=0x06002E40, mailbox=0x06003FF8, boot=(), mk="mkvf2.py",
                 save=0x002FC000),
+    "cb": dict(dir="cotton-boomerang", hook_base=0x0604F750, mailbox=0x06003FF8, boot=(), mk="mkcb.py",
+               save=0x002FC000),      # hook_base: appended to A00.BIN
 }
 
 
@@ -345,8 +347,45 @@ def ddp_bot(frame, seat=1):
     return ddp_bits(frame, seat)
 
 
+CB_GO = 1600
+
+
+def cb_bits(run, seat):
+    """Cotton Boomerang, both seats by run (2-byte pad): seat 1 presses Start at the title and on GAME START and picks
+    three characters with A; seat 2 joins in play with Start and picks its three. Then each witch moves its own way and
+    holds A (shot) in bursts, now and then B; every 1200 runs each seat presses Start twice (a pause and its end in
+    play, a continue or a new pick after a game over). The menu timings are not calibrated."""
+    if run < CB_GO:
+        if not seat and (run in range(100, 104) or run in range(400, 404) or run in range(500, 504)):
+            return 0x0800
+        if not seat and (run in range(640, 644) or run in range(700, 704) or run in range(760, 764)):
+            return 0x0400
+        if seat and run in range(1300, 1304):
+            return 0x0800
+        if seat and (run in range(1400, 1404) or run in range(1460, 1464) or run in range(1520, 1524)):
+            return 0x0400
+        if run < 900 or seat:
+            return 0
+    k = (run + 600 * seat) % 1200
+    if k in range(0, 4) or k in range(60, 64):
+        return 0x0800
+    d = (0x1000, 0x8000, 0, 0x2000, 0x4000, 0)[((run + 97 * seat) // (20 + 7 * seat)) % 6]
+    fire = 0x0400 if ((run + 31 * seat) // 90) & 1 else 0
+    return d | fire | (0x0100 if (run + 50 * seat) % 500 < 2 else 0)
+
+
+def cb_local(run):
+    v = cb_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def cb_bot(frame, seat=1):
+    return cb_bits(frame, seat)
+
+
 SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "rsg": (rsg_local, rsg_bot),
-           "bats": (bats_local, bats_bot), "bgg": (bgg_local, bgg_bot), "gf": (gf_local, gf_bot), "ddp": (ddp_local, ddp_bot)}
+           "bats": (bats_local, bats_bot), "bgg": (bgg_local, bgg_bot), "gf": (gf_local, gf_bot),
+           "ddp": (ddp_local, ddp_bot), "cb": (cb_local, cb_bot)}
 SCRIPTED_ONLY = {"gh": (gh_local, gh_bot)}     # only with --scripted: the game's other runs keep the default walk
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
@@ -396,9 +435,16 @@ GF_NOISE = ((0x0604AEA8, 0x0604AEB8), (0x060498E8, 0x060498EC), (0x06058580, 0x0
 # console's own timing: GFS's work area (GFS_Init's r5 at 0x0601F5F6, 24 files).
 DDP_LOGIC = ((0x06015000, 0x06019000), (0x060AAC10, 0x060C3D8C))
 DDP_NOISE = ((0x060B9670, 0x060BB000),)
+# Cotton Boomerang: A00.BIN's data and bss (the game block 0x0604E770 among them), the overlay and its bss. CB_NOISE is
+# each console's own timing: the vblank's late-frame flag, the sound driver's tables, the CD and GFS libraries' state
+# and work, the vblank and late-frame counts, the VDP2 scroll parameters the vblank computes when a frame runs late.
+CB_LOGIC = ((0x06040000, 0x0604F750), (0x0605A000, 0x060C0000))
+CB_NOISE = ((0x06043534, 0x06043536), (0x06044790, 0x06044C00), (0x06046E68, 0x06046EC4), (0x06046EF0, 0x06046EF8),
+            (0x06047150, 0x06047170), (0x0604F600, 0x0604F750))
 LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE), "gh": (GH_LOGIC, ()),
          "rsg": (RSG_LOGIC, RSG_NOISE), "bats": (BATS_LOGIC, BATS_NOISE), "bgg": (BGG_LOGIC, BGG_NOISE),
-         "gf": (GF_LOGIC, GF_NOISE), "ddp": (DDP_LOGIC, DDP_NOISE)}
+         "gf": (GF_LOGIC, GF_NOISE), "ddp": (DDP_LOGIC, DDP_NOISE),
+         "cb": (CB_LOGIC, CB_NOISE)}
 HELD_FIX = {"rsg": rsg_lives}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
