@@ -27,6 +27,7 @@ real hardware.
 | Make the online discs from your own images | [docs/patch-your-own.md](docs/patch-your-own.md) |
 | Do any of this on Windows | [docs/windows.md](docs/windows.md) |
 | Build from source | [docs/building.md](docs/building.md) |
+| Make a release (add a game, naming, saves, the build pipeline) | [docs/release.md](docs/release.md) |
 | Add online play to your own Satiator menu | [docs/integrating-a-menu.md](docs/integrating-a-menu.md) |
 | Fix a problem | [docs/troubleshooting.md](docs/troubleshooting.md) |
 | Check licences and where files came from | [docs/licences.md](docs/licences.md) |
