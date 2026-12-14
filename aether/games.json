@@ -2107,13 +2107,13 @@
     ]
    },
    "target": {
-    "track01_md5": "b6cdf9a579a5bd195937124d867188d8",
+    "track01_md5": "1b85f807f58124093d37df4881156704",
     "bps": "patches/SBOASIS.bps",
-    "bps_sha256": "a59ceaba42d1c51f46d80dc96277a5c52d39ed5dcf4ebca9585471e1a8d25f5e"
+    "bps_sha256": "4aa43609a6aca45b04116b80a3f893382d8aea2a0c824af504f58416ef550f71"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
+   "version": "v0.3",
+   "changes": "Clone spawns whenever his slot is empty"
   },
   {
    "disc": "SBPB3",
