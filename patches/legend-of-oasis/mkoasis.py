@@ -335,7 +335,7 @@ def main():
     gd = find(check, *croot, GAME_DIR)
     assert next(r for r in records(check, gd[2], gd[3]) if r[1] not in (".", ".."))[1] == "0TH2.BIN"
     for d in (croot, gd[2:4]):
-        assert check.extent(*find(check, *d, "0TH2.BIN")[2:4]) == krnl, "verify failed (0TH2.BIN)"
+        assert check.extent(*find(check, *d, "0TH2.BIN")[2:4]) == krnl + text2, "verify failed (0TH2.BIN)"
         assert check.extent(*find(check, *d, "TH2.LOW")[2:4]) == low, "verify failed (TH2.LOW)"
     assert check.extent(*find(check, *croot, IP_NAME)[2:4]) == ip, "verify failed (OASIP.BIN)"
     print("OASIP.BIN    hook %d bytes at %08X (to %08X), mailbox %08X, AIP jmp %08X -> %08X" % (
