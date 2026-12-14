@@ -108,6 +108,7 @@ int hook_getper(unsigned char **recs, unsigned char **ports)
     in_step = 1;
     ls_vbl_chain(LS_VEC_VBLANK_IN);
     S.local = fps_local(*ports, *recs);
+    ls_leave_watch((S.local & LS_LEAVE) == LS_LEAVE);
     sr = ls_mask_irq();
     ls_next();
     ls_unmask_irq(sr);

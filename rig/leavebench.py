@@ -4,7 +4,7 @@ the bot seat (counted as a console, so a SYNC wait needs its answer), watched wo
 A+B+C+Start held for a leave.
 
   RIG=<kit> $RIG/.venv/bin/python leavebench.py GAME PLAIN.cue OUT [--fields N] [--press FIELD:PAD[:N]]...
-        [--bot RUN:PAD[:N]]... [--bot-sync] [--watch ADDR:SIZE]... [--leave-at FIELD] [--shots N]
+        [--bot RUN:PAD[:N]]... [--bot-sync] [--watch ADDR:SIZE]... [--leave-at FIELD | --leave-after-arm N] [--shots N]
 
 PAD is a hex 2-byte pad (R L D U St A C B | R X Y Z L 0 0 0; 0800 Start, 0400 A); N fields or runs (default 4).
 --bot-sync: the bot answers SYNC whenever this console sent SYNC (a movie's end). --leave-at: this console holds
@@ -46,6 +46,7 @@ def main():
     ap.add_argument("--bot-sync", action="store_true")
     ap.add_argument("--watch", action="append", default=[])
     ap.add_argument("--leave-at", type=int)
+    ap.add_argument("--leave-after-arm", type=int, help="... or this many fields after the session armed")
     ap.add_argument("--shots", type=int, default=600)
     a = ap.parse_args()
 
@@ -64,6 +65,8 @@ def main():
     f = 0
     while f < a.fields:
         st = h.state()
+        if a.leave_after_arm is not None and a.leave_at is None and h.armed:
+            a.leave_at = f + a.leave_after_arm
         key = (st["armed"],) + tuple(h.s.peek(ad, n).hex() for ad, n in watch)
         if key != last:
             last = key
@@ -71,6 +74,9 @@ def main():
         if f and a.shots and f % a.shots == 0:
             h.s.shot("f%06d.png" % f)
         v = at(press, f)
+        boot = h.g["boot"]
+        if not h.armed and boot and f % 120 < 4:          # each console's own boot, as lsharness.py presses it
+            v = L.PAD_BITS[boot[(f // 120) % len(boot)]]
         if a.leave_at is not None and a.leave_at <= f:
             if leave_from is None:
                 leave_from = f

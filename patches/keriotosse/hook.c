@@ -157,9 +157,13 @@ static u16 local_pad(void)
    except ls_wait, during which this does no UART work. */
 u32 ker_vbl_core(void)
 {
+    u16 v;
+
     if (!k4_active)
         return 0;
-    k4_acc = (u16)k4_field(&k4_leave, k4_acc, local_pad());
+    v = local_pad();
+    ls_leave_watch((v & LS_LEAVE) == LS_LEAVE);
+    k4_acc = (u16)k4_field(&k4_leave, k4_acc, v);
     if (k4_in_wait)
         return 0;
     ls_rx();                        /* the 16-byte FIFO, once a field (the helper's pacing assumes it) */

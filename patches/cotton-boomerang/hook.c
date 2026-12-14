@@ -121,6 +121,7 @@ void hook_step(void)
     if (!S.armed)
         ls_arm();
     S.local = local_pad();
+    ls_leave_watch((S.local & LS_LEAVE) == LS_LEAVE);
     ls_next();
     for (i = 0; i < CB_SEATS; i++) {
         p = cb_game_pad(S.seats ? ls_pad_of(i) : (i ? 0 : S.local));

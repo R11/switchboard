@@ -106,6 +106,7 @@ void hook_step(void)
     while (B(CDDA_BUSY))        /* the scenes wait on it: every console sees it done one pass after it starts */
         ;
     S.local = local_pad();
+    ls_leave_watch((S.local & LS_LEAVE) == LS_LEAVE);
     ls_next();
     for (i = 0; i < SFA_SEATS; i++) {
         unsigned long b = BLOCK + 12 * i;

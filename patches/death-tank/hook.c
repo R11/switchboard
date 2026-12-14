@@ -164,6 +164,7 @@ void hook_vbo(void)
         G.vbo_held = digital(G.per_stat, G.per_data);
         G.vbo_pad |= G.vbo_held;
     }
+    ls_leave_watch((G.vbo_held & LS_LEAVE) == LS_LEAVE);
     if (!in_step)
         ls_read2();                         /* the step reads just after the vblank-in */
 }

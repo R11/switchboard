@@ -171,6 +171,7 @@ void hook_vbo_pad(long latest)
     }
     PER_GET(&G.per_data, &G.per_stat);
     G.vbo_pad = digital(G.per_stat, G.per_data);
+    ls_leave_watch((G.vbo_pad & LS_LEAVE) == LS_LEAVE);
 }
 
 /* In place of the pad read's SBL per-get: while a session's step feeds it, the bundle's two ports. */
