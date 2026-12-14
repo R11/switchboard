@@ -88,6 +88,8 @@ class Tables(unittest.TestCase):
         self.assertEqual(s[0x0604D2C8], 0x0009)                        # slSynch's bsr slRandom: nop
         self.assertEqual(bra_target(0x0604D2C8, stock[at.index(0x0604D2C8)] & 0x0FFF | 0xA000), 0x0604D3A0)  # bsr
         self.assertEqual((s[0x06037830], s[0x06037832]), (0x000B, 0x0009))    # rts; nop
+        # the draw's sts mach,r0 (each task's FRT time): mov #0,r0, as the hair/spark update skips on that time
+        self.assertEqual((s[0x06004898], stock[at.index(0x06004898)]), (0xE000, 0x000A))
         self.assertLess(at.index(0x06004346), at.index(0x06004344))   # the slot before the branch
         self.assertLess(at.index(0x06037832), at.index(0x06037830))
 
@@ -117,9 +119,10 @@ class Tables(unittest.TestCase):
     def test_lockstep_starts_from_one_state_on_every_console(self):
         body = function("hook_title_init")
         for want in ("patch(0)", "RNG_STATE = G.seed", "TBL_RNG[0] =", "TBL_RNG[1] =", "PAD_BLOCK[i] = PAD_BLOCK[12 + i] = 0",
-                     "vf2_save_data = 0", "ls_arm()"):
+                     "vf2_save_data = 0", "TASKS[i][4] = TASKS[i][5] = 0", "ls_arm()"):
             self.assertIn(want, body)
         self.assertEqual(define("TBL_RNG"), 0x06091D94)
+        self.assertEqual(define("TASKS"), 0x060A96D0)
         self.assertEqual(define("PAD_BLOCK"), 0x060AE9B0)
         pad = function("hook_pad")
         self.assertIn("RNG_NEXT();", pad)

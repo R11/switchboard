@@ -16,6 +16,7 @@
 #define BIOS_BUP_TBL  (*(unsigned long *)0x06000354)
 #define BIOS_BUP_INIT ((void (*)(long, long, long))(*(unsigned long *)0x06000358))
 #define TITLE_RUN  2
+#define TASKS      ((volatile long *const *)0x060A96D0)    /* the draw's task list, ended by a negative entry */
 
 /* The records the game's own readers see in a session: only bytes 0-5 of each port are read (id, size, data, push),
    so the bytes between the two are not ours (hook.ld puts bss after the second). */
@@ -34,7 +35,7 @@
 #include "lsnet.h"
 
 /* Code a session changes (row 0) and restores (row 1). The play-time pair is also set at boot (hook_boot). */
-#define NPATCH 6
+#define NPATCH 7
 static volatile unsigned short *const patch_at[NPATCH] = {
     (volatile unsigned short *)0x0602F18A,  /* the title's countdown to the attract movie: bf -> bra */
     (volatile unsigned short *)0x06004346,  /* the soft reset check (ABC+Start): mov #0,r0 ... */
@@ -42,10 +43,11 @@ static volatile unsigned short *const patch_at[NPATCH] = {
     (volatile unsigned short *)0x0604D2C8,  /* slSynch's call to slRandom: nop (hook_pad draws once per run) */
     (volatile unsigned short *)0x06037832,  /* the play-time vblank callback: rts; nop */
     (volatile unsigned short *)0x06037830,
+    (volatile unsigned short *)0x06004898,  /* the draw's FRT time of each task: 0 (hair and sparks skip on it) */
 };
 static const unsigned short patch_val[2][NPATCH] = {
-    { 0xA01B, 0xE000, 0xA041, 0x0009, 0x0009, 0x000B },
-    { 0x8B1B, 0x6441, 0xD406, 0xB06A, 0x6010, 0xD10B },
+    { 0xA01B, 0xE000, 0xA041, 0x0009, 0x0009, 0x000B, 0xE000 },
+    { 0x8B1B, 0x6441, 0xD406, 0xB06A, 0x6010, 0xD10B, 0x000A },
 };
 
 /* Literal pools a session points elsewhere (mkvf2.py SESSION_LITS checks the disc): slSynch's call count, the pad
@@ -214,6 +216,8 @@ void hook_title_init(void)
         for (i = 1; i < 4; i++)
             PAD_BLOCK[i] = PAD_BLOCK[12 + i] = 0;
         vf2_save_data = 0;
+        for (i = 0; (long)TASKS[i] >= 0; i++)
+            TASKS[i][4] = TASKS[i][5] = 0;
         ls_arm();
     }
     TITLE_INIT();

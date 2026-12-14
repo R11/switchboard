@@ -52,7 +52,7 @@ LITS = (                          # (literal, stock value, hook symbol), in AAAV
     0x0603F1B0))
 # What hook.c's patch() changes in a session, with the stock values it puts back (test_mkvf2 checks hook.c's tables).
 SESSION_WORDS = ((0x0602F18A, 0x8B1B), (0x06004346, 0x6441), (0x06004344, 0xD406), (0x0604D2C8, 0xB06A),
-                 (0x06037832, 0x6010), (0x06037830, 0xD10B))
+                 (0x06037832, 0x6010), (0x06037830, 0xD10B), (0x06004898, 0x000A))
 SESSION_LITS = tuple((a, 0x060FFC22) for a in (
     0x060053D8, 0x06016E7C, 0x06024E5C, 0x06027EBC, 0x0603D3A0, 0x0603D8C4, 0x0603DE30, 0x0603E0BC, 0x0603E224,
     0x0603E2F4, 0x0603E76C, 0x0603EA50, 0x0603EB14, 0x0603F13C, 0x0603FBB0, 0x0603FD20)) + (

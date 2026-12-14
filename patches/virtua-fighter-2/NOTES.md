@@ -41,7 +41,8 @@ past 200.
 - Session words: the title's countdown to the attract movie (0x0602F18A bf -> bra; hook_pad also holds the countdown
   at 1 in mode 2, since START is taken only while it is 1..0x100), the soft reset (ABC+Start, 0x06004344: bra to its
   "no reset" return 0x060043CA), slSynch's bsr to slRandom (0x0604D2C8: the loaders call slSynch until a read
-  finishes; hook_pad draws once a run instead) and the play-time callback.
+  finishes; hook_pad draws once a run instead), the play-time callback and the draw's FRT time of each task
+  (0x06004898 sts mach,r0 -> mov #0,r0; the hair/spark update 0x0602E052 skips when two tasks' times pass 0xF00).
 - One run per main-loop pass (0x0600406E): in place of its pad update 0x0603385C (literal 0x0600410C) the hook sends
   this console's port-1 pad, waits for the run's bundle and writes both ports into fake SGL records (port 1 at
   0x06002100, port 2 at +0x168; bytes 0-5 each), then calls the game's own update.
