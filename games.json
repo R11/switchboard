@@ -397,6 +397,21 @@
       "track01_md5": "1c30a51d79f95a40cbc0201792288e0c"
     },
     {
+      "disc": "SBCOTTON",
+      "match_id": "1CD04323",
+      "name": "Cotton Boomerang (Aether)",
+      "disc_title": "COTTON BOOMERANG",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Magical Night Dreams - Cotton Boomerang (Japan), Redump",
+        "track01_md5": "b84b0a35d3e4dec786862cb12e7a36bd"
+      },
+      "track01_md5": "499f901a41f856479ea99edf84d75ba2"
+    },
+    {
       "disc": "SBWC2",
       "match_id": "0B92CDD7",
       "name": "WarCraft II (Aether)",

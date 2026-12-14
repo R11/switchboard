@@ -43,6 +43,7 @@ or Japan.
 | SBTDD3 | Three Dirty Dwarves | 2-3 | Three Dirty Dwarves (USA), Redump |
 | SBFPS | Fire Pro Wrestling S | 2-6 | Fire Prowrestling S - 6Men Scramble (Japan) (2M), Redump |
 | SBOASIS | The Legend of Oasis | 2 | Legend of Oasis, The (USA), Redump |
+| SBCOTTON | Cotton Boomerang | 2 | Magical Night Dreams - Cotton Boomerang (Japan), Redump |
 
 These also need Sega's XBAND library files (see [patch-your-own.md](patch-your-own.md)); SBWC2 instead needs
 LikeAGFeld's XBAND build RC2 of its Redump image (`--rc2`, [NOTES](../patches/warcraft-ii/NOTES.md)). SBBATS
