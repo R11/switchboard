@@ -158,6 +158,9 @@ static const struct os_patch os_low[] = {
     OS_T(0x002E429Au, 0x6322, OS_K_VBL),
     OS_T(0x002E21E2u, 0x6321, OS_K_ERR),
     OS_T(0x002E231Cu, 0x6321, OS_K_ERR),
+    OS_T(0x002E448Eu, 0x6031, OS_K_SPIN),           /* the box 0x002E4312 (save screen): spins with a call */
+    OS_T(0x002E44C2u, 0x6321, OS_K_SPIN),
+    OS_T(0x002E44D2u, 0x6031, OS_K_SPIN),
 };
 static const struct os_patch os_krnl[] = {
     OS_T(0x06005D60u, 0x6231, OS_K_SPIN),
@@ -172,6 +175,8 @@ static const struct os_patch os_krnl[] = {
     OS_T(0x06006F14u, 0x6132, OS_K_VBL),
     OS_T(0x06006F3Au, 0x6122, OS_K_VBL),
     OS_T(0x06006FB6u, 0x6232, OS_K_VBL),
+    OS_T(0x06006E12u, 0x6031, OS_K_SPIN),           /* the script's page wait 0x06006DDA: its entry spin and its */
+    OS_T(0x06006EAEu, 0x6321, OS_K_SPIN),           /* exit test; both loops call 0x06014D28, never a frame */
 };
 #define OS_N_LOW  ((int)(sizeof os_low / sizeof os_low[0]))
 #define OS_N_KRNL ((int)(sizeof os_krnl / sizeof os_krnl[0]))
