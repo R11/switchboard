@@ -673,34 +673,7 @@ class NoShow(test_rooms.Rooms):
         self.hello_game(h, h.new_call(), BM, DISC)
         self.assertIsNone(c.ls.sid)
 
-    # Guardian Heroes plays its ~2 minute intro movie unless its player presses Start: its first run comes later than
-    # LS_NO_SHOW_S, so the game has its own wait (ROOM_NO_SHOW_S)
-    GH_FIRST_RUN_S = 120.0
-
-    def test_a_guardian_heroes_seat_still_in_its_intro_movie_is_waited_for(self):
-        a, b, c = ls = self.room3(game=GH)
-        self.run_runs([a, b], 20)                                       # A and B skipped the movie
-        self.advance(self.GH_FIRST_RUN_S - 1)
-        self.run_runs([a, b], 20)
-        self.assertEqual(a.ls.relay.dead, set())                        # past 90 s: still waited for
-        self.run_runs([c], 20)                                          # C's first run at ~120 s
-        self.run_runs(ls, 40)
-        self.assertEqual(a.ls.relay.dead, set())
-        rows = [row for _, row in sb.LsDownParser(3, a.ls.width).feed(bytes(self.out["A"]))]
-        self.assertGreater(len(rows), 20)
-        self.assertNotEqual({row[4:6] for row in rows}, {bytes(2)})        # C's pads play (two bytes a seat)
-
-    def test_a_guardian_heroes_seat_is_given_up_on_at_its_own_wait(self):
-        a, b, c = ls = self.room3(game=GH)
-        self.run_runs([a, b], 20)
-        with self.assertLogs(sb.log, "INFO") as logs:
-            self.advance(185 - 1)
-            self.run_runs([a, b], 20)
-        self.assertIn(2, a.ls.relay.dead)
-        self.assertTrue(any("no sign of its console in 180 s" in m for m in logs.output))
-        self.assertIn("C didn't load - playing on without them", a.rooms.news[1])
-
-    def test_another_game_is_still_given_up_on_at_ls_no_show_s(self):
+    def test_a_seat_is_given_up_on_at_ls_no_show_s(self):
         a, b, c = ls = self.room3()                                     # Bomberman
         self.run_runs([a, b], 20)
         with self.assertLogs(sb.log, "INFO") as logs:
@@ -708,19 +681,6 @@ class NoShow(test_rooms.Rooms):
             self.run_runs([a, b], 20)
         self.assertIn(2, a.ls.relay.dead)
         self.assertTrue(any("no sign of its console in 90 s" in m for m in logs.output))
-
-    def test_a_guardian_heroes_seat_after_its_boot_retry_waits_its_games_wait(self):
-        a, b, c = ls = self.room3(game=GH)
-        h = self.helper(c)
-        call = h.new_call()
-        call["hello"], h.game, h.saturn_caps = True, GH, DISC | sb.CAP_LOADS_DISCS
-        self.wait(sb.LS_BOOT_RETRY_S + 1, h)
-        sid = c.ls.sid
-        h.call_ended(call)                                              # its player resets the console
-        self.wait(self.GH_FIRST_RUN_S, h)                               # menu boot + Online + dial + the movie
-        self.assertEqual(c.ls.sid, sid)
-        self.wait(185 - self.GH_FIRST_RUN_S, h)
-        self.assertIsNone(c.ls.sid)
 
     def edge2(self, game):
         """A and B in a --sync edge room playing game; both said GO."""
@@ -755,10 +715,10 @@ class NoShow(test_rooms.Rooms):
             self.advance(0.05, dt=0.05)
         return a.ls.edge.gone(1)
 
-    def test_with_sync_edge_a_guardian_heroes_seat_never_heard_is_waited_for_its_games_wait(self):
-        self.assertFalse(self.edge_unheard(GH, self.GH_FIRST_RUN_S))
+    def test_with_sync_edge_a_seat_never_heard_is_waited_for_until_ls_no_show_s(self):
+        self.assertFalse(self.edge_unheard(BM, sb.LS_NO_SHOW_S - 5))
 
-    def test_with_sync_edge_another_games_seat_never_heard_is_dropped_after_ls_no_show_s(self):
+    def test_with_sync_edge_a_seat_never_heard_is_dropped_after_ls_no_show_s(self):
         self.assertTrue(self.edge_unheard(BM, sb.LS_NO_SHOW_S + sb.LS_LOST_S + 2))
 
     # The no-show clock runs from the last sign of life of the seat's console (its GO, a reload, any byte from it), as
@@ -895,12 +855,6 @@ class NoShow(test_rooms.Rooms):
         self.assertEqual(launcher.loads, 0)
         self.wait(sb.LS_BOOT_RETRY_S - 5, h)
         self.assertEqual(launcher.loads, 1)
-
-    def test_the_no_show_wait_by_game(self):
-        self.assertEqual(sb.game_no_show_s("GUARDIAN HEROES"), 180.0)
-        self.assertEqual(sb.game_no_show_s("", 0xE7558C56), 180.0)      # the lockstep disc by its match id
-        self.assertEqual(sb.game_no_show_s("SATURN BOMBERMAN"), sb.LS_NO_SHOW_S)
-        self.assertEqual(sb.game_no_show_s("SOME RELAY GAME"), sb.LS_NO_SHOW_S)
 
 
 class CancelledStart(test_rooms.Rooms):
