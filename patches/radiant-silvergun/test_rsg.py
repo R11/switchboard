@@ -290,7 +290,8 @@ class Source(unittest.TestCase):
         self.assertIn("save=0x002FC000", re.search(r'"rsg": dict\(.*?\),\n', (SWB / "rig/lsharness.py").read_text(), re.S).group(0))
 
     def test_the_block_fits_the_switchboard_and_the_helper(self):
-        helper = int(re.search(r"^SAVE_MAX = (\d+)", (SWB / "helper/sbhelper.py").read_text(), re.M).group(1))
+        helper = sum(int(x, 0) for x in re.search(r"^SAVE_MAX = ([0-9xA-Fa-f +]+?)\s*#", (SWB / "helper/sbhelper.py").read_text(),
+                                                  re.M).group(1).split("+"))
         main = int(re.search(r"g_save\[BUPRAW_DIR \+ (0x\w+)\]", (SWB / "main.c").read_text()).group(1), 16)
         self.assertLessEqual(36 + MAX, helper)
         self.assertLessEqual(MAX, main)
