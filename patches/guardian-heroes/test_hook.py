@@ -75,7 +75,7 @@ class Hook(unittest.TestCase):
 
     def test_a_fresh_online_save_has_every_fighter(self):
         """A console with no GUARDIAN_ON, in a session and offline: the game's fresh save (0x06004B1C, mkgh.py
-        ROSTER_FILL) has the whole versus roster, where stock it has fighters 2-6."""
+        FRESH_FILL) has the whole versus roster, where stock it has fighters 2-6."""
         d = tempfile.mkdtemp(prefix="gh-save-")
         Path(d, "bup-before.bin").write_bytes(lsharness.bup_image([]))
         st = lsharness.run("gh", self.cue, "--runs", 300, "--bup", Path(d, "bup-before.bin"),
@@ -84,6 +84,14 @@ class Hook(unittest.TestCase):
         st = lsharness.run("gh", self.cue, "--offline", 2400, "--bup", Path(d, "bup-before.bin"),
                            "--peek", "%08X:57" % ROSTER, out=tempfile.mkdtemp(prefix="gh-save-"))
         self.assertEqual(st["peek_%08x" % ROSTER], "01" * 57)
+
+    def test_a_fresh_online_save_has_every_stage_ending_and_the_option_tier(self):
+        d = tempfile.mkdtemp(prefix="gh-save-")
+        Path(d, "bup-before.bin").write_bytes(lsharness.bup_image([]))
+        st = lsharness.run("gh", self.cue, "--runs", 300, "--bup", Path(d, "bup-before.bin"),
+                           "--peek", "0601D80B:16", "--peek", "0601D81B:7", "--peek", "0601D7CE:1", out=d)
+        self.assertEqual((st["peek_0601d80b"], st["peek_0601d81b"], st["peek_0601d7ce"]),
+                         ("01" * 16, "01" * 7, "01"))
 
     def save(self, locked):
         """GUARDIAN_ON as a BupDir and data: the game's own fresh save, LOCKED's roster byte 0 if locked."""

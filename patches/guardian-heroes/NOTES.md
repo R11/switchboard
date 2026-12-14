@@ -92,9 +92,14 @@ are sent; measured 240-285 B/s down.
   them, 1 playable; the random pick at VSTART 0x06060844 walks the select grid 0x0601C182, 45 entries, and skips 0s
   unless 0x0601D6C0 is set); fresh: fighters 2-6 only; the load (0x06004F1C) refuses a roster byte outside 0-1 or a
   fighter 2-6 not 1. Credits at +0x3E8 (the published "Unl Credits" code, 0601DBA4).
+- Other unlocks in the save: versus stages 0x0601D80B (16 bytes, 0-8 used; fresh: stage 0; story stage overlays set
+  1-8; VSTART's stage select 0x06064938-0x0606497E skips a 0 unless 0x0601D6C0), endings seen 0x0601D81B (7, set by
+  ENDING.BIN, which then sets 0x0601D7CE), and 0x0601D7CE, the option tier (OPTION.BIN 0x060607F6: more rows).
 - The online disc (notes/design.md, Online saves): mkgh.py renames the save to GUARDIAN_ON (0x0601D5F0) and makes the
-  fresh save's roster loop store 1 (0x06004B60/68/6E `mov.b r4,@r5` -> `mov.b r14,@r5`): a console with no online
-  save starts with every fighter, offline and in a session; the retail save is never read or written. No hook bytes.
+  fresh save store 1 for the roster, the stages, the endings and the option tier (FRESH_FILL, `mov.b r4,@r5` ->
+  `mov.b r14,@r5`); VSTART's two stage-lock reads and OPTION's tier read are `mov #1` (UNLOCK_READS), so a save made
+  before this has every stage and the tier too. Offline and in a session; the retail save is never read or written.
+  No hook bytes.
   In a session every console plays the host's save and only the host's console writes it back (patches/common/
   lssave.h): mkgh.py points the literals for 0x06000358 and 0x06000354 in the save's Read and Write (0KRNL.BIN
   0x06009E68/74, 0x06009FD0/E4) and in BUP_CHK.BIN (+0x168/+0x178) at hook_bup_init_ptr and hook_bup_tbl. The BIOS's

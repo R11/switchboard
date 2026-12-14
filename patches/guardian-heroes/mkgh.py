@@ -63,8 +63,18 @@ BUPCHK_LITS = ((0x168, 0x06000358, "_hook_bup_init_ptr"), (0x178, 0x06000354, "_
 VBL_ADDS = (0x060041AC, 0x060042E0)             # `add #1,r3` on 0x0601D6B8 in both vblank-in handlers: the hook counts
 SAVE_NAME, RETAIL_SAVE = b"GUARDIAN_ON", b"GUARDIAN_HE"
 SAVE_NAME_AT = 0x0601D5F0                       # the save's name, for BUP_CHK.BIN's boot check and 0KRNL's Read/Write
-ROSTER_FILL = tuple((a, b"\x25\x40", b"\x25\xE0") for a in (0x06004B60, 0x06004B68, 0x06004B6E))
-                                                # the fresh save's versus roster loop: mov.b r4 (0) -> r14 (1),@r5
+FRESH_FILL = tuple((a, b"\x25\x40", b"\x25\xE0") for a in (0x06004B60, 0x06004B68, 0x06004B6E, 0x06004B88,
+                                                         0x06004B90, 0x06004BA0)) + \
+    ((0x06004B52, b"\x21\x40", b"\x21\xE0"),)
+                                                # the fresh save's roster, versus stages, endings seen and option tier:
+                                                # mov.b r4 (0) -> r14 (1)
+OVERLAY_BASE = 0x06060000
+UNLOCK_READS = {                                # (md5, [(address, stock, new)]): a lock byte read becomes mov #1
+    "VSTART.BIN": ("b07a3d3f9540287c33c222103f60e33c",          # the versus stage select's left and right steps
+                   [(0x06064946, b"\x60\xC0", b"\xE0\x01"), (0x06064970, b"\x60\xC0", b"\xE0\x01")]),
+    "OPTION.BIN": ("c6bdea38e80638ffa0e2ba793b569008",          # the option tier an ending unlocks (0x0601D7CE)
+                   [(0x060607F8, b"\x61\x30", b"\xE1\x01")]),
+}
 
 
 def dir_record(name, lba, size, is_dir, date):
@@ -161,8 +171,15 @@ def main():
             raise SystemExit("%08X is not add #1,r3" % at)
         krnl[off + 1] = 0
     onlinesave.rename(krnl, SAVE_NAME_AT - KRNL_BASE, RETAIL_SAVE, SAVE_NAME)
-    onlinesave.poke(krnl, [(a - KRNL_BASE, old, new) for a, old, new in ROSTER_FILL])
+    onlinesave.poke(krnl, [(a - KRNL_BASE, old, new) for a, old, new in FRESH_FILL])
     rewrite_file(t1, krec, bytes(krnl))
+    for name, (md5, edits) in UNLOCK_READS.items():
+        orec = next(r for r in recs if r[1] == name)
+        ovl = bytearray(t1.extent(*orec[2:4]))
+        if hashlib.md5(ovl).hexdigest() != md5:
+            raise SystemExit("%s is not the MK-81035 V1.002 one this patch was written for" % name)
+        onlinesave.poke(ovl, [(a - OVERLAY_BASE, old, new) for a, old, new in edits])
+        rewrite_file(t1, orec, bytes(ovl))
     brec = next(r for r in recs if r[1] == "BUP_CHK.BIN")
     bupchk = bytearray(t1.extent(*brec[2:4]))
     if hashlib.md5(bupchk).hexdigest() != BUPCHK_MD5:
@@ -324,8 +341,10 @@ def main():
     for off, old, name in BUPCHK_LITS:
         print("BUP_CHK.BIN  literal +%X: %08X -> %08X (%s)" % (off, old, sym[name], name[1:]))
     print("0KRNL.BIN    add #1 -> add #0 at %s" % " ".join("%08X" % x for x in VBL_ADDS))
-    print("save         %s (retail %s); the fresh save's roster all 1 at %s" % (
-        SAVE_NAME.decode(), RETAIL_SAVE.decode(), " ".join("%08X" % e[0] for e in ROSTER_FILL)))
+    print("save         %s (retail %s); the fresh save unlocked at %s" % (
+        SAVE_NAME.decode(), RETAIL_SAVE.decode(), " ".join("%08X" % e[0] for e in FRESH_FILL)))
+    for name, (_, edits) in UNLOCK_READS.items():
+        print("%-12s unlock read -> mov #1 at %s" % (name, " ".join("%08X" % e[0] for e in edits)))
     print("layout       root at %d, %d new sectors from %d, track %d -> %d sectors" % (root_new, end - last, last, old_end, end + POSTGAP))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
     print("track01      md5 %s" % hashlib.md5(t1.data).hexdigest())
