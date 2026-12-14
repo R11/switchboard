@@ -184,18 +184,21 @@ def case_leave():
 
 
 def case_spawn():
-    """The clone is brought back at a frame flag whenever its slot is empty in play: field mode 2, a game running, P1
-    alive with HP, no removal under way."""
-    return [("spawn 2 1 1 1600 0 0", "1"), ("spawn 2 1 1 1 0 0", "1"),
-            ("spawn 2 1 1 1600 1 0", "0"),          # the clone is there
-            ("spawn 3 1 1 1600 0 0", "0"),          # a menu
-            ("spawn 4 1 1 1600 0 0", "0"),          # a dialogue
-            ("spawn 1 1 1 1600 0 0", "0"),          # the title
-            ("spawn 2 0 1 1600 0 0", "0"),          # no game running
-            ("spawn 2 1 0 1600 0 0", "0"),          # P1 not in play
-            ("spawn 2 1 1 0 0 0", "0"),             # HP 0: Game Over
-            ("spawn 2 1 1 1600 0 1", "0"),          # a removal under way
-            ("spawn 2 1 1 1600 0 2", "0")]
+    """The clone is brought back at a frame flag whenever its slot is empty in play, as the Z menu's L+X (TH2.LOW
+    0x002E3484) tests only the slot: field mode 2, P1 in play, HP above 0 (not the Game Over banner). A row is a
+    measured state: spawn <mode> <0x06088B11> <P1 0x06088D30 > 0> <HP> <slot> <0x060917D5>. The byte 0x06088B11 is 0
+    in all 292 offline Mednafen states (title, house, village, fights, menus, clone present) and 0x060917D5 stays 2
+    after a removal until the next spawn clears it: neither may stop a spawn."""
+    return [("spawn 2 0 1 1600 0 0", "1"),          # the opening house at control (loopback r2 s_004, run2 cn_a)
+            ("spawn 2 0 1 1600 0 2", "1"),          # after a removal (run t_wait): the next spawn clears 2
+            ("spawn 2 1 1 1600 0 0", "1"), ("spawn 2 0 1 1 0 0", "1"),
+            ("spawn 2 0 1 1600 1 0", "0"),          # the clone is there
+            ("spawn 2 0 1 1600 1 2", "0"),          # a removal under way (run c_after2: slot still 1)
+            ("spawn 3 0 1 1600 0 0", "0"),          # a menu
+            ("spawn 4 0 1 1600 0 0", "0"),          # a dialogue (loopback r2 s_002)
+            ("spawn 1 0 0 0 0 0", "0"),             # the title (run3 t8_09)
+            ("spawn 2 0 0 1600 0 0", "0"),          # P1 not in play
+            ("spawn 2 0 1 0 0 2", "0")]             # HP 0: the Game Over banner (run3 t8_02, slot 0, 2)
 
 
 def case_srand():
@@ -438,7 +441,9 @@ class Source(unittest.TestCase):
         src = hook_src()
         self.assertEqual(src.count("SPAWN();"), 1)
         self.assertIn("SPAWN();", body(src, "static void step_commit(void)"))
-        self.assertIn("os_spawn_due(", body(src, "static void step_commit(void)"))
+        self.assertIn("os_spawn_due(MODE, P1_STATE > 0, P1_HP, CLONE_SLOT)", body(src, "static void step_commit(void)"))
+        self.assertNotIn("0x06088B11", src)         # 0 in every state measured: not an in-play flag
+        self.assertNotIn("0x060917D5", src)         # stays 2 after a removal: the slot alone says he is gone
         self.assertIn("MOVIE_SKIP = 1;", body(src, "static void step_commit(void)"))
 
     def test_trap_steps_after_a_vblank(self):
