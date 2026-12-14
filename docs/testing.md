@@ -116,7 +116,7 @@ UART a byte per character at the UART's rate (14400: 1440 B/s) with no flow cont
 seldom overruns it (emu/modemline.py). `rig/botround.py --line BPS,MS` makes each bot a console behind such a call
 (rig/hookbot.py: paced fields, the Bomberman hook's v3 wire, its FIFO read once a field); `ctl busy` is a busy player.
 `rig/bomb10.py run OUT` sets up a ten-seat Bomberman room (Satiator and MiSTer-style consoles in Beetle, bots, the real
-MiSTer) on those lines and reports each console's link, hook counts, delays and digests. `rig/realsat.py` (Satiator-menu players in Beetle; lsroom, dtbench, whbench and modebench build on it) boots the menu
+MiSTer) on those lines and reports each console's link, hook counts, delays and digests. `rig/aetherroom.py run OUT` runs two Aether consoles in Beetle on a card whose discs are only in `AetherOnlineGames/`: a room start that Aether launches, then a switch that the first game's switchboard launches itself. `rig/realsat.py` (Satiator-menu players in Beetle; lsroom, dtbench, whbench and modebench build on it) boots the menu
 test disc at `$SB_MENU_CUE`, else `out/satmenu/menutest.cue`, which `rig/satmenu.sh` builds from the satiator-menu
 checkout. More than two Beetle consoles
 in one battle fall below real time on the bench Mac (a hook waiting for a bundle polls the UART, one Python call each).

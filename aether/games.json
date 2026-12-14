@@ -169,13 +169,13 @@
     ]
    },
    "target": {
-    "track01_md5": "e7953ef4c6a6d971b4f343e7594d42c9",
+    "track01_md5": "cfbf320cd43fd342a80b45ce980bc36a",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "c19818560cc342fcb1d86acbf9e3e73aa546650202cdce9ab4ff64a3db119b32"
+    "bps_sha256": "83695b58a8328ed83545bc8d67ea39e5973cbfa00b0230b7236975abc0309101"
    },
    "hardware": "untested",
-   "version": "v0.5",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.6",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBCHO",
@@ -305,13 +305,13 @@
     ]
    },
    "target": {
-    "track01_md5": "6ce731c392680382398c8d868f385a85",
+    "track01_md5": "1c30a51d79f95a40cbc0201792288e0c",
     "bps": "patches/SBCHO.bps",
-    "bps_sha256": "ed277b6eabdc08175d2950e655637868fd410712e3edd2ea467b0a378818257b"
+    "bps_sha256": "c2a7ce9eb8056d5560aae5bff1b358f63446a07f9d31ce403f30c1bb868d7d35"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBDAY",
@@ -496,13 +496,13 @@
     ]
    },
    "target": {
-    "track01_md5": "012b940773ca5adab3b87bc74775e5a0",
+    "track01_md5": "c48e834ee69ffc2a99bf725a6292167a",
     "bps": "patches/SBDAY.bps",
-    "bps_sha256": "20e0e8828821569955302e2d3b68c8b6fffc88170608ffbd4ec2a43b1d16d73a"
+    "bps_sha256": "629ec251a0148cdf3cd99047567394f6cba335b5bfea0c195b366d1bfa6aebdb"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBDDP",
@@ -587,13 +587,13 @@
     ]
    },
    "target": {
-    "track01_md5": "2db684d535706eec5914630effec5871",
+    "track01_md5": "80dbdc87af6d5df72b3814d885e53eb8",
     "bps": "patches/SBDDP.bps",
-    "bps_sha256": "2ddecae9e6ad50aa4acecc962c064a9dcfe50a70683a1f9fd424a227fc21512f"
+    "bps_sha256": "c157c9030e38f85373a3175c0f8e19009146be51467594a3ccaeeb96edc61664"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBDEC",
@@ -668,13 +668,13 @@
     ]
    },
    "target": {
-    "track01_md5": "bf74c1fa996254a0cf2cdbf5f38e0a9c",
+    "track01_md5": "fd29e2084bc41f3e87f5d467624a9bb0",
     "bps": "patches/SBDEC.bps",
-    "bps_sha256": "7020c3c6a8544741a806eeff114cf2eafddc17c8e4096825351d2c27c37b2a3f"
+    "bps_sha256": "3fdeebc3f04bf40cf9f90233fa3deb4b0880c18524c13ac9055aab5932033aed"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBDHL",
@@ -909,13 +909,13 @@
     ]
    },
    "target": {
-    "track01_md5": "ef2b0f569eca73a4bb4543b2b57581ad",
+    "track01_md5": "9ee90eb9d98b34baebbc27dec73435b5",
     "bps": "patches/SBDHL.bps",
-    "bps_sha256": "b207ad40817221de172ca9079c53b7dffb102a5a5fa2f6755bf87909cc593968"
+    "bps_sha256": "013217657f0224f027f06b322a8f358e3b9158adb642f46913f331387a23eee5"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBFPS",
@@ -945,13 +945,13 @@
     ]
    },
    "target": {
-    "track01_md5": "230a6fee3492d8d4e03ad96c98d1c46e",
+    "track01_md5": "4f7f7a465663faf18a4100c5d16d4709",
     "bps": "patches/SBFPS.bps",
-    "bps_sha256": "bae1bfc757d4f4db43a361cb682243da721eb86f0e188f7dddc9b9a8718e92f0"
+    "bps_sha256": "1f7c3027644dd5e9acbaff32c544f230ea4e7a5a2f0ace6efb31e51b7df0a8ea"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBFV",
@@ -1056,13 +1056,13 @@
     ]
    },
    "target": {
-    "track01_md5": "86303f73fc5dd00c95c7ede11aa3739b",
+    "track01_md5": "2a26033ca9252365f9e46e3a61169ad8",
     "bps": "patches/SBFV.bps",
-    "bps_sha256": "8ebeff6b7acf5927dbb452807f918102ec091d5f41e217b9c5dad29ccbc70a07"
+    "bps_sha256": "d5878ec5b18ef78ad494f6de17ee51e1efa7a17c3cfe6143c08854ac244f91fa"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.3",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBGAREG",
@@ -1247,13 +1247,13 @@
     ]
    },
    "target": {
-    "track01_md5": "c27b36fa344c98a8ae791b47d7548e5e",
+    "track01_md5": "9af1f7957bbe7d4849a04de580cdb206",
     "bps": "patches/SBGAREG.bps",
-    "bps_sha256": "ff36e1c389872ef40842dcbd8f886a82e65a83fd8334c58067abc0a43fdcee9a"
+    "bps_sha256": "c21b1c86f719de40c11ad0574302741828462bb729736fc0f25541df37818048"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBGFORCE",
@@ -1283,13 +1283,13 @@
     ]
    },
    "target": {
-    "track01_md5": "02167c095b612493363e32fea96bdb8c",
+    "track01_md5": "91d206acbbeba024a6200a5b040be2a4",
     "bps": "patches/SBGFORCE.bps",
-    "bps_sha256": "e701df76b54483b623630dc2008b35ecac91de2fd5f6b503aae0d5d1cbaaee81"
+    "bps_sha256": "661bde4b3db29faa3f1efc9e3a41382dc06859b5b1cbd47b19b355051607eb3f"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBGH",
@@ -1429,13 +1429,13 @@
     ]
    },
    "target": {
-    "track01_md5": "f847b0bbd3914889b7351fb7a11b9d90",
+    "track01_md5": "5ca19b6953dbb80d9de6d06221b92652",
     "bps": "patches/SBGH.bps",
-    "bps_sha256": "490b4e7c19a192d444a3511df193151d9ee6685c873f8ca9ec13475f5263d640"
+    "bps_sha256": "5de4409b4ec10697d855cb1be5415db4d82161c8dd7e963d442fd3283d012ec4"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBKER4",
@@ -1835,13 +1835,13 @@
     ]
    },
    "target": {
-    "track01_md5": "8e8a4892c1525e3bc959d4f78e3953cf",
+    "track01_md5": "b416016b26013e3b3471fac59ad9a574",
     "bps": "patches/SBKER4.bps",
-    "bps_sha256": "14efcd3ccf411af95b5857f8290aa6b3c5ac5317a91a729a27950641073582ff"
+    "bps_sha256": "2fb304ced35317f10c8a09dd9a9ee45c0baddb3dfb35233afb86bcd45e165ed5"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.4",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBMEGA",
@@ -2071,13 +2071,13 @@
     ]
    },
    "target": {
-    "track01_md5": "dfe544a6d430f53c1961b31b34d38624",
+    "track01_md5": "be9cb63ad955b9f5defabe78a6f0b5a1",
     "bps": "patches/SBMEGA.bps",
-    "bps_sha256": "ca4ab21b0997925f24acaacbb6ca3967d34ea88d8aa8a56258ea7811cac7e670"
+    "bps_sha256": "2011200399c2d7cd2a83805312cf648df0729461daccaacf0780d687a83f833a"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBOASIS",
@@ -2107,13 +2107,13 @@
     ]
    },
    "target": {
-    "track01_md5": "d7deff7f80e9119a67a1ec6290dc738c",
+    "track01_md5": "b6cdf9a579a5bd195937124d867188d8",
     "bps": "patches/SBOASIS.bps",
-    "bps_sha256": "6410da3fb8eeccaefa581af5b67d6dc09a6e91fc6c62bc8face10dd303f35efb"
+    "bps_sha256": "a59ceaba42d1c51f46d80dc96277a5c52d39ed5dcf4ebca9585471e1a8d25f5e"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBPB3",
@@ -2213,13 +2213,13 @@
     ]
    },
    "target": {
-    "track01_md5": "888f22b8a93f3ec1b87147a15f8eae1f",
+    "track01_md5": "2656be33e1348ab674f4f1854b6a504e",
     "bps": "patches/SBPB3.bps",
-    "bps_sha256": "efea7f768eb3954697ac6d1efd976ea2a758dece8f20b25d7b938127639a2d92"
+    "bps_sha256": "b84ecafa67482bb0b9afba412fece3eaed6aeb37b4e50401b7cdd4928eb243ad"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBPUYO",
@@ -2249,13 +2249,13 @@
     ]
    },
    "target": {
-    "track01_md5": "7545339d464697fae5ef74a6af069403",
+    "track01_md5": "bb62c4fb7b9ef903d138adaaae813d14",
     "bps": "patches/SBPUYO.bps",
-    "bps_sha256": "0ab069f76b13bc47af4ebd75241bd7427a3fc25d4c0ee9a8bf13669c50c95bdb"
+    "bps_sha256": "f6d5672d73d99ca407f38b985f18453372b12746f0fd191a8538fc36ce91737e"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBRALJ",
@@ -2360,13 +2360,13 @@
     ]
    },
    "target": {
-    "track01_md5": "a7c44b3e5f35c6d82f03109eae16f842",
+    "track01_md5": "b4fab5409ebeb0f3a97e243aeb8825c3",
     "bps": "patches/SBRALJ.bps",
-    "bps_sha256": "44dbaca68a7c93d44d432bcd336d6116f03ebd0efd7701ff70d44faf4f1912b2"
+    "bps_sha256": "d2cce1c491c7c51193d8d5e70c258c8dd40d2a6b2bb6f9ce259e0e206b5fa140"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBRSG",
@@ -2481,13 +2481,13 @@
     ]
    },
    "target": {
-    "track01_md5": "463be0af412b78bd65e07dcade38a074",
+    "track01_md5": "b1ea333b4981488f9b7d76e5a23794fb",
     "bps": "patches/SBRSG.bps",
-    "bps_sha256": "f1e98782e35870855f1eda2ce72b140382a0e15ace4136ba6512a9c49c643a4d"
+    "bps_sha256": "59f0fdea3b2a6c9a22ca7d91c71b1ed07a439e4286f4123679898a545bbddd18"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.3",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBTANK",
@@ -2622,13 +2622,13 @@
     ]
    },
    "target": {
-    "track01_md5": "ebeae0680d6dd984069a64ef872b7e17",
+    "track01_md5": "3e5cbc152dadd61f045259d4f7e1065f",
     "bps": "patches/SBTANK.bps",
-    "bps_sha256": "685365557907be46d518ed59ce61806ba21621bf9c4e36aa7e7d8f1ae6359215"
+    "bps_sha256": "e47296194c07fe6561c1051da86a993719fde436b27aaff2e520ab3b9597433e"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBTDD3",
@@ -2693,13 +2693,13 @@
     ]
    },
    "target": {
-    "track01_md5": "03a8db7981330013f24abdb443ac502e",
+    "track01_md5": "6e4aa80dac9b9d635fe35d6b29739518",
     "bps": "patches/SBTDD3.bps",
-    "bps_sha256": "350061ae865545c9f58f31732c6f47c84c8d250f8f6276d3487650b49fec3e47"
+    "bps_sha256": "a005750c76fa0e86f8403c5e64276fafe0957bea6a4453b23c2f709dd807ed15"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBTUSK",
@@ -2729,13 +2729,13 @@
     ]
    },
    "target": {
-    "track01_md5": "daf2918bf2dbbeb994249dc446cd1a36",
+    "track01_md5": "1860fa130ac184cb25ee5185ff62b5c9",
     "bps": "patches/SBTUSK.bps",
-    "bps_sha256": "85c7758ed20fe88d0773cefd206713eb019e1f9d0d2b24c7030942e3c9b953a6"
+    "bps_sha256": "26ddc92b781639677446ccc9ad980f94043946123a3e911bd7be4ec927e08342"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBVF2",
@@ -2925,13 +2925,13 @@
     ]
    },
    "target": {
-    "track01_md5": "cca1cf3417bccd291b09f7ac47e9a68d",
+    "track01_md5": "f2e50a6c8fdabf070e70f5d270edd676",
     "bps": "patches/SBVF2.bps",
-    "bps_sha256": "406a6fc9ea2608aacf864d6ec697a51685a37f72dc4a67069ce943f23dc8217e"
+    "bps_sha256": "1c0281a89a5847f33d1bd5e17084c1b3a00d8bac474b84e7336d52b334d82360"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBVFR",
@@ -3046,13 +3046,13 @@
     ]
    },
    "target": {
-    "track01_md5": "a56700cc29cc8b64036192951dccb522",
+    "track01_md5": "db2be8e3cf655e7faa3c745f1eab0461",
     "bps": "patches/SBVFR.bps",
-    "bps_sha256": "a751b96e660a7760d9746e73ae54798217473012718652ec01146f42147b934e"
+    "bps_sha256": "b06e2a3c8134b8b5d5eb386f7b98a03f30239470838824b87e2f68bd4b4ca4e1"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBVON",
@@ -3207,13 +3207,13 @@
     ]
    },
    "target": {
-    "track01_md5": "a0390840126ed5327552f1700dabc28d",
+    "track01_md5": "49e26724a41546fae54a50a699913f2c",
     "bps": "patches/SBVON.bps",
-    "bps_sha256": "558743af1268cef996942568ecc1d0c8ad535e7e6f4930dd62458e10c5ef9079"
+    "bps_sha256": "51e9be93fe81c8dec45d9f4d7b2a9ae997e90f0f40d5503d9b9c5ac18c5aed75"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBWC2",
@@ -3424,13 +3424,13 @@
     ]
    },
    "target": {
-    "track01_md5": "bf831d7eb37ea1ac47bd459dc1b67cf9",
+    "track01_md5": "4e09e2229541524ca5167d61ec95fb30",
     "bps": "patches/SBWH4.bps",
-    "bps_sha256": "67972d0ecce6730c4aba6e69b24e1eafc7acb18ad2e094f43d02af8e37a92587"
+    "bps_sha256": "ed09c768b6566a4400275437bfdf1d82afae6fdfa4b75c05b452a106584a221c"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   },
   {
    "disc": "SBWWS",
@@ -3480,13 +3480,13 @@
     ]
    },
    "target": {
-    "track01_md5": "37870cc75e64a4a2758e1240751f4750",
+    "track01_md5": "466d8b2eb7921a89193edcb099b856dd",
     "bps": "patches/SBWWS.bps",
-    "bps_sha256": "bfb0ee745dafc418dcd8f4c27abaca722265d0b42a9bfb6ba42c55411c9d1901"
+    "bps_sha256": "29657c6bf34de929f843ae9bb3201d3625f1d47ee4bae9860b65df2afc29dfcd"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
+   "version": "v0.5",
+   "changes": "One build of every disc: the switchboard finds the games in AetherOnlineGames"
   }
  ]
 }
