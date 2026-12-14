@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 import test_oasis as t  # noqa: E402
 
 L = "oasis_logic.h"
-SPAWN = "return mode == 2 && ingame && p1 && hp && !slot && !removing;"
+SPAWN = "return mode == 2 && p1 && hp && !slot;"
 SYSW = "return own && os_name_is(name, os_sys_name) ? OS_BUP_HOSTWRITE : OS_BUP_DROP;"
 # (the case it must fail, file, old text, new text)
 MUTATIONS = [
@@ -29,10 +29,12 @@ MUTATIONS = [
     ("seatmap", L, "tab[0] = OS_NONE;", "tab[0] = 0;"),
     ("steppad", L, "if (!*leave && (p & OS_LEAVE) == OS_LEAVE)", "if (0)"),
     ("leave", L, "if ((pad & OS_LEAVE) == OS_LEAVE)\n        *leave = 1;", "if (pad & OS_LEAVE)\n        *leave = 1;"),
-    ("spawn", L, SPAWN, "return mode == 2 && ingame && p1 && hp && !removing;"),
-    ("spawn", L, SPAWN, "return ingame && p1 && hp && !slot && !removing;"),
-    ("spawn", L, SPAWN, "return mode == 2 && ingame && p1 && !slot && !removing;"),
-    ("spawn", L, SPAWN, "return mode == 2 && ingame && p1 && hp && !slot;"),
+    ("spawn", L, SPAWN, "return mode == 2 && p1 && hp;"),
+    ("spawn", L, SPAWN, "return p1 && hp && !slot;"),
+    ("spawn", L, SPAWN, "return mode == 2 && p1 && !slot;"),
+    ("spawn", L, SPAWN, "return mode == 2 && hp && !slot;"),
+    ("spawn", "host_test.c", "os_spawn_due(a[0], a[2], a[3], a[4])", "os_spawn_due(a[0], a[2] && a[1], a[3], a[4])"),
+    ("spawn", "host_test.c", "os_spawn_due(a[0], a[2], a[3], a[4])", "os_spawn_due(a[0], a[2], a[3], a[4] || a[5])"),
     ("srand", L, "return session ? sseed : stock;", "return stock;"),
     ("srand", L, "return session ? sseed : stock;", "return sseed;"),
     ("movie", L, "#define OS_MOVIE_CB  0x002EA0E8u", "#define OS_MOVIE_CB  0x002E8914u"),
@@ -72,7 +74,9 @@ SOURCE_MUTATIONS = [
     ("test_seed_from_the_session", "    if (S.seats)\n        go_online_low();\n", ""),
     ("test_commit_step_only_at_a_frame_flag", "S.seats && FRAME_FLAG > 0", "S.seats"),
     ("test_spawn_only_in_the_commit_step",
-     "    if (os_spawn_due(MODE, INGAME, P1_STATE > 0, P1_HP, CLONE_SLOT, REMOVING))\n        SPAWN();\n", ""),
+     "    if (os_spawn_due(MODE, P1_STATE > 0, P1_HP, CLONE_SLOT))\n        SPAWN();\n", ""),
+    ("test_spawn_only_in_the_commit_step", "#define P1_HP      W(0x06088DA2)",
+     "#define INGAME     B(0x06088B11)\n#define P1_HP      W(0x06088DA2)"),
     ("test_spawn_only_in_the_commit_step", "    if (os_movie(VBL_CB))\n        MOVIE_SKIP = 1;\n", ""),
     ("test_trap_steps_after_a_vblank", "    v = VBLANKS;\n    while (VBLANKS == v)\n        ;\n", ""),
     ("test_trap_steps_after_a_vblank", "    if (p->kind == OS_K_ERR)\n        ls_sysres();",

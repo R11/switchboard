@@ -171,7 +171,7 @@ int main(void)
             printf("\n");
         } else if (!strcmp(cmd, "spawn")) {
             sscanf(line, "%*s %u %u %u %u %u %u", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]);
-            printf("%u\n", (unsigned)os_spawn_due(a[0], a[1], a[2], a[3], a[4], a[5]));
+            printf("%u\n", (unsigned)os_spawn_due(a[0], a[2], a[3], a[4]));   /* a[1] 0x06088B11, a[5] 0x060917D5 */
         } else if (!strcmp(cmd, "srand")) {
             sscanf(line, "%*s %u %x %x", &a[0], &a[1], &a[2]);
             printf("%08x\n", (unsigned)os_srand_seed(a[0], a[1], a[2]));

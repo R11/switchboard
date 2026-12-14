@@ -14,7 +14,10 @@ The game has a hidden co-op: in play, Z opens the menu and L+X there spawns a se
 removes him (community-documented; the check is TH2.LOW 0x002E3474: P1 holds exactly L+X with one of them new). Online
 seat 1 is P1 (Leon, the host) and seat 2 the clone. The clone is permanent: the toggle is blocked (0x002E347C `bf` ->
 `bra`, online only) and the hook spawns him (0x06009BAC, the toggle's own call) whenever his slot (0x06088E44) is
-empty in play. Measured in Mednafen before the build: one HP bar for both (the clone's 0x06088EB6 is a copy of P1's
+empty in play: at a committed field frame (mode 0x0609653F = 2) with P1 in play (0x06088D30 > 0) and HP above 0. The
+toggle itself tests only the slot (0x002E3484). Neither 0x06088B11 (0 in all 292 offline Mednafen states, the clone
+present in 228) nor 0x060917D5 (left at 2 after a removal until the next spawn clears it) is a term: the first build
+tested both and never spawned him (loopback, 230 s). Measured in Mednafen before the build: one HP bar for both (the clone's 0x06088EB6 is a copy of P1's
 0x06088DA2), a Game Over removes the clone and soft-resets to the title, only P1 talks, saves and opens menus, the
 camera follows P1, a save never holds the clone.
 
@@ -45,10 +48,10 @@ boots every region (JTUBKAEL, as mkker4.py's).
 
 ## The hook
 
-OASIP.BIN tail 0x06003000-0x06003FDC (4060 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
-0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 0cafb0375dab3f33627ec837e8c63c58, match id **E4225CD8**
+OASIP.BIN tail 0x06003000-0x06003FC4 (4036 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
+0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 1146601f56eb48c1cec4ca9725a59b24, match id **E4225CD8**
 (pinned by mkonline.py) and, with a switchboard.bin built on main 6008eb4 (a34aa92e65feba659ee35080c252084a), Track 01
-md5 01f8a257b4ff557e22ece7473a9695bc. Both md5s move with any hook or switchboard build.
+md5 47bcd64db85395f4a1f86944240f5541. Both md5s move with any hook or switchboard build.
 
 
 - **Boot** (IP+0xEE8, the AIP's jmp to 0TH2.BIN): zeroes its bss, takes START's seed and the session seed. In a session
@@ -101,7 +104,7 @@ Delay: the room's (not measured).
   save routes, the boot's zero ranges, the check word; source rules (offline untouched, seed, frame-flag step, spawn
   only there, the trap's vblank then step, records through the game's step, this console's pad only, lsnet knobs);
   every table word against the retail files (stock value, a poll loop); the built disc.
-- `prove_fail.py`: 54 mutations, 0 survived.
+- `prove_fail.py`: 57 mutations, 0 survived.
 - The call-through census (`Retail.test_every_call_poll_steps`): every loop in 0TH2.BIN and TH2.LOW (a backward
   branch, at most 256 bytes) that reads a pad record and calls out, with no frame flag in it, has a trap in it or is
   one of 5 recorded non-waits (the boot's top loop, the field's frame loop, a timer, a vblank flag, the movie). On the
@@ -117,6 +120,12 @@ Delay: the room's (not measured).
   console's pads, no line) and the rig's driver (Start every 20 s, A, the d-pad) stopped at run 1628 in the status
   menu (16 states over 170 s at 0x002E2756-0x002E275C or its callee); with the step it ran to run 11790 in 230 s,
   in and out of the menu.
+- The spawn rule (`spawn` rows are measured states): the loopback build stopped never spawning the clone (0x06088B11
+  read 0 for all 230 s). With the rule above, Mednafen with the loopback build: he spawns at the first committed field
+  frame after NEW GAME (in the house, before the elder's opening speech), goes out of the house door with P1 and
+  through a debug-teleport room change; a forced removal (0x060917D5 = 1) is followed by a spawn within 2 s; a Game
+  Over (HP 0 from a gargoyle's hit) leaves him gone through the banner, and after the title and NEW GAME he is back.
+  The --plain disc with this hook offline: no clone until Z then L+X.
 - Mednafen 1.32.1 (ss.cart none, per-run override config): the --plain disc boots to the title, NEW GAME, the opening
   dialogue, the house; Z then L+X spawns the clone and pad 2 moves him (offline untouched: no trap, no vector, stock
   words). The release disc boots the LOADER into the switchboard ("No helper answered").
