@@ -58,6 +58,8 @@ GAMES = {
                 save=0x002FC000, mb=0x06057600, late_arm=True),     # late_arm: it arms at the intro, after the
                 # game's BUP library has taken the mailbox's RAM
     "cho": dict(dir="cho-aniki", hook_base=0x06003200, mailbox=0x06003FF8, boot=(), mk="mkcho.py"),
+    "oasis": dict(dir="legend-of-oasis", hook_base=0x06003000, mailbox=0x06003FF8, boot=(), mk="mkoasis.py",
+                  save=0x002FF000),
 }
 
 

@@ -48,8 +48,10 @@ boots every region (JTUBKAEL, as mkker4.py's).
 
 ## The hook
 
-OASIP.BIN tail 0x06003000-0x06003FC4 (4036 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
-0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 1146601f56eb48c1cec4ca9725a59b24, match id **E4225CD8**
+OASIP.BIN tail 0x06003000- (4060 of 4088 bytes), bss 0x060023E8- (216 of 280), the shared save 0x06002100-0x060023E3,
+the mailbox 0x06003FF8. .text2 (the movie's steps and the BUP routing, 528 bytes) runs at 0x06002500, in the IP's dead
+security code: mkoasis.py appends it to 0TH2.BIN (0x82C00 bytes; its last sector has 1 KB spare) and hook_boot copies
+it there, then zeroes the copy's source above 0TH2.BIN. hook.bin md5 1146601f56eb48c1cec4ca9725a59b24, match id **E4225CD8**
 (pinned by mkonline.py) and, with a switchboard.bin built on main 6008eb4 (a34aa92e65feba659ee35080c252084a), Track 01
 md5 47bcd64db85395f4a1f86944240f5541. Both md5s move with any hook or switchboard build.
 
@@ -63,8 +65,7 @@ md5 47bcd64db85395f4a1f86944240f5541. Both md5s move with any hook or switchboar
   pad step 0x06004CF8 from a table the hook fills (seat k = entry k, active-low SMPC bytes, A+B+C+Start never all
   four), so presses, histories and hold counts are the game's. Two kinds of step:
   - at the vblank-in that commits a finished frame (the frame flag 0x0609653C > 0): every frame loop that uses the
-    flag (the field, the title, the TH2.LOW menus) is parked in its wait then. The clone's spawn and the attract
-    movie's end (its skip flag 0x002FDF24 while its callback 0x002EA0E8 is set; the movie is CD-timed) happen here;
+    flag (the field, the title, the TH2.LOW menus) is parked in its wait then. The clone's spawn happens here;
   - in the main context, at the poll loops that wait without the flag: TRAPA in place of the loop's load, online only
     (oasis_logic.h `os_low`, `os_krnl`). A spin on a record (14 in TH2.LOW, 10 in 0TH2.BIN) and a vblank-counter wait
     (4 + 4) each step once after the next vblank, then do the load. Among them the Z menu (0x002E33A4): its entry spin
@@ -84,8 +85,14 @@ md5 47bcd64db85395f4a1f86944240f5541. Both md5s move with any hook or switchboar
   host's shared save (every console loads it, only the host's backup RAM takes the writes); slots 1-2 and the config
   are never found and their writes are dropped, but the host's own backup RAM takes a config write. Offline: the
   BIOS's own calls, the online names.
-- **Leave**: A+B+C+Start on this console's pad in one field (lsnet LEAD 0x80); a lost call resets (LS_DROP_RESETS),
-  back to Aether through its guard when it is there.
+- **The attract movie** (the story's opening; CD-timed, callback 0x002EA0E8 while it plays, no frame flag): each
+  vblank-in while the callback is set takes at most one run, only once its bundle is in (never a wait); a run whose
+  bundle has Start on either seat sets the skip flag 0x002FDF24 on every console at that run (the game's own test is
+  P1's Start). The next step first steps on with LS_PAD_SYNC until a bundle where every seat is SYNC, so every
+  console leaves the movie at one run; movie and wait runs never reach the records.
+- **Leave**: A+B+C+Start held two fields on this console's pad (read in every vblank-out, movie and loads' fields
+  included) leaves at once through lsnet's ls_sysres (Aether's guard; none: the console stops on orange); one field
+  of it at a step is lsnet's LEAD 0x80 as before. A lost call resets (LS_DROP_RESETS), back to Aether the same way.
 - **Offline** (no START seed): the stock pad step, vblank-in and seed, no RAM patch, no trap vector.
 
 ## Gates (measured before the build, Mednafen 1.32.1 and static; scratch FINDINGS.md / GATES.md)
@@ -129,7 +136,11 @@ Delay: the room's (not measured).
 - Mednafen 1.32.1 (ss.cart none, per-run override config): the --plain disc boots to the title, NEW GAME, the opening
   dialogue, the house; Z then L+X spawns the clone and pad 2 moves him (offline untouched: no trap, no vector, stock
   words). The release disc boots the LOADER into the switchboard ("No helper answered").
-- Not yet: the rig, MiSTer, two Saturns; a session; save + CONTINUE; a cutscene; a boss; chapters 2-4.
+- Rig (Beetle, no cart, rig/leavebench.py, this console + a bot seat counted as a console): armed at field 693, the
+  title at run 1, the attract movie at run 485 after idling; the bot's Start at run 600 ends it at run 607 and the
+  title comes back; this console's Start (field 1900) ends it at run 739; A+B+C+Start at the title, in the movie and in
+  the opening dialogue after NEW GAME: orange (no Aether in the rig) within 2 fields.
+- Not yet: MiSTer, two Saturns, a real helper; save + CONTINUE; a boss; chapters 2-4.
 
 ## Open risks
 

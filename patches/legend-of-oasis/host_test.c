@@ -9,6 +9,7 @@
 #define LS_SEATS OS_SEATS
 #define LS_PADW  2
 #define LS_DROP_RESETS
+#define LS_SENDS_SYNC
 static unsigned char fifo[4096], tx[64];
 static int fifo_head, fifo_tail, ntx;
 
@@ -178,6 +179,9 @@ int main(void)
         } else if (!strcmp(cmd, "movie")) {
             sscanf(line, "%*s %x", &a[0]);
             printf("%u\n", (unsigned)os_movie(a[0]));
+        } else if (!strcmp(cmd, "movieskip")) {
+            sscanf(line, "%*s %x", &a[0]);
+            printf("%u\n", (unsigned)os_movie_skip((os_u16)a[0]));
         } else if (!strcmp(cmd, "patches")) {
             const struct os_patch *t;
             int k;
