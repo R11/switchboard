@@ -383,13 +383,17 @@ STATUS_FILE = "sbhelper_status.json"   # idle / in call / in game, for the servi
 START_LOAD_S = 60.0         # a room's host is asked what to do about the consoles not loaded by then
 START_EXPIRE_S = 300.0      # a room's start that never reaches play is cancelled
 START_COUNT_S = 5.0         # a room's Start counts down this long before the load starts, whoever hosts
-LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends
+LS_PENDING_S = 20.0         # a START our Saturn never took: the session ends (counted from its last save frame, #20)
+LS_SAVE_START_S = 150.0     # ... nor GOt to while its save went up and came down: the session ends. VF2's 11,468 bytes
+                            # took 24 s up over a 14,400-baud modem (2.1 ms a byte); SAVE_MAX both ways is 52 s, and
+                            # with LS_PENDING_S after it 72 s: this is twice that
 LS_BOOT_RETRY_S = 30.0      # our Saturn said GO and its game sent no run in this long: load its disc again, once
 LS_NO_SHOW_S = 90.0         # host: a seat with no first run whose console showed no life this long plays as an idle pad
 LS_HEALTH_S = 2.0
 LS_UNKNOWN = 0xFFFF
 SAVE_MAX = 36 + 0x3000     # a disc's shared save (SBL BupDir, 36 bytes, then the data); the switchboard's g_save
-SAVE_PIECE = 100            # bytes of it per SAVE frame to the Saturn
+SAVE_PIECE = 100            # bytes of it per SAVE frame to the Saturn: a disc's sbc_save_get keeps no more (sbc.c)
+SAVE_PIECE_MAX = 126 - 5    # ... or what its SAVE? asks for, up to a frame's body (sbframe.h SB_MAX_BODY) less SAVE's head
 LS_SAVE_PIECE = 512         # per D_LS_SAVE datagram
 LS_NO_SAVE = 0xFFFF         # LS_START: this host has no shared save for the session
 
@@ -978,6 +982,8 @@ class Links:
         self.my_save = None             # our Saturn's save for its disc (b"": it has none), from SAVE_PUT
         self.my_save_game = 0
         self.save_due = False           # our Saturn said it sends one (HELLO cap) and has not yet
+        self.save_t = 0.0               # when our Saturn's last save frame (SAVE_PUT, SAVE?) came: a START waits from it
+        self.start_cancelled = lambda game, why: None   # a room's start ended before our Saturn's GO
         self.rooms_client = False       # our Saturn's program shows rooms
         self.pings_client = False       # our Saturn says CAP_PINGS (or is Aether's menu): STATE / ROOM carry pings
         self.roster_client = False      # our Saturn says CAP_ROSTER: STATE's roster gen, pings in PING_STEPS
@@ -4670,6 +4676,7 @@ class Lockstep:
         self.runs = {}                  # source -> its Saturn's latest run, from its LS_IN (host)
         self.save_buf = None            # a seat: the host's save as it arrives
         self.save_got, self.save_crc = set(), 0
+        self.room = False               # a room's start: a console on its disc goes back to the room if it never plays
         self.probe = None
         self.ctl = None                 # --debug-remote: dict(bits, first, last, what, done) ORed into our pad's runs
 
@@ -4834,6 +4841,7 @@ class Lockstep:
         self.srcs, self.ports = list(srcs), list(range(seats))
         self.host = host_hid == self.L.hid
         self.host_hid = host_hid
+        self.room = self.rcfg is not None and self.rcfg["sid"] == sid
         if self.host and self.L.my_save is not None and self.L.my_save_game == game:
             self.shared = self.L.my_save
         self.feed = LsFeed(src, seats, delay, self.L.clock, width)
@@ -4968,7 +4976,9 @@ class Lockstep:
             self.relay.record.close()
         if self.feed and self.feed.keepalive:
             log.info("lockstep %08X: our Saturn's longest silence %.2f s", self.sid, self.feed.max_quiet)
-        if stop is not None:
+        if self.room and self.pending and not self.active and over:
+            self.L.start_cancelled(self.game, why)      # never GO: no game to leave, its switchboard is told
+        elif stop is not None:
             self._leave_for(stop)
         elif self.active and over:
             self.L.on_game_over(self.game, why)
@@ -6013,9 +6023,14 @@ class Lockstep:
         if self.sid is None:
             return
         # After the boot retry the console reloads or is reset and calls back: wait as long as the host's no-show rule.
-        since, limit = (self.t0, LS_PENDING_S) if self.boot_retry is None else (self.boot_retry, self.no_show_s())
+        # Its save's transfer over the modem is not counted (#20): the wait is from its last save frame, within a bound.
+        since, limit = (max(self.t0, self.L.save_t), LS_PENDING_S) if self.boot_retry is None else \
+            (self.boot_retry, self.no_show_s())
         if self.pending and now - since >= limit:
             self.end("our Saturn did not take the START in %.0f s" % limit)
+            return
+        if self.pending and self.boot_retry is None and now - self.t0 >= LS_SAVE_START_S:
+            self.end("our Saturn did not take the START in %.0f s of save transfers" % LS_SAVE_START_S)
             return
         self.on_release()
         if self.sid is None:
@@ -9216,6 +9231,7 @@ class Helper:
             links.on_game_over = self._game_over
             links.hook_reset = self._hook_resets
             links.leave_to_room = self._leave_to_room
+            links.start_cancelled = self._start_cancelled
             links.retry_boot = self._retry_boot
             links.games_source = self.games_source
             links.set_local(name=self.player.load())
@@ -9342,6 +9358,24 @@ class Helper:
         self.launch_until, self.launch_waited, self.launch_lobby = self.launch_at + LAUNCH_WAIT_S, False, self.game or 1
         log.info("back to the room: loading the lobby disc %s", path)
         return True
+
+    def _start_cancelled(self, game, why):
+        """A room's start ended before our Saturn's GO (its window, the host, START_EXPIRE_S): a Saturn already on that
+        game's disc goes back to the room as after its game (#20), not left in its switchboard: a MiSTer loads the lobby
+        disc; a Satiator's switchboard gets LOAD of the menu on its next POLL, or after HELLO when its late GO is
+        refused."""
+        L = self.links
+        if not (game and game == self.game and L.local["where"] == W_SWITCHBOARD):
+            return
+        L.set_returning(True)
+        if self._leave_to_room():
+            return
+        if self.saturn_caps & CAP_MENU_RETURN and (self.sat_menu or self.saturn_caps & CAP_LOADS_DISCS):
+            self.load = (LOBBY_PICK, LOAD_RETURN)
+            log.info("start of %08X ended before our Saturn's GO (%s): its switchboard returns to the menu (LOAD)",
+                     game, why)
+        else:
+            L.set_returning(False)
 
     def _hook_resets(self, game):
         """A switch to game: our Saturn's game hook resets the console, unless this helper loads game itself."""
@@ -9695,6 +9729,8 @@ class Helper:
         if buf is None or len(buf) != total:
             return self._error(seq, E_BAD_BODY)
         buf[off:off + len(piece)] = piece
+        if self.links:
+            self.links.save_t = self.links.clock()
         if off + len(piece) == total and self.links:
             L = self.links
             L.my_save, L.my_save_game, L.save_due = bytes(buf), self.game, False
@@ -9703,17 +9739,21 @@ class Helper:
         return self._ok(seq)
 
     def _save_q(self, seq, body):
-        """SAVE? off u16 -> SAVE has u8 (0: no shared save in this session; SAVE_OWN: it is our Saturn's own, the
-        host's, so its game writes it back), total u16, off u16, piece."""
+        """SAVE? off u16 [piece u8] -> SAVE has u8 (0: no shared save in this session; SAVE_OWN: it is our Saturn's
+        own, the host's, so its game writes it back), total u16, off u16, piece (SAVE_PIECE, or the size asked for up to
+        SAVE_PIECE_MAX)."""
         if len(body) < 2:
             return self._error(seq, E_BAD_BODY)
         off = struct.unpack(">H", body[:2])[0]
+        size = min(body[2], SAVE_PIECE_MAX) if len(body) >= 3 and body[2] else SAVE_PIECE
+        if self.links:
+            self.links.save_t = self.links.clock()
         ls = self.links.ls if self.links else None
         blob = ls.shared if ls is not None and ls.sid is not None and not ls.save_wait else None
         if blob is None:
             return encode(T_SAVE, seq, struct.pack(">BHH", 0, 0, 0))
         has = SAVE_OWN if ls.host else 1
-        return encode(T_SAVE, seq, struct.pack(">BHH", has, len(blob), off) + blob[off:off + SAVE_PIECE])
+        return encode(T_SAVE, seq, struct.pack(">BHH", has, len(blob), off) + blob[off:off + size])
 
     def handle(self, call, ftype, seq, body):
         """Reply bytes for one request, or None."""
