@@ -18,7 +18,6 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
-sys.path.insert(0, os.path.join(REPO, "helper"))
 import mkdisc  # noqa: E402
 import mkonline  # noqa: E402
 from mkcue import mode1_sector  # noqa: E402
@@ -251,7 +250,7 @@ class ReleaseNames(unittest.TestCase):
 
     def test_every_discs_save_fits_the_switchboard_and_the_helper(self):
         import re
-        import sbhelper
+        from test_games import sb as sbhelper     # SBHELPER_UNDER_TEST's copy when set
         m = re.search(r"g_save\[BUPRAW_DIR \+ (0x[0-9A-Fa-f]+)\]", Path(REPO, "main.c").read_text())
         buf = int(m.group(1), 16)
         self.assertEqual(sbhelper.SAVE_MAX, 36 + buf)

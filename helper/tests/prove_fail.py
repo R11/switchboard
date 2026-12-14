@@ -806,6 +806,11 @@ MUTATIONS = [
     (PY, "room rules: no places on the Saturn's ROOM", "        if not r.line and not r.ready and not self.L.pings_client:\n            return tail", "        if 1:\n            return tail"),
     (PY, "room rules: Gungriffon II 2P on one-byte pads", '("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 2,', '("GUNGRIFFON II 2P", 2, K_LOCKSTEP, 1,'),
     (PY, "room rules: Three Dirty Dwarves is no room game", '("THREE DIRTY DWARVES", 3, K_LOCKSTEP', '("THREE DIRTY DWARVEZ", 3, K_LOCKSTEP'),
+    (PY, "room rules: Three Dirty Dwarves' relay disc gets three seats", '"WARCRAFT II", "THREE DIRTY DWARVES")', '"WARCRAFT II")'),
+    (PY, "save size: SAVE_MAX short of Virtua Fighter 2's save", "SAVE_MAX = 36 + 0x3000 ", "SAVE_MAX = 6144 "),
+    (PY, "manifest: Fire Pro Wrestling S's id unknown", '0x427EBFAF: "FIRE PRO WRESTLING S", ', ''),
+    (PY, "manifest: Three Dirty Dwarves' id unknown", ' 0x9CC23CB8: "THREE DIRTY DWARVES",', ''),
+    (PY, "manifest: The Legend of Oasis' id unknown", '                 0xE4225CD8: "THE LEGEND OF OASIS"}', '}'),
     (PY, "room rules: pings: no round trip measured", "                if echo and x < 60000:", "                if False:"),
     (PY, "room rules: pings: every program gets them", "self.links.pings_client = bool(caps & CAP_PINGS) or self.title == AETHER_TITLE", "self.links.pings_client = True"),
     (PY, "room rules: pings: none on STATE", "        if lobby and self.pings_client:", "        if False:"),
@@ -1076,6 +1081,8 @@ def main():
                 mods = ["test_roster"]
             elif what.startswith("sbc room"):
                 mods = ["test_rooms.RoomsC"]
+            elif what.startswith("save size:"):
+                mods = ["test_mkonline"]
             elif what.startswith("room rules") or what.startswith("sbc rules"):
                 mods = ["test_room_rules"]
             elif what.startswith("status:"):
