@@ -9367,15 +9367,16 @@ class Helper:
         L = self.links
         if not (game and game == self.game and L.local["where"] == W_SWITCHBOARD):
             return
-        L.set_returning(True)
         if self._leave_to_room():
-            return
-        if self.saturn_caps & CAP_MENU_RETURN and (self.sat_menu or self.saturn_caps & CAP_LOADS_DISCS):
+            L.set_returning(True)
+        elif self.saturn_caps & CAP_MENU_RETURN and (self.sat_menu or self.saturn_caps & CAP_LOADS_DISCS):
+            L.set_returning(True)
             self.load = (LOBBY_PICK, LOAD_RETURN)
             log.info("start of %08X ended before our Saturn's GO (%s): its switchboard returns to the menu (LOAD)",
                      game, why)
         else:
-            L.set_returning(False)
+            log.info("start of %08X ended before our Saturn's GO (%s): nothing here can send it back to the room",
+                     game, why)
 
     def _hook_resets(self, game):
         """A switch to game: our Saturn's game hook resets the console, unless this helper loads game itself."""
