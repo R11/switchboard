@@ -3180,6 +3180,42 @@
    "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
+   "disc": "SBWC2",
+   "title": "WARCRAFT II",
+   "display_name": "WarCraft II (Aether)",
+   "match_id": "0B92CDD7",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "WarCraft II - The Dark Saga (USA)",
+    "product": "T-5023H",
+    "region": "U",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "634edb3622c00b75f55bbcf8d377420e",
+      "size": 617084832
+     },
+     {
+      "track": 2,
+      "md5": "b86c588e28c5498a85ac20701315d704",
+      "size": 17282496
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "869d69db635b253580f64d6cd9ae5cc8",
+    "bps": "patches/SBWC2.bps",
+    "bps_sha256": "b1d745aa83f28234da8fff7dc3b1beb594775f98ff73bde3c5f50553a7b6c591"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
+  },
+  {
    "disc": "SBWH4",
    "title": "WINTER HEAT",
    "display_name": "Winter Heat (Aether)",

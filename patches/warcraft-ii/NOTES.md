@@ -4,7 +4,8 @@ Two consoles, one player each; the room's host is DIAL (seat 1), the other conso
 **WarCraft II - The Dark Saga (USA)** (Track 1 md5 `634edb3622c00b75f55bbcf8d377420e`) and **LikeAGFeld's WarCraft II
 XBAND port RC2** of it (xbandpatcher `ba6dc0b`, build id 0x5743320A; Track 1 md5 `5c03a0c3748e338d2cadc5173dd3dbe6`),
 moved onto this repository's lockstep wire at the helper's transport width (`LS_TRANSPORT`, 12-byte slots;
-`patches/common/lsnet.h`, `hook.mk`). Disc: SBWC2; players see "WarCraft II (Aether)".
+`patches/common/lsnet.h`, `hook.mk`). Disc: SBWC2; players see "WarCraft II (Aether)". In games.json and Aether's
+feed (v0.1, untested, not AETHER_READY); mkonline.py's MATCH_IDS pins 0B92CDD7, so a library rebuild keeps the id.
 
 ## Build
 

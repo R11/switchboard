@@ -219,8 +219,7 @@ def rename_disc(cue, stem):
 
 
 # Release discs left out of `all`, games.json and the feed until the reason is gone.
-UNBUILT = {"SBWC2": "LikeAGFeld's RC2 and the Redump image are not on the NAS yet",
-           "SBBATS": "the room hangs at its first lockstep frame in the VDP1 end-of-draw wait (rig, 2026-12-13)",
+UNBUILT = {"SBBATS": "the room hangs at its first lockstep frame in the VDP1 end-of-draw wait (rig, 2026-12-13)",
            "SBOASIS": "the room stops at run 483 on the intro's \"And now\" text, both consoles (rig, 2026-12-13)"}
 
 
