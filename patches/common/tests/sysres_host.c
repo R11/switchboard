@@ -1,7 +1,8 @@
 /* Host build of lsnet.h's ls_sysres for test_lsnet.py: argv[1] the word at 0x0600026C (hex), argv[2] "sealed" or
- * "broken" for the stub home. Prints each register access in order ("mask", "r32 A", "w16 A V", "jmp A", "r8 A",
- * "w8 A V", "tx V"; the home's reads are not printed) and stops at the jump or the second COMREG write. SMPC SF reads
- * busy (1) twice, then 0. -DLS_NO_GUARD builds it as a hook without the return to Aether; -DLS_IGR_DIAG with the report. */
+ * "broken" for the stub home. Prints each register access in order ("mask", "r32 A", "jmp A",
+ * "w16 A V", "w32 A V", "tx V", "halt"; the home's reads are not printed) and stops at the jump or the halt.
+ * -DLS_NO_GUARD builds it as a hook without the return to Aether; -DLS_IGR_DIAG with the report. argv[3] runs
+ * ls_leave_watch instead. */
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +14,6 @@
 
 static jmp_buf done;
 static unsigned long execdmp;
-static int sf_busy = 2, comreg;
 static unsigned int home[0x152];
 
 static unsigned char ls_rd(int r) { return r == 20 ? 0x60 : 0; }
@@ -27,17 +27,10 @@ static __attribute__((unused)) unsigned long r32(unsigned long a)
     return a == 0x0600026C ? execdmp : 0xDEADBEEF;
 }
 
-static unsigned char r8(unsigned long a)
+static void __attribute__((noreturn)) halt(void)
 {
-    printf("r8 %08lx\n", a);
-    return a == 0x20100063 && sf_busy-- > 0;
-}
-
-static void w8(unsigned long a, unsigned char v)
-{
-    printf("w8 %08lx %02x\n", a, v);
-    if (a == 0x2010001F && ++comreg == 2)
-        longjmp(done, 1);
+    printf("halt\n");
+    longjmp(done, 1);
 }
 
 static void __attribute__((noreturn, unused)) jmp(unsigned long a)
@@ -47,10 +40,10 @@ static void __attribute__((noreturn, unused)) jmp(unsigned long a)
 }
 
 #define LS_MASK_ALL() printf("mask\n")
-#define LS_R8(a) r8((unsigned long)(a))
-#define LS_W8(a, v) w8((unsigned long)(a), (v))
 #define LS_R32(a) r32((unsigned long)(a))
 #define LS_W16(a, v) printf("w16 %08lx %04x\n", (unsigned long)(a), (unsigned)(v))
+#define LS_W32(a, v) printf("w32 %08lx %08lx\n", (unsigned long)(a), (unsigned long)(v))
+#define LS_HALT() halt()
 #define LS_JMP(a) jmp((unsigned long)(a))
 
 #include "../lsnet.h"
@@ -69,6 +62,15 @@ int main(int argc, char **argv)
     home[0x151] = 0xFFFFFFA5u - s;
     if (argc > 2 && argv[2][0] == 'b')
         home[17] ^= 0x100u;
+    if (argc > 3) {                 /* argv[3]: A+B+C+Start held (1) or not (0) per field; argv[4] "off": no session */
+        S.seats = argc > 4 ? 0 : 2;
+        if (!setjmp(done))
+            for (i = 0; argv[3][i]; i++) {
+                printf("field %u\n", i);
+                ls_leave_watch(argv[3][i] == '1');
+            }
+        return 0;
+    }
     if (!setjmp(done))
         ls_sysres();
     return 0;

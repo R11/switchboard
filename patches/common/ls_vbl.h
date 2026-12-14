@@ -72,6 +72,7 @@ LS_FN void ls_vbl_chain(unsigned long vec)
     ls_unmask_irq(sr);
 }
 
+#ifdef LS_READ2
 /* The second read from ls_vbl_core: masked, so no other interrupt's read can land inside it. */
 LS_FN void ls_vbl_read2(void)
 {
@@ -80,4 +81,5 @@ LS_FN void ls_vbl_read2(void)
     ls_read2();
     ls_unmask_irq(sr);
 }
+#endif
 #endif

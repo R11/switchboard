@@ -3,7 +3,7 @@
  * in an interrupt), LS_KEEPALIVE (LS_KEEPALIVE_INFO LS_STALL: the helper then allows a load's masked VBL a while),
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
- * LS_NO_GUARD (no room for ls_sysres's return to Aether: SYSRES alone),
+ * LS_NO_GUARD (no return to Aether: ls_sysres stops the console),
  * LS_PARTS (it defines ls_part(p) too: the check word's parts 1-3, helper LS_PARTS), LS_FREEZE (its interrupt work
  * asks ls_waiting(); ls_hold() holds a step unmasked), LS_READ2 (its mid-field interrupt calls ls_read2(): the FIFO is
  * read twice a field, and the helper's window shortens), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
@@ -211,6 +211,7 @@ LS_FN void ls_unmask_irq(unsigned long sr)
 #define LS_W8(a, v) (*(volatile unsigned char *)(a) = (v))
 #define LS_R32(a) (*(volatile unsigned long *)(a))
 #define LS_W16(a, v) (*(volatile unsigned short *)(a) = (v))
+#define LS_W32(a, v) (*(volatile unsigned long *)(a) = (v))
 #define LS_JMP(a) do { __asm__ volatile("jmp @%0\n\tnop" : : "r"(a)); __builtin_unreachable(); } while (0)
 #endif
 
@@ -245,32 +246,44 @@ LS_FN void __attribute__((noinline)) ls_igr_diag(void)
         __asm__ volatile("");
 }
 #endif
+#ifndef LS_HALT
+#define LS_HALT() for (;;)
+#endif
+#define LS_STOP_COLOUR 0x021F       /* orange: no colour Aether's return shows */
 /* RESET from the helper, a leave or a lost call: back to Aether through its guard, keeping the call (its stub takes a
- * set HIRQ DCHG for a lid exit, so clear it first); else SMPC SYSRES, as the console's own reset. Never returns. */
+ * set HIRQ DCHG for a lid exit, so clear it first); with no guard, the console stops on a solid colour. Never returns. */
 LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
 {
-    unsigned long g = LS_IGR_GUARD, sf = 0x20100063;
-    int i;
+    unsigned long g = LS_IGR_GUARD;
 
     LS_MASK_ALL();
 #ifdef LS_IGR_DIAG
     ls_igr_diag();
 #endif
-    __asm__("" : "+r"(g), "+r"(sf));         /* one literal each: the cells beside them are offsets */
+    __asm__("" : "+r"(g));
 #ifndef LS_NO_GUARD
     if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {
         LS_W16(0x25890008, (unsigned short)~0x0020);
         LS_JMP(g);
     }
 #endif
-    for (;;) {                              /* again about every frame until the console resets */
-        for (i = 400000; i && (LS_R8(sf) & 1); i--)
-            ;
-        LS_W8(sf, 1);
-        LS_W8(sf - 0x44, 0x0D);             /* COMREG */
-        for (i = 0x20000; i; i--)
-            __asm__ volatile("");
-    }
+    LS_W32(0x25F800AC, 0x0003FFFF);         /* back screen: one colour, the last word of VDP2 VRAM */
+    LS_W16(0x25E7FFFE, LS_STOP_COLOUR);
+    LS_W16(0x25F80020, 0);                  /* BGON: no scroll screen */
+    LS_W32(0x25F800F0, 0);                  /* PRISA-PRISD: no sprite */
+    LS_W32(0x25F800F4, 0);
+    LS_W16(0x25F800EC, 0);                  /* CCCTL */
+    LS_HALT();
+}
+
+static unsigned char ls_lv;
+/* From a vblank, A+B+C+Start held or not: held two fields in a row in a session leaves at once (no sync). */
+LS_FN void ls_leave_watch(int held)
+{
+    if (!held || !S.seats)
+        ls_lv = 0;
+    else if (++ls_lv >= 2)
+        ls_sysres();
 }
 #endif
 

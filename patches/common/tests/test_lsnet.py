@@ -463,10 +463,10 @@ class TransportSlot(unittest.TestCase):
 
 class Sysres(unittest.TestCase):
     """ls_sysres (sysres_host.c): with Aether's guard installed (0x0600026C = 0x060003C0) HIRQ DCHG is cleared and the
-    console jumps to the guard; otherwise, or with LS_NO_GUARD, it is SMPC SYSRES, sent again until the console resets."""
+    console jumps to the guard; otherwise, or with LS_NO_GUARD, the console stops on a solid colour (no SYSRES)."""
 
-    SYSRES = ["r8 20100063"] * 3 + ["w8 20100063 01", "w8 2010001f 0d"] + ["r8 20100063", "w8 20100063 01",
-                                                                            "w8 2010001f 0d"]
+    SYSRES = ["w32 25f800ac 0003ffff", "w16 25e7fffe 021f", "w16 25f80020 0000", "w32 25f800f0 00000000",
+              "w32 25f800f4 00000000", "w16 25f800ec 0000", "halt"]
     GUARD = ["r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"]
 
     @classmethod
@@ -501,11 +501,11 @@ class Sysres(unittest.TestCase):
     def test_the_guard_installed_clears_dchg_then_jumps_to_it(self):
         self.assertEqual(self.lines(0x060003C0), ["mask", "r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"])
 
-    def test_no_guard_is_sysres_as_before(self):
+    def test_no_guard_stops_on_a_colour(self):
         for word in (0x00001A40, 0, 0x060003C4, 0x060003BF, 0xFFFFFFFF):     # a BIOS SYS_EXECDMP, nothing, near misses
             self.assertEqual(self.lines(word), ["mask", "r32 0600026c"] + self.SYSRES, hex(word))
 
-    def test_ls_no_guard_never_looks_and_is_sysres(self):
+    def test_ls_no_guard_never_looks_and_stops(self):
         self.assertEqual(self.lines(0x060003C0, "-DLS_NO_GUARD"), ["mask"] + self.SYSRES)
 
     def test_igr_diag_reports_the_guard_and_the_stub_then_leaves_as_before(self):
@@ -521,6 +521,19 @@ class Sysres(unittest.TestCase):
             self.assertFalse(set(line) & {0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0x7D, 0x2B}, line)
             self.assertEqual(sb.LsUpParser(2).feed(line), [])
             self.assertEqual(sb.Decoder().feed(line), [])
+
+    def leave(self, fields, *more):
+        out = subprocess.run([self.exe[""], "060003c0", "sealed", fields] + list(more), stdout=subprocess.PIPE,
+                             universal_newlines=True, check=True, timeout=10).stdout
+        return out.strip().split("\n")
+
+    def test_leave_watch_leaves_on_the_second_field_held(self):
+        self.assertEqual(self.leave("0101100")[-6:], ["field 3", "field 4", "mask", "r32 0600026c",
+                                                       "w16 25890008 ffdf", "jmp 060003c0"])
+
+    def test_leave_watch_one_field_or_no_session_stays(self):
+        self.assertFalse([l for l in self.leave("0101010") if not l.startswith("field")])
+        self.assertFalse([l for l in self.leave("1111", "off") if not l.startswith("field")])
 
     def test_igr_diag_off_sends_nothing(self):
         for flag in ("", "-DLS_NO_GUARD"):
