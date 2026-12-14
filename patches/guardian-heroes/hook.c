@@ -160,6 +160,7 @@ int hook_getper(per_rec **r, unsigned char **p)
 /* In place of the pad step 0x0600731A, called from the gameplay vblank-in once per game step (never during loads). */
 void hook_step(void)
 {
+    short b;
     int i;
 
     if (!S.armed) {
@@ -169,17 +170,22 @@ void hook_step(void)
     if (!G.framed)                          /* a vblank-in latched while a stall had interrupts masked: no game frame */
         return;
     G.framed = 0;
-    if (S.run && G.gap < 9)
-        S.aux[LS_DROPS] += G.gap;
+    i = G.gap;
     G.gap = 0;
+    if (S.run && i < 9)
+        S.aux[LS_DROPS] += i;
     next_bundle();                          /* normally already there: the vblank-out before waited for it */
     if (!S.seats) {                         /* the call dropped: the real pads from the next vblank-out on */
         S.armed = 0;
         PAD_STEP();
         return;
     }
-    for (i = 0; i < S.seats; i++)
-        G.recs[i].data = (unsigned short)~ls_pad_of(i);
+    for (i = 0; i < S.seats; i++) {
+        b = (short)~ls_pad_of(i);
+        if (!(b & 4))                           /* SYNC or ABSENT (a real pad's bit 2 is 0) idles, not START A B C */
+            b = -1;
+        G.recs[i].data = (unsigned short)b;
+    }
     for (i = 0; i < PLAYERS * 8; i++)
         KEYCFG[i] = (unsigned char)(i & 7);     /* the game's default mapping on every console */
     REC_PTR = G.recs;

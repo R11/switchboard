@@ -109,6 +109,7 @@ are sent; measured 240-285 B/s down.
   0x06004A46 or 0x06004830), which goes back to the title when 0x0601D7C8 or 0x0601D6C4 is set and else jumps through
   SYS_EXECDMP (Beetle, rig/lsharness.py --trap: PR 0x06004A4A at the title). It is not patched out: the overlays' own
   checks were not found. A session never carries it from a hook with LEAD bit 80 (its helper idles a leaving pad).
+  An empty seat's ABSENT (FFFE) or SYNC pad is idle in hook_step: passed through, it is START A B C held.
 - Vblank handlers: loads 0x060041A6/0x060041E4, play 0x060042DA/0x0600432E. In play the vblank-in runs 0x06005F30
   (VDP1 frame change), the pad step and 0x060095D8 (DMA) only when the main loop waits (bit 1 of 0x0601D6B4);
   otherwise it sets bit 7 (a drop). The vblank-out runs the frame's work (incl. GFS_NwExecServer 0x06012E7A and a

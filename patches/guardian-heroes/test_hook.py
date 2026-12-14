@@ -73,6 +73,14 @@ class Hook(unittest.TestCase):
         bad = [r for r, (x, y) in enumerate(zip(a["logic"], b["logic"])) if x != y]
         self.assertEqual(bad, [], "first differing runs %s" % bad[:5])
 
+    def test_an_empty_seat_idles_and_resets_no_one(self):
+        """Seat 2's pad is the helper's ABSENT (FFFE) from run 200: the game plays on; it must never reach the soft
+        reset through SYS_EXECDMP (--trap: the stub keeps the caller's PR at 0x06002A10)."""
+        st = lsharness.run("gh", self.cue, "--runs", 1500, "--abcs-at", 200, "--abcs-pad", "FFFE", "--trap",
+                           "--peek", "06002A10:4")
+        self.assertEqual(st["peek_06002a10"], "00000000")
+        self.assertGreaterEqual(st["run"], 1500)
+
     def test_a_fresh_online_save_has_every_fighter(self):
         """A console with no GUARDIAN_ON, in a session and offline: the game's fresh save (0x06004B1C, mkgh.py
         FRESH_FILL) has the whole versus roster, where stock it has fighters 2-6."""
