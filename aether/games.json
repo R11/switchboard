@@ -2517,13 +2517,13 @@
     ]
    },
    "target": {
-    "track01_md5": "8a74e41c9b8cf7e1a9bed3c2441e9700",
+    "track01_md5": "a13debffb680bdacad1a91e31c4b885d",
     "bps": "patches/SBRSG.bps",
-    "bps_sha256": "2cf3e14f518dc735c1e59217b648a7dba07294ccc3957a2aec580b9b006a458d"
+    "bps_sha256": "ca095c719794ed4efa479f5f41d9b0e55f529d27ff6120c75a2db3dd41bab951"
    },
    "hardware": "untested",
-   "version": "v0.5",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "version": "v0.6",
+   "changes": "The attract opening and the ending play online, in step on every console; either player's Start skips them."
   },
   {
    "disc": "SBSFA",
