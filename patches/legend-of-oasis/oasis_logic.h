@@ -161,6 +161,7 @@ static const struct os_patch os_low[] = {
     OS_T(0x002E448Eu, 0x6031, OS_K_SPIN),           /* the box 0x002E4312 (save screen): spins with a call */
     OS_T(0x002E44C2u, 0x6321, OS_K_SPIN),
     OS_T(0x002E44D2u, 0x6031, OS_K_SPIN),
+    OS_T(0x002E2760u, 0x6031, OS_K_SPIN),           /* the Start status menu's exit test: its loop has no frame */
 };
 static const struct os_patch os_krnl[] = {
     OS_T(0x06005D60u, 0x6231, OS_K_SPIN),

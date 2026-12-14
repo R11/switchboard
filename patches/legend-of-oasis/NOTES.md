@@ -45,10 +45,10 @@ boots every region (JTUBKAEL, as mkker4.py's).
 
 ## The hook
 
-OASIP.BIN tail 0x06003000-0x06003FD4 (4052 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
-0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 3b7cdb354709ee20c716cc7a5b6a858a, match id **E4225CD8**
-(read off the built disc) and, with a switchboard.bin built on main 022907f (5611f7ab7d94c7522486b9509911d9b8),
-Track 01 md5 7501f48bf134986fc892ecbbe00d1777. Both md5s move with any hook or switchboard build.
+OASIP.BIN tail 0x06003000-0x06003FDC (4060 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
+0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 0cafb0375dab3f33627ec837e8c63c58, match id **E4225CD8**
+(pinned by mkonline.py) and, with a switchboard.bin built on main 6008eb4 (a34aa92e65feba659ee35080c252084a), Track 01
+md5 01f8a257b4ff557e22ece7473a9695bc. Both md5s move with any hook or switchboard build.
 
 
 - **Boot** (IP+0xEE8, the AIP's jmp to 0TH2.BIN): zeroes its bss, takes START's seed and the session seed. In a session
@@ -63,13 +63,15 @@ Track 01 md5 7501f48bf134986fc892ecbbe00d1777. Both md5s move with any hook or s
     flag (the field, the title, the TH2.LOW menus) is parked in its wait then. The clone's spawn and the attract
     movie's end (its skip flag 0x002FDF24 while its callback 0x002EA0E8 is set; the movie is CD-timed) happen here;
   - in the main context, at the poll loops that wait without the flag: TRAPA in place of the loop's load, online only
-    (oasis_logic.h `os_low`, `os_krnl`). A spin on a record (13 in TH2.LOW, 10 in 0TH2.BIN) and a vblank-counter wait
+    (oasis_logic.h `os_low`, `os_krnl`). A spin on a record (14 in TH2.LOW, 10 in 0TH2.BIN) and a vblank-counter wait
     (4 + 4) each step once after the next vblank, then do the load. Among them the Z menu (0x002E33A4): its entry spin
     0x002E33C6, its frame wait 0x002E3532, its exit spin 0x002E3562. Five of the spins call the text/sprite routine
     0x06014D28 (which never finishes a frame) in the loop: the script's page wait 0x06006DDA (every text page, 7
     callers in the event script; its entry spin 0x06006E12, its exit test 0x06006EAE) and TH2.LOW's box 0x002E4312
-    (the save screen's, 0x002E448E, 0x002E44C2, 0x002E44D2). The two disc-error screens (0x002E21E2, 0x002E231C)
-    return to Aether. Loops that also use the frame flag keep their stock vblank wait (no second step).
+    (the save screen's, 0x002E448E, 0x002E44C2, 0x002E44D2). The Start status menu 0x002E23BE never sets the frame
+    flag (its loop 0x002E243A-0x002E2766 is paced only by the countdown 0x06096534, mostly 0) and leaves only on P1's
+    new presses: its exit test 0x002E2760 steps (the rig's run-990 stop). The two disc-error screens (0x002E21E2,
+    0x002E231C) return to Aether. Loops that also use the frame flag keep their stock vblank wait (no second step).
   The vblank-out reads only this console's pad (the first connected entry), presses kept to the next step.
 - **RNG**: srand's literal (0x06004374) points at hook_srand, which seeds the session's seed on every console (the
   game's 0x12345678 offline) and re-applies TH2.LOW's patches: it runs right after each TH2.LOW load (the boot and the
@@ -93,18 +95,28 @@ Delay: the room's (not measured).
 
 ## Tests
 
-- Host (`test_oasis`, 37 with the disc): the START seed, the local pad, the table entries against the game's own
+- Host (`test_oasis`, 40 with the disc): the START seed, the local pad, the table entries against the game's own
   decoder (0x06004086), seat 1 -> P1 and seat 2 -> P2 at the run that carried them, the leave, the spawn rule, the
   session seed, the movie, the patch tables (Z menu stepped, toggle a `bra`, stock-or-nothing), the trap's load, the
   save routes, the boot's zero ranges, the check word; source rules (offline untouched, seed, frame-flag step, spawn
   only there, the trap's vblank then step, records through the game's step, this console's pad only, lsnet knobs);
   every table word against the retail files (stock value, a poll loop); the built disc.
-- `prove_fail.py`: 52 mutations, 0 survived.
+- `prove_fail.py`: 54 mutations, 0 survived.
 - The call-through census (`Retail.test_every_call_poll_steps`): every loop in 0TH2.BIN and TH2.LOW (a backward
   branch, at most 256 bytes) that reads a pad record and calls out, with no frame flag in it, has a trap in it or is
   one of 5 recorded non-waits (the boot's top loop, the field's frame loop, a timer, a vblank flag, the movie). On the
   merged tables it found 5 such loops untrapped, the page wait's two and the box's three (rig: both consoles stopped
   at run 483 on a text page).
+- The pad-exit census (`Retail.test_every_pad_exit_steps`): every loop in 0TH2.BIN and TH2.LOW (a backward branch,
+  at most 4 KB) with an exit that tests a value loaded from a pad record, and no trap or frame flag in its own code,
+  is one of 8 recorded non-waits (two typewriters the pad only skips, the boot's top loop, the field's frame loop,
+  a bounded combo check, an object re-dispatch, a range across two functions, the movie); SET00-07 have none
+  (`test_no_pad_exit_in_the_overlays`). It failed first naming the status menu's loop 0x002E243A-0x002E2766, which
+  the call-through census passed (812 bytes, and a callee reaches a trap on some paths). Rig: both consoles stopped
+  at run 990 with equal digests; Mednafen with a loopback build of the hook (seats 2, each step's bundle from this
+  console's pads, no line) and the rig's driver (Start every 20 s, A, the d-pad) stopped at run 1628 in the status
+  menu (16 states over 170 s at 0x002E2756-0x002E275C or its callee); with the step it ran to run 11790 in 230 s,
+  in and out of the menu.
 - Mednafen 1.32.1 (ss.cart none, per-run override config): the --plain disc boots to the title, NEW GAME, the opening
   dialogue, the house; Z then L+X spawns the clone and pad 2 moves him (offline untouched: no trap, no vector, stock
   words). The release disc boots the LOADER into the switchboard ("No helper answered").
