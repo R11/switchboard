@@ -961,7 +961,7 @@
    "seats": 6,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "Fire Prowrestling S - 6Men Scramble (Japan) (2M)",
@@ -1481,7 +1481,7 @@
    "seats": 4,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "Keriotosse! (Japan)",
@@ -1887,7 +1887,7 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "Fighters Megamix (USA) (RE)",
@@ -2412,7 +2412,7 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "Radiant Silvergun (Japan)",
@@ -2809,7 +2809,7 @@
    "seats": 7,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "Duke Nukem 3D (USA) (Death Tank Zwei)",
@@ -2950,7 +2950,7 @@
    "seats": 3,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "Three Dirty Dwarves (USA)",
@@ -3535,7 +3535,7 @@
    "seats": 2,
    "min_players": 2,
    "players_per_saturn": 1,
-   "aether_ready": false,
+   "aether_ready": true,
    "aether_compat": 1,
    "source": {
     "release": "WarCraft II - The Dark Saga (USA)",

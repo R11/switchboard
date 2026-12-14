@@ -50,7 +50,7 @@ FORMAT = 1
 AREAS = "JTUBKAEL"
 
 # The discs the Card Manager offers. Ready means the user has passed it; SBMEGA waits on a verified dump.
-AETHER_READY = frozenset({"SBBOMB", "SBDHL", "SBWH4", "SBGH"})
+AETHER_READY = frozenset({"SBBOMB", "SBDHL", "SBWH4", "SBGH", "SBKER4", "SBFPS", "SBWC2", "SBTDD3", "SBRSG", "SBTANK", "SBMEGA"})
 # What a person sees: the plain retail title plus " (Aether)", never a player count or tag. Reviewed by the user.
 DISPLAY_NAMES = {
     "SBBOMB": "Saturn Bomberman (Aether)",
