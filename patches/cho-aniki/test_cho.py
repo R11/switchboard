@@ -316,13 +316,14 @@ class Builder(unittest.TestCase):
         g = mkonline.GAMES["SBCHO"]
         self.assertEqual(g.md5, "4cfc765d24e06db5872f599c05d7d7bd")
         self.assertEqual(g.patch[0], "cho-aniki/mkcho.py")
-        self.assertFalse(g.retail)                      # R11 makes it a release disc at the merge
+        self.assertTrue(g.retail)
         self.assertEqual(g.name, "Cho Aniki (Aether)")
         args = dict(zip(g.args[::2], g.args[1::2]))
         self.assertNotIn("--save", args)                # the game keeps no save
         m = re.search(r"#define MAILBOX\s+\(\(volatile unsigned long \*\)(0x[0-9A-F]+)\)", hook_src())
         self.assertEqual(int(args["--mailbox"], 16) - 4, int(m.group(1), 16))
-        self.assertNotIn("SBCHO", mkonline.TITLES)      # the release's discs only: GAMEINFO's title meanwhile
+        self.assertEqual(mkonline.TITLES["SBCHO"], "CHO ANIKI")
+        self.assertEqual(mkonline.MATCH_IDS["SBCHO"], "11659EE9")
         self.assertIn(("CHO ANIKI", 2, sb.K_LOCKSTEP, 2, 6), sb.ROOM_GAMES)
 
 

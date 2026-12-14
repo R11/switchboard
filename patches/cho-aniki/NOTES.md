@@ -3,8 +3,7 @@
 Disc: Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan) T-2503G V1.000 (Redump, Track 01 283,082,016 bytes, md5
 4cfc765d24e06db5872f599c05d7d7bd, 21 audio tracks). 0KRNL.BIN (the first read, 478,618 bytes at 0x06010000, master
 stack 0x06010000) md5 86eeb0991304a1682d84820264f4f642. Display name "Cho Aniki (Aether)", disc SBCHO, title CHO
-ANIKI, two lockstep seats, 2-byte pads. Not in games.json or Aether's feed yet (mkonline.py `retail=False`; no
-DISPLAY_NAMES or TITLES entry before the merge, so a build's folder is still named SBCHO).
+ANIKI, two lockstep seats, 2-byte pads. In games.json and Aether's feed (v0.1, untested, not AETHER_READY).
 
 Verdict: built; host tests, the offline (--plain) disc and the release disc's boot only. No session has run (no rig,
 no MiSTer, no Saturn).

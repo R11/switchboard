@@ -146,10 +146,10 @@ GAMES = {
     "SBOASIS": Game(DISPLAY_NAMES["SBOASIS"], "Legend of Oasis, The (USA), Redump",
                     "eb0ba70a984d74fceec62f35b26e999d", ("legend-of-oasis/mkoasis.py", "oasis", ["--lib", "{lib}"]),
                     SB + ["--mailbox", "06003FFC", "--save", "OASIS2ONSV0:002FF000:2B8"], None),
-    # the game's own two-player co-op (Idaten and Benten); retail=False until it joins games.json; no save
-    "SBCHO": Game("Cho Aniki (Aether)", "Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan), Redump",
+    # the game's own two-player co-op (Idaten and Benten); no save
+    "SBCHO": Game(DISPLAY_NAMES["SBCHO"], "Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan), Redump",
                   "4cfc765d24e06db5872f599c05d7d7bd", ("cho-aniki/mkcho.py", "cho", ["--lib", "{lib}"]),
-                  SB + ["--mailbox", "06003FFC"], None, False),
+                  SB + ["--mailbox", "06003FFC"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
@@ -167,7 +167,7 @@ MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SB
              "SBBATS": "402C9A54", "SBGAREG": "3E7A892F", "SBGFORCE": "0630E1E1",
              "SBDDP": "A278D664",
              "SBFV": "0C542E8C", "SBVF2": "6D6A0788", "SBRSG": "D9B290D9", "SBFPS": "427EBFAF",
-             "SBTDD3": "9CC23CB8", "SBOASIS": "E4225CD8"}
+             "SBTDD3": "9CC23CB8", "SBOASIS": "E4225CD8", "SBCHO": "11659EE9"}
 
 # The title players see on the Saturn and in the helper's lists, which the helper also matches the game on
 # (sbhelper.py ROOM_GAMES): the plain retail title, at most 24 characters (TITLE_MAX); mkdisc.py --title.
@@ -179,7 +179,7 @@ TITLES = {"SBVON": "VIRTUAL-ON", "SBDAY": "DAYTONA USA CE", "SBPB3": "PUZZLE BOB
           "SBWC2": "WARCRAFT II", "SBRSG": "RADIANT SILVERGUN", "SBBATS": "BATSUGUN", "SBGAREG": "BATTLE GAREGGA",
           "SBGFORCE": "GUARDIAN FORCE", "SBDDP": "DODONPACHI", "SBFV": "FIGHTING VIPERS", "SBVF2": "VIRTUA FIGHTER 2",
           "SBFPS": "FIRE PRO WRESTLING S", "SBTDD3": "THREE DIRTY DWARVES",
-          "SBOASIS": "THE LEGEND OF OASIS"}
+          "SBOASIS": "THE LEGEND OF OASIS", "SBCHO": "CHO ANIKI"}
 
 
 def disc_name(disc):

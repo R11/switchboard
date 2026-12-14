@@ -178,6 +178,142 @@
    "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
+   "disc": "SBCHO",
+   "title": "CHO ANIKI",
+   "display_name": "Cho Aniki (Aether)",
+   "match_id": "11659EE9",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan)",
+    "product": "T-2503G",
+    "region": "J",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "4cfc765d24e06db5872f599c05d7d7bd",
+      "size": 283082016
+     },
+     {
+      "track": 2,
+      "md5": "312318350d9e67b303334083f2d12c73",
+      "size": 25361616
+     },
+     {
+      "track": 3,
+      "md5": "94218e13c79640651c71bba09b3a64b4",
+      "size": 37707264
+     },
+     {
+      "track": 4,
+      "md5": "f46485c4aa0f306dbd230791833dbbe5",
+      "size": 12152784
+     },
+     {
+      "track": 5,
+      "md5": "216c0f19e84e7f9fdd7cdcd5edb7a75a",
+      "size": 16673328
+     },
+     {
+      "track": 6,
+      "md5": "17c76ed25a2650beab9b6a98a32c067a",
+      "size": 15643152
+     },
+     {
+      "track": 7,
+      "md5": "8adb5af82e4048a4e5088217c01e3b93",
+      "size": 15852480
+     },
+     {
+      "track": 8,
+      "md5": "98e9c5d930ba076d4f02e5154d545775",
+      "size": 14791728
+     },
+     {
+      "track": 9,
+      "md5": "689ef33f4dfaede2b850116299013c54",
+      "size": 11607120
+     },
+     {
+      "track": 10,
+      "md5": "f0a27fcd612dbf9ce5ef363fe8e126f8",
+      "size": 14772912
+     },
+     {
+      "track": 11,
+      "md5": "4eeca9a56cc5bbda4e0bb3f215abd363",
+      "size": 12771360
+     },
+     {
+      "track": 12,
+      "md5": "bdf3c9d7a99a3ab14183a009af032e12",
+      "size": 18773664
+     },
+     {
+      "track": 13,
+      "md5": "9201b2b0b4e6368fd47490957b71d854",
+      "size": 15365616
+     },
+     {
+      "track": 14,
+      "md5": "be914b0d7e5aed1692402c7d34f8418d",
+      "size": 29056608
+     },
+     {
+      "track": 15,
+      "md5": "e562b1d94d75c1ccd8f1d071308586ff",
+      "size": 24719520
+     },
+     {
+      "track": 16,
+      "md5": "1c56d43d76a3802f655e75c6ffd91f3a",
+      "size": 17061408
+     },
+     {
+      "track": 17,
+      "md5": "e955a20e78a6b5806f4bdd0a0dad59fe",
+      "size": 19107648
+     },
+     {
+      "track": 18,
+      "md5": "814024c3beae632c2022d5b0a2829724",
+      "size": 13907376
+     },
+     {
+      "track": 19,
+      "md5": "697319051a34fceaafad723789d61d53",
+      "size": 12319776
+     },
+     {
+      "track": 20,
+      "md5": "b68b4c4052abd02fabb3dbcc7c188f61",
+      "size": 19164096
+     },
+     {
+      "track": 21,
+      "md5": "0a7999f33f80d639eccfdd885150719e",
+      "size": 19420464
+     },
+     {
+      "track": 22,
+      "md5": "27c2ed7d07130aae1c07481bbfd72f29",
+      "size": 11936400
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "6ce731c392680382398c8d868f385a85",
+    "bps": "patches/SBCHO.bps",
+    "bps_sha256": "ed277b6eabdc08175d2950e655637868fd410712e3edd2ea467b0a378818257b"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
+  },
+  {
    "disc": "SBDAY",
    "title": "DAYTONA USA CE",
    "display_name": "Daytona USA Circuit Edition (Aether)",

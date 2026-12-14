@@ -391,6 +391,22 @@
       "track01_md5_aether": "03a8db7981330013f24abdb443ac502e"
     },
     {
+      "disc": "SBCHO",
+      "match_id": "11659EE9",
+      "name": "Cho Aniki (Aether)",
+      "disc_title": "CHO ANIKI",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan), Redump",
+        "track01_md5": "4cfc765d24e06db5872f599c05d7d7bd"
+      },
+      "track01_md5": "0c46c7c4619318986ef4fcc19fc8a54f",
+      "track01_md5_aether": "6ce731c392680382398c8d868f385a85"
+    },
+    {
       "disc": "SBLOBBY",
       "match_id": null,
       "name": "Switchboard Lobby (Aether)",
