@@ -169,13 +169,13 @@
     ]
    },
    "target": {
-    "track01_md5": "b067f5ed32d70f801853a5d2baf21d90",
+    "track01_md5": "9853792a20a1fb93566f7d7a7f972e62",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "c1fbe79b148708888e1bcef06d78fb44ea316831544f8b5994c97f678590f680"
+    "bps_sha256": "5f0e8d982eaaea7c0095bf1c85c52c05e6b0467f738d6eab159fc45bf22079df"
    },
    "hardware": "untested",
-   "version": "v0.7",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.8",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBCHO",
@@ -341,13 +341,13 @@
     ]
    },
    "target": {
-    "track01_md5": "a72d48343ddf9c7a17f23e4a247c1749",
+    "track01_md5": "c50cce3f7a7ea427ee9afe581f7be25f",
     "bps": "patches/SBCOTTON.bps",
-    "bps_sha256": "55f76eff68672098dfbfcabee59a755a7db8ad2536f64047500187606cfe5281"
+    "bps_sha256": "f1bedbef07aac020de85401c0c1c89e6929cc24403affaff50b04abdc6016091"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.3",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBDAY",
@@ -623,13 +623,13 @@
     ]
    },
    "target": {
-    "track01_md5": "5b99b65a097a154bda197cf68a26460c",
+    "track01_md5": "7451d6d1e7e6abaf8d6a1f829fa61903",
     "bps": "patches/SBDDP.bps",
-    "bps_sha256": "75e8c3cb237d06c36b7934ff0ffc28d608539313218aaaed76560b97abaadc57"
+    "bps_sha256": "1333cb05e412e7c6e298a51d7183458dcd3b0aaa086e168ff3bfc35dad096211"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.4",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBDEC",
@@ -945,13 +945,13 @@
     ]
    },
    "target": {
-    "track01_md5": "461d4acfb94d6ecd4b9a0cbcba7607c7",
+    "track01_md5": "304a1879a34ac393f8f81099885c5cc2",
     "bps": "patches/SBDHL.bps",
-    "bps_sha256": "4c4dc36ca1fd9dd712eb417b5f2ed65ff2ae7b79fd62e1ecd65729aa609d5895"
+    "bps_sha256": "65cdb237a39269bc9c3c8fbb1a168ea4b33d815b076393ef490d52b06ab1df3d"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.7",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBFPS",
@@ -981,13 +981,13 @@
     ]
    },
    "target": {
-    "track01_md5": "d8d150ffb51a0ee73ca08038abb11078",
+    "track01_md5": "1124b02e76b34e675588f7822a61faff",
     "bps": "patches/SBFPS.bps",
-    "bps_sha256": "411acf476ff8464dae8a6fafb5b796863aee01eaf22a190b9a3b00dfd7096599"
+    "bps_sha256": "a0f1d9165cb8fcb4cc4877e1fef00b166b98e57ec0a835c65f388fff7085e47d"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.4",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBFV",
@@ -1092,13 +1092,13 @@
     ]
    },
    "target": {
-    "track01_md5": "6a2f8ffa31a61cafddc0f153857c095d",
+    "track01_md5": "6318368c8842710d0b381281e5b90fdc",
     "bps": "patches/SBFV.bps",
-    "bps_sha256": "4d88f95eba0e659003babec5ab3cdda9770c6d04f4067d4ff30757f2ca8db3de"
+    "bps_sha256": "e6f2fb1f3766deaa1d31ba070ad298f51229047dbbf11627c5688844a1901483"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.5",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBGAREG",
@@ -1283,13 +1283,13 @@
     ]
    },
    "target": {
-    "track01_md5": "ddcd1ba97b126f43f649acf74d98c61b",
+    "track01_md5": "0ae90758ba65b06a0f07a8f445407124",
     "bps": "patches/SBGAREG.bps",
-    "bps_sha256": "aeeda221e95bfd72d32df1ccdf656adec1c1e614f1642d17cbc729acaf223c4a"
+    "bps_sha256": "4dd6184689062601723b2987a9c5f89de9b7481e77f8d16e5654fe8b30ab9456"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.4",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBGFORCE",
@@ -1319,13 +1319,13 @@
     ]
    },
    "target": {
-    "track01_md5": "f9a8a03b818ce003ef9600a8e91b2e2e",
+    "track01_md5": "cf02825af0505432f7860e4cf2013cf0",
     "bps": "patches/SBGFORCE.bps",
-    "bps_sha256": "4ced628b9429602ce520e255b2c368ef98e462fc02b50b83ae061c001cefff31"
+    "bps_sha256": "4dbc034a9bfc23cce9bd1176e445e388fec5a6d49f36d8720cd15a3a55364b23"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.4",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBGH",
@@ -1465,13 +1465,13 @@
     ]
    },
    "target": {
-    "track01_md5": "d5da950b4f917f427dbbea1afdffb11b",
+    "track01_md5": "1340ee9f0d0fd2900197faccfb8ff527",
     "bps": "patches/SBGH.bps",
-    "bps_sha256": "2771b41039c04dfb37dc69e890c0b2506b4a5f18e2efbaa4193a1b6b0af3bba4"
+    "bps_sha256": "50c17c4fa1349f7ec936db9a2575a9426207cb46c249c2658f64b7765f06104e"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.7",
+   "changes": "Movies step in lockstep: either player's Start skips the intro and attract movies on every console. A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBKER4",
@@ -1871,13 +1871,13 @@
     ]
    },
    "target": {
-    "track01_md5": "61cd4243ba3d7ac7fea4beea8a9e1fc8",
+    "track01_md5": "c515b2af2522aae2de3a7a2dcc6d38ac",
     "bps": "patches/SBKER4.bps",
-    "bps_sha256": "876a4dc144367d55a1cb6899bcf7a1efe7ef52efef1690897c4d93e217ed5951"
+    "bps_sha256": "f092243714d008e1fceed4026c3398f140cc389074a50c779caed2ab0a439d28"
    },
    "hardware": "untested",
-   "version": "v0.5",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.6",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBMEGA",
@@ -2143,13 +2143,13 @@
     ]
    },
    "target": {
-    "track01_md5": "c6b65230080e0043070d801365aaa5ba",
+    "track01_md5": "14ba605d211cf92cac6ec0c61f296d05",
     "bps": "patches/SBOASIS.bps",
-    "bps_sha256": "203c377e2a90f859c2467d44cf1c218cf7c3f7b50f9d12dfc339ad477eb49145"
+    "bps_sha256": "0fb43d325dbfb76908ccd11e4f397839c77be33ba633ee59060f407dcb05c5c6"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.5",
+   "changes": "The opening movie plays online and either player's Start skips it on every console. A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBPB3",
@@ -2517,13 +2517,13 @@
     ]
    },
    "target": {
-    "track01_md5": "882e7d41cf50385e2ea398964df0ae01",
+    "track01_md5": "8a74e41c9b8cf7e1a9bed3c2441e9700",
     "bps": "patches/SBRSG.bps",
-    "bps_sha256": "04f4c2da8abad90812c7fef98dd9eb24e491a1569194af8a17c31ee23aa4611f"
+    "bps_sha256": "2cf3e14f518dc735c1e59217b648a7dba07294ccc3957a2aec580b9b006a458d"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.5",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBSFA",
@@ -2793,13 +2793,13 @@
     ]
    },
    "target": {
-    "track01_md5": "d661c1cc115b81a674349e57e2562db6",
+    "track01_md5": "d1891f59fcaf3b9ddddb84ef99a7957f",
     "bps": "patches/SBSFA.bps",
-    "bps_sha256": "72e2df8ba07b17aebe4f5f80af5c758113fb3a64c6b5c883b6329e15555f5d18"
+    "bps_sha256": "fa56f58d89cca13fea5ae2b5c32dc0b44f34c547bf66138569be9b3876671b33"
    },
    "hardware": "untested",
-   "version": "v0.2",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.3",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBTANK",
@@ -2934,13 +2934,13 @@
     ]
    },
    "target": {
-    "track01_md5": "493baec4e1f3c13058f5b3a2e2513321",
+    "track01_md5": "c7ec64197a86bab44825a80f24a2b408",
     "bps": "patches/SBTANK.bps",
-    "bps_sha256": "6ebd7ea8601301b7cf659178d1d9e60ccf13ba9045f4bb07d05c6cae89b26379"
+    "bps_sha256": "0366e9dd743079e208755848378da65ba593595f730fe6e10f5f97dc51e03894"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.7",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBTDD3",
@@ -3005,13 +3005,13 @@
     ]
    },
    "target": {
-    "track01_md5": "a5f3db46d3aeb655f88e36319f793157",
+    "track01_md5": "b594f2a16b090feb586631809c7754fb",
     "bps": "patches/SBTDD3.bps",
-    "bps_sha256": "c81eab52fd4e46e20f62d3bbffdd36a7000f1751457dcc178b16b9a21e32d3e7"
+    "bps_sha256": "5e25a743a605d6bf7ab59efecd1eaffc7a8fb5ed49d083d0733ebe0baa4b773c"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.4",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBTUSK",
@@ -3237,13 +3237,13 @@
     ]
    },
    "target": {
-    "track01_md5": "8a63eb87f60481e92a1590cfc029167d",
+    "track01_md5": "ce0bc68d880ffeb7581905ab8028c55f",
     "bps": "patches/SBVF2.bps",
-    "bps_sha256": "51e9de5edcc06c7fdc7f97ae20578bc2ddbf1f2ed2a4275fc70e43d40c645a1b"
+    "bps_sha256": "caf0dc8767b0a1bef7ac22f60c8fa3f5d299f137ff56917ba4fe925a0589fdb0"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.4",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBVFR",
@@ -3736,13 +3736,13 @@
     ]
    },
    "target": {
-    "track01_md5": "1c3df1710d0b57c0132eacd8ceee1526",
+    "track01_md5": "291d37f67ebb43b9893ab17102492a47",
     "bps": "patches/SBWH4.bps",
-    "bps_sha256": "f19e37d96fdd3cffa4defc37e8d810bbf0e59a0813a0d3ddb8e31514e99bedfc"
+    "bps_sha256": "00fb8c1c39e86890b1e44b6c693d85e2be6b09077d8d49b3b5419c9aab93e98c"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "version": "v0.7",
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
   },
   {
    "disc": "SBWWS",
