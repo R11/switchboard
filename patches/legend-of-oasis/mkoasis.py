@@ -42,6 +42,7 @@ KRNL_BASE, LOW_BASE = 0x06004000, 0x002DA000
 IP_BASE, IP_FILE = 0x06002000, 0x2000
 IP_FIRST_READ, IP_JUMP_LIT = 0xF0, 0xEE8            # the header's first read; the AIP's jmp literal (0x06002EE0)
 HOOK_BASE, MAILBOX = 0x06003000, 0x06003FF8
+TEXT2, KRNL_SIZE = 0x06002500, 0x82C00            # hook .text2 rides on 0TH2.BIN's tail; hook_boot copies it
 POSTGAP = 150
 GFS_DIR_MAX = 40                                    # the game's GFS directory table (0x0600A102 mov #40)
 GAME_DIR, INFO_DIR, IP_NAME = "OASIS", "OASINFO", "OASIP.BIN"
@@ -134,7 +135,8 @@ def oasip(ip, hook, sym):
         raise SystemExit("the IP names %08X other than at %X" % (KRNL_BASE, IP_JUMP_LIT))
     if any(k[HOOK_BASE - IP_BASE:]):
         raise SystemExit("the IP tail from %08X is not empty" % HOOK_BASE)
-    if sym["_hook_start"] != HOOK_BASE or sym["_hook_end"] > MAILBOX or len(hook) != sym["_hook_end"] - HOOK_BASE:
+    hook = hook[:sym["_hook_end"] - HOOK_BASE]
+    if sym["_hook_start"] != HOOK_BASE or sym["_hook_end"] > MAILBOX:
         raise SystemExit("hook.bin is not linked for %08X..%08X" % (HOOK_BASE, MAILBOX))
     k[HOOK_BASE - IP_BASE:HOOK_BASE - IP_BASE + len(hook)] = hook
     put32(k, IP_JUMP_LIT, sym["_hook_boot"])
@@ -193,7 +195,10 @@ def main():
 
     krec = next(r for r in recs if r[1] == "0TH2.BIN")
     krnl = patch_krnl(t1.extent(*krec[2:4]), sym)
-    rewrite_file(t1, krec, krnl)
+    text2 = hook[sym["_hook_end"] - HOOK_BASE:]
+    if len(krnl) != KRNL_SIZE or sym["_text2"] != TEXT2 or len(text2) != sym["_text2_end"] - TEXT2:
+        raise SystemExit("hook .text2 is not linked for %08X, or 0TH2.BIN is not %X bytes" % (TEXT2, KRNL_SIZE))
+    rewrite_file(t1, krec, krnl + text2)
     lrec = next(r for r in recs if r[1] == "TH2.LOW")
     low, tbl, init = patch_low(t1.extent(*lrec[2:4]), sym)
     rewrite_file(t1, lrec, low)
@@ -330,7 +335,7 @@ def main():
     gd = find(check, *croot, GAME_DIR)
     assert next(r for r in records(check, gd[2], gd[3]) if r[1] not in (".", ".."))[1] == "0TH2.BIN"
     for d in (croot, gd[2:4]):
-        assert check.extent(*find(check, *d, "0TH2.BIN")[2:4]) == krnl, "verify failed (0TH2.BIN)"
+        assert check.extent(*find(check, *d, "0TH2.BIN")[2:4]) == krnl + text2, "verify failed (0TH2.BIN)"
         assert check.extent(*find(check, *d, "TH2.LOW")[2:4]) == low, "verify failed (TH2.LOW)"
     assert check.extent(*find(check, *croot, IP_NAME)[2:4]) == ip, "verify failed (OASIP.BIN)"
     print("OASIP.BIN    hook %d bytes at %08X (to %08X), mailbox %08X, AIP jmp %08X -> %08X" % (

@@ -352,6 +352,7 @@ int hook_getper(per_rec **r, unsigned char **p)
     ls_keepalive();                         /* alive while it loads */
     b = *r && (*r)[0].size ? (unsigned char)~((*r)[0].data >> 8) : 0;     /* no read this field: the game */
     G.now = (b & 0xF0) == 0xF0 ? b & 0x3F : b;                           /* still gets every pad */
+    ls_leave_watch((b & LS_LEAVE) == LS_LEAVE);
     G.local |= G.now;
     if ((G.local & 0xF0) == 0xF0)
         G.local &= 0x3F;

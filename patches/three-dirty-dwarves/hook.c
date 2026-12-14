@@ -244,6 +244,8 @@ static unsigned long ls_hash(void)
 static void vbl_core(void)
 {
     t_fields++;
+    if (t_active)
+        ls_leave_watch((t_local & LS_LEAVE) == LS_LEAVE);
     if (!t_active || t_in_wait)
         return;
     ls_rx();                        /* the 16-byte FIFO, once a field */

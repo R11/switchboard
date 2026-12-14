@@ -60,6 +60,10 @@ LITS = (                          # (literal, stock value, hook symbol)
 )
 BUPCHK_LITS = ((0x168, 0x06000358, "_hook_bup_init_ptr"), (0x178, 0x06000354, "_hook_bup_tbl"))
                                                 # BUP_CHK.BIN (file offsets): its device check, before the Read
+BUPCHK_SIZE = 0x1508                            # the hook's .text2 follows (hook_ovl copies it from 0x06061508)
+TEXT2 = 0x06002E00
+DEMO_MD5 = "7524d341fc89933414d9948adf7a903e"
+DEMO_LITS = ((0x53C, 0x0600731A, "_hook_step"),)    # DEMO.BIN (file offset): the pad step in its vblank-in
 VBL_ADDS = (0x060041AC, 0x060042E0)             # `add #1,r3` on 0x0601D6B8 in both vblank-in handlers: the hook counts
 SAVE_NAME, RETAIL_SAVE = b"GUARDIAN_ON", b"GUARDIAN_HE"
 SAVE_NAME_AT = 0x0601D5F0                       # the save's name, for BUP_CHK.BIN's boot check and 0KRNL's Read/Write
@@ -148,6 +152,9 @@ def main():
     sym = symbols(Path(a.hook).with_suffix(".sym"))
     if sym["_hook_getper"] != HOOK_BASE or sym["_hook_end"] > MAILBOX:
         raise SystemExit("hook does not sit in the IP tail (%08X-%08X)" % (HOOK_BASE, sym["_hook_end"]))
+    hook, text2 = hook[:sym["_hook_end"] - HOOK_BASE], hook[sym["_hook_end"] - HOOK_BASE:]
+    if sym["_text2"] != TEXT2 or len(text2) != sym["_text2_end"] - TEXT2:
+        raise SystemExit("hook .text2 is not at %08X" % TEXT2)
     if any(ghip[HOOK_BASE - IP_BASE:]):
         raise SystemExit("IP tail is not empty")
     ghip[HOOK_BASE - IP_BASE:HOOK_BASE - IP_BASE + len(hook)] = hook
@@ -188,7 +195,18 @@ def main():
         if struct.unpack(">I", bupchk[off:off + 4])[0] != old:
             raise SystemExit("BUP_CHK.BIN +%X is not %08X" % (off, old))
         bupchk[off:off + 4] = struct.pack(">I", sym[name])
-    rewrite_file(t1, brec, bytes(bupchk))
+    if len(bupchk) != BUPCHK_SIZE:
+        raise SystemExit("BUP_CHK.BIN is not %X bytes" % BUPCHK_SIZE)
+    rewrite_file(t1, brec, bytes(bupchk) + text2)
+    drec = next(r for r in recs if r[1] == "DEMO.BIN")
+    demo = bytearray(t1.extent(*drec[2:4]))
+    if hashlib.md5(demo).hexdigest() != DEMO_MD5:
+        raise SystemExit("DEMO.BIN is not the MK-81035 V1.002 one this patch was written for")
+    for off, old, name in DEMO_LITS:
+        if struct.unpack(">I", demo[off:off + 4])[0] != old:
+            raise SystemExit("DEMO.BIN +%X is not %08X" % (off, old))
+        demo[off:off + 4] = struct.pack(">I", sym[name])
+    rewrite_file(t1, drec, bytes(demo))
     if a.plain:
         out = Path(a.outdir)
         out.mkdir(parents=True, exist_ok=True)
@@ -333,7 +351,8 @@ def main():
     assert next(r for r in records(check, gh[2], gh[3]) if r[1] not in (".", ".."))[1] == "0KRNL.BIN"
     assert check.extent(*find(check, gh[2], gh[3], "0KRNL.BIN")[2:4]) == bytes(krnl), "verify failed (krnl)"
     assert check.extent(*find(check, *croot, "GHIP.BIN")[2:4]) == bytes(ghip), "verify failed (GHIP.BIN)"
-    assert check.extent(*find(check, *croot, "BUP_CHK.BIN")[2:4]) == bytes(bupchk), "verify failed (BUP_CHK.BIN)"
+    assert check.extent(*find(check, *croot, "BUP_CHK.BIN")[2:4]) == bytes(bupchk) + text2, "verify failed (BUP_CHK.BIN)"
+    assert check.extent(*find(check, *croot, "DEMO.BIN")[2:4]) == bytes(demo), "verify failed (DEMO.BIN)"
     print("GHIP.BIN     hook %d bytes at %08X (to %08X), mailbox %08X, AIP jsr %08X -> %08X" % (
         len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX, KRNL_BASE, sym["_hook_boot"]))
     for lit, old, name in LITS:

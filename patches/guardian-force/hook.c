@@ -113,6 +113,7 @@ void hook_step(void)
         return;
     BOOKKEEP();
     S.local = local_pad();
+    ls_leave_watch((S.local & LS_LEAVE) == LS_LEAVE);
     ls_next();
     if (!S.seats) {
         disarm();

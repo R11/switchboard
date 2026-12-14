@@ -63,6 +63,17 @@ class Unlocks(unittest.TestCase):
             self.assertEqual(word(vs, mkgh.OVERLAY_BASE, at + 2), 0x2008)             # tst r0,r0: the step takes it
         self.assertEqual(word(disc_file(self.t, "OPTION.BIN"), mkgh.OVERLAY_BASE, 0x060607F8), 0xE101)    # mov #1,r1
 
+    def test_the_movie_steps_and_text2_rides_on_bup_chk(self):
+        """DEMO.BIN's vblank-in calls hook_step for its pad step; BUP_CHK.BIN ends with the hook's .text2 (copied to
+        0x06002E00 by hook_ovl)."""
+        sym = mkgh.symbols(HERE / "build" / "hook.sym")
+        demo = disc_file(self.t, "DEMO.BIN")
+        self.assertEqual(struct.unpack(">I", demo[0x53C:0x540])[0], sym["_hook_step"])
+        hook = (HERE / "build" / "hook.bin").read_bytes()
+        text2 = hook[sym["_hook_end"] - mkgh.HOOK_BASE:]
+        self.assertEqual(len(text2), sym["_text2_end"] - sym["_text2"])
+        self.assertEqual(disc_file(self.t, "BUP_CHK.BIN")[mkgh.BUPCHK_SIZE:], text2)
+
 
 if __name__ == "__main__":
     unittest.main()

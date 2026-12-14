@@ -766,7 +766,7 @@ A game that sends no run, on a Saturn that sent no byte, for 30 s after its GO i
 helper can (a MiSTer's load_core; a Satiator's LOAD when its switchboard calls back), and the seat's session gives
 that disc's switchboard START again. A seat's helper tells the host in LS_IN when its Saturn last showed life: the
 session's start, its GO, its reload, or any byte from it. A seat (never the host's own) with no pad for its first run
-whose console has shown no life for 90 s (180 s for Guardian Heroes, whose intro movie is silent on the line), while
+whose console has shown no life for 90 s, while
 another seat's is in, plays on as an idle pad for the rest of it ("R11 didn't load"), even if its game boots later. A
 seat whose helper predates the report is judged from the session's start (the countdown is not counted).
 A seat whose helper is silent 3 s, or that leaves, plays on as an idle pad; a seat that loses its host

@@ -27,6 +27,8 @@ typedef int (*load_fn)(const char *name, void *addr);
 #define OVL_BASE   ((unsigned long *)0x06060000)
 #define OVL_CLEAR  ((unsigned long *)0x060F8000)               /* CHR.BIN data lives above */
 #define DEMO_NAME  ((const char *)0x0601C0B4)                  /* "DEMO.BIN" in 0KRNL's overlay table */
+#define BUPCHK_NAME ((const char *)0x0601C094)                 /* "BUP_CHK.BIN", the dispatcher's first overlay */
+#define TEXT2_SRC  ((const unsigned long *)0x06061508)         /* mkgh.py appends .text2 to BUP_CHK.BIN (0x1508 bytes) */
 #define MAILBOX    ((volatile unsigned long *)0x06003FF8)      /* [0] session seed, [1] START seed 4C53 <seats> 02 */
 
 #define PLAYERS 6
@@ -35,6 +37,7 @@ typedef int (*load_fn)(const char *name, void *addr);
 #define LS_PADW  2
 #define LS_TX_MASKED
 #define LS_IO_INLINE
+#define LS_SENDS_SYNC               /* at a movie's end every console waits with LS_PAD_SYNC */
 #ifdef HARNESS
 #define LS_NO_GUARD                 /* no room beside the mailbox code; the rig has no Aether */
 #define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in IP code nothing runs after boot */
@@ -42,10 +45,14 @@ typedef int (*load_fn)(const char *name, void *addr);
 #endif
 #include "lsnet.h"
 
+/* .text2 runs from the AIP's dead code 0x06002E00, copied from BUP_CHK.BIN's tail before the overlay first runs. */
+#define T2 __attribute__((section(".text2"), noinline))
+
 static struct {
     unsigned char gap;                                  /* dropped frames since the last step */
     unsigned char framed;                               /* a main-loop frame completed since the last step */
     unsigned char in_vbo;
+    unsigned char movie;                                /* DEMO.BIN runs: steps only when their bundle is in */
     unsigned long sent;                                 /* runs whose pad was considered for sending */
     const char *last_ovl;
     per_rec recs[12];
@@ -91,7 +98,7 @@ unsigned long hook_bup_tbl;         /* the game's table pointer (mkgh.py points 
 
 /* In place of BUP_Init (literals for 0x06000358): in a session the game sees one internal device, whose calls reach
    bup_fake; the BIOS's own table still serves the host's write-back. */
-static void hook_bup_init(long lib, long work, unsigned short *cfg)
+T2 static void hook_bup_init(long lib, long work, unsigned short *cfg)
 {
     BIOS_BUP_INIT(lib, work, cfg);
     hook_bup_tbl = BIOS_BUP_TBL;
@@ -103,8 +110,8 @@ static void hook_bup_init(long lib, long work, unsigned short *cfg)
 }
 void (*const hook_bup_init_ptr)(long, long, unsigned short *) = hook_bup_init;
 
-/* The next run's pad goes up if it must, then that run's bundle is waited for with every interrupt masked. */
-static void next_bundle(void)
+/* The next run's pad goes up if it must, then (wait) that run's bundle is waited for with every interrupt masked. */
+static void next_bundle(int wait)
 {
     unsigned long sr = ls_mask_irq();
 
@@ -113,7 +120,7 @@ static void next_bundle(void)
         ls_offer();
         G.sent++;
     }
-    if (!ls_have())
+    if (wait && !ls_have())
         ls_wait();
     ls_unmask_irq(sr);
 }
@@ -123,6 +130,7 @@ int hook_getper(per_rec **r, unsigned char **p)
 {
     per_rec *was = *r;
     unsigned char *wasp = *p;
+    unsigned short v;
     int ret;
 
     *r = 0;                                 /* SBL only writes the pointers on the calls where it read the ports */
@@ -130,8 +138,11 @@ int hook_getper(per_rec **r, unsigned char **p)
     if (!*r) {
         *r = was;
         *p = wasp;
-    } else if (!ret && S.armed) {
-        S.local = (*r)[0].size ? (unsigned short)~(*r)[0].data & 0xFFF8 : 0;
+    } else if (!ret) {
+        v = (*r)[0].size ? (unsigned short)~(*r)[0].data & 0xFFF8 : 0;
+        ls_leave_watch((v & LS_LEAVE) == LS_LEAVE);
+        if (S.armed)
+            S.local = v;
     }
     if (!ret && S.armed && PER_WAIT)
         PER_WAIT++;                         /* the caller takes one off per field; in a session it counts steps */
@@ -141,10 +152,12 @@ int hook_getper(per_rec **r, unsigned char **p)
         VBLANKS++;
         return ret;
     }
-    if (FLAGS & 0x80) {
+    if (G.movie) {
+        next_bundle(0);
+    } else if (FLAGS & 0x80) {
         G.gap++;
     } else {                                /* this frame's step is done: wait here, before the main loop goes on */
-        next_bundle();
+        next_bundle(1);
         if (!S.seats) {
             S.armed = 0;
             return ret;
@@ -157,29 +170,12 @@ int hook_getper(per_rec **r, unsigned char **p)
     return ret;
 }
 
-/* In place of the pad step 0x0600731A, called from the gameplay vblank-in once per game step (never during loads). */
-void hook_step(void)
+/* One run on every console alike: the bundle's pads as the records, then the game's pad step. */
+T2 static void apply_run(void)
 {
     short b;
     int i;
 
-    if (!S.armed) {
-        PAD_STEP();
-        return;
-    }
-    if (!G.framed)                          /* a vblank-in latched while a stall had interrupts masked: no game frame */
-        return;
-    G.framed = 0;
-    i = G.gap;
-    G.gap = 0;
-    if (S.run && i < 9)
-        S.aux[LS_DROPS] += i;
-    next_bundle();                          /* normally already there: the vblank-out before waited for it */
-    if (!S.seats) {                         /* the call dropped: the real pads from the next vblank-out on */
-        S.armed = 0;
-        PAD_STEP();
-        return;
-    }
     for (i = 0; i < S.seats; i++) {
         b = (short)~ls_pad_of(i);
         if (!(b & 4))                           /* SYNC or ABSENT (a real pad's bit 2 is 0) idles, not START A B C */
@@ -196,6 +192,58 @@ void hook_step(void)
         PER_WAIT--;
     LS_SNAP();
     S.run++;
+}
+
+/* In place of the pad step 0x0600731A, called from the gameplay vblank-in once per game step (never during loads),
+   and from DEMO.BIN's vblank-in, where a run is taken only once its bundle is in (never a wait). */
+void hook_step(void)
+{
+    int i;
+
+    if (!S.armed) {
+        PAD_STEP();
+        return;
+    }
+    if (G.movie) {
+        if (!ls_have())
+            return;
+    } else {
+        if (!G.framed)                      /* a vblank-in latched while a stall had interrupts masked: no game frame */
+            return;
+        G.framed = 0;
+        i = G.gap;
+        G.gap = 0;
+        if (S.run && i < 9)
+            S.aux[LS_DROPS] += i;
+        next_bundle(1);                     /* normally already there: the vblank-out before waited for it */
+        if (!S.seats) {                     /* the call dropped: the real pads from the next vblank-out on */
+            S.armed = 0;
+            PAD_STEP();
+            return;
+        }
+    }
+    apply_run();
+}
+
+/* After DEMO.BIN: every console steps on, LS_PAD_SYNC up, until the run whose bundle says every seat's movie is
+   over, so all leave it at one run with the same presses taken. */
+T2 static void movie_end(void)
+{
+    unsigned long sr = ls_mask_irq();
+    int i, more;
+
+    do {
+        S.local = LS_PAD_SYNC;
+        next_bundle(1);
+        if (!S.seats)
+            break;
+        for (more = i = 0; i < S.seats; i++)
+            more |= ls_pad_of(i) < LS_PAD_ABSENT;
+        apply_run();
+    } while (more);
+    G.movie = 0;
+    G.framed = 1;
+    ls_unmask_irq(sr);
 }
 
 /* In place of the gameplay vblank handlers: in a session a vblank-out releases a frame and the next vblank-in is its
@@ -217,9 +265,10 @@ void hook_vbo(void)
 }
 
 /* In place of the file load in the overlay dispatcher 0x0600443C. The movie player leaves timing-dependent buffers
-   behind, which later overlays read uninitialised, so the overlay area is cleared after it. The first overlay after
-   the movie (the title) is where a session's lockstep begins: before it, each console answers its own save prompt
-   and movie with its own pad. */
+   behind, which later overlays read uninitialised, so the overlay area is cleared after it. A session's lockstep
+   begins at the first movie (DEMO.BIN), after each console's own boot and save check. */
+extern unsigned long text2[], text2_end[];       /* hook.ld */
+
 int hook_ovl(const char *name, void *addr)
 {
     unsigned long *p;
@@ -228,7 +277,11 @@ int hook_ovl(const char *name, void *addr)
     if (G.last_ovl == DEMO_NAME && addr == OVL_BASE) {
         for (p = OVL_BASE; p < OVL_CLEAR; p++)
             *p = 0;
-        if (S.seats && !S.armed) {
+        if (S.armed)
+            movie_end();
+    }
+    if (name == DEMO_NAME && S.seats) {
+        if (!S.armed) {
             for (i = 0; i < 12; i++) {
                 G.recs[i].size = i < S.seats ? 2 : 0;
                 G.recs[i].data = 0xFFFF;
@@ -237,17 +290,21 @@ int hook_ovl(const char *name, void *addr)
             G.ports[1] = PLAYERS;
             G.ports[2] = 0xF0;
             VBLANKS = 0;                    /* bss the game leaves to power-on RAM: here, the switchboard's */
-            G.framed = 1;
             ls_arm();
         }
+        G.movie = 1;
     }
     G.last_ovl = name;
-    return LOAD_FILE(name, addr);
+    i = LOAD_FILE(name, addr);
+    if (name == BUPCHK_NAME)
+        for (p = text2; p < text2_end; p++)
+            *p = TEXT2_SRC[p - text2];
+    return i;
 }
 
 /* In place of the GFS_NwFread in the game's background read 0x06009262 (character and stage data in VS, GAME, TVS,
    ST*): in a session the read completes here, as LOAD_FILE's does, so no console spends game steps waiting on its CD. */
-int hook_nwfread(void *h, int sectors, void *buf, int bytes)
+T2 int hook_nwfread(void *h, int sectors, void *buf, int bytes)
 {
     int ret = NW_FREAD(h, sectors, buf, bytes), mode, got;
 

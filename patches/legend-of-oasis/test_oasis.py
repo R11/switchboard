@@ -207,7 +207,9 @@ def case_srand():
 
 
 def case_movie():
-    return [("movie 002ea0e8", "1"), ("movie 002e8914", "0"), ("movie 0", "0")]
+    return [("movie 002ea0e8", "1"), ("movie 002e8914", "0"), ("movie 0", "0")] + \
+        [("movieskip %x" % p, str(int(p < 0xFFFE and bool(p & 0x0800)))) for p in
+         (0x0800, 0x0F00, 0x8800, 0x0400, 0x0100, 0, 0xFFFF, 0xFFFE, 0xF7FF)]
 
 
 def site(at, stock, new, kind):
@@ -404,7 +406,7 @@ class Source(unittest.TestCase):
     def test_config_is_the_host_builds(self):
         def knobs(text):
             return sorted(set(re.findall(r"^#define (LS_\w+)(?:[ \t]+([^/\n]*?))?\s*(?:/\*.*)?$", text, re.M)) -
-                          {("LS_HOST", ""), ("LS_TX_MASKED", "")} -
+                          {("LS_HOST", ""), ("LS_TX_MASKED", ""), ("LS_MB", "0x26002800"), ("LS_PADLOG", "")} -
                           set(re.findall(r"^#define (LS_SAVE\w*)(?:[ \t]+([^/\n]*?))?\s*(?:/\*.*)?$", text, re.M)))
         host = (HERE / "host_test.c").read_text().replace("\r\n", "\n")
         self.assertEqual(knobs(hook_src()), knobs(host))
@@ -417,7 +419,8 @@ class Source(unittest.TestCase):
         pad = body(src, "void hook_pad(void)")
         self.assertRegex(pad, r"if \(!S\.seats\) \{\s*PAD_STEP\(\);\s*return;\s*\}")
         vbi = body(src, "void hook_vbi(void)")
-        self.assertLess(vbi.index("S.seats"), vbi.index("step_commit();"))
+        self.assertIn("else if (S.seats && FRAME_FLAG > 0)\n        step_commit();", vbi)
+        self.assertIn("if (S.seats && os_movie(VBL_CB))\n        movie_step();", vbi)
         self.assertTrue(vbi.rstrip().endswith("VBI_STOCK();"))
         for f in ("static void go_online_krnl(void)", "static void go_online_low(void)"):
             self.assertIn(f, src)
@@ -444,7 +447,22 @@ class Source(unittest.TestCase):
         self.assertIn("os_spawn_due(MODE, P1_STATE > 0, P1_HP, CLONE_SLOT)", body(src, "static void step_commit(void)"))
         self.assertNotIn("0x06088B11", src)         # 0 in every state measured: not an in-play flag
         self.assertNotIn("0x060917D5", src)         # stays 2 after a removal: the slot alone says he is gone
-        self.assertIn("MOVIE_SKIP = 1;", body(src, "static void step_commit(void)"))
+
+    def test_the_movie_steps_without_a_wait_and_ends_together(self):
+        """The attract movie: a run a field only once its bundle is in, either seat's Start ends it, and the next step
+        first waits in LS_PAD_SYNC until every seat's movie is over."""
+        src = hook_src()
+        mv = body(src, "T2 static void movie_step(void)")
+        self.assertIn("if (!ls_have())\n        return;", mv)
+        self.assertNotIn("ls_next", mv)
+        self.assertIn("if (os_movie_skip(ls_pad_of(i)))\n            MOVIE_SKIP = 1;", mv)
+        self.assertLess(body(src, "void hook_vbi(void)").index("movie_step();"),
+                        body(src, "void hook_vbi(void)").index("step_commit();"))
+        self.assertIn("{\n    unsigned char *t, *st;\n\n    if (G.movie)\n        movie_end();", body(src, "static void step(void)"))
+        end = body(src, "T2 static void movie_end(void)")
+        self.assertIn("S.local = LS_PAD_SYNC;", end)
+        self.assertIn("more |= ls_pad_of(i) < LS_PAD_ABSENT;", end)
+        self.assertEqual(src.count("MOVIE_SKIP = 1;"), 1)
 
     def test_trap_steps_after_a_vblank(self):
         trap = body(hook_src(), "void os_trap_c(unsigned long *f)")

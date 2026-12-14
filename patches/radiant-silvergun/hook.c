@@ -118,6 +118,7 @@ void hook_pad(void)
         return;
     }
     S.local = digital();
+    ls_leave_watch((S.local & LS_LEAVE) == LS_LEAVE);
     ls_next();
     if (!S.seats) {
         disarm();

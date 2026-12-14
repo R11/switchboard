@@ -108,6 +108,12 @@ static inline os_u32 os_movie(os_u32 cb)
     return cb == OS_MOVIE_CB;
 }
 
+/* A seat's bundle pad ends the movie: Start held (SYNC and ABSENT are no pad). */
+static inline os_u32 os_movie_skip(os_u16 pad)
+{
+    return pad < OS_ABSENT && (pad & 0x0800u);
+}
+
 /* The check word the helper compares: the RNG's index and a word of its table, and P1's HP. */
 static inline os_u32 os_hash(os_u32 idx, os_u32 w0, os_u32 hp)
 {

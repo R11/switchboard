@@ -267,8 +267,13 @@ void hook_vbl(void)
 {
     const volatile struct per *p = (const volatile struct per *)SGL_TABLE;
 
-    if (S.armed)
-        G.f_any |= digital(p);
+    unsigned short n;
+
+    if (S.armed) {
+        n = digital(p);
+        G.f_any |= n;
+        ls_leave_watch((n & LS_LEAVE) == LS_LEAVE);
+    }
     if (!ls_waiting())
         VBL_CB();
 }

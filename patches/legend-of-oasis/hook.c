@@ -31,10 +31,21 @@ typedef void (*fn0)(void);
 #define LS_SEATS OS_SEATS
 #define LS_PADW  2
 #define LS_DROP_RESETS              /* a call lost in a wait: back to Aether (the step has no offline way on) */
+#define LS_SENDS_SYNC               /* at the movie's end every console waits with LS_PAD_SYNC */
+#ifdef HARNESS
+#define LS_MB     0x26002800        /* rig/lsharness.py's mailbox, in Aether's stub home (no Aether in the rig) */
+#define LS_PADLOG
+#endif
 #include "lsnet.h"
+
+/* .text2 runs at 0x06002500 (the IP's dead security code, above the bss), copied by hook_boot from 0TH2.BIN's tail. */
+#define T2 __attribute__((section(".text2"), noinline))
+#define TEXT2_SRC ((unsigned long *)0x06086C00)       /* mkoasis.py appends .text2 to 0TH2.BIN (0x82C00 bytes) */
 
 static struct {
     unsigned long sseed;
+    unsigned long offered;          /* the movie run whose pad went up, plus 1 */
+    unsigned char movie;            /* the movie's callback was seen since the last step */
     unsigned short acc, now;        /* presses since the last step; the pad as last read */
     unsigned char leave;
     unsigned char bad_low, bad_krnl;   /* a patch table that did not find its stock words (1 + its index) */
@@ -55,12 +66,31 @@ static os_u32 get_vbr(void)
 }
 #define TRAP_VECTOR (*(volatile unsigned long *)(get_vbr() + 4 * OS_TRAP_VEC))
 
+/* After the movie, before the next step: every console steps on, LS_PAD_SYNC up, until the run whose bundle says
+   every seat's movie is over, so all leave it at one run. Movie and wait runs never reach the records. */
+T2 static void movie_end(void)
+{
+    int i, more;
+
+    G.movie = 0;
+    do {
+        S.local = LS_PAD_SYNC;
+        ls_next();
+        for (more = i = 0; i < S.seats; i++)
+            more |= ls_pad_of(i) < LS_PAD_ABSENT;
+        LS_SNAP();
+        S.run++;
+    } while (more);
+}
+
 /* One run: this console's pad up, the run's bundle in, then the game's own pad step reads the bundle's seats as its
    ports (seat 1 P1, seat 2 P2), so the records, their presses, histories and hold counts are the game's. */
 static void step(void)
 {
     unsigned char *t, *st;
 
+    if (G.movie)
+        movie_end();
     S.local = (ls_pad)os_step_pad(&G.leave, G.acc, G.now);
     G.acc = 0;
     ls_next();                      /* a lost call resets (LS_DROP_RESETS) */
@@ -78,12 +108,10 @@ static void step(void)
 
 /* A step at the vblank-in that commits a finished frame: main waits for it (every frame loop with the frame flag:
    the field, the title, most menus), so nothing reads the records meanwhile. The clone comes back here whenever its
-   slot is empty in play, and the attract movie (CD-timed on each console) ends at once. */
+   slot is empty in play. */
 static void step_commit(void)
 {
     step();
-    if (os_movie(VBL_CB))
-        MOVIE_SKIP = 1;
     if (os_spawn_due(MODE, P1_STATE > 0, P1_HP, CLONE_SLOT))
         SPAWN();
 }
@@ -97,10 +125,35 @@ static void step_main(void)
     ls_unmask_irq(sr);
 }
 
+/* While the attract movie's callback is set (CD-timed, no frame flag): at most one run a field, only once its bundle
+   is in (never a wait); either seat's Start ends it on every console at that run. */
+T2 static void movie_step(void)
+{
+    int i;
+
+    G.movie = 1;
+    ls_poll();
+    if (G.offered != S.run + 1) {
+        S.local = (ls_pad)os_step_pad(&G.leave, G.acc, G.now);
+        G.acc = 0;
+        ls_offer();
+        G.offered = S.run + 1;
+    }
+    if (!ls_have())
+        return;
+    for (i = 0; i < S.seats; i++)
+        if (os_movie_skip(ls_pad_of(i)))
+            MOVIE_SKIP = 1;
+    LS_SNAP();
+    S.run++;
+}
+
 /* In place of the vblank-in handler (its registration literal): a session's frame step before the stock commit. */
 void hook_vbi(void)
 {
-    if (S.seats && FRAME_FLAG > 0)
+    if (S.seats && os_movie(VBL_CB))
+        movie_step();
+    else if (S.seats && FRAME_FLAG > 0)
         step_commit();
     VBI_STOCK();
 }
@@ -121,6 +174,7 @@ void hook_pad(void)
     if (n > 12)
         n = 12;
     G.acc = (unsigned short)os_field(&G.leave, G.acc, G.now = os_local(PER_TABLE, n));
+    ls_leave_watch((G.now & OS_LEAVE) == OS_LEAVE);
 }
 
 static os_u16 rd16(os_u32 a)
@@ -220,7 +274,7 @@ typedef long (*bup4)(long, long, long, long);
 
 /* One BUP call in a session: the shared slot 0 through lssave.h; the other slots and the config never found; a
    config write goes to the host's own backup RAM only. */
-long os_bup(long a, long b, long c, long d, long op)
+T2 long os_bup(long a, long b, long c, long d, long op)
 {
     switch (os_bup_route(LS_SAVE_ON(), (os_u32)op, (const os_u8 *)b, LS_SAVE->own)) {
     case OS_BUP_REAL:
@@ -267,7 +321,7 @@ static void hook_bup_init(long lib, long work, unsigned short *cfg)
 }
 void (*const hook_bup_init_ptr)(long, long, unsigned short *) = hook_bup_init;
 
-extern unsigned long bss_start[], bss_end[];        /* hook.ld */
+extern unsigned long bss_start[], bss_end[], text2[], text2_end[];      /* hook.ld */
 
 /* In place of the IP's jmp to 0TH2.BIN: zero the hook's state; in a session take START's seed, the host's save (or
    an empty one: no console reads its own), zero the RAM the switchboard and the XBAND boot left (as a cold boot), arm
@@ -276,6 +330,10 @@ void hook_boot(void)
 {
     unsigned long *p, sp, lo, hi, i;
 
+    for (p = text2; p < text2_end; p++) {
+        *p = TEXT2_SRC[p - text2];
+        TEXT2_SRC[p - text2] = 0;
+    }
     for (p = bss_start; p < bss_end; p++)
         *p = 0;
     if (ls_take_seed(MAILBOX[1]))
