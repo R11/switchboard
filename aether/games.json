@@ -3243,13 +3243,13 @@
     ]
    },
    "target": {
-    "track01_md5": "869d69db635b253580f64d6cd9ae5cc8",
+    "track01_md5": "b2d879e46c9293d12379ca1faf140347",
     "bps": "patches/SBWC2.bps",
-    "bps_sha256": "b1d745aa83f28234da8fff7dc3b1beb594775f98ff73bde3c5f50553a7b6c591"
+    "bps_sha256": "25633d903b6ef9d7e1707422835fa9f13505dcbbf8927319663507fca4b60735"
    },
    "hardware": "untested",
-   "version": "v0.1",
-   "changes": "Initial Release"
+   "version": "v0.2",
+   "changes": "Rebuilt for the single switchboard image"
   },
   {
    "disc": "SBWH4",
