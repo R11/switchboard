@@ -180,6 +180,12 @@ class Layout(unittest.TestCase):
     def setUp(self):
         self.sym = mkfv.symbols(HERE / "build" / "hook.sym")
 
+    def test_a_reset_returns_through_aethers_guard(self):
+        """A+B+C+Start's leave (the helper's RESET) takes Aether's quick return, keeping the call, not SYSRES."""
+        self.assertNotIn("#define LS_NO_GUARD", SRC)
+        lst = (HERE / "build" / "hook.lst").read_text().split("<_ls_sysres>:")[1].split("\n\n")[0]
+        self.assertIn("jmp", lst)
+
     def test_the_hook_sits_in_the_ip_tail_below_the_mailbox(self):
         self.assertEqual(self.sym["_hook_pad"], mkfv.HOOK_BASE)
         self.assertLessEqual(self.sym["_hook_end"], mkfv.MAILBOX)
