@@ -351,7 +351,8 @@ def main():
     assert next(r for r in records(check, gh[2], gh[3]) if r[1] not in (".", ".."))[1] == "0KRNL.BIN"
     assert check.extent(*find(check, gh[2], gh[3], "0KRNL.BIN")[2:4]) == bytes(krnl), "verify failed (krnl)"
     assert check.extent(*find(check, *croot, "GHIP.BIN")[2:4]) == bytes(ghip), "verify failed (GHIP.BIN)"
-    assert check.extent(*find(check, *croot, "BUP_CHK.BIN")[2:4]) == bytes(bupchk), "verify failed (BUP_CHK.BIN)"
+    assert check.extent(*find(check, *croot, "BUP_CHK.BIN")[2:4]) == bytes(bupchk) + text2, "verify failed (BUP_CHK.BIN)"
+    assert check.extent(*find(check, *croot, "DEMO.BIN")[2:4]) == bytes(demo), "verify failed (DEMO.BIN)"
     print("GHIP.BIN     hook %d bytes at %08X (to %08X), mailbox %08X, AIP jsr %08X -> %08X" % (
         len(hook), HOOK_BASE, sym["_hook_end"], MAILBOX, KRNL_BASE, sym["_hook_boot"]))
     for lit, old, name in LITS:
