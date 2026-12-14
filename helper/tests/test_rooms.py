@@ -1669,6 +1669,236 @@ class Friction(Rooms):
         self.assertTrue(over)
 
 
+class StartWindow(Rooms):
+    """A lockstep room's start on a disc that shares a save, over a 14,400-baud modem (Virtua Fighter 2, #20,
+    2026-12-14): an 11,468-byte save took 24 s to go up in 100-byte SAVE_PUT pieces and about 20 s to come down in
+    SAVE pieces, so LS_PENDING_S, counted from the session's open, closed before the Saturn's GO."""
+    SAVE = bytes(range(256)) * 44 + bytes(204)          # 11,468 bytes, as VF2's
+    PIECE_S = 24.0 / 115                                # measured: 115 pieces of 100 bytes in 24 s
+    CAPS = 0x5F | sb.CAP_LOADS_DISCS | sb.CAP_ROOMS | sb.CAP_SAVE | sb.CAP_MENU_RETURN     # a disc on a Satiator
+
+    bm_room = StartFlow.bm_room
+
+    def disc(self, l):
+        """Our Saturn on the room's game disc: its switchboard's HELLO (Helper.handle, as on the wire)."""
+        pf = os.path.join(self.dir, l.name + ".txt")
+        with open(pf, "w") as f:
+            f.write(l.name + "\n")
+        h = sb.Helper(pf, links=l, shelf=sb.GameShelf(folders=[]), clock=self.clock)
+        self.hello(h)
+        return h
+
+    def hello(self, h):
+        h.call, h.seq = h.new_call(), 0
+        body = bytes([5]) + struct.pack(">II", self.CAPS, BM) + b"\x10SATURN BOMBERMAN"
+        self.assertEqual(self.ask(h, sb.T_HELLO, body)[0], sb.T_WELCOME)
+
+    def ask(self, h, ftype, body=b""):
+        h.seq = (h.seq + 1) & 0xFF
+        return sb.Decoder().feed(h.handle(h.call, ftype, h.seq, body))[0][0::2]
+
+    def puts(self, h, save, off):
+        """One SAVE_PUT piece (sbc_save_put: 100 bytes); the next offset, or None when it is all up."""
+        piece = save[off:off + 100]
+        self.assertEqual(self.ask(h, sb.T_SAVE_PUT, struct.pack(">HH", len(save), off) + piece)[0], sb.T_OK)
+        off += len(piece)
+        return off if off < len(save) else None
+
+    def gets(self, h, off, out, ask=None):
+        """One SAVE? as sbc_save_get makes it (it advances by what came, up to its reply buffer); the next offset, or
+        None when done or there is no shared save. ask: the piece the Saturn asks for in a third byte (None: a disc on
+        a card today, a 2-byte SAVE? and a 105-byte buffer)."""
+        t, b = self.ask(h, sb.T_SAVE_Q, struct.pack(">H", off) + (bytes([ask]) if ask else b""))
+        self.assertEqual(t, sb.T_SAVE)
+        if not b[0]:
+            return None
+        total, at = struct.unpack(">HH", b[1:5])
+        self.assertEqual(at, off)
+        piece = b[5:5 + (ask or 100)]
+        out[off:off + len(piece)] = piece
+        off += len(piece)
+        return off if off < total else None
+
+    def upload_all(self, pairs):
+        """Every (helper, save) sends its save at the modem's pace, side by side."""
+        offs = [0] * len(pairs)
+        while any(o is not None for o in offs):
+            for i, (h, save) in enumerate(pairs):
+                if offs[i] is not None:
+                    offs[i] = self.puts(h, save, offs[i])
+            self.step(self.PIECE_S)
+
+    def take_start(self, hs, outs):
+        """Every Saturn POLLs and takes its START, then downloads the shared save at the modem's pace (main.c
+        helper_start: SAVE? after START, before GO)."""
+        for h in hs:
+            self.assertEqual(self.ask(h, sb.T_POLL, b"\0\0")[0], sb.T_START, h.links.name)
+        offs = [0] * len(hs)
+        while any(o is not None for o in offs):
+            for i, h in enumerate(hs):
+                if offs[i] is not None:
+                    offs[i] = self.gets(h, offs[i], outs[i])
+            self.step(self.PIECE_S)
+
+    def go(self, h):
+        return self.ask(h, sb.T_GO, b"\0" + struct.pack(">I", BM))
+
+    def opened(self, *ls):
+        self.until(lambda: all(l.ls.pending for l in ls), 10, "the session opens")
+        self.until(lambda: not any(l.ls.save_wait for l in ls), 10, "the host's save reaches every helper")
+
+    def test_an_11_kb_save_at_modem_pace_still_takes_its_start(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, self.SAVE), (hb, b"GUEST'S OWN" * 40)])
+        self.opened(a, b)
+        t0 = a.ls.t0
+        outs = [bytearray(len(self.SAVE)), bytearray(len(self.SAVE))]
+        self.take_start([ha, hb], outs)
+        self.assertGreater(self.clock.t - t0, sb.LS_PENDING_S)         # the download alone outlasts the window
+        self.assertEqual([bytes(o) for o in outs], [self.SAVE, self.SAVE])
+        self.assertEqual([self.go(h)[0] for h in (ha, hb)], [sb.T_GO_ACK, sb.T_GO_ACK])
+        self.assertTrue(a.ls.active and b.ls.active)
+
+    def test_a_guest_still_uploading_when_the_session_opens_still_takes_its_start(self):
+        """RT12, start 2: the host had no save, so its session opened while the guest's 11 KB was still going up."""
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.assertIsNone(self.puts(ha, b"", 0))
+        off = 0
+        while off is not None:
+            off = self.puts(hb, self.SAVE, off)
+            self.step(self.PIECE_S)
+            if a.ls.pending:                            # the host's Saturn takes its START at once
+                self.take_start([ha], [bytearray()])
+                self.assertEqual(self.go(ha)[0], sb.T_GO_ACK)
+        self.assertTrue(a.ls.active and b.ls.pending)
+        self.assertGreater(self.clock.t - b.ls.t0, sb.LS_PENDING_S)     # it opened early in the upload
+        self.take_start([hb], [bytearray()])
+        self.assertEqual(self.go(hb)[0], sb.T_GO_ACK)
+        self.assertTrue(b.ls.active)
+
+    def test_a_saturn_that_stops_mid_download_is_ended_by_the_window(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, self.SAVE), (hb, b"")])
+        self.opened(a, b)
+        self.assertEqual(self.ask(ha, sb.T_POLL, b"\0\0")[0], sb.T_START)
+        out, off = bytearray(len(self.SAVE)), 0
+        for _ in range(30):
+            off = self.gets(ha, off, out)
+            self.step(self.PIECE_S)
+        self.advance(sb.LS_PENDING_S - 2, dt=0.5)
+        self.assertTrue(a.ls.pending)                   # the window counts from its last SAVE
+        self.advance(3, dt=0.5)
+        self.assertIsNone(a.ls.sid)
+
+    def test_a_saturn_that_never_finishes_its_download_is_ended_by_the_outer_bound(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, self.SAVE), (hb, b"")])
+        self.opened(a, b)
+        t0 = a.ls.t0
+        self.assertEqual(self.ask(ha, sb.T_POLL, b"\0\0")[0], sb.T_START)
+        out = bytearray(len(self.SAVE))
+        while a.ls.sid is not None and self.clock.t - t0 < sb.LS_SAVE_START_S + 5:
+            self.gets(ha, 0, out)                       # the same piece, again and again
+            self.step(1.0)
+        self.assertIsNone(a.ls.sid)
+        self.assertGreaterEqual(self.clock.t - t0, sb.LS_SAVE_START_S)
+        self.assertLess(self.clock.t - t0, sb.LS_SAVE_START_S + 2)
+
+    def test_the_outer_bound_covers_the_largest_save_both_ways_at_the_measured_rate_twice_over(self):
+        per_byte = 24.0 / 11468                          # FARKUS's upload, 2026-12-14
+        self.assertGreaterEqual(sb.LS_SAVE_START_S, 2 * (2 * sb.SAVE_MAX * per_byte + sb.LS_PENDING_S))
+
+    def test_a_saturn_that_asks_for_bigger_pieces_gets_them_and_reassembles_the_save(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, self.SAVE), (hb, b"")])
+        self.opened(a, b)
+        self.assertEqual(self.ask(ha, sb.T_POLL, b"\0\0")[0], sb.T_START)
+        out, off, n = bytearray(len(self.SAVE)), 0, 0
+        while off is not None:
+            t, body = self.ask(ha, sb.T_SAVE_Q, struct.pack(">HB", off, 255))     # more than a frame holds
+            self.assertLessEqual(len(body), 126)                                # sbframe.h SB_MAX_BODY
+            self.assertEqual(len(body) - 5, min(sb.SAVE_PIECE_MAX, len(self.SAVE) - off))
+            off = self.gets(ha, off, out, ask=sb.SAVE_PIECE_MAX)
+            n += 1
+        self.assertEqual(bytes(out), self.SAVE)
+        self.assertEqual(n, -(-len(self.SAVE) // sb.SAVE_PIECE_MAX))
+        self.assertEqual(sb.SAVE_PIECE_MAX, 126 - 5)
+
+    def test_a_disc_on_a_card_still_gets_100_byte_pieces(self):
+        """sbc.c's sbc_save_get: a 2-byte SAVE? and a 105-byte reply buffer. A bigger piece would cost it modem time
+        for bytes it drops."""
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, self.SAVE), (hb, b"")])
+        self.opened(a, b)
+        self.assertEqual(self.ask(ha, sb.T_POLL, b"\0\0")[0], sb.T_START)
+        t, body = self.ask(ha, sb.T_SAVE_Q, struct.pack(">H", 0))
+        self.assertEqual(len(body) - 5, 100)
+        t, body = self.ask(ha, sb.T_SAVE_Q, struct.pack(">HB", 0, 40))   # a smaller ask is kept to
+        self.assertEqual(len(body) - 5, 40)
+
+    def back_in_room(self, h):
+        t, body = self.ask(h, sb.T_POLL, b"\0\0")
+        self.assertEqual((t, struct.unpack(">IB", body[:5])), (sb.T_LOAD, (sb.LOBBY_PICK, sb.LOAD_RETURN)))
+
+    def test_a_start_cancelled_mid_download_sends_a_late_go_back_to_the_room(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, self.SAVE), (hb, b"")])
+        self.opened(a, b)
+        for h in (ha, hb):
+            self.assertEqual(self.ask(h, sb.T_POLL, b"\0\0")[0], sb.T_START)
+        out, off = bytearray(len(self.SAVE)), 0
+        for _ in range(40):                             # B partway down
+            off = self.gets(hb, off, out)
+            self.step(self.PIECE_S)
+        self.assertEqual(a.rooms.end_game(), (0, 0))   # the host cancels the start
+        self.advance(1.0)
+        self.assertIsNone(b.ls.sid)
+        self.assertIsNone(self.gets(hb, off, out))      # SAVE "none": sbc_save_get gives up and the Saturn says GO
+        t, body = self.go(hb)
+        self.assertEqual((t, body[0]), (sb.T_ERROR, sb.E_NO_MATCH))    # "Could not start: it was cancelled"
+        self.hello(hb)                                  # helper_start calls the helper again
+        self.assertIsNone(self.puts(hb, b"", 0))
+        self.back_in_room(hb)                           # LOAD of the menu: pn_back_to_menu
+        self.assertTrue(b.returning)
+
+    def test_a_cancelled_start_sends_every_polling_saturn_back_to_the_room(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, b""), (hb, b"")])
+        self.opened(a, b)
+        self.assertEqual(a.rooms.end_game(), (0, 0))
+        self.advance(1.0)
+        self.assertIsNone(b.ls.sid)
+        for h in (ha, hb):                              # the host's own Saturn too
+            self.back_in_room(h)
+
+    def test_a_start_whose_window_lapses_sends_every_loaded_saturn_back_to_the_room(self):
+        a, b = self.bm_room("A", "B")
+        a.rooms.start()
+        ha, hb = self.disc(a), self.disc(b)
+        self.upload_all([(ha, b""), (hb, b"")])
+        self.opened(a, b)
+        self.advance(sb.LS_PENDING_S + 1, dt=0.5)       # nobody polled
+        self.assertEqual((a.ls.sid, b.ls.sid), (None, None))
+        for h in (ha, hb):
+            self.back_in_room(h)
+
+
 class E2E(test_e2e.LobbyE2E):
     """Real helpers on loopback: a public room driven by four scripted Saturns over the control channel."""
 
