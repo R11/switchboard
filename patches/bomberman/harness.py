@@ -6,7 +6,7 @@ place of the UART. Seat 1 is this console (Beetle pad 1, scripted); the other se
   RIG=<kit> $RIG/.venv/bin/python harness.py STOCK.cue OUT [--seats 10] [--delay 4] [--prog "..."] [--absent 3,4]
 
 --prog: words run in order: p:BTN (seat 1 presses, + for chords), w:N (fields), s:NAME (screenshot), m:MODE (every bot:
-idle, select, play, abcs: holds A+B+C+START), m:MODE@SEAT, run:N (fields until the hook's run reaches N), peek:ADDR:N, add:ADDR:N (to a 16-bit word). The default program
+idle, select, play, start: Start now and then, abcs: holds A+B+C+START), m:MODE@SEAT, run:N (fields until the hook's run reaches N), skip (Start through the movie), until:ADDR:HEX (fields until those bytes read HEX), peek:ADDR:N, add:ADDR:N (to a 16-bit word). The default program
 plays from the title to a Wide-stage battle and prints a JSON summary line last. --record/--replay: write the bundles
 sent, or play recorded ones as a watcher; --stall-wait/--stall-every: freeze the console in the round's stream wait
 while its drive reads on (a faster drive); --snap: dump work RAM high while waiting for those runs' bundles.
@@ -27,6 +27,7 @@ from beetle import Saturn  # noqa: E402
 HOOK_BASE = 0x06005194
 GETPER, GETPER_LIT = 0x06098EA4, 0x06007514
 STEP, STEP_LIT = 0x06029364, 0x060070D0
+TEXT2_STOCK = bytes.fromhex("4d0b0009")   # 0KRNL.BIN's first word at hook.ld's .text2
 SEED = 0x06005FFC
 SAVE = 0x06002EB0                   # the switchboard's shared save block (mkdisc --save BOMBERSO_01:06002EB0:C)
 SAVE_PREFIX = 0x060B6B58            # mkbomb.py's rename of every save file: BOMBERSS_ -> BOMBERSO_
@@ -35,8 +36,8 @@ COUNT, TYPES = 0x0600606E, 0x06006062
 DIRS = (0x80, 0x20, 0x40, 0x10)     # R D L U in the game's high byte
 PAD_B, PAD_C, PAD_A, START_BIT = 0x01, 0x02, 0x04, 0x08
 
-# From the title (the hook's title waits for START) through GAME MODE and BATTLE GAME to a Wide-stage battle.
-PROG = ("w:600 s:title p:start w:200 p:a w:200 p:down w:30 p:a w:700 s:stadium p:a w:150 p:a w:120 p:right w:30 s:players peek:060C1235:1 p:a w:60 p:a w:60 "
+# The intro movie skipped, then from the title (the hook's title waits for START) through GAME MODE and BATTLE GAME to a Wide-stage battle.
+PROG = ("skip w:300 s:title p:start w:200 p:a w:200 p:down w:30 p:a w:700 s:stadium p:a w:150 p:a w:120 p:right w:30 s:players peek:060C1235:1 p:a w:60 p:a w:60 "
         "p:a w:90 p:a w:90 p:a w:90 p:a w:90 p:a w:90 p:a w:180 p:a w:90 s:select m:select p:a w:600 s:picked m:idle "
         "p:a w:120 p:a w:640 s:stage p:a w:600 s:battle m:play w:600 s:battle10 w:600 s:battle20")
 
@@ -44,6 +45,10 @@ PROG = ("w:600 s:title p:start w:200 p:a w:200 p:down w:30 p:a w:700 s:stadium p
 def bot(mode, seat, run):
     if mode == "select":                # C now and then: picks a character, confirms
         return PAD_C if run % 40 < 3 else 0
+    if mode == "sync":                  # a console whose movie is over
+        return sb.LS_SYNC[1]
+    if mode == "start":                 # Start now and then: skips a movie
+        return START_BIT if run % 60 < 4 else 0
     if mode == "abcs":
         return START_BIT | PAD_A | PAD_C | PAD_B
     if mode == "play":
@@ -65,9 +70,12 @@ class Harness:
         self.snaps = sorted(snaps)      # runs to stop at (waiting for that run's bundle) and dump work RAM high
         self.wait_seen = self.ready_seen = 0
         self.syncs = []                 # per stream wait: [run at its start, run when ready, fields held]
+        self.movie_syncs = []           # per movie's end: [run at its start, run at its release]
+        self.movie_seen = self.movie_wait = False
+        self.movie_slow = 0             # seat 2 a console whose movies end this many runs after ours
         self.seats, self.delay = seats, delay
         self.relay = sb.LsRelay(seats, delay, clock=lambda: 0.0)
-        self.relay.consoles = {0, 1} if slow else {0}
+        self.relay.consoles = {0, 1} if slow else {0}     # --movie-slow sets it too
         self.slow, self.synced = slow, 0     # seat 2 a console that reaches each sync point `slow` runs after us
         self.relay.absent = set(absent)
         self.fields = 0
@@ -81,6 +89,8 @@ class Harness:
                    if len(l.split()) == 3)
         assert sym["_hook_getper"] == HOOK_BASE
         self.hook, self.step, self.S, self.G = hook.read_bytes(), sym["_hook_step"], sym["_S"], sym["_G"]
+        n = sym["_hook_end"] - HOOK_BASE
+        self.hook, self.text2, self.T2 = self.hook[:n], self.hook[n:], sym["_text2"]
         self.MB, self.started = sym["_mb"], sym["_started"]
         self.RX, self.TX = self.MB + 0x10, self.MB + 0x90
         self.armed = False
@@ -94,6 +104,7 @@ class Harness:
         self.desync_hashes = 0
         self.checks = {}                # run: the 6-bit check the helper took
         self.pending, self.next_rp, self.stuck, self.sent_one = [], 0, 0, False
+        self.locals, self.local_play, self.bot_at = {}, None, []
 
     def u32(self, a):
         return int.from_bytes(self.s.peek(a, 4), "big")
@@ -118,6 +129,8 @@ class Harness:
             return
         if self.s.peek(SAVE_PREFIX, 9) == b"BOMBERSS_":     # once that sector of 0KRNL.BIN is in
             self.s.poke(SAVE_PREFIX, b"BOMBERSO_")
+        if self.s.peek(self.T2, 4) == TEXT2_STOCK:          # mkbomb.py writes .text2 into 0KRNL.BIN
+            self.s.poke(self.T2, self.text2)
         if not self.s.peek(self.started, 1)[0]:    # nothing to read or send yet; the jitter draws as for a field
             if self.jitter:
                 self.rng.random()
@@ -150,12 +163,19 @@ class Harness:
             self.feed_replay()
             return self.send()
         for frame, pad in got:
+            self.locals[frame] = pad
+            if self.local_play is not None and pad != sb.LS_SYNC[1]:
+                pad = self.local_play.get(frame, 0)     # seat 1 by run: an A/B needs equal input
             self.relay.put(0, frame, pad)
             self.synced = self.synced + 1 if pad == sb.LS_SYNC[1] else 0
             while self.bot_next <= frame:
+                for r, m, k in self.bot_at:
+                    if r == self.bot_next:
+                        self.modes[k] = m
                 for k in range(1, self.seats):
                     b = bot(self.modes[k], k, self.bot_next)
-                    if k == 1 and self.slow and self.synced > self.slow:
+                    if k == 1 and (self.slow or self.movie_slow) and \
+                            self.synced > (self.movie_slow if self.movie_wait else self.slow):
                         b = sb.LS_SYNC[1]
                     self.relay.put(k, self.bot_next, b)
                 self.bot_next += 1
@@ -178,6 +198,17 @@ class Harness:
         """A stream wait's start, its readiness and the fields its step held (S.waited 2 with the run's bundle in)."""
         g = self.s.peek(self.G, 3)
         st = self.state()
+        if self.s.peek(self.G + 12, 1)[0]:
+            self.movie_seen = True
+        if g[0] and not self.wait_seen and self.movie_seen:     # a movie's end, not a stream wait
+            self.movie_seen, self.movie_wait = False, True
+            self.movie_syncs.append([st["run"], None])
+        elif self.movie_wait and not g[0]:
+            self.movie_wait = False
+            self.movie_syncs[-1][1] = st["run"]
+        if self.movie_wait:
+            self.wait_seen = g[0]
+            return
         if g[0] and not self.wait_seen:
             self.syncs.append([st["run"], None, 0])
             self.withhold = self.stall_wait
@@ -242,6 +273,7 @@ def main():
     ap.add_argument("--jitter", type=float, default=0.0,
                     help="fraction of fields the Saturn is sent nothing, with bundles at most one past its run")
     ap.add_argument("--slow", type=int, default=0, help="seat 2 is a console that reaches each sync point N runs later")
+    ap.add_argument("--movie-slow", type=int, default=0, help="seat 2 is a console whose movies end N runs after ours")
     ap.add_argument("--record", help="write every bundle sent to this JSON file")
     ap.add_argument("--replay", help="play these recorded bundles as a watcher (our pads go nowhere)")
     ap.add_argument("--stall-wait", type=int, default=0,
@@ -252,6 +284,10 @@ def main():
     ap.add_argument("--bup", help="this console's internal backup RAM (32 KB) at power on; bup-after.bin at the end")
     ap.add_argument("--save", help="the session's shared save: a file of BupDir then data, or 'none' (the host has none)")
     ap.add_argument("--own", action="store_true", help="the shared save is this console's own: it is the host")
+    ap.add_argument("--consoles", type=int, default=1, help="seats counted as consoles (a SYNC wait needs their SYNC)")
+    ap.add_argument("--bot-at", default="", help="RUN:MODE@SEAT,...: bot modes by run, not by field (an A/B)")
+    ap.add_argument("--local-rec", help="write seat 1's pad by run (JSON)")
+    ap.add_argument("--local-play", help="seat 1's pad by run from --local-rec's file (SYNC passes through)")
     a = ap.parse_args()
     absent = [int(x) - 1 for x in a.absent.split(",") if x]
     if a.jitter:
@@ -262,6 +298,16 @@ def main():
                 None if a.save is None else b"" if a.save == "none" else Path(a.save).read_bytes(), a.own)
     if a.bup:
         h.s.set_bup(Path(a.bup).read_bytes())
+    if a.movie_slow:
+        h.movie_slow, h.relay.consoles = a.movie_slow, {0, 1}
+    if a.consoles > 1:
+        h.relay.consoles = set(range(a.consoles))
+    for w in filter(None, a.bot_at.split(",")):
+        r, _, m = w.partition(":")
+        m, _, seat = m.partition("@")
+        h.bot_at.append((int(r), m, int(seat) - 1))
+    if a.local_play:
+        h.local_play = {int(k): v for k, v in json.loads(Path(a.local_play).read_text()).items()}
     while not h.armed:
         h.field()
     for w in a.prog.split():
@@ -273,6 +319,18 @@ def main():
         elif k == "run":
             while h.state()["run"] < int(v):
                 h.field()
+        elif k == "skip":               # seat 1's Start in the intro movie, then every console out of it
+            while not h.s.peek(h.G + 12, 1)[0]:
+                h.field()
+            while h.s.peek(h.G + 12, 1)[0]:
+                h.press("start")
+            while h.s.peek(h.G, 1)[0]:
+                h.field()
+        elif k == "until":              # until:ADDR:HEX, fields until the bytes there read HEX
+            ad, v = v.split(":")
+            while h.s.peek(int(ad, 16), len(v) // 2).hex() != v.lower():
+                h.field()
+            print("until", ad, v, h.fields, json.dumps(h.state()), flush=True)
         elif k == "s":
             print("shot", h.s.shot(v + ".png"), json.dumps(h.state()), flush=True)
         elif k == "m":
@@ -296,12 +354,14 @@ def main():
         elif k == "peek":
             ad, n = v.split(":")
             print(ad, h.s.peek(int(ad, 16), int(n)).hex(), flush=True)
+    if a.local_rec:
+        Path(a.local_rec).write_text(json.dumps(h.locals))
     if a.record:
         Path(a.record).write_text(json.dumps([h.rec[f].hex() for f in range(len(h.rec))]))
     (Path(a.out) / "checks.json").write_text(json.dumps(sorted(h.checks.items())))
     (Path(a.out) / "bup-after.bin").write_bytes(h.s.bup())
     st = h.state()
-    st.update(syncs=h.syncs, fields=h.fields, count=h.s.peek(COUNT, 1)[0], types=h.s.peek(TYPES, 12).hex(),
+    st.update(syncs=h.syncs, movie_syncs=h.movie_syncs, fields=h.fields, count=h.s.peek(COUNT, 1)[0], types=h.s.peek(TYPES, 12).hex(),
               bundles=h.feed.have, digest=h.feed.digest.hexdigest()[:16], up_bad=h.feed.parser.bad,
               ready_stalls=h.ready_stalls, ready_bad=h.ready_bad, hashes=h.hashes, hash_split=h.hash_split,
               v3=h.feed.v3, every=h.feed.every, spare=h.feed.spare(), rtt=h.feed.rtt, packets=h.feed.packets,

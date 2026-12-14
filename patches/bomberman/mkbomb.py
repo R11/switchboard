@@ -5,7 +5,7 @@
 
 Appends build/hook.bin to XBAND/H2HLIBUS.BIN (loaded at 0x06002F00; the hook links at 0x06005194) and moves the
 file to the extent of XBAND/THEME00/XBANDSET.BMP (an XBAND OS screen the switchboard never shows: H2HLIBUS's own
-5 sectors end at 0x06005700), and points two 0KRNL.BIN literals at it: SBL's per-get in the vblank pad
+5 sectors end at 0x06005700), writes the hook's .text2 over 0KRNL.BIN's network-mode round sync (never run in a local game), and points two 0KRNL.BIN literals at it: SBL's per-get in the vblank pad
 read, and the input task's per-frame copy; H2HLIBUS's modem power cycle and UART init go through the hook too. The root's first file `0` (the US disc's NetLink launcher) becomes the
 XBAND LOADER.BIN of Sega's H2H library, and the IP's first-read address its 0x00280000, as on the other XBAND discs:
 with a modem the LOADER boots XBAND/XBAND.BIN (the switchboard after mkdisc.py), without one the game runs locally.
@@ -26,6 +26,7 @@ LIB_BASE = 0x06002F00
 HOOK_BASE = 0x06005194
 LIB_END = 0x06005FF8             # hook.ld's _hook_max: the switchboard's seeds
 LIB_HOME = ("THEME00", "XBANDSET.BMP")
+TEXT2, TEXT2_END = 0x060295F4, 0x060296B4      # hook.ld's .text2: 0KRNL.BIN's network-mode round sync body
 KRNL_BASE = 0x06006000
 KRNL_MD5 = "1838edbb4add33a42f379a8f5e23e1ff"
 GETPER = 0x06098EA4
@@ -100,6 +101,9 @@ def main():
     sym = symbols(Path(a.hook).with_suffix(".sym"))
     if sym["_hook_getper"] != HOOK_BASE:
         raise SystemExit("hook_getper is not at %08X" % HOOK_BASE)
+    hook, text2 = hook[:sym["_hook_end"] - HOOK_BASE], hook[sym["_hook_end"] - HOOK_BASE:]
+    if sym.get("_text2", TEXT2) != TEXT2 or TEXT2 + len(text2) > TEXT2_END:
+        raise SystemExit("hook .text2 is not at %08X or runs past %08X" % (TEXT2, TEXT2_END))
     lib = bytearray(lib)
     for lit, old, name in LIB_LITS:
         off = lit - LIB_BASE
@@ -124,6 +128,7 @@ def main():
         if struct.unpack(">I", krnl[off:off + 4])[0] != old:
             raise SystemExit("literal at %08X is not %08X" % (lit, old))
         krnl[off:off + 4] = struct.pack(">I", new)
+    krnl[TEXT2 - KRNL_BASE:TEXT2 - KRNL_BASE + len(text2)] = text2
     off = SAVE_PREFIX - KRNL_BASE
     if krnl[off:off + 9] != SAVE_NAMES[0]:
         raise SystemExit("save name prefix at %08X is not %r" % (SAVE_PREFIX, SAVE_NAMES[0]))
@@ -160,6 +165,7 @@ def main():
     print("H2HLIBUS.BIN %d -> %d bytes, hook %d bytes at %08X" % (len(lib), len(newlib), len(hook), HOOK_BASE))
     print("H2HLIBUS.BIN modem power cycle and UART init through the hook (%d literals)" % len(LIB_LITS))
     print("0KRNL.BIN    literals %08X -> %08X, %08X -> %08X" % (GETPER_LIT, HOOK_BASE, STEP_LIT, sym["_hook_step"]))
+    print("0KRNL.BIN    .text2 %d bytes at %08X" % (len(text2), TEXT2))
     print("0KRNL.BIN    save files %s01.. (retail: %s01..)" % (SAVE_NAMES[1].decode(), SAVE_NAMES[0].decode()))
     print("0            XBAND LOADER.BIN (%d bytes), IP first read %08X" % (len(loader), LOADER_ADDR))
     print("wrote        %s" % (out / ("%s.cue" % a.name)))
