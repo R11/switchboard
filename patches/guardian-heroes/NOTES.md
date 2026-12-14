@@ -40,10 +40,18 @@ lockstep START launches GHIP.BIN, FLD_KNL.BIN loads GH/0KRNL.BIN and GHIP.BIN's 
   some RAM it never writes, and after a launch that RAM held the switchboard.
 - srand: START's seed `4C53 <seats> 02` in the mailbox makes a session of 1-6 seats seeded with the session seed
   (the same on every seat); otherwise the RTC seed, as stock.
-- Lockstep starts at the first overlay after the movie (the title), where the RAM clear after the movie already was.
-  Before it each console answers its own save-device prompt and skips its own movie with its own pad: the prompt
-  runs game steps (66 when answered at field 960 in Beetle), the movie none, and a console without a backup cart
-  (the MiSTer) has no prompt at all.
+- Lockstep starts at the first movie (DEMO.BIN, the intro), after each console's own boot and save check (BUP_CHK.BIN:
+  in a session its device check sees one internal device, so its prompts come out alike). The first run comes about
+  15 s after boot in Beetle, inside the helper's LS_NO_SHOW_S.
+- Movies (DEMO.BIN: the intro and the attract): its vblank-in's pad step (literal 0x0606053C) goes to hook_step, which
+  there takes a run only once its bundle is in (never a wait), so the movie plays at its own speed and either player's
+  Start skips it on every console. When the next overlay loads, every console steps on with LS_PAD_SYNC (masked)
+  until a bundle where every seat is SYNC, so all leave the movie at one run.
+- A+B+C+Start held two fields (port 1's first record, read in every vblank-out pad read, from hook_boot on) leaves at
+  once through lsnet's ls_sysres (Aether's guard; none: the console stops on orange). Loads read no pad.
+- .text2 (the movie code, the save's BUP_Init and the background read's wait) runs from the AIP's dead code at
+  0x06002E00: mkgh.py appends it to BUP_CHK.BIN (0x1508 bytes, in its last sector) and hook_ovl copies it when that
+  file loads, before it runs.
 - Per game step: the next run's pad goes up and its bundle is awaited in the vblank-out pad read, after the frame's
   step and before the main loop is released, with every interrupt masked; the pad step fills a six-player tap with
   `seats` pads, forces the key config and counts 0x0601D6B8.

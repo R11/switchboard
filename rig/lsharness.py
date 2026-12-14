@@ -153,10 +153,16 @@ def wh_bot(frame, seat=1):
     return wh_bits(frame, seat)
 
 
+GH_MOVIE = 400                  # the intro movie's runs: seat 2 skips it at run 100; at this run both end it (SYNC)
+
+
 def gh_bits(run, seat):
-    """Guardian Heroes, every seat by run (rig/gh6.py's story timings): seat 1 takes the title (START) and STORY MODE
-    (A), seat 2 joins at player select (START, right, A), seat 1 picks (A); C through the dialogue, then both walk and
-    attack."""
+    """Guardian Heroes, every seat by run from the intro movie (rig/gh6.py's story timings after it): seat 2 skips the
+    movie (START), seat 1 takes the title (START) and STORY MODE (A), seat 2 joins at player select (START, right, A),
+    seat 1 picks (A); C through the dialogue, then both walk and attack."""
+    if run <= GH_MOVIE:
+        return 0xFFFF if run == GH_MOVIE else 0x0800 if seat and 100 <= run < 104 else 0
+    run -= GH_MOVIE + 1
     hit = lambda at: at <= run < at + 4      # noqa: E731
     if not seat:
         if hit(180):
@@ -179,7 +185,7 @@ def gh_bits(run, seat):
 
 def gh_local(run):
     v = gh_bits(run, 0)
-    return [n for n, b in PAD_BITS.items() if v & b]
+    return [n for n, b in PAD_BITS.items() if v & b and v != 0xFFFF]
 
 
 def gh_bot(frame, seat=1):
@@ -532,6 +538,8 @@ class Harness:
         self.bot_next = 0
         self.local = None               # by run: seat 1's pad in place of the console's own (an A/B needs equal input)
         self.bot = SCRIPTS[game][1] if game in SCRIPTS else (lambda f, seat=1: 0x8000 if (f >> 7) & 1 else 0)
+        if game == "gh":                # its lockstep starts at the intro movie: seat 2 skips it
+            self.bot = lambda f, seat=1: 0x0800 if 100 <= f < 104 else 0x8000 if (f >> 7) & 1 else 0
         self.seeded = False
         self.armed = False
         self.taken = {}             # run -> the pad the hook took (its log)
@@ -592,7 +600,7 @@ class Harness:
                 self.stall_run = None
         for frame, pad in self.feed.feed(data):
             self.rebuilt[frame - self.feed.delay] = pad
-            self.relay.put(0, frame, self.local(frame - self.feed.delay) if self.local else pad)
+            self.relay.put(0, frame, self.local(frame - self.feed.delay) if self.local and pad != 0xFFFF else pad)
             while self.bot_next <= frame:
                 for seat in range(1, self.seats):
                     self.relay.put(seat, self.bot_next, self.bot(self.bot_next) if seat == 1 and self.seats == 2
