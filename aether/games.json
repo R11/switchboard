@@ -2080,6 +2080,42 @@
    "changes": "the switchboard takes online saves up to 12 KB (Virtua Fighter 2's)"
   },
   {
+   "disc": "SBOASIS",
+   "title": "THE LEGEND OF OASIS",
+   "display_name": "The Legend of Oasis (Aether)",
+   "match_id": "E4225CD8",
+   "seats": 2,
+   "min_players": 2,
+   "players_per_saturn": 1,
+   "aether_ready": false,
+   "aether_compat": 1,
+   "source": {
+    "release": "Legend of Oasis, The (USA)",
+    "product": "MK-81302",
+    "region": "JTU",
+    "tracks": [
+     {
+      "track": 1,
+      "md5": "eb0ba70a984d74fceec62f35b26e999d",
+      "size": 81986016
+     },
+     {
+      "track": 2,
+      "md5": "32c4e767dae54b54df39ea5002c0993f",
+      "size": 1058400
+     }
+    ]
+   },
+   "target": {
+    "track01_md5": "d7deff7f80e9119a67a1ec6290dc738c",
+    "bps": "patches/SBOASIS.bps",
+    "bps_sha256": "6410da3fb8eeccaefa581af5b67d6dc09a6e91fc6c62bc8face10dd303f35efb"
+   },
+   "hardware": "untested",
+   "version": "v0.1",
+   "changes": "Initial Release"
+  },
+  {
    "disc": "SBPB3",
    "title": "PUZZLE BOBBLE 3",
    "display_name": "Puzzle Bobble 3 (Aether)",

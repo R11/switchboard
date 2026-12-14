@@ -391,6 +391,22 @@
       "track01_md5_aether": "03a8db7981330013f24abdb443ac502e"
     },
     {
+      "disc": "SBOASIS",
+      "match_id": "E4225CD8",
+      "name": "The Legend of Oasis (Aether)",
+      "disc_title": "THE LEGEND OF OASIS",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Legend of Oasis, The (USA), Redump",
+        "track01_md5": "eb0ba70a984d74fceec62f35b26e999d"
+      },
+      "track01_md5": "ef5882dfc3fc337cfe5440ad2ab25983",
+      "track01_md5_aether": "d7deff7f80e9119a67a1ec6290dc738c"
+    },
+    {
       "disc": "SBCHO",
       "match_id": "11659EE9",
       "name": "Cho Aniki (Aether)",
