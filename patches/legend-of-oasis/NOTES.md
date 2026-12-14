@@ -45,11 +45,10 @@ boots every region (JTUBKAEL, as mkker4.py's).
 
 ## The hook
 
-OASIP.BIN tail 0x06003000-0x06003FAC (4012 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
-0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 7bc382f7c1251a584a56da90cc990e59 gives match id
-**E4225CD8** and, with switchboard.bin 22b38a563e2e172fb14374cb24f4bdbb (main 982e3e8), Track 01 md5
-702344785c9fcab52191e828e510baaa (35,966 sectors; the same from two builds). Both move with any hook or switchboard
-build.
+OASIP.BIN tail 0x06003000-0x06003FD4 (4052 of 4088 bytes), bss 0x060023E8-0x060024B4 (204 of 1048), the shared save
+0x06002100-0x060023E3, the mailbox 0x06003FF8. hook.bin md5 3b7cdb354709ee20c716cc7a5b6a858a, match id **E4225CD8**
+(read off the built disc) and, with a switchboard.bin built on main 022907f (5611f7ab7d94c7522486b9509911d9b8),
+Track 01 md5 7501f48bf134986fc892ecbbe00d1777. Both md5s move with any hook or switchboard build.
 
 
 - **Boot** (IP+0xEE8, the AIP's jmp to 0TH2.BIN): zeroes its bss, takes START's seed and the session seed. In a session
@@ -64,10 +63,13 @@ build.
     flag (the field, the title, the TH2.LOW menus) is parked in its wait then. The clone's spawn and the attract
     movie's end (its skip flag 0x002FDF24 while its callback 0x002EA0E8 is set; the movie is CD-timed) happen here;
   - in the main context, at the poll loops that wait without the flag: TRAPA in place of the loop's load, online only
-    (oasis_logic.h `os_low`, `os_krnl`). A spin on a record (10 in TH2.LOW, 8 in 0TH2.BIN) and a vblank-counter wait
+    (oasis_logic.h `os_low`, `os_krnl`). A spin on a record (13 in TH2.LOW, 10 in 0TH2.BIN) and a vblank-counter wait
     (4 + 4) each step once after the next vblank, then do the load. Among them the Z menu (0x002E33A4): its entry spin
-    0x002E33C6, its frame wait 0x002E3532, its exit spin 0x002E3562. The two disc-error screens (0x002E21E2,
-    0x002E231C) return to Aether. Loops that also use the frame flag keep their stock vblank wait (no second step).
+    0x002E33C6, its frame wait 0x002E3532, its exit spin 0x002E3562. Five of the spins call the text/sprite routine
+    0x06014D28 (which never finishes a frame) in the loop: the script's page wait 0x06006DDA (every text page, 7
+    callers in the event script; its entry spin 0x06006E12, its exit test 0x06006EAE) and TH2.LOW's box 0x002E4312
+    (the save screen's, 0x002E448E, 0x002E44C2, 0x002E44D2). The two disc-error screens (0x002E21E2, 0x002E231C)
+    return to Aether. Loops that also use the frame flag keep their stock vblank wait (no second step).
   The vblank-out reads only this console's pad (the first connected entry), presses kept to the next step.
 - **RNG**: srand's literal (0x06004374) points at hook_srand, which seeds the session's seed on every console (the
   game's 0x12345678 offline) and re-applies TH2.LOW's patches: it runs right after each TH2.LOW load (the boot and the
@@ -91,24 +93,32 @@ Delay: the room's (not measured).
 
 ## Tests
 
-- Host (`test_oasis`, 35 with the disc): the START seed, the local pad, the table entries against the game's own
+- Host (`test_oasis`, 37 with the disc): the START seed, the local pad, the table entries against the game's own
   decoder (0x06004086), seat 1 -> P1 and seat 2 -> P2 at the run that carried them, the leave, the spawn rule, the
   session seed, the movie, the patch tables (Z menu stepped, toggle a `bra`, stock-or-nothing), the trap's load, the
   save routes, the boot's zero ranges, the check word; source rules (offline untouched, seed, frame-flag step, spawn
   only there, the trap's vblank then step, records through the game's step, this console's pad only, lsnet knobs);
   every table word against the retail files (stock value, a poll loop); the built disc.
-- `prove_fail.py`: 50 mutations, 0 survived.
+- `prove_fail.py`: 52 mutations, 0 survived.
+- The call-through census (`Retail.test_every_call_poll_steps`): every loop in 0TH2.BIN and TH2.LOW (a backward
+  branch, at most 256 bytes) that reads a pad record and calls out, with no frame flag in it, has a trap in it or is
+  one of 5 recorded non-waits (the boot's top loop, the field's frame loop, a timer, a vblank flag, the movie). On the
+  merged tables it found 5 such loops untrapped, the page wait's two and the box's three (rig: both consoles stopped
+  at run 483 on a text page).
 - Mednafen 1.32.1 (ss.cart none, per-run override config): the --plain disc boots to the title, NEW GAME, the opening
   dialogue, the house; Z then L+X spawns the clone and pad 2 moves him (offline untouched: no trap, no vector, stock
   words). The release disc boots the LOADER into the switchboard ("No helper answered").
-- Not yet: the rig, MiSTer, two Saturns; a session; save + CONTINUE; a cutscene; a boss; chapters 2-4; the ending
-  (SET07.BIN replaces 0TH2.BIN: its loops are unpatched).
+- Not yet: the rig, MiSTer, two Saturns; a session; save + CONTINUE; a cutscene; a boss; chapters 2-4.
 
 ## Open risks
 
-- The step sites are a static census (every tight loop polling a record or the vblank counter in 0TH2.BIN and
-  TH2.LOW; none in SET00-07). A loop that polls through a call would never see a record change online (a hang on
-  every console alike).
+- The step sites are a static census (0TH2.BIN 1380 backward branches, TH2.LOW 314, SET00-06 699; a loop longer
+  than 1 KB or one whose callee polls through a computed call is classified by hand). A poll the census misses never
+  sees a record change online (a hang on every console alike).
+- SET07.BIN is not the ending: TH2.LOW loads it to 0x060D8000 and calls it from a Z sub-menu secret (0x002E3C38:
+  new presses 0x60 with the sub-menu's indices 6 and 15; "<SEIL SELECT>" beside its name). It reads the pads itself
+  through SMPC (file offset 0x9A0) and never the game's records, so online it would run on each console's own pad (a
+  desync, not a hang). Not blocked yet.
 - 51 readers of the vblank counter 0x06096530: a counter read in game logic (0x06006E80 times a text blink) is
   per-console.
 - The per-vblank callbacks (0x06093204) are not audited for RNG draws.
