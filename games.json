@@ -2,7 +2,7 @@
   "schema": 2,
   "switchboard": {
     "version": "261214",
-    "commit": "1b52444"
+    "commit": "008fe16"
   },
   "discs": [
     {
@@ -18,7 +18,7 @@
         "image": "Virtual-On for SegaNet (Japan)",
         "track01_md5": "9a7754533f9ff9fe8715b0e57655a04e"
       },
-      "track01_md5": "49e26724a41546fae54a50a699913f2c"
+      "track01_md5": "293226306364c1a3c6ae1bd8ce83f564"
     },
     {
       "disc": "SBDAY",
@@ -33,7 +33,7 @@
         "image": "Daytona USA Circuit Edition (Japan)",
         "track01_md5": "e6809cf3f2feb49d7ca59a2a5ee651e4"
       },
-      "track01_md5": "c48e834ee69ffc2a99bf725a6292167a"
+      "track01_md5": "35a256088c37cf191995563d9f1aa20f"
     },
     {
       "disc": "SBPB3",
@@ -48,7 +48,7 @@
         "image": "Puzzle Bobble 3 for SegaNet (Japan)",
         "track01_md5": "bcb5eaa2fa33c83582e711bb05f67b14"
       },
-      "track01_md5": "2656be33e1348ab674f4f1854b6a504e"
+      "track01_md5": "07f3bf99fa0792d6c2f7fbf9cf4fcfad"
     },
     {
       "disc": "SBWWS",
@@ -63,7 +63,7 @@
         "image": "Sega Worldwide Soccer 98 (Japan)",
         "track01_md5": "764ac185df0074cf9e38235f1a0d7505"
       },
-      "track01_md5": "466d8b2eb7921a89193edcb099b856dd"
+      "track01_md5": "8a4ca7c69e874abc00dbd1d1e6071f75"
     },
     {
       "disc": "SBTUSK",
@@ -78,7 +78,7 @@
         "image": "Shadows of the Tusk (Japan)",
         "track01_md5": "f474b0c3418a7516a77ad05ab7ee6ba2"
       },
-      "track01_md5": "1860fa130ac184cb25ee5185ff62b5c9"
+      "track01_md5": "ecd1db7482aa04c40a4dc2733c396ed8"
     },
     {
       "disc": "SBRALJ",
@@ -93,7 +93,7 @@
         "image": "Sega Rally Championship Plus (Japan)",
         "track01_md5": "18ef32c494da9957aea796ce04e2abf5"
       },
-      "track01_md5": "b4fab5409ebeb0f3a97e243aeb8825c3"
+      "track01_md5": "2eeb0efc33e42eda2b58c9c6632ea559"
     },
     {
       "disc": "SBVFR",
@@ -108,7 +108,7 @@
         "image": "Virtua Fighter Remix for SegaNet (Japan)",
         "track01_md5": "f205e50169703a8a00adc8d54717f73c"
       },
-      "track01_md5": "db2be8e3cf655e7faa3c745f1eab0461"
+      "track01_md5": "e4e4be804db66ec3d1f611fa5782b7ff"
     },
     {
       "disc": "SBDEC",
@@ -123,7 +123,7 @@
         "image": "Decathlete for SegaNet (Japan)",
         "track01_md5": "1a0b6e9a5e8214b6b3b390fda106e06a"
       },
-      "track01_md5": "fd29e2084bc41f3e87f5d467624a9bb0"
+      "track01_md5": "1377022388d1822746b8fd6ac07d9ce3"
     },
     {
       "disc": "SBPUYO",
@@ -138,7 +138,7 @@
         "image": "Puyo Puyo Sun for SegaNet (Japan)",
         "track01_md5": "9e6bf1712a802ead8d2d1d87cbe37a5d"
       },
-      "track01_md5": "bb62c4fb7b9ef903d138adaaae813d14"
+      "track01_md5": "3f56460df1ef4bfa42e5ca00c299160c"
     },
     {
       "disc": "SBBOMB",
@@ -153,7 +153,7 @@
         "image": "Saturn Bomberman (USA) (1S), Redump",
         "track01_md5": "b0911243c1b96bdab6ecb5a641e81b4b"
       },
-      "track01_md5": "cfbf320cd43fd342a80b45ce980bc36a"
+      "track01_md5": "b067f5ed32d70f801853a5d2baf21d90"
     },
     {
       "disc": "SBGH",
@@ -168,7 +168,7 @@
         "image": "Guardian Heroes (USA), Redump",
         "track01_md5": "bfd0671f56d4580627f3a607cf1044a8"
       },
-      "track01_md5": "5ca19b6953dbb80d9de6d06221b92652"
+      "track01_md5": "d5da950b4f917f427dbbea1afdffb11b"
     },
     {
       "disc": "SBMEGA",
@@ -183,7 +183,7 @@
         "image": "Fighters Megamix (USA) (RE), Redump",
         "track01_md5": "ce4bfcd83a6efdba045d0ced146b9fa4"
       },
-      "track01_md5": "be9cb63ad955b9f5defabe78a6f0b5a1"
+      "track01_md5": "e745a661e21eb02ddc74f3fe34fbaf12"
     },
     {
       "disc": "SBDHL",
@@ -198,7 +198,7 @@
         "image": "Die Hard Arcade (USA), retail",
         "track01_md5": "cf92e7e4283e4b00a74855d5ec98a35f"
       },
-      "track01_md5": "9ee90eb9d98b34baebbc27dec73435b5"
+      "track01_md5": "461d4acfb94d6ecd4b9a0cbcba7607c7"
     },
     {
       "disc": "SBTANK",
@@ -213,7 +213,7 @@
         "image": "Duke Nukem 3D (USA) (Death Tank Zwei)",
         "track01_md5": "653f4d65c053e2f5b44ab1bd09ceb69a"
       },
-      "track01_md5": "3e5cbc152dadd61f045259d4f7e1065f"
+      "track01_md5": "493baec4e1f3c13058f5b3a2e2513321"
     },
     {
       "disc": "SBRSG",
@@ -228,7 +228,7 @@
         "image": "Radiant Silvergun (Japan), retail",
         "track01_md5": "86a11ab20e5f78ee4244cadda558cc25"
       },
-      "track01_md5": "b1ea333b4981488f9b7d76e5a23794fb"
+      "track01_md5": "882e7d41cf50385e2ea398964df0ae01"
     },
     {
       "disc": "SBWH4",
@@ -244,7 +244,7 @@
         "image": "Winter Heat (USA), retail",
         "track01_md5": "3a10f37b8fec880a0981868242809b28"
       },
-      "track01_md5": "4e09e2229541524ca5167d61ec95fb30"
+      "track01_md5": "1c3df1710d0b57c0132eacd8ceee1526"
     },
     {
       "disc": "SBKER4",
@@ -259,7 +259,7 @@
         "image": "Keriotosse! (Japan), Redump",
         "track01_md5": "dbad4a2f0025e096b9b1033c0fe44d8e"
       },
-      "track01_md5": "b416016b26013e3b3471fac59ad9a574"
+      "track01_md5": "61cd4243ba3d7ac7fea4beea8a9e1fc8"
     },
     {
       "disc": "SBGAREG",
@@ -274,7 +274,7 @@
         "image": "Battle Garegga (Japan), Redump",
         "track01_md5": "b0c6d96fe425ac8468f9ea0eff44143d"
       },
-      "track01_md5": "9af1f7957bbe7d4849a04de580cdb206"
+      "track01_md5": "ddcd1ba97b126f43f649acf74d98c61b"
     },
     {
       "disc": "SBGFORCE",
@@ -289,7 +289,7 @@
         "image": "Guardian Force (Japan), Redump",
         "track01_md5": "bcfc800d2697f324f4092d0f3c0b1286"
       },
-      "track01_md5": "91d206acbbeba024a6200a5b040be2a4"
+      "track01_md5": "f9a8a03b818ce003ef9600a8e91b2e2e"
     },
     {
       "disc": "SBDDP",
@@ -304,7 +304,7 @@
         "image": "DoDonPachi (Japan), Redump",
         "track01_md5": "52a1db1f0a2f60b8dc19e96a0ef39203"
       },
-      "track01_md5": "80dbdc87af6d5df72b3814d885e53eb8"
+      "track01_md5": "5b99b65a097a154bda197cf68a26460c"
     },
     {
       "disc": "SBFV",
@@ -319,7 +319,7 @@
         "image": "Fighting Vipers (USA) (6S), Redump",
         "track01_md5": "34aa336b0a11b0b29c54ef4e9573c814"
       },
-      "track01_md5": "2a26033ca9252365f9e46e3a61169ad8"
+      "track01_md5": "6a2f8ffa31a61cafddc0f153857c095d"
     },
     {
       "disc": "SBVF2",
@@ -334,7 +334,7 @@
         "image": "Virtua Fighter 2 (USA) (RE), Redump",
         "track01_md5": "59931fdb3d121315268ca2a6348ad8d6"
       },
-      "track01_md5": "f2e50a6c8fdabf070e70f5d270edd676"
+      "track01_md5": "8a63eb87f60481e92a1590cfc029167d"
     },
     {
       "disc": "SBFPS",
@@ -349,7 +349,7 @@
         "image": "Fire Prowrestling S - 6Men Scramble (Japan) (2M), Redump",
         "track01_md5": "737e83c03bb52f42a2d1e734cda1117b"
       },
-      "track01_md5": "4f7f7a465663faf18a4100c5d16d4709"
+      "track01_md5": "d8d150ffb51a0ee73ca08038abb11078"
     },
     {
       "disc": "SBTDD3",
@@ -364,7 +364,7 @@
         "image": "Three Dirty Dwarves (USA), Redump",
         "track01_md5": "14aad12cee42a5d1119cf3c8560e7d3a"
       },
-      "track01_md5": "6e4aa80dac9b9d635fe35d6b29739518"
+      "track01_md5": "a5f3db46d3aeb655f88e36319f793157"
     },
     {
       "disc": "SBOASIS",
@@ -379,7 +379,7 @@
         "image": "Legend of Oasis, The (USA), Redump",
         "track01_md5": "eb0ba70a984d74fceec62f35b26e999d"
       },
-      "track01_md5": "1b85f807f58124093d37df4881156704"
+      "track01_md5": "c6b65230080e0043070d801365aaa5ba"
     },
     {
       "disc": "SBCHO",
@@ -394,7 +394,7 @@
         "image": "Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan), Redump",
         "track01_md5": "4cfc765d24e06db5872f599c05d7d7bd"
       },
-      "track01_md5": "1c30a51d79f95a40cbc0201792288e0c"
+      "track01_md5": "b2667a68f3cecd03126918b7b6ae4274"
     },
     {
       "disc": "SBCOTTON",
@@ -409,7 +409,7 @@
         "image": "Magical Night Dreams - Cotton Boomerang (Japan), Redump",
         "track01_md5": "b84b0a35d3e4dec786862cb12e7a36bd"
       },
-      "track01_md5": "499f901a41f856479ea99edf84d75ba2"
+      "track01_md5": "a72d48343ddf9c7a17f23e4a247c1749"
     },
     {
       "disc": "SBSFA",
@@ -424,7 +424,7 @@
         "image": "Street Fighter Alpha - Warriors' Dreams (USA), Redump",
         "track01_md5": "bdc3ac318f0b249b07399d7a7c4eeea4"
       },
-      "track01_md5": "3fbf77e90ba17f5f2e9274673ab6fec6"
+      "track01_md5": "d661c1cc115b81a674349e57e2562db6"
     },
     {
       "disc": "SBWC2",
@@ -463,7 +463,7 @@
       "min_players": null,
       "players_per_saturn": null,
       "source": null,
-      "track01_md5": "046468105534258bc4e69ccf945ab9dc"
+      "track01_md5": "0fb4e2f6ca9f2f4b23a33c8567fd2825"
     }
   ]
 }
