@@ -19,7 +19,7 @@ and seat 2 pad 2; the host works the menus as on one console, and seat 2 plays B
 ```sh
 SB_BUILD_IMAGE=switchboard-build:latest ./build.sh                    # build/hook.bin
 /usr/bin/python3 -m unittest -v test_cho && /usr/bin/python3 prove_fail.py           # host cc
-CHO_CUE="SRC.cue" CHO_DISC="OUT/online/SBCHO/SBCHO.cue" /usr/bin/python3 -m unittest -v test_cho
+CHO_CUE="SRC.cue" CHO_DISC="OUT/AetherOnlineGames/SBCHO/SBCHO.cue" /usr/bin/python3 -m unittest -v test_cho
 /usr/bin/python3 -I ../../mkonline.py SBCHO "SRC.cue" OUTDIR --lib DIR   # mkcho.py, then mkdisc.py --mailbox 06003FFC
 ```
 

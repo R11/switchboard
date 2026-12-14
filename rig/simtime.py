@@ -107,7 +107,7 @@ class DeathTank:
     def __init__(self, sim):
         self.sim = sim
         self.disc = DISCS / "dt" / "SIMDT.cue"
-        self.sbdisc = Path(os.environ.get("SIMTIME_SBTANK") or online_cue("/tmp/dt/out/online", "SBTANK"))
+        self.sbdisc = Path(os.environ.get("SIMTIME_SBTANK") or online_cue("/tmp/dt/out/AetherOnlineGames", "SBTANK"))
         self.hook16 = _hook(self.d)[:16].hex()
         self.S = _sym(self.d)["_S"]
 

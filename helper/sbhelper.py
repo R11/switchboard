@@ -232,7 +232,7 @@ LOAD_OWN, LOAD_PARTNER = 1, 2   # LOAD: why the client is told to mount a game
 LOAD_RETURN = 3                 # ... LOAD of LOBBY_PICK: it left a game; back to the menu that launched it (a Satiator)
 MYG_CLEAR = 0x01                # MY_GAMES flags: forget the client's list
 LD_FAILED = 1                   # LOADING status (0: started)
-ONLINE_FOLDER = "online"    # only this folder (any case) under each Saturn games location is read
+ONLINE_FOLDERS = ("aetheronlinegames", "online")    # only these folders (any case) under each Saturn games location are read
 SECTOR, SECTOR_USER = 2352, 2048
 PAYLOAD_FMT = ">4sIIHBB32s24s24s96s12sIII"     # mkdisc.py's, appended after the switchboard image
 MISTER_CMD = "/dev/MiSTer_cmd"
@@ -8056,7 +8056,7 @@ class GameShelf:
             except OSError:
                 continue
             out += [os.path.join(r, n) for n in names
-                    if n.lower() == ONLINE_FOLDER and os.path.isdir(os.path.join(r, n))]
+                    if n.lower() in ONLINE_FOLDERS and os.path.isdir(os.path.join(r, n))]
         return out
 
     def _cues(self, top):

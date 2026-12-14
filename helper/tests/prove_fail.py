@@ -366,7 +366,7 @@ MUTATIONS = [
      "            pass"),
     (PY, "other version not said", "            fl |= GAME_OTHER_VERSION", "            pass"),
     (PY, "no pending start in WELCOME", "if ver >= LOBBY_SATURN_VERSION and pend:", "if False:"),
-    (PY, "any folder read", "if n.lower() == ONLINE_FOLDER and", "if True and"),
+    (PY, "any folder read", "if n.lower() in ONLINE_FOLDERS and", "if True and"),
     (PY, "LAN announce ignored", "if cand is None and self._lan_ok(addr, flags, echo):", "if False:"),
     (PY, "leaving says no BYE", "                continue\n            self._bye(p)\n            self._peer_ended(p, "
      "\"we left the lobby\")", "                continue\n            self._peer_ended(p, \"we left the lobby\")"),

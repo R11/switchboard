@@ -2,7 +2,7 @@
 """The hook's rules (host_test.c vs the helper's encoders), its source rules, mkoasis.py and the built disc.
 
   /usr/bin/python3 -m unittest -v test_oasis        (from patches/legend-of-oasis; needs a host cc)
-  OASIS_CUE="Legend of Oasis, The (USA).cue" OASIS_DISC="OUT/online/SBOASIS/SBOASIS.cue" \
+  OASIS_CUE="Legend of Oasis, The (USA).cue" OASIS_DISC="OUT/AetherOnlineGames/SBOASIS/SBOASIS.cue" \
       /usr/bin/python3 -m unittest -v test_oasis    (+ the retail files and the built disc)
   /usr/bin/python3 prove_fail.py                    (every mutation must fail its case)
 """

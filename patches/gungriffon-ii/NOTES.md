@@ -15,7 +15,7 @@ it, this directory, is BSD-3-Clause.
 /usr/bin/python3 -m unittest -v test_g5         # the logic against the helper's encoders, the leave through lsnet.h
 /usr/bin/python3 prove_fail.py                  # every mutation of the logic fails its case
 python3 ../../mkonline.py SBGG2 "G5.cue" OUT    # mkg5.py, then mkdisc.py --mailbox 06005FFC
-G5_CUE="G5.cue" G5_DISC="OUT/online/SBGG2/SBGG2.cue" /usr/bin/python3 -m unittest -v test_g5   # + the read-back
+G5_CUE="G5.cue" G5_DISC="OUT/AetherOnlineGames/SBGG2/SBGG2.cue" /usr/bin/python3 -m unittest -v test_g5   # + the read-back
 ```
 
 `DIAG=1 ./build.sh` is the bench build, into the same `build/`: a fatal holds, masked, instead of resetting, and

@@ -2,7 +2,7 @@
 """The hook's rules (host_test.c over cho_logic.h), its source rules, mkcho.py and the built disc.
 
   /usr/bin/python3 -m unittest -v test_cho          (from patches/cho-aniki; needs a host cc)
-  CHO_CUE="Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan).cue" CHO_DISC="OUT/online/.../x.cue" \
+  CHO_CUE="Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan).cue" CHO_DISC="OUT/AetherOnlineGames/.../x.cue" \
       /usr/bin/python3 -m unittest -v test_cho      (+ the retail files and the built disc)
   /usr/bin/python3 prove_fail.py                    (every mutation must fail its case)
 """

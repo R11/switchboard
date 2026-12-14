@@ -169,7 +169,7 @@ def main():
     ap.add_argument("--secs", type=float, default=600)
     ap.add_argument("--secs2", type=float, default=480)
     ap.add_argument("--menu", default=MENU)
-    ap.add_argument("--media", default="/tmp/wh4/on/online")
+    ap.add_argument("--media", default="/tmp/wh4/on/AetherOnlineGames")
     ap.add_argument("--spike")
     a = ap.parse_args()
     if a.cmd == "run":

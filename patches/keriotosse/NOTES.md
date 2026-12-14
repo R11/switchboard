@@ -13,7 +13,7 @@ Disc: SBKER4; the two-seat relay disc SBKERIO (XBAND build val6 rc r2) stays as 
 /usr/bin/python3 -m unittest -v test_k4p          # rules, mkker4.py, the user's choices (host cc)
 /usr/bin/python3 prove_fail.py                    # every mutation fails its case
 python3 ../../mkonline.py SBKER4 "Keriotosse! (Japan).cue" OUT --lib LIB   # mkker4.py, then mkdisc.py
-KER4_CUE="Keriotosse! (Japan).cue" KER4_DISC="OUT/online/SBKER4/SBKER4.cue" /usr/bin/python3 -m unittest -v test_k4p
+KER4_CUE="Keriotosse! (Japan).cue" KER4_DISC="OUT/AetherOnlineGames/SBKER4/SBKER4.cue" /usr/bin/python3 -m unittest -v test_k4p
 ```
 
 The input is the retail disc only: `mkker4.py` refuses any other Track 01 (K10a, val6 and every other build

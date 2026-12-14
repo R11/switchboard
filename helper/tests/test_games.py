@@ -178,6 +178,13 @@ class Shelf(unittest.TestCase):
         self.assertIsNone(shelf.find(0x0BADF00D))
         self.assertIsNone(shelf.find(0x0BADF00E))
 
+    def test_the_aether_online_games_folder_is_read_as_online(self):
+        make_disc(os.path.join(self.root, "AetherOnlineGames", "Last Bronx (Aether)"), "LB", LAST_BRONX, "LAST BRONX")
+        make_disc(os.path.join(self.root, "online", "SBDH"), "SBDH", DIE_HARD, "DIE HARD XBAND H7")
+        shelf = sb.GameShelf(roots=[self.root])
+        self.assertEqual(sorted(g["id"] for g in shelf.scan()), sorted([LAST_BRONX, DIE_HARD]))
+        self.assertEqual(shelf.mgl_path(shelf.find(LAST_BRONX)["cue"]), "AetherOnlineGames/Last Bronx (Aether)/LB.cue")
+
     def test_the_lobby_disc_is_found_and_not_listed(self):
         make_disc(os.path.join(self.root, "online", "SBDH"), "SBDH", DIE_HARD)
         make_lobby_disc(os.path.join(self.root, "online", "SBOTHER"), "SBOTHER", product=b"T-99901G  ")

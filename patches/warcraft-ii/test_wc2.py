@@ -2,7 +2,7 @@
 """The library's pure logic against the helper's own code (helper/sbhelper.py), and the built disc's layout.
 
   /usr/bin/python3 -m unittest -v test_wc2        (from patches/warcraft-ii; needs a host cc)
-  WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" WC2_DISC="OUT/online/WarCraft II (Aether)/WarCraft II (Aether).cue" /usr/bin/python3 -m unittest -v test_wc2
+  WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" WC2_DISC="OUT/AetherOnlineGames/WarCraft II (Aether)/WarCraft II (Aether).cue" /usr/bin/python3 -m unittest -v test_wc2
   /usr/bin/python3 prove_fail.py                   (every mutation of the logic must fail a case)
 
 host_test.c is built from run.h, chan.h and ../common/lsnet.h with the host cc and driven line by line. Codec cases

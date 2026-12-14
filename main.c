@@ -1,6 +1,6 @@
 /* switchboard: replaces XBAND OS on an XBAND disc. Calls the helper (sbc.h) and shows the online panel (panel/);
  * without a helper, the disc's own calls agree role/seed/names with the peer switchboard. Then it leaves the
- * machine as XBAND OS does and enters the game. Every screen is the panel's (lobby/screen.c, VDP1). */
+ * machine as XBAND OS does and enters the game. Every screen is the panel's, as Aether's status card (aether/screen.c, VDP1). */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -9,20 +9,10 @@
 #include <saturn_io/at.h>
 #include <saturn_io/net.h>
 
-#ifdef SB_FRONT_AETHER                 /* FRONT=aether: Aether's look (aether/README.md) */
 #include "aether/screen.h"
 #define FRONT_NAME "Aether Online"
 #define IGR_FRONT 1
 #define FRONT_JOINING "Joining Aether Online..."
-#else
-#include "lobby/screen.h"
-#define screen_live(game) ((void)0)     /* FRONT=aether's card animation: nothing here */
-#define screen_vblank() ((void)0)
-#define screen_fade_out() ((void)0)
-#define FRONT_NAME "Switchboard"
-#define IGR_FRONT 0
-#define FRONT_JOINING "Connecting..."
-#endif
 #include "nlc.h"
 #include "panel.h"
 #include "sbc.h"
@@ -801,13 +791,9 @@ static void pn_online(void)
 static void pn_start(const sb_start_t* s)
 {
     char cap[PANEL_CAPTION_MAX];
-#ifdef SB_FRONT_AETHER                      /* the card shows the game above: the step and who with */
-    line_t l = { .n = 0 };
+    line_t l = { .n = 0 };                  /* the card shows the game above: the step and who with */
     ls(&l, "Starting with "); ls(&l, s->name[0] ? s->name : "PLAYER");
     lout(&l, cap, PANEL_CAPTION_MAX);
-#else
-    pn_caption(cap, "Starting ", s->game, " with ", s->name[0] ? s->name : "PLAYER");
-#endif
     say(cap);
     screen_fade_out();                      /* over GO's round trip and the launch */
     helper_start(s);
@@ -821,14 +807,14 @@ static void pn_start(const sb_start_t* s)
 static void pn_load(const sb_load_t* l)
 {
     static char dir[SAT_DIR_MAX], own[SAT_DIR_MAX];
-    char cap[PANEL_CAPTION_MAX], msg[40];
+    char cap[PANEL_CAPTION_MAX], msg[PANEL_CAPTION_MAX];
     pn_caption(cap, "Loading ", l->game, "...", 0);
     say(cap);
     int r = sat_find(l->game, dir, P->match_id, own);
     if (r <= 0) {
         (void)sbc_loading(l->game, true);
         panel_busy(&PN, 0);
-        pn_caption(msg, "", l->game, r < 0 ? ": no Satiator answered" : " is not in /online", 0);
+        pn_caption(msg, "", l->game, r < 0 ? ": no Satiator answered" : " is not on the SD card", 0);
         panel_message(&PN, "Online", msg);
         return;
     }
@@ -1014,7 +1000,7 @@ int main(void)
         ls(&l, "v" LOBBY_VERSION);
         lout(&l, g_pn_footer, 37);
     }
-    screen_live(my_title());                /* FRONT=aether: the card fades and pulses from the frame clock */
+    screen_live(my_title());                /* the card fades and pulses from the frame clock */
     screen_init();
     panel_init(&PN, &g_pn_host);
     if (!payload_ok()) {

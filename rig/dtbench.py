@@ -152,7 +152,7 @@ def main():
     ap.add_argument("--secs2", type=float, default=480)
     ap.add_argument("--up", type=int, default=0, help="consoles past SAT1 that only fire straight up")
     ap.add_argument("--menu", default=MENU)
-    ap.add_argument("--media", default="/tmp/dt/out/online")
+    ap.add_argument("--media", default="/tmp/dt/out/AetherOnlineGames")
     a = ap.parse_args()
     if a.cmd == "run":
         run(a.out, a.players, a.line, a.line2, a.secs, a.secs2, a.up, a.menu, a.media)

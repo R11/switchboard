@@ -212,7 +212,7 @@ def start(a):
         c["dir"] = str(d)
         if c["sat"]:
             src = disc_dir(media, "SBBOMB")
-            sd = d / "sd" / "online" / src.name
+            sd = d / "sd" / "AetherOnlineGames" / src.name
             if not sd.exists():
                 sd.mkdir(parents=True)
                 for f in src.iterdir():

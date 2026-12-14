@@ -368,12 +368,12 @@ class Games(tl.LabCase):
 
 
 class Mister(Games):
-    """R11's rehearsal pair (#20, 00:24Z): a MiSTer on switchboard's own front (no Satiator, no Aether: its helper
-    reloads the core with each disc) beside a Satiator console on Aether's front."""
+    """R11's rehearsal pair (#20, 00:24Z): a MiSTer (no Satiator, no Aether: its helper reloads the core with each
+    disc) beside a Satiator console under Aether."""
 
     def discs(self):
         """The release's three discs in a MiSTer's online folder (small fakes), and a games.json pinning their Track
-        01 md5s as the switchboard front's; the Aether console's manifest keeps the real aether md5s."""
+        01 md5s; the Aether console's manifest lists the same discs."""
         import hashlib
         online = os.path.join(self.tmp, "online")
         games = json.loads(json.dumps(tl.GAMES))
@@ -395,6 +395,10 @@ class Mister(Games):
         path = os.path.join(self.tmp, "games.json")
         with open(path, "w") as f:
             json.dump(games, f)
+        pin = {d["disc"]: d for d in games["discs"]}
+        self.card = tl.disc_cfg(manifest=tl.fake.manifest(
+            "aether", {d: (pin[d]["match_id"], pin[d]["track01_md5"]) for d in ("SBLINK", "SBWH4", "SBBOMB", "SBGH")},
+            commit=games["switchboard"]["commit"]))
         return cues, shelf, path
 
     def mister_pair(self, plan, recs, mister="A", exit_redial_s=None):
@@ -412,7 +416,7 @@ class Mister(Games):
             m = role == mister
             x = Bench(self.tmp, self.clock, name, player, links, plan=plan() if role == "A" else seat_b(plan()),
                       role=role, recordings=self.recs,
-                      games_json=path, cfg=tl.disc_cfg(satiator=False) if m else None)
+                      games_json=path, cfg=tl.disc_cfg(satiator=False) if m else self.card)
             if m:
                 x.client.close()
                 x.client = fake_front.MisterConsole(x.srv.addr[1], self.clock, cfg=tl.disc_cfg(satiator=False),
@@ -457,7 +461,7 @@ class Mister(Games):
                                               ("game", sb.LT_MATCH)])
             gate = json.load(open(os.path.join(m.lab.log.dir, "gate.json")))
             self.assertTrue(gate["ok"], gate)
-            self.assertEqual((gate["front"], gate["discs_from"]), ("switchboard", "files"))
+            self.assertEqual(gate["discs_from"], "files")
             self.assertEqual(sorted(gate["disc_files"]), ["SBBOMB", "SBLINK", "SBWH4"])
             self.assertFalse(m.disc.sd)                                     # no Satiator: no SD record, none needed
             # R11's rerun (#20, 11:32Z): lab.c waits for a GRANT after IDENT's and EXIT's ACK, a Satiator or none.
@@ -518,9 +522,9 @@ class Mister(Games):
             b.lab.gate.start_prefetch()
             b.lab.gate._prefetch.join(10)
             self.assertEqual(len(calls), 3)
-            rows, front = b.lab.gate.from_files(b.lab.gate.games())
+            rows = b.lab.gate.from_files(b.lab.gate.games())
             self.assertEqual(len(calls), 3)                     # S0 took the hashes made ahead
-            self.assertEqual((sorted(r[0] for r in rows), front), (["SBBOMB", "SBLINK", "SBWH4"], "switchboard"))
+            self.assertEqual(sorted(r[0] for r in rows), ["SBBOMB", "SBLINK", "SBWH4"])
             os.utime(next(iter(cues)).replace(".cue", " (Track 01).bin"), (1, 1))
             b.lab.gate.from_files(b.lab.gate.games())
             self.assertEqual(len(calls), 4)                     # a changed file is hashed again

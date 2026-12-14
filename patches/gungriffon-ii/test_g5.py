@@ -3,7 +3,7 @@
 through patches/common/lsnet.h, and the built hook and disc.
 
   /usr/bin/python3 -m unittest -v test_g5         (from patches/gungriffon-ii; needs a host cc)
-  G5_CUE="G5.cue" G5_DISC="OUT/online/SBGG2/SBGG2.cue" /usr/bin/python3 -m unittest -v test_g5     (+ the disc)
+  G5_CUE="G5.cue" G5_DISC="OUT/AetherOnlineGames/SBGG2/SBGG2.cue" /usr/bin/python3 -m unittest -v test_g5     (+ the disc)
   /usr/bin/python3 prove_fail.py                   (every mutation of the logic must fail its case)
 
 host_test.c is built from g5_logic.h with the host cc and fed one script; every case's lines must match (a line's

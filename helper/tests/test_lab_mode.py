@@ -46,8 +46,7 @@ SES = 0x0123ABC
 
 
 def good_manifest(front="aether", **over):
-    key = "track01_md5_aether" if front == "aether" else "track01_md5"
-    discs = {d: (PIN[d]["match_id"], PIN[d][key]) for d in ("SBLINK", "SBWH4", "SBBOMB", "SBGH")}
+    discs = {d: (PIN[d]["match_id"], PIN[d]["track01_md5"]) for d in ("SBLINK", "SBWH4", "SBBOMB", "SBGH")}
     discs.update(over)
     return fake.manifest(front, discs, commit=GAMES["switchboard"]["commit"])
 
@@ -572,17 +571,19 @@ class Gate(LabCase):
         self.assertEqual(why, "console A: ONLINE.MAN unreadable: run `python -m omsat …`")
         _, why = self.stop_of(disc_cfg(manifest=json.dumps({"format": 2, "front": "aether"}).encode()))
         self.assertEqual(why, "console A: ONLINE.MAN unreadable: run `python -m omsat …`")
+        _, why = self.stop_of(disc_cfg(manifest=b'[1]'))
+        self.assertEqual(why, "console A: ONLINE.MAN unreadable: run `python -m omsat …`")
 
     def test_a_disc_the_pin_has_no_md5_for_is_noted_not_a_stop(self):
         """The pin (a139556) has no Track 01 md5 for SBDAY and SBDEC (no retail source): a card or a MiSTer folder
         holding one of them was a stop ("not the pinned games.json's None"). Such a disc is noted and not checked;
-        one of the three the session runs must still match. (The pin since main 2212266 has both md5s for every disc:
-        a pin with neither for SBDAY and SBDEC, as a139556's, is made here.)"""
+        one of the three the session runs must still match. (A pin with no md5 for SBDAY and SBDEC, as a139556's, is
+        made here.)"""
         games = json.loads(json.dumps(GAMES))
         nomd5 = ["SBDAY", "SBDEC"]
         for d in games["discs"]:
             if d["disc"] in nomd5:
-                d["track01_md5"] = d["track01_md5_aether"] = None
+                d["track01_md5"] = None
         path = os.path.join(self.tmp, "games.json")
         with open(path, "w") as f:
             json.dump(games, f)
@@ -622,16 +623,16 @@ class Gate(LabCase):
         with open(os.path.join(kept, "events.jsonl")) as f:
             self.assertTrue(any(json.loads(x).get("ev") == "stop" for x in f))
 
-    def test_a_disc_md5_by_front(self):
-        man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], PIN["SBWH4"]["track01_md5"]))   # switchboard's md5
+    def test_a_disc_md5_is_the_one_build_whatever_the_front(self):
+        man = good_manifest(SBWH4=(PIN["SBWH4"]["match_id"], "4" * 32))
         _, why = self.stop_of(disc_cfg(manifest=man), plan="full")
-        self.assertIn("console A: SBWH4 Track 01 md5 %s is not the pinned games.json's track01_md5_aether"
-                      % PIN["SBWH4"]["track01_md5"], why)
-        b, why = self.stop_of(disc_cfg(manifest=good_manifest("switchboard")))
-        self.assertIsNone(why)
+        self.assertIn("console A: SBWH4 Track 01 md5 %s is not the pinned games.json's track01_md5" % ("4" * 32), why)
+        for front in ("aether", "switchboard"):
+            _, why = self.stop_of(disc_cfg(manifest=good_manifest(front)), plan="full")
+            self.assertIsNone(why, front)
 
     def test_a_disc_with_another_match_id(self):
-        md5 = PIN["SBWH4"]["track01_md5_aether"]
+        md5 = PIN["SBWH4"]["track01_md5"]
         _, why = self.stop_of(disc_cfg(manifest=good_manifest(SBWH4=("SBXXX", md5))), plan="full")
         self.assertEqual(why, "console A: SBWH4 match id SBXXX is not the pinned games.json's %s"
                          % PIN["SBWH4"]["match_id"])
@@ -672,7 +673,8 @@ class Gate(LabCase):
         _, why = self.stop_of(disc_cfg(manifest=json.dumps(man).encode()), plan="full")
         self.assertTrue(why.startswith("console A: SBBOMB is not on the card"), why)
         _, why = self.stop_of(disc_cfg(commit="1111111"))
-        self.assertTrue(why.startswith("console A: linktest build 261204/1111111 is not the pinned release's"), why)
+        self.assertTrue(why.startswith("console A: linktest build %s/1111111 is not the pinned release's"
+                                       % GAMES["switchboard"]["version"]), why)
 
     def test_after_a_stop_the_console_is_told_and_its_record_is_written(self):
         """Rehearsal 1, N7: after the gate stopped, the console still said "S0 IDENT done: ok" and asked for an SD
@@ -698,7 +700,7 @@ class Gate(LabCase):
         games = json.loads(json.dumps(GAMES))
         for d in games["discs"]:
             if d["disc"] == "SBWH4":
-                d["track01_md5_aether"] = None
+                d["track01_md5"] = None
         path = os.path.join(self.tmp, "games.json")
         with open(path, "w") as f:
             json.dump(games, f)

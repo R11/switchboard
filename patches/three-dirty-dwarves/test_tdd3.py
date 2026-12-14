@@ -3,7 +3,7 @@
 against the retail one.
 
   /usr/bin/python3 -m unittest -v test_tdd3       (from patches/three-dirty-dwarves; needs a host cc)
-  TDD3_CUE="Three Dirty Dwarves (USA) (RE).cue" TDD3_DISC="OUT/online/SBTDD3/SBTDD3.cue"       /usr/bin/python3 -m unittest -v test_tdd3   (+ the retail and built discs)
+  TDD3_CUE="Three Dirty Dwarves (USA) (RE).cue" TDD3_DISC="OUT/AetherOnlineGames/SBTDD3/SBTDD3.cue"       /usr/bin/python3 -m unittest -v test_tdd3   (+ the retail and built discs)
   /usr/bin/python3 prove_fail.py                   (every mutation must fail its case)
 
 host_test.c is built from tdd3_logic.h, tdd_logic.h and ../common/lsnet.h with the host cc and fed one script; every

@@ -4,7 +4,7 @@
   mkonline.py GAME SOURCE.cue OUTDIR     one game (GAME: SBDHL, SBTANK, SBWH4, SBVON, ... or 'list')
   mkonline.py all SOURCE_DIR OUTDIR      every release disc's image found under SOURCE_DIR
 
-Writes OUTDIR/online/<NAME>/<NAME>.cue, NAME the game's plain title plus " (Aether)" (mkaether.py DISPLAY_NAMES; the code for
+Writes OUTDIR/AetherOnlineGames/<NAME>/<NAME>.cue (the folder a Satiator card and Aether read), NAME the game's plain title plus " (Aether)" (mkaether.py DISPLAY_NAMES; the code for
 a disc not in a release), with a new Track 01 beside the untouched audio tracks, every track named <NAME> (Track NN).bin (hard links when
 SOURCE and OUTDIR share a drive, else copies; an image with one .bin for every track is first cut into Redump's
 one file per track), and out.desc: the Satiator's description of the image, which a disc's
@@ -182,6 +182,9 @@ TITLES = {"SBVON": "VIRTUAL-ON", "SBDAY": "DAYTONA USA CE", "SBPB3": "PUZZLE BOB
           "SBOASIS": "THE LEGEND OF OASIS", "SBCHO": "CHO ANIKI"}
 
 
+CARD_DIR = "AetherOnlineGames"     # the card's folder of online discs; satlaunch.c scans it first
+
+
 def disc_name(disc):
     """The folder and file name a player copies: DISPLAY_NAMES' title for a release disc, else the code."""
     return DISPLAY_NAMES.get(disc, disc)
@@ -224,13 +227,13 @@ UNBUILT = {"SBBATS": "the room hangs at its first lockstep frame in the VDP1 end
 
 def utility_discs(out):
     """The lobby and link test discs (build.sh's build/SBLOBBY and build/SBLINK, or the kit's bin/) copied into
-    out/online/ under their display names; returns the codes copied."""
+    out/AetherOnlineGames/ under their display names; returns the codes copied."""
     done = []
     for code in UTILITY:
         src = HERE / ("bin" if KIT else "build") / code
         if not (src / (code + ".cue")).is_file():
             continue
-        dest = Path(out) / "online" / disc_name(code)
+        dest = Path(out) / CARD_DIR / disc_name(code)
         if dest.exists():
             raise SystemExit("%s already exists; remove it or pick another OUTDIR" % dest)
         with tempfile.TemporaryDirectory(dir=str(out)) as tmp:
@@ -298,7 +301,7 @@ def make(name, cue, out, force=False):
         if not force:
             raise SystemExit(msg + "; --force to try anyway")
         print("warning: " + msg)
-    dest = Path(out) / "online" / disc_name(name)
+    dest = Path(out) / CARD_DIR / disc_name(name)
     if dest.exists():
         raise SystemExit("%s already exists; remove it or pick another OUTDIR" % dest)
     with tempfile.TemporaryDirectory(dir=str(out)) as tmp:
@@ -375,7 +378,7 @@ def main():
             print("%-8s not found (needs %s)" % (n, GAMES[n].source))
     copied = utility_discs(a.outdir)
     for n in UTILITY:
-        print("%-8s %s" % (n, Path(a.outdir) / "online" / disc_name(n) if n in copied else "not found (run ./build.sh)"))
+        print("%-8s %s" % (n, Path(a.outdir) / CARD_DIR / disc_name(n) if n in copied else "not found (run ./build.sh)"))
     sys.exit(0 if ok else 1)
 
 

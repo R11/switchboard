@@ -33,9 +33,9 @@ The installer adds `_Console/SaturnNetLink_<date>.rbf`, puts the daemon and help
 and adds one marked line to `linux/user-startup.sh`. `netlink.ini` there sets the helper (`[helper]`: code 7926,
 `path`, `args`).
 
-Put the discs in an `online` folder under the Saturn games folder, one folder per disc. The helper looks under
-`/media/fat/games/Saturn` and `/media/fat/Saturn`. Example:
-`/media/fat/games/Saturn/online/Saturn Bomberman (Aether)/Saturn Bomberman (Aether).cue`. Copy the folders as
+Put the discs in an `AetherOnlineGames` folder (or `online`) under the Saturn games folder, one folder per disc. The
+helper looks under `/media/fat/games/Saturn` and `/media/fat/Saturn`. Example:
+`/media/fat/games/Saturn/AetherOnlineGames/Saturn Bomberman (Aether)/Saturn Bomberman (Aether).cue`. Copy the folders as
 `mkonline.py` named them. When a room picks a game, the helper loads that disc. The helper's page is `http://<MiSTer address>:7926/`.
 
 ## Satiator (real Saturn)
@@ -44,18 +44,20 @@ SD card layout:
 
 ```
 /menu.bin                 a menu with "Online play" (ours: R11/satiator-menu), or keep your own
-/online/Switchboard Lobby (Aether)/
+/AetherOnlineGames/Switchboard Lobby (Aether)/
                           the lobby disc (mkonline.py all copies it there from build/SBLOBBY/)
-/online/Saturn Bomberman (Aether)/
+/AetherOnlineGames/Saturn Bomberman (Aether)/
                           "Saturn Bomberman (Aether).cue", its "(Track NN).bin" files, out.desc
-/online/<NAME>/           one folder per disc, exactly as mkonline.py wrote it
+/AetherOnlineGames/<NAME>/
+                          one folder per disc, exactly as mkonline.py wrote it
 ```
 
-The folder must be called `online` and sit at the root of the card. Keep `out.desc` with each disc: a running disc
+The folder is `AetherOnlineGames`, at the root of the card, the one Aether reads; a running disc also looks in
+`/online` when that folder is there. Keep `out.desc` with each disc: a running disc
 uses it to start the next one. With our menu, "Online play" appears once the modem has answered and the menu has
 called the helper.
 
-If you keep your own menu, pick any disc in `/online` from it. That disc's switchboard calls the helper itself.
+If you keep your own menu, pick any disc in `/AetherOnlineGames` from it. That disc's switchboard calls the helper itself.
 This has not been tried with the stock menu.
 
 ## Plain CD (real Saturn)

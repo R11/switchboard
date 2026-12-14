@@ -14,7 +14,7 @@ feed (v0.1, untested, not AETHER_READY); mkonline.py's MATCH_IDS pins 0B92CDD7, 
 /usr/bin/python3 -m unittest -v test_wc2          # the logic against the helper's own code (host cc)
 /usr/bin/python3 prove_fail.py                    # every mutation of the logic fails a case
 python3 ../../mkonline.py SBWC2 "Redump.cue" OUT --rc2 "RC2.cue"   # mkwc2.py, then mkdisc.py --zero-unread
-WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" WC2_DISC="OUT/online/WarCraft II (Aether)/WarCraft II (Aether).cue" /usr/bin/python3 -m unittest -v test_wc2
+WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" WC2_DISC="OUT/AetherOnlineGames/WarCraft II (Aether)/WarCraft II (Aether).cue" /usr/bin/python3 -m unittest -v test_wc2
 WC2_CUE="Redump.cue" WC2_RC2="RC2.cue" /usr/bin/python3 prove_fail.py          # + mkwc2/mkonline mutations
 ```
 

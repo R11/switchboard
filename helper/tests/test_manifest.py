@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """games.json against mkonline.py's GAMES and the helper's ROOM_GAMES, and mkmanifest.py on discs.
-/usr/bin/python3 -m unittest -v test_manifest   (SB_ONLINE_DISCS=<built online folder> also rebuilds the file;
-SB_ONLINE_DISCS_AETHER=<the FRONT=aether build's> with it; SB_BUILT_DISCS=<online folders, ':'-separated, any subset of
-the discs>: each disc's embedded match id is games.json's)"""
+/usr/bin/python3 -m unittest -v test_manifest   (SB_ONLINE_DISCS=<built AetherOnlineGames folder> also rebuilds the
+file; SB_BUILT_DISCS=<online folders, ':'-separated, any subset of the discs>: each disc's embedded match id is
+games.json's)"""
 
 import collections
 import json
@@ -40,13 +40,11 @@ class Schema(unittest.TestCase):
         self.assertRegex(m["switchboard"]["version"], r"^(\d{6}|dev)$")
         self.assertRegex(m["switchboard"]["commit"], r"^[0-9a-f]{7,40}$")
         keys = ["disc", "match_id", "name", "disc_title", "method", "seats", "min_players", "players_per_saturn",
-                "source", "track01_md5", "track01_md5_aether"]
+                "source", "track01_md5"]
         for d in m["discs"]:
             fixed = ["fixed_delay"] if "fixed_delay" in d else []
             self.assertEqual(list(d), keys[:8] + fixed + keys[8:], d["disc"])
             self.assertRegex(d["track01_md5"], MD5)
-            if d["track01_md5_aether"] is not None:
-                self.assertRegex(d["track01_md5_aether"], MD5)
             self.assertTrue(d["name"])
             if d["method"] == "none":
                 continue
@@ -102,12 +100,10 @@ class Generator(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self.aether = os.path.join(self.dir, "aether")
         self.m = committed()
         self.version = self.m["switchboard"]["version"]
         for d in self.m["discs"]:
             self.disc(d)
-            self.disc(d, root=self.aether, fill=b"\x22")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -123,42 +119,25 @@ class Generator(unittest.TestCase):
                                     image=image)
 
     def test_rebuilds_the_committed_file(self):
-        got = mkmanifest.manifest(self.dir, self.m["switchboard"]["commit"], aether=self.aether)
+        got = mkmanifest.manifest(self.dir, self.m["switchboard"]["commit"])
         for a, b in zip(got["discs"], self.m["discs"]):
-            for k in ("track01_md5", "track01_md5_aether"):
-                b[k] = a[k]       # the synthetic discs' bytes are not the release's
+            b["track01_md5"] = a["track01_md5"]       # the synthetic discs' bytes are not the release's
         self.assertEqual(mkmanifest.dumps(got), mkmanifest.dumps(self.m))
 
-    def test_aether_front_gets_its_own_md5_and_the_same_ids(self):
-        got = mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)["discs"]
-        plain = mkmanifest.manifest(self.dir, "abc1234")["discs"]
-        for a, p in zip(got, plain):
-            self.assertIsNone(p["track01_md5_aether"])
-            self.assertEqual((a["match_id"], a["track01_md5"]), (p["match_id"], p["track01_md5"]))
-            if a["match_id"] is not None:
-                self.assertRegex(a["track01_md5_aether"], MD5)
-                self.assertNotEqual(a["track01_md5_aether"], a["track01_md5"], a["disc"])
+    def test_one_md5_per_disc(self):
+        for d in mkmanifest.manifest(self.dir, "abc1234")["discs"]:
+            self.assertEqual([k for k in d if k.startswith("track01_md5")], ["track01_md5"], d["disc"])
 
-    def test_aether_front_with_another_match_id_refused(self):
-        wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
-        self.disc(wh, root=self.aether, fill=b"\x22", match_id=int(wh["match_id"], 16) ^ 1)
-        with self.assertRaises(SystemExit):
-            mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)
-
-    def test_aether_front_of_another_build_refused(self):
-        self.disc(self.m["discs"][0], version="991231", root=self.aether, fill=b"\x22")
-        with self.assertRaises(SystemExit):
-            mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)
-
-    def test_check_tells_the_front_that_was_built(self):
-        m = mkmanifest.manifest(self.dir, "abc1234", aether=self.aether)
-        self.assertEqual(set(f for _, f in mkmanifest.check(self.dir, m)), {"switchboard"})
-        got = dict(mkmanifest.check(self.aether, m))
-        self.assertEqual(set(got[d] for d in got if d not in mkmanifest.NO_GAME), {"aether"})
+    def test_check_tells_this_release_s_discs_from_others(self):
+        m = mkmanifest.manifest(self.dir, "abc1234")
+        got = dict(mkmanifest.check(self.dir, m))
         self.assertEqual(len(got), len(m["discs"]))
+        self.assertTrue(all(got.values()), got)
         wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
-        self.disc(wh, root=self.aether, fill=b"\x33")
-        self.assertIsNone(dict(mkmanifest.check(self.aether, m))["SBWH4"])
+        self.disc(wh, fill=b"\x33")
+        self.assertFalse(dict(mkmanifest.check(self.dir, m))["SBWH4"])
+        self.disc(wh, match_id=int(wh["match_id"], 16) ^ 1)
+        self.assertFalse(dict(mkmanifest.check(self.dir, m))["SBWH4"])
 
     def test_two_builds_refused(self):
         self.disc(self.m["discs"][0], version="991231")
@@ -172,8 +151,7 @@ class Generator(unittest.TestCase):
             mkmanifest.manifest(self.dir, "abc1234")
 
     def test_release_discs_are_in_folders_named_for_the_game_and_an_older_codes_folder_still_reads(self):
-        self.assertEqual(sorted(os.listdir(self.dir)), sorted(["aether"] + [mkonline.disc_name(d["disc"])
-                                                                         for d in self.m["discs"]]))
+        self.assertEqual(sorted(os.listdir(self.dir)), sorted(mkonline.disc_name(d["disc"]) for d in self.m["discs"]))
         want = mkmanifest.manifest(self.dir, "abc1234")
         wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
         shutil.rmtree(os.path.join(self.dir, mkonline.disc_name("SBWH4")))
@@ -184,7 +162,7 @@ class Generator(unittest.TestCase):
         for disc, gid, title in (("SBLB", 0x299ABC16, "LAST BRONX"), ("SBGG2", 0xEA46156B, "GUNGRIFFON II 2P")):
             self.disc({"disc": disc, "match_id": "%08X" % gid, "disc_title": title})
             with self.assertRaises(SystemExit):
-                mkmanifest.entry(self.dir, disc)
+                mkmanifest.read(self.dir, disc)
 
     def test_title_the_helper_does_not_lockstep_refused(self):
         wh = next(d for d in self.m["discs"] if d["disc"] == "SBWH4")
@@ -197,13 +175,12 @@ class Generator(unittest.TestCase):
 class Release(unittest.TestCase):
     def test_committed_file_is_what_the_discs_give(self):
         m = committed()
-        got = mkmanifest.dumps(mkmanifest.manifest(os.environ["SB_ONLINE_DISCS"], m["switchboard"]["commit"],
-                                                   aether=os.environ.get("SB_ONLINE_DISCS_AETHER")))
+        got = mkmanifest.dumps(mkmanifest.manifest(os.environ["SB_ONLINE_DISCS"], m["switchboard"]["commit"]))
         with open(FILE, encoding="utf-8") as f:
             self.assertEqual(got, f.read())
 
 
-@unittest.skipUnless(os.environ.get("SB_BUILT_DISCS"), "SB_BUILT_DISCS: built online folders (either front, any discs)")
+@unittest.skipUnless(os.environ.get("SB_BUILT_DISCS"), "SB_BUILT_DISCS: built online folders (any discs)")
 class Built(unittest.TestCase):
     def test_each_built_disc_carries_its_published_match_id(self):
         want = {d["disc"]: d["match_id"] for d in committed()["discs"]}

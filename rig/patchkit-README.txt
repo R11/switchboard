@@ -85,8 +85,8 @@ List the games and the images they need:
 
     python3 mkonline.py list
 
-The result is one folder per game in /path/to/output/online/, named for the game (for example
-"Saturn Bomberman (Aether)"), ready to copy into the online folder on the SD
+The result is one folder per game in /path/to/output/AetherOnlineGames/, named for the game (for
+example "Saturn Bomberman (Aether)"), ready to copy into the AetherOnlineGames folder on the SD
 card. Your own images are never changed. Each folder also gets out.desc, the Satiator's own
 description of the image (the Satiator menu writes the same bytes when it boots it): a disc's
 switchboard needs it to start another game from the SD card by itself.

@@ -13,7 +13,7 @@ A disc is in the release when all of these exist. `python3 mkonline.py` (no args
 4. A `TITLES` entry: the on-screen title (mkdisc `--title`).
 5. The helper: `ROOM_GAMES` and `ROOM_GAME_IDS` in `helper/sbhelper.py` (the id maps to the same title as `TITLES`).
 6. `DISPLAY_NAMES` in `mkaether.py`.
-7. The `games.json` entry, made with `mkmanifest.py ONLINE_DIR [--aether DIR]`.
+7. The `games.json` entry, made with `mkmanifest.py OUTDIR/AetherOnlineGames --commit SHA`: one `track01_md5` per disc.
 8. The feed entry: `python3 mkaether.py make DISC RETAIL.cue BUILT.cue --hardware untested --version vN.N --changes "..."`
    (a new entry is v0.1 "Initial Release"; a changed disc needs a higher version and `--changes`). `mkaether.py check` verifies the feed.
 
@@ -26,6 +26,13 @@ A disc is in the release when all of these exist. `python3 mkonline.py` (no args
 - No codes, no "2P"/"4P" player-count tag (`mkaether.TAG_RE` rejects it), no region tags.
 - The SBxxx codes are internal keys only.
 
+## 2a. One build per disc
+
+- One switchboard image (`./build.sh`; no FRONT): it draws Aether's status card and works under Aether or alone.
+- `mkonline.py` writes every disc once, to `OUTDIR/AetherOnlineGames/<Title> (Aether)/`. The card holds that folder only.
+- A disc launching another (`satlaunch.c`) scans `/AetherOnlineGames`, then `/online` if the card has one.
+- The feed's target md5 is the disc's `track01_md5`.
+
 ## 3. Saves (notes/design.md, "Online saves")
 
 - The online disc has its own save name (`patches/common/onlinesave.py` renames the game's BUP name), so it never touches the retail save.
@@ -36,7 +43,7 @@ A disc is in the release when all of these exist. `python3 mkonline.py` (no args
 ## 4. Builds come from saturn-autobuild
 
 Agents do not rebuild discs by hand. `saturn-autobuild` is a launchd job on the Mac (every 10 minutes), script at
-`~/.local/share/saturn-autobuild/saturn-autobuild`. It builds switchboard `origin/main` plus Aether `upstream/AO` and publishes to the NAS at
+`~/.local/share/saturn-autobuild/saturn-autobuild`. It builds switchboard `origin/main` (one image, every disc once, as `AetherOnlineGames/`) plus Aether `upstream/AO` and publishes to the NAS at
 `/volume1/games/device-sdcards/satiator/autobuild/<UTC>-ao<sha>-sb<sha>/`, with `autobuild/latest` pointing at the newest.
 Commands: `run [--force]`, `status`, `notes [BUILD]`, `install [BUILD] [--dry-run]` (to the Satiator card on the NAS; never automatic), `undo`
 (puts back the files the last install replaced). Read the script's docstring for the rest.

@@ -8,7 +8,7 @@ announces on 127.0.0.1 ports of their own.
 
   /usr/bin/python3 rig/lsreplay.py run OUT --sd SD [--boot SBBOMB] [--game ID] [--frames 1800] [--replays 2]
 
-SD holds <boot>'s folder under online/ (mkonline.py's name for it) (hard links to the disc's files are made under OUT, never written). OUT/report.json compares
+SD holds <boot>'s folder under AetherOnlineGames/ (mkonline.py's name for it) (hard links to the disc's files are made under OUT, never written). OUT/report.json compares
 each replay with the recording: the bundle digests, the state hashes at every run both sent, the screenshot, and work
 RAM by 64 KB chunk (reported, not judged: it holds the hook's transport state and the stack, which differ by timing)."""
 
@@ -128,8 +128,8 @@ def phase(out, name, a, session):
 def run(a):
     out = Path(a.out).resolve()
     out.mkdir(parents=True)
-    src = disc_dir(Path(a.sd) / "online", a.boot)
-    dst = out / "sd" / "online" / src.name
+    src = disc_dir(Path(a.sd) / "AetherOnlineGames", a.boot)
+    dst = out / "sd" / "AetherOnlineGames" / src.name
     dst.mkdir(parents=True)
     for f in src.iterdir():
         os.link(f, dst / f.name)

@@ -132,7 +132,7 @@ class SingleFileCue(unittest.TestCase):
         out.mkdir()                 # main() makes OUTDIR
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(mkonline.make("SBTEST", str(cue), str(out)))
-        return mkonline.disc_dir(Path(out, "online"), "SBTEST")
+        return mkonline.disc_dir(Path(out, "AetherOnlineGames"), "SBTEST")
 
     def test_track01_md5_is_track_01s_bytes_in_both(self):
         self.assertEqual(mkonline.track01_md5(self.redump), self.t1_md5)
@@ -156,7 +156,7 @@ class SingleFileCue(unittest.TestCase):
         self.assertEqual(ta, tb)
         self.assertIn("out.desc", ta)
         self.assertEqual(len([n for n in ta if n.endswith(".bin")]), 1 + len(AUDIO))
-        self.assertEqual(os.listdir(Path(self.tmp, "out-single")), ["online"])      # no temp folder left behind
+        self.assertEqual(os.listdir(Path(self.tmp, "out-single")), ["AetherOnlineGames"])      # no temp folder left behind
         self.assertEqual(tree(self.single.parent), tree(make_sets(Path(self.tmp, "again"))[0].parent))  # SOURCE untouched
 
     def test_all_finds_a_single_file_image(self):
@@ -169,7 +169,7 @@ class SingleFileCue(unittest.TestCase):
         finally:
             sys.argv = argv
         self.assertEqual(e.exception.code, 0, log.getvalue())
-        self.assertTrue(mkonline.disc_cue(out / "online", "SBTEST").is_file())
+        self.assertTrue(mkonline.disc_cue(out / "AetherOnlineGames", "SBTEST").is_file())
 
     def test_a_cue_with_a_gap_before_track_01_is_refused(self):
         text = self.single.read_bytes().replace(b"INDEX 01 00:00:00", b"INDEX 01 00:00:01", 1)
@@ -192,12 +192,12 @@ class DisplayNames(SingleFileCue):
         out.mkdir()
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(mkonline.make("SBTEST", str(self.redump), str(out)))
-        d = out / "online" / "Test Game (Aether)"
+        d = out / "AetherOnlineGames" / "Test Game (Aether)"
         names = ["Test Game (Aether) (Track %d).bin" % n for n in range(1, 2 + len(AUDIO))]
-        self.assertEqual(sorted(os.listdir(str(out / "online"))), ["Test Game (Aether)"])
+        self.assertEqual(sorted(os.listdir(str(out / "AetherOnlineGames"))), ["Test Game (Aether)"])
         self.assertEqual(sorted(os.listdir(str(d))), sorted(names + ["Test Game (Aether).cue", "out.desc"]))
         cue = d / "Test Game (Aether).cue"
-        self.assertEqual(mkonline.disc_cue(out / "online", "SBTEST"), cue)
+        self.assertEqual(mkonline.disc_cue(out / "AetherOnlineGames", "SBTEST"), cue)
         self.assertEqual([f["name"] for f in mkdisc.cue_sheet(cue)[1]], names)
         self.assertEqual((d / "out.desc").read_bytes(), mkonline.desc(cue))
         for k, (pre, n) in enumerate(AUDIO):          # the audio tracks are the source's bytes
@@ -233,10 +233,10 @@ class UtilityDiscs(unittest.TestCase):
         (tmp / "out").mkdir()
         self.assertEqual(mkonline.utility_discs(tmp / "out"), list(mkonline.UTILITY))
         for code, name in (("SBLOBBY", "Switchboard Lobby (Aether)"), ("SBLINK", "Link Test (Aether)")):
-            d = tmp / "out" / "online" / name
+            d = tmp / "out" / "AetherOnlineGames" / name
             self.assertEqual(sorted(os.listdir(str(d))), [name + " (Track 1).bin", name + ".cue"])
             self.assertEqual((d / (name + " (Track 1).bin")).read_bytes(), code.encode() * 100)
-            self.assertEqual(mkonline.disc_cue(tmp / "out" / "online", code), d / (name + ".cue"))
+            self.assertEqual(mkonline.disc_cue(tmp / "out" / "AetherOnlineGames", code), d / (name + ".cue"))
 
 
 class ReleaseNames(unittest.TestCase):

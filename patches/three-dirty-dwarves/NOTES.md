@@ -14,7 +14,7 @@ build, not an input.
 /usr/bin/python3 -m unittest -v test_tdd3         # logic, mk3dd.py, the user's rules (host cc)
 /usr/bin/python3 prove_fail.py                    # every mutation fails its case or test class
 python3 ../../mkonline.py SBTDD3 "Three Dirty Dwarves (USA) (RE).cue" OUT --lib LIB   # mk3dd.py, then mkdisc.py
-TDD3_CUE="Three Dirty Dwarves (USA) (RE).cue" TDD3_DISC="OUT/online/SBTDD3/SBTDD3.cue" \
+TDD3_CUE="Three Dirty Dwarves (USA) (RE).cue" TDD3_DISC="OUT/AetherOnlineGames/SBTDD3/SBTDD3.cue" \
     /usr/bin/python3 -m unittest -v test_tdd3     # + the retail and built discs
 ```
 

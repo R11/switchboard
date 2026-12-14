@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds and runs FRONT=aether's host tests: panel.c built with SB_FRONT_AETHER (its card hooks) on panel/tests' fake
+# Builds and runs the card's host tests: panel.c built with SB_FRONT_AETHER (its card hooks) on panel/tests' fake
 # sbc. PANEL_SRC: another panel.c.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)

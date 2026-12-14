@@ -20,7 +20,7 @@ Deterministic: the same discs make the same files.
 
 check: for each entry, the patch is there with its sha256 and its BPS header says the listed source Track 01 size;
 the source Track 01 md5 is games.json's for that disc; the target Track 01 md5 is one games.json lists for it
-(track01_md5, track01_md5_aether or track01_md5_probe); aether_compat is sbhelper's; the match id and seats are
+(track01_md5 or track01_md5_probe); aether_compat is sbhelper's; the match id and seats are
 games.json's; aether_ready is true exactly for AETHER_READY; source.product and source.region are there; version and changes are there,
 and an entry whose target md5 differs from the committed feed's (git HEAD) has a higher version. So a disc rebuilt without its patch, or a patch for a disc that is no longer published, fails.
 
@@ -669,7 +669,7 @@ def check(feed=None, patches=None, games=None, compat=None, ready_set=AETHER_REA
         t1 = e["source"]["tracks"][0]
         if t1["track"] != 1 or t1["md5"] != pub["source"]["track01_md5"]:
             out.append("%s: source Track 01 %s is not games.json's %s" % (d, t1["md5"], pub["source"]["track01_md5"]))
-        ok = {pub.get(k) for k in ("track01_md5", "track01_md5_aether", "track01_md5_probe")} - {None}
+        ok = {pub.get(k) for k in ("track01_md5", "track01_md5_probe")} - {None}
         if e["target"]["track01_md5"] not in ok:
             out.append("%s: target Track 01 %s is no disc games.json publishes (a stale patch: run make again)" % (
                 d, e["target"]["track01_md5"]))

@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Write games.json, the release's list of online discs, from the discs mkonline.py and build.sh made.
 
-  mkmanifest.py ONLINE_DIR [--aether AETHER_ONLINE_DIR] --commit SHA [-o games.json]
+  mkmanifest.py ONLINE_DIR --commit SHA [-o games.json]
   mkmanifest.py --check ONLINE_DIR [-o games.json]
 
-ONLINE_DIR holds one folder per release disc (mkonline.py's GAMES made from a retail image, in the folder mkonline.py
-names it: disc_cue), plus SBLOBBY and SBLINK.
+ONLINE_DIR (mkonline.py's OUTDIR/AetherOnlineGames) holds one folder per release disc (mkonline.py's GAMES made from a
+retail image, in the folder mkonline.py names it: disc_cue), plus SBLOBBY and SBLINK.
 Match ids, disc titles and the switchboard version are read from the discs; names are mkaether.py's DISPLAY_NAMES
 (what a player sees), sources come from mkonline.py's GAMES, seats and method from the helper's ROOM_GAMES, fixed_delay (only for a game that has one) from its
-ROOM_FIXED_DELAY. AETHER_ONLINE_DIR: the same discs made with FRONT=aether, giving track01_md5_aether; each must have
-its default disc's match id. --check: which front each disc in ONLINE_DIR is, by its Track 01 md5 and match id. See
+ROOM_FIXED_DELAY. --check: whether each disc in ONLINE_DIR is the listed one, by its Track 01 md5 and match id. See
 docs/patch-your-own.md, games.json.
 """
 
@@ -68,25 +67,10 @@ def read(online, disc):
     return e, disc_version(sbhelper.xband_blob(str(cue)))
 
 
-def entry(online, disc, aether=None):
-    e, v = read(online, disc)
-    e["track01_md5_aether"] = None
-    if aether is not None:
-        a, av = read(aether, disc)
-        # rooms match Aether's discs with the default front's by this id (#8)
-        if (a["match_id"], a["disc_title"]) != (e["match_id"], e["disc_title"]):
-            raise SystemExit("%s: FRONT=aether gives match id %s (%r), the default front %s (%r)" %
-                             (disc, a["match_id"], a["disc_title"], e["match_id"], e["disc_title"]))
-        if av != v:
-            raise SystemExit("%s: switchboard version %s with FRONT=aether, %s without" % (disc, av, v))
-        e["track01_md5_aether"] = a["track01_md5"]
-    return e, v
-
-
-def manifest(online, commit, version=None, aether=None):
+def manifest(online, commit, version=None):
     discs, seen = [], set()
     for disc in RELEASE + list(NO_GAME):
-        e, v = entry(online, disc, aether)
+        e, v = read(online, disc)
         discs.append(e)
         if disc in GAMES:
             seen.add(v)
@@ -103,24 +87,21 @@ def dumps(m):
 
 
 def check(online, m):
-    """[(disc, front or None)] for every listed disc found in online: None when its bytes or id are not the file's."""
-    fronts = {"track01_md5": "switchboard", "track01_md5_aether": "aether"}
+    """[(disc, ok)] for every listed disc found in online: ok when its Track 01 md5 and match id are the file's."""
     out = []
     for d in m["discs"]:
         cue = disc_cue(online, d["disc"])
         if not cue.is_file():
             continue
         read_ = sbhelper.read_disc(str(cue))
-        t1 = track01_md5(cue)
-        ok = ("%08X" % read_[0] if read_ else None) == d["match_id"]
-        out.append((d["disc"], next((f for k, f in fronts.items() if ok and d.get(k) == t1), None)))
+        ok = ("%08X" % read_[0] if read_ else None) == d["match_id"] and track01_md5(cue) == d["track01_md5"]
+        out.append((d["disc"], ok))
     return out
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("online", help="the online folder mkonline.py wrote, holding every disc")
-    ap.add_argument("--aether", help="the same discs made with FRONT=aether")
+    ap.add_argument("online", help="the AetherOnlineGames folder mkonline.py wrote, holding every disc")
     ap.add_argument("--commit", help="the switchboard commit the discs were built from")
     ap.add_argument("--version", help="the switchboard version, when the discs' own cannot be read")
     ap.add_argument("--check", action="store_true", help="check ONLINE_DIR's discs against the file instead")
@@ -128,12 +109,12 @@ def main():
     a = ap.parse_args()
     if a.check:
         found = check(a.online, json.loads(Path(a.out).read_text(encoding="utf-8")))
-        for disc, front in found:
-            print("%-8s %s" % (disc, front or "NOT this release's disc"))
-        sys.exit(0 if found and all(f for _, f in found) else 1)
+        for disc, ok in found:
+            print("%-8s %s" % (disc, "this release's disc" if ok else "NOT this release's disc"))
+        sys.exit(0 if found and all(ok for _, ok in found) else 1)
     if not a.commit:
         ap.error("--commit is required")
-    text = dumps(manifest(a.online, a.commit, a.version, a.aether))
+    text = dumps(manifest(a.online, a.commit, a.version))
     Path(a.out).write_text(text, encoding="utf-8")
     print("%s: %d discs" % (a.out, text.count('"disc":')))
 

@@ -28,7 +28,7 @@ enum { PANEL_INK = 0, PANEL_GREY = 1, PANEL_CAPTION = 2 };
 #define PANEL_WIN_Y    8
 #define PANEL_WIN_W    304
 #define PANEL_WIN_H    216
-#else                                 /* FRONT=aether: the window inside a TV's title-safe area (x 16..303, y 12..211) */
+#else                                 /* the switchboard image: the window inside a TV's title-safe area (x 16..303, y 12..211) */
 #define PANEL_LIST_X   36
 #define PANEL_LIST_Y   34
 #define PANEL_LIST_ROWS 18
@@ -46,7 +46,7 @@ typedef struct {
     char     text[PANEL_ROW_W + 1];
 } panel_row_t;
 
-/* (FRONT=aether) A status card in place of a window (a program whose panel_draw_t has `card`): the busy and message
+/* (the switchboard image) A status card in place of a window (a program whose panel_draw_t has `card`): the busy and message
  * screens, and panel_start_only's wait line. Any field may be NULL. The program lays it out (fits, wraps, centres). */
 enum { PANEL_CARD_BUSY, PANEL_CARD_MESSAGE, PANEL_CARD_START };
 typedef struct {

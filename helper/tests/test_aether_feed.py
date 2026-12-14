@@ -60,7 +60,7 @@ class Discs(unittest.TestCase):
                                  "disc_title": "GAME 2P", "method": "lockstep", "seats": 2, "min_players": 2,
                                  "players_per_saturn": 1, "source": {"image": "Game (USA), Redump",
                                                                      "track01_md5": hashlib.md5(self.t1).hexdigest()},
-                                 "track01_md5": "0" * 32, "track01_md5_aether": hashlib.md5(self.built1).hexdigest()}]}
+                                 "track01_md5": hashlib.md5(self.built1).hexdigest()}]}
         self.feed = os.path.join(self.d, "aether", "games.json")
         self.patches = os.path.join(self.d, "aether", "patches")
         os.makedirs(self.patches)
@@ -157,7 +157,7 @@ class Make(Discs):
         self.built1 = bytes(built)
         with open(self.built.replace(".cue", " (Track 01).bin"), "wb") as f:
             f.write(self.built1)
-        self.games["discs"][0]["track01_md5_aether"] = hashlib.md5(self.built1).hexdigest()
+        self.games["discs"][0]["track01_md5"] = hashlib.md5(self.built1).hexdigest()
 
     def test_a_changed_disc_needs_a_higher_version_and_its_changes(self):
         self.make()
@@ -214,9 +214,9 @@ class Make(Discs):
 
     def test_check_catches_a_stale_patch_a_changed_file_and_a_compat_bump(self):
         self.make()
-        self.games["discs"][0]["track01_md5_aether"] = "1" * 32       # the disc was rebuilt, the patch was not
+        self.games["discs"][0]["track01_md5"] = "1" * 32       # the disc was rebuilt, the patch was not
         self.assertTrue(any("stale" in b for b in self.check()), self.check())
-        self.games["discs"][0]["track01_md5_aether"] = hashlib.md5(self.built1).hexdigest()
+        self.games["discs"][0]["track01_md5"] = hashlib.md5(self.built1).hexdigest()
         self.assertEqual(self.check(compat=2)[0], "SBGAME: aether_compat 1 is not sbhelper's 2")
         with open(os.path.join(self.patches, "SBGAME.bps"), "r+b") as f:
             f.seek(10)
@@ -254,7 +254,7 @@ class Make(Discs):
             mk.ip_bin(bytes(2352))
 
     def test_a_probe_build_is_in_step_when_games_json_lists_it(self):
-        self.games["discs"][0]["track01_md5_aether"] = "3" * 32
+        self.games["discs"][0]["track01_md5"] = "3" * 32
         self.make()
         self.assertTrue(self.check())
         self.games["discs"][0]["track01_md5_probe"] = hashlib.md5(self.built1).hexdigest()
@@ -306,7 +306,7 @@ class LibraryData(Discs):
 
     def built_as(self, t1):
         self.built = self.disc("built-%d" % len(os.listdir(self.d)), "SBGAME", t1, self.t2)
-        self.games["discs"][0]["track01_md5_aether"] = hashlib.md5(t1).hexdigest()
+        self.games["discs"][0]["track01_md5"] = hashlib.md5(t1).hexdigest()
 
     def test_the_unread_sectors_are_the_library_data(self):
         self.assertEqual(mkdisc.unread_sectors(self.carrying), {22: "XBAND/XBAND.DAT", 23: "XBAND/XBAND.DAT"})

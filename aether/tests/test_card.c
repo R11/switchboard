@@ -1,4 +1,4 @@
-/* FRONT=aether's card hooks: panel.c built with SB_FRONT_AETHER against panel/tests/fake_sbc.c. The busy and message
+/* The switchboard image's card hooks: panel.c built with SB_FRONT_AETHER against panel/tests/fake_sbc.c. The busy and message
  * screens and panel_start_only's wait line go to the card; the lists stay windows, inside the title-safe area; a
  * program without a card hook gets the windows. Build and run: aether/tests/run.sh. */
 

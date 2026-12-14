@@ -23,7 +23,7 @@ camera follows P1, a save never holds the clone.
 ```sh
 SB_BUILD_IMAGE=switchboard-build:latest ./build.sh                    # build/hook.bin
 /usr/bin/python3 -m unittest -v test_oasis && /usr/bin/python3 prove_fail.py     # host cc
-OASIS_CUE="SRC.cue" OASIS_DISC="OUT/online/SBOASIS/SBOASIS.cue" /usr/bin/python3 -m unittest -v test_oasis
+OASIS_CUE="SRC.cue" OASIS_DISC="OUT/AetherOnlineGames/SBOASIS/SBOASIS.cue" /usr/bin/python3 -m unittest -v test_oasis
 /usr/bin/python3 -I mkoasis.py "SRC.cue" OUT --name SBOASIS --lib DIR   # Sega's H2H layout + hook, untouched audio
 /usr/bin/python3 -I ../../mkdisc.py OUT/SBOASIS.cue SB --dial '#199#' --wait '#099#' --mailbox 06003FFC \
     --save OASIS2ONSV0:002FF000:2B8 --zero-unread

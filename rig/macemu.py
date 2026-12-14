@@ -14,9 +14,9 @@ Its name and identity (state dir) are kept across runs, so peers see the same pl
 
 --online: a folder of disc folders (each with one .cue), e.g. SBLOBBY (build/SBLOBBY) and SBBOMB; the first disc booted is
 SBLOBBY.
---satiator SD: a Satiator console instead (the kit's fake Satiator, RIG): SD holds online/<disc>/ with out.desc, the
-helper has no launcher (as a DreamPi's), and the console boots --boot (a folder in SD/online, or a .cue in SD such as
-autoboot.cue for a menu on the card, e.g. Aether) first.
+--satiator SD: a Satiator console instead (the kit's fake Satiator, RIG): SD holds AetherOnlineGames/<disc>/ with
+out.desc, the helper has no launcher (as a DreamPi's), and the console boots --boot (a folder in SD/AetherOnlineGames,
+or a .cue in SD such as autoboot.cue for a menu on the card, e.g. Aether) first.
 --cd: a plain CD console (no launcher, no Satiator): it boots --boot from --online and its player swaps discs by hand.
 --line BPS,MS and --drop-on-boot SECS: emu/dlink.py's line model. --ports DL,CTL,UDP,WEB[,CALL]: more players on one Mac.
 The companion page for this player is on the Mac's LAN address, http://10.0.0.22:7927/ on the bench (join rooms there,
@@ -82,10 +82,10 @@ def start(a):
     elif a.satiator and (Path(a.satiator) / a.boot).is_file():
         ds = [Path(a.satiator) / a.boot] + discs(Path(a.satiator) / "AetherOnlineGames")
     elif a.satiator:
-        ds = [c for c in discs(Path(a.satiator) / "online")
+        ds = [c for c in discs(Path(a.satiator) / "AetherOnlineGames")
               if c.parent.name.upper() in (a.boot.upper(), disc_name(a.boot.upper()).upper())]
         if not ds:
-            raise SystemExit("%s/online/%s: no disc to boot" % (a.satiator, a.boot))
+            raise SystemExit("%s/AetherOnlineGames/%s: no disc to boot" % (a.satiator, a.boot))
     else:
         ds = discs(a.online)
     if not ds or not (a.satiator or a.cd) and ds[0].parent.name.upper() not in LOBBY:

@@ -14,10 +14,9 @@ Windows. On Windows the emulated Satiator is not in the core yet, so this guide 
 2. **Put your BIOS in a folder.** Use `mpr-17933.bin` (US/EU) and/or `sega_101.bin` (Japan), dumped from your own
    Saturn. Setup checks each file by its MD5.
 3. **Make the online discs** from your own disc images with `mkonline.py` ([patch-your-own.md](patch-your-own.md)).
-   It writes one folder per game in `online/`.
+   It writes one folder per game in `AetherOnlineGames/`.
 4. **Make the SD folder.** Get Aether from its releases (https://github.com/likeagfeld/Aether/releases) and copy
-   `autoboot.iso` and the `aether/` folder into a new folder. Then add the `online/` folder from step 3, or
-   Aether's `AetherOnlineGames/`.
+   `autoboot.iso` and the `aether/` folder into a new folder. Then add the `AetherOnlineGames/` folder from step 3.
 5. **Set up**, from this repo, with your player name (up to 12 of A-Z 0-9 space . ! ? _ -):
 
    ```sh

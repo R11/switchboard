@@ -44,7 +44,7 @@ python3 mkonline.py all "/path/to/my images" "/path/to/output"   # every image f
 python3 mkonline.py SBGH "/path/to/Guardian Heroes (USA).cue" "/path/to/output"   # one disc
 ```
 
-The output for each disc is a folder named for the game, `/path/to/output/online/<NAME>/`, where NAME is the
+The output for each disc is a folder named for the game, `/path/to/output/AetherOnlineGames/<NAME>/`, where NAME is the
 game's title plus ` (Aether)`, for example `Saturn Bomberman (Aether)`:
 
 - `<NAME>.cue`;
@@ -72,8 +72,8 @@ hooks too: build them at `a3bd4e5`; later hooks share one transport (`patches/co
 
 ## Where the output goes
 
-- Satiator: copy each folder in `online/` to `/online/` on the SD card.
-- MiSTer: copy them to `games/Saturn/online/` (see [player-setup.md](player-setup.md)).
+- Satiator: copy each folder in `AetherOnlineGames/` to `/AetherOnlineGames/` on the SD card.
+- MiSTer: copy them to `games/Saturn/AetherOnlineGames/` (see [player-setup.md](player-setup.md)).
 - CD: burn `<NAME>.cue`.
 
 Never share the output. It contains the game.
@@ -82,8 +82,7 @@ Never share the output. It contains the game.
 
 `games.json`, at the top of the repository, lists the discs a release makes: for each, its code (`disc`), match id,
 display name, method (lockstep or relay), seats, the source image it needs (with that image's Track 01 md5) and the
-made disc's Track 01 md5, for the default front (`track01_md5`) and for `FRONT=aether` (`track01_md5_aether`; null
-when that front was not built). Both fronts of a disc have one match id and play each other. SBLOBBY and SBLINK
+made disc's Track 01 md5 (`track01_md5`). Every disc is built once, with the one switchboard image. SBLOBBY and SBLINK
 are listed with method `none`. `switchboard` gives the version and commit the discs were built from. A game
 that always plays at one input delay, whatever the room's delay mode, also has `fixed_delay` (frames); no other
 disc has the key, and a reader of schema 2 ignores keys it does not know.
@@ -91,17 +90,14 @@ disc has the key, and a reader of schema 2 ignores keys it does not know.
 A disc's match id moves when its hook changes, so the file holds for one release only. Each release:
 
 1. builds the switchboard and hooks, and makes every disc with `mkonline.py all` into one folder, with
-   `build/SBLOBBY/` and `build/SBLINK/` copied beside them (mkonline.py does it) as `online/Switchboard Lobby
-   (Aether)/` and `online/Link Test (Aether)/`;
-   It does the same with `FRONT=aether ./build.sh` into a second folder;
-2. runs `python3 mkmanifest.py OUTDIR/online --aether AETHEROUT/online --commit <switchboard commit>`, which reads
-   the ids and version off the discs, refuses a disc whose two fronts have different match ids, and rewrites
-   `games.json`;
-3. checks it with `SB_ONLINE_DISCS=OUTDIR/online SB_ONLINE_DISCS_AETHER=AETHEROUT/online python3 -m unittest
-   test_manifest` in `helper/tests`, then commits it with the release.
+   `build/SBLOBBY/` and `build/SBLINK/` copied beside them (mkonline.py does it) as `AetherOnlineGames/Switchboard
+   Lobby (Aether)/` and `AetherOnlineGames/Link Test (Aether)/`;
+2. runs `python3 mkmanifest.py OUTDIR/AetherOnlineGames --commit <switchboard commit>`, which reads the ids and
+   version off the discs and rewrites `games.json`;
+3. checks it with `SB_ONLINE_DISCS=OUTDIR/AetherOnlineGames python3 -m unittest test_manifest` in `helper/tests`,
+   then commits it with the release.
 
-`python3 mkmanifest.py --check DIR/online` says which front each disc in a folder is, or that it is not the
-release's.
+`python3 mkmanifest.py --check DIR/AetherOnlineGames` says whether each disc in a folder is the release's.
 
 A card menu such as Aether pins `games.json` at a release's tag or commit, and takes names, seats and methods from
 it by match id. A disc whose id is not in the pinned file came from a different build and does not play against

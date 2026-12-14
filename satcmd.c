@@ -15,8 +15,8 @@ static int wait_bits(uint16_t bits, uint32_t spins)
 }
 #else
 #include "aether/screen.h"
-/* FRONT=aether: the front end's frame clock goes on while we wait on the CD block (the knock on a disc that is not on
- * a Satiator, a scan of /online): screen_vblank() once a field, so the card keeps fading and pulsing. TVSTAT is read
+/* The switchboard image: its frame clock goes on while we wait on the CD block (the knock on a disc that is not on
+ * a Satiator, a scan of the card): screen_vblank() once a field, so the card keeps fading and pulsing. TVSTAT is read
  * between runs of 256 spins, so a wait's length in time is what it was. */
 static int s_vb;
 

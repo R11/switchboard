@@ -148,7 +148,7 @@ def check_sd(sd):
     out.append(("ok", "sd", "aether/") if ae and ae.is_dir() else ("error", "sd", "no aether/ folder in %s" % sd))
     games = [g for g in (find(sd, "AetherOnlineGames"), find(sd, "online")) if g and g.is_dir()]
     if not games:
-        out.append(("error", "sd", "no online/ or AetherOnlineGames/ folder in %s (mkonline.py makes online/)" % sd))
+        out.append(("error", "sd", "no AetherOnlineGames/ or online/ folder in %s (mkonline.py makes AetherOnlineGames/)" % sd))
     for g in games:
         cues = disc_cues(g)
         n = len(cues)

@@ -15,7 +15,7 @@ and LAN announces on 127.0.0.1 and ports of their own, so a live MACEMU or MiSTe
   /usr/bin/python3 rig/realsat.py line OUT N BPS,MS           player N's line model from now on (started with a line)
   /usr/bin/python3 rig/realsat.py stop OUT
 
-MEDIA holds DISC's folder as mkonline.py names it (--disc, default SBBOMB); each player's SD card gets Online/ that folder, and its m3u is [menu, DISC] so a reset
+MEDIA holds DISC's folder as mkonline.py names it (--disc, default SBBOMB); each player's SD card gets AetherOnlineGames/ that folder, and its m3u is [menu, DISC] so a reset
 of a running image can boot that image again (the fake Satiator puts the menu back on reset; the real one does not).
 --helper2: another sbhelper for player 2 (an older one: a helper that never ends a call itself).
 --players: 1 to 5 (default 2). --line: every player's call as a modem line (dlink.py --line), e.g. 14400,60 for the
@@ -63,7 +63,7 @@ def start(out, menu, media, stale, helper2, disc="SBBOMB", lines=None, helper1=N
     for n, p in play.items():
         d = out / p["name"]
         src = disc_dir(media, disc)
-        sd = d / "sd" / "Online" / src.name
+        sd = d / "sd" / "AetherOnlineGames" / src.name
         sd.mkdir(parents=True)
         for f in src.iterdir():
             os.link(f, sd / f.name)

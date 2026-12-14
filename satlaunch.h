@@ -3,12 +3,12 @@
 #define SATLAUNCH_H
 #include <stdint.h>
 
-#define SAT_DIR_MAX 48
+#define SAT_DIR_MAX 80
 
 /* A Satiator answers the knock; the CD block is left in CD-ROM mode either way. Bounded. */
 int sat_present(void);
 
-/* The /online folder holding the image whose switchboard payload has match id `game`; 1 found, 0 not, <0 SD error.
+/* The /AetherOnlineGames (or /online) folder holding the image whose switchboard payload has match id `game`; 1 found, 0 not, <0 SD error.
  * own: also the folder of `own_game` (this disc), "" when not found. */
 int sat_find(uint32_t game, char dir[SAT_DIR_MAX], uint32_t own_game, char own[SAT_DIR_MAX]);
 

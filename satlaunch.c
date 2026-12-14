@@ -1,5 +1,5 @@
 /* satlaunch.c - the Satiator's SD card from a running disc: libsatiator's commands (public domain, James Laird-Wah)
- * with every CD block wait bounded, a scan of /online for a match id, and the mount; satboot.c does the boot. */
+ * with every CD block wait bounded, a scan of /AetherOnlineGames (then /online) for a match id, and the mount; satboot.c does the boot. */
 #include <stdint.h>
 #include <string.h>
 #include "satcmd.h"
@@ -214,23 +214,28 @@ static uint32_t folder_match(const char* dir)
     return match;
 }
 
-#define MAX_DIRS 32
+#define MAX_DIRS 64
+
+static const char* const ROOTS[] = { "/AetherOnlineGames", "/online" };
 
 int sat_find(uint32_t game, char dir[SAT_DIR_MAX], uint32_t own_game, char own[SAT_DIR_MAX])
 {
-    static char names[MAX_DIRS][SAT_DIR_MAX - 8];
-    char name[SAT_DIR_MAX], path[SAT_DIR_MAX + 8];
-    int n = 0, is_dir, found = 0;
+    static char names[MAX_DIRS][SAT_DIR_MAX - 20];
+    char name[SAT_DIR_MAX], path[SAT_DIR_MAX];
+    int is_dir, found = 0;
     dir[0] = own[0] = '\0';
     if (!api()) return -1;
-    if (satc_str_call(0xAA, "/online", 0, 0)) { satc_cd_mode(); return 0; }
-    while (n < MAX_DIRS && s_next(name, sizeof(name), &is_dir))
-        if (is_dir && name[0] != '.' && strlen(name) < sizeof(names[0])) strcpy(names[n++], name);
-    for (int i = 0; i < n && !(found && (own[0] || !own_game)); i++) {
-        join(path, sizeof(path), "/online", names[i]);
-        uint32_t m = folder_match(path);
-        if (m && m == game && !found) { strcpy(dir, path); found = 1; }
-        if (m && m == own_game && !own[0]) strcpy(own, path);
+    for (unsigned k = 0; k < sizeof(ROOTS) / sizeof(ROOTS[0]) && !(found && (own[0] || !own_game)); k++) {
+        int n = 0;
+        if (satc_str_call(0xAA, ROOTS[k], 0, 0)) continue;
+        while (n < MAX_DIRS && s_next(name, sizeof(name), &is_dir))
+            if (is_dir && name[0] != '.' && strlen(name) < sizeof(names[0])) strcpy(names[n++], name);
+        for (int i = 0; i < n && !(found && (own[0] || !own_game)); i++) {
+            join(path, sizeof(path), ROOTS[k], names[i]);
+            uint32_t m = folder_match(path);
+            if (m && m == game && !found) { strcpy(dir, path); found = 1; }
+            if (m && m == own_game && !own[0]) strcpy(own, path);
+        }
     }
     satc_cd_mode();
     return found;
