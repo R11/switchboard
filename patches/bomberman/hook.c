@@ -23,10 +23,11 @@ typedef int (*getper_fn)(per_rec **recs, unsigned char **ports);
 #define BATTLE_CLK  (*(volatile unsigned short *)0x060C1002)
 #define STM_STATE   (*(volatile unsigned char *)0x060B2E84)   /* the stream task's state: differs by drive, a hint */
 /* Code a session changes: waits on the clock or the CD drive would split the consoles. */
-#define NPATCH     9
+#define NPATCH     10
 static const unsigned short *const patch_at[NPATCH] = {
-    (const unsigned short *)0x0600B494,     /* the movie player: rts */
-    (const unsigned short *)0x0600B496,     /* mov #0,r0 */
+    (const unsigned short *)0x0600B494,     /* the movie player: mov.l @(MOVIE_LIT),r0; jmp @r0; nop */
+    (const unsigned short *)0x0600B496,
+    (const unsigned short *)0x0600B498,
     (const unsigned short *)0x06052058,     /* the CD-DA start's poll of the drive: mov #0,r0 (not playing) */
     (const unsigned short *)0x06009F02,     /* the wait for a stream: mov.l @(4,pc),r0 */
     (const unsigned short *)0x06009F04,     /* jmp @r0 */
@@ -35,12 +36,13 @@ static const unsigned short *const patch_at[NPATCH] = {
     (const unsigned short *)0x060071EE,     /* the vblank pad read's A+B+C+Start reset (literal): an rts */
     (const unsigned short *)0x0600627C,     /* the main loop's A+B+C+Start soft reset: tst r0,r0 -> sett */
 };
-static const unsigned short patch_val[NPATCH] = { 0x000B, 0xE000, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0x9380, 0x0018 };
+static const unsigned short patch_val[NPATCH] = { 0xD034, 0x402B, 0x0009, 0xE000, 0xD001, 0x402B, 0x0009, 0x0009, 0x9380, 0x0018 };
 /* Literals a session points at the hook: the call before the title's logo fly-in, the title loop's edge pointer, the
    game's BUP_Init vector. */
 #define LIT_FLYIN   (*(volatile unsigned long *)0x060522E4)
 #define LIT_EDGES   (*(volatile unsigned long *)0x06052F78)
 #define LIT_BUPINIT (*(volatile unsigned long *)0x060390CC)
+#define MOVIE_LIT   (*(volatile unsigned long *)0x0600B568)  /* the player's held-pad pointer; only 0x0600B498 reads it */
 /* The title loop reads its edges through the pointer at 0x06052F78: in a session, jsr to it instead (r4 = edges). */
 #define TITLE_READ  ((volatile unsigned long *)0x06052E9C)
 #define TITLE_JSR   0x440B0009      /* jsr @r4; nop */
@@ -74,14 +76,19 @@ volatile unsigned char mb[0xD0] __attribute__((aligned(4)));    /* harness.py's 
 #endif
 #include "lsnet.h"
 
+/* .text2 is written by mkbomb.py into 0KRNL.BIN's network-mode code (0x060295F4), dead in a local game. */
+#define T2 __attribute__((section(".text2"), noinline))
+
 /* Loaded with the file, so 0 at boot; the bss is not (hook.ld) and start() clears it. */
 static unsigned char started __attribute__((section(".data")));
 
 static struct {
-    unsigned char wait, ready, go;  /* in a stream wait; our stream is ready; every seat said ready */
+    unsigned char wait, ready, go;  /* in a stream or movie-end wait; our side is ready; every seat said ready */
     unsigned char latch, p1;        /* P1's START not yet seen by the title; P1's last pad */
     unsigned char now, local;       /* this field's pad; presses since the last send */
     unsigned short absent;          /* seats whose tap port is empty for the session */
+    unsigned short skipw;           /* every seat's buttons since the movie began: the player's skip test reads it */
+    unsigned char movie;            /* in the movie player: a field steps only once its bundle is in, never waits */
     unsigned long vbin_off;
     per_rec recs[12];
     unsigned char ports[4];
@@ -115,6 +122,7 @@ static void set_rec(int i, int pad)
 }
 
 static void hook_streamwait(void);
+void hook_movie(long file, long mask);
 extern void (*const hook_bup_init_ptr)(long, long, unsigned short *);
 void hook_title(void);
 void hook_title_stub(void);
@@ -233,12 +241,13 @@ static void hook_bup_init(long lib, long work, unsigned short *cfg)
 void (*const hook_bup_init_ptr)(long, long, unsigned short *) = hook_bup_init;
 
 /* Long words a session changes: where, and the value. */
-static const unsigned long lit_patch[5][2] = {
+static const unsigned long lit_patch[6][2] = {
     { (unsigned long)&STREAM_LIT, (unsigned long)hook_streamwait },
     { (unsigned long)&LIT_FLYIN, (unsigned long)hook_title },
     { (unsigned long)&LIT_EDGES, (unsigned long)hook_title_stub },
     { (unsigned long)&LIT_BUPINIT, (unsigned long)&hook_bup_init_ptr },
     { (unsigned long)TITLE_READ, TITLE_JSR },
+    { (unsigned long)&MOVIE_LIT, (unsigned long)hook_movie },
 };
 
 static void patch(void)
@@ -249,7 +258,7 @@ static void patch(void)
     for (i = 0; i < NPATCH; i++)
         *(volatile unsigned short *)patch_at[i] = patch_val[i];
 #pragma GCC unroll 1
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < 6; i++)
         *(volatile unsigned long *)lit_patch[i][0] = lit_patch[i][1];
 }
 
@@ -337,13 +346,13 @@ int hook_getper(per_rec **r, unsigned char **p)
         start();
     if (!S.seats)
         return ret;
-    if (ls_waiting() || !tick_wanted()) {
+    ls_rx();
+    if (ls_waiting() || !tick_wanted() || (G.movie && !ls_have())) {
         S.aux[LS_DROPS]++;
         TICKS--;                            /* counted when we return */
     }
     VBIN = TICKS + G.vbin_off;
-    ls_rx();
-    if (!ls_have()) {                       /* before this field is counted: a stall costs no game time */
+    if (!ls_have() && !G.movie) {           /* before this field is counted: a stall costs no game time */
         unsigned long sr = ls_mask_irq();
         S.local = G.ready ? LS_PAD_SYNC : G.local;     /* this run's pad, before its step */
         ls_wait();                          /* only masked: the game, interrupt work included, is frozen */
@@ -395,7 +404,7 @@ void hook_step(void)
             set_rec(i, 0);
         }
         if (!(G.absent & bit))
-            LOGICAL[i] = b == LS_PAD_SYNC ? 0 : (unsigned short)(b << 8);
+            G.skipw |= LOGICAL[i] = b == LS_PAD_SYNC ? 0 : (unsigned short)(b << 8);
         all &= b == LS_PAD_SYNC;
     }
     if (G.wait && all && !G.go) {
@@ -422,16 +431,39 @@ static void hook_streamwait(void)
         SLEEP(2);
 }
 
+/* The movie player past its first two instructions, with its skip test on G.skipw. */
+void movie_body(long file, long mask, volatile unsigned short *skip);
+__asm__(".section .text2,\"ax\"\n"
+        "_movie_body:\n"
+        "  mov.l r14,@-r15\n"
+        "  mov r5,r0\n"
+        "  mov.l 1f,r1\n"
+        "  jmp @r1\n"
+        "  mov r6,r3\n"
+        "  .align 2\n"
+        "1: .long 0x0600B49A\n");
+
+/* In place of the movie player: it plays at its own pace, stepping each run whose bundle is in, and any seat's
+ * button skips it on every console; then the stream wait holds every console until the slowest one's movie ended. */
+T2 void hook_movie(long file, long mask)
+{
+    G.skipw = 0;
+    G.movie = 1;
+    movie_body(file, mask, &G.skipw);
+    G.movie = 0;
+    hook_streamwait();
+}
+
 /* In place of the call just before the title and its logo fly-in (which reads START only to skip itself): the title
  * counts P1's STARTs from here. */
-void hook_title(void)
+T2 void hook_title(void)
 {
     G.latch = 0;
     FLYIN();
 }
 
 /* The title loop's edges, plus a START P1 pressed since hook_title. */
-unsigned long hook_title_poll(void)
+T2 unsigned long hook_title_poll(void)
 {
     unsigned long e = P1_EDGES;
 
@@ -443,7 +475,7 @@ unsigned long hook_title_poll(void)
 }
 
 /* Called by the title loop with jsr @r4 in place of mov.w @r4,r4: the edges come back in r4. */
-__asm__(".text\n"
+__asm__(".section .text2,\"ax\"\n"
         ".global _hook_title_stub\n"
         "_hook_title_stub:\n"
         "  sts.l pr,@-r15\n"

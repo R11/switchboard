@@ -29,7 +29,7 @@ CLOCKS = (("battle step count 0x060C0630", 0xC0630, 4), ("battle clock 0x060C100
 MODE = 0x060C17DA           # story players at +1, game mode at +2 (1 Normal, 2 Battle)
 BUP_CFG = 0x060C16A0        # BUP_Init's device list as the game keeps it (internal, cartridge, serial)
 # START, GAME MODE, NORMAL GAME, 2 PLAYER GAME, then both players walk and bomb through stage 1-1
-STORY = ("w:600 p:start w:200 p:a w:200 p:a w:200 p:down w:30 p:a w:900 m:play run:2400 peek:%08X:4 peek:%08X:12"
+STORY = ("skip w:300 p:start w:200 p:a w:200 p:a w:200 p:down w:30 p:a w:900 m:play run:2400 peek:%08X:4 peek:%08X:12"
          % (MODE, BUP_CFG))
 
 
@@ -37,7 +37,7 @@ SLOTS = 0x060C17A4         # Normal Game's save (BOMBERSO_01): three (world, sta
 STAGE = 0x060C179A          # the stage being played: world, stage (0-based)
 # START, GAME MODE, NORMAL GAME, LOAD GAME, slot 1, 1 PLAYER GAME; five bombs at our feet (the first lands while the
 # start's invincibility lasts) to GAME OVER, SAVE GAME, slot 2 (empty: no overwrite question)
-SAVE_PROG = ("w:600 p:start w:200 p:a w:200 p:a w:600 peek:%08X:12 p:down w:30 p:a w:300 p:down w:30 p:a w:300 p:a "
+SAVE_PROG = ("skip w:300 p:start w:200 p:a w:200 p:a w:600 peek:%08X:12 p:down w:30 p:a w:300 p:down w:30 p:a w:300 p:a "
              "w:1500 peek:%08X:2 " % (SLOTS, STAGE) + "p:c w:900 " * 5 +
              "p:down w:30 p:a w:300 p:down w:30 p:down w:30 p:a w:700 peek:%08X:16" % (SLOTS - 4))
 SAVE_RUN = 7300             # SAVE_PROG's run as it picks slot 2 (harness.py, 2 seats)
@@ -105,12 +105,14 @@ _player = []
 
 
 def player():
-    """A player whose drive reads ahead (frozen often in the round start's stream wait): its run and bundles."""
+    """A player whose drive reads ahead (frozen often in the round start's stream wait), seat 2 a console still in the
+    intro movie 40 runs after it (a watcher sends no pads, so it must be out of the movie by the release): its run and
+    bundles."""
     if not _player:
         a = tempfile.mkdtemp(prefix="bomb-hook-")
         rec = os.path.join(a, "bundles.json")
         st, _ = harness(10, None, "--stall-wait", "240", "--stall-every", "16", "--snap", "4000", "--record", rec,
-                        out=a)
+                        "--movie-slow", "40", out=a)
         _player.extend((st, a, rec))
     return _player
 
@@ -140,7 +142,7 @@ class Hook(unittest.TestCase):
 
     def test_no_seat_count_freezes_before_the_title(self):
         for seats in (1, 9):
-            st, _ = harness(seats, "w:3000")
+            st, _ = harness(seats, "skip w:3000")
             self.assertEqual(st["seats"], seats)
             self.assertGreater(st["run"], 2400, "%d seats" % seats)
 
@@ -193,7 +195,8 @@ class Hook(unittest.TestCase):
         2300 the RNG, which story's enemies draw from, and the game's clocks are the same on both."""
         a, b = tempfile.mkdtemp(prefix="bomb-hook-"), tempfile.mkdtemp(prefix="bomb-hook-")
         rec = os.path.join(a, "bundles.json")
-        harness(2, STORY, "--stall-wait", "240", "--stall-every", "16", "--snap", "2300", "--record", rec, out=a)
+        harness(2, STORY, "--stall-wait", "240", "--stall-every", "16", "--snap", "2300", "--record", rec,
+                "--movie-slow", "40", out=a)
         wt, peeks = harness(2, "run:2400 peek:%08X:4" % MODE, "--replay", rec, "--snap", "2300", out=b)
         self.assertEqual(peeks["%08x" % MODE][2:6], "0201")
         ram = [Path(d, "snap-2300.bin").read_bytes() for d in (a, b)]

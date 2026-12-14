@@ -4,10 +4,11 @@ the bot seat (counted as a console, so a SYNC wait needs its answer), watched wo
 A+B+C+Start held for a leave.
 
   RIG=<kit> $RIG/.venv/bin/python leavebench.py GAME PLAIN.cue OUT [--fields N] [--press FIELD:PAD[:N]]...
-        [--bot RUN:PAD[:N]]... [--bot-sync] [--watch ADDR:SIZE]... [--leave-at FIELD | --leave-after-arm N] [--shots N]
+        [--bot RUN:PAD[:N]]... [--bot-sync [--bot-lag RUNS]] [--watch ADDR:SIZE]... [--leave-at FIELD | --leave-after-arm N] [--shots N]
 
 PAD is a hex 2-byte pad (R L D U St A C B | R X Y Z L 0 0 0; 0800 Start, 0400 A); N fields or runs (default 4).
---bot-sync: the bot answers SYNC whenever this console sent SYNC (a movie's end). --leave-at: this console holds
+--bot-sync: the bot answers SYNC whenever this console sent SYNC (a movie's end); --bot-lag: only once this console
+has sent SYNC for that many runs (a peer still in its movie). --leave-at: this console holds
 A+B+C+Start for 30 fields from that field; OUT/after_leave.png 60 fields later and its centre pixel in the summary
 (the hook's stop is orange with no Aether in the rig). Prints a JSON summary last.
 """
@@ -44,6 +45,7 @@ def main():
     ap.add_argument("--press", action="append", default=[])
     ap.add_argument("--bot", action="append", default=[])
     ap.add_argument("--bot-sync", action="store_true")
+    ap.add_argument("--bot-lag", type=int, default=0)
     ap.add_argument("--watch", action="append", default=[])
     ap.add_argument("--leave-at", type=int)
     ap.add_argument("--leave-after-arm", type=int, help="... or this many fields after the session armed")
@@ -56,7 +58,7 @@ def main():
     watch = [(int(w.split(":")[0], 16), int(w.split(":")[1])) for w in a.watch]
 
     def bot(fr, seat=1):
-        if a.bot_sync and h.rebuilt.get(fr - h.feed.delay) == SYNC:
+        if a.bot_sync and all(h.rebuilt.get(fr - h.feed.delay - k) == SYNC for k in range(a.bot_lag + 1)):
             return SYNC
         return at(botp, fr - h.feed.delay)
 

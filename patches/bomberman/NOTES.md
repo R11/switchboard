@@ -62,9 +62,14 @@ Lockstep gives every console the same pads at the same input step; the game must
 stock game also runs on the clock and on the CD drive, which differ between consoles (a MiSTer and Beetle split at
 frames 1116 and 4772 in round 1; RAM dumps of both, held at the same run, localised each case). In a session:
 
-- Movies are skipped: the player 0x0600B494 returns at once. A movie's length in input steps depends on the console;
-  a console that waited for another's pads inside one also hung (the draw-end loop at 0x0600B5D2), so the round-1
-  draw-end re-set is gone.
+- Movies play and step in lockstep. The player 0x0600B494 jumps to `hook_movie` (its first three words, and its pool
+  word 0x0600B568, which held the skip test's pad pointer). While it plays, the vblank pad read counts a tick only once
+  the next run's bundle is in, so the input task steps only then and never waits (a console that waited inside a movie
+  hung in the draw-end loop at 0x0600B5D2); the skip test reads every seat's buttons since the movie began
+  (`G.skipw`), so any seat's Start skips it on every console. After it, every console waits in the stream wait's
+  LS_PAD_SYNC barrier until every seat's movie is over. `hook_movie`, `movie_body` and the title's START latch are
+  `.text2`, which mkbomb.py writes over 0KRNL.BIN's network-mode round sync body (0x060295F4-0x060296B3, reached only
+  when 0x060C0AA8 is 2, which H2HLIBUS's local record never makes).
 - The title's CD-DA start polls the drive (0x06051FBC, sleep 2 per poll, up to 1800) and sleeps 150 or 30 ticks by
   what the drive said; the poll is replaced by "not playing" (0x06052058).
 - The game's clocks count input steps: the scheduler counts sleeps down by 0x26006038 deltas, and many timers test

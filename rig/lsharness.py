@@ -214,10 +214,21 @@ def rsg_stage_menu(k):
     return dict(m + [(t + 20, 0x0100), (t + 80, 0x0800), (t + 230, 0x0800), (t + 300, 0x0400)])
 
 
+RSG_MOVIE_NOISE = ((0x00240000, 0x002B0000), (0x0601AE5C, 0x0601AE60))    # the movie decoder's buffers, CD status
+RSG_ATTRACT = None             # --rsg-attract: (skip, sync, end) runs, the title idles into the attract movie first
+
+
 def rsg_bits(run, seat):
     """Radiant Silvergun, every seat by run (2-byte pad): seat 1 takes the title (START) and GAME START (A); seat 2
-    joins the stage with START; then both weave and fire A, B and C in turn (each its own weapon). --rsg-arcade:
+    joins the stage with START; then both weave and fire A, B and C in turn (each its own weapon). --rsg-attract: the
+    title idles into the attract movie, seat 2 skips it with START and, a console, ends its movie at a fixed run
+    (LS_PAD_SYNC until the old script resumes, RSG_ATTRACT's end runs later). --rsg-arcade:
     OPTION's GAME CONFIG to ARCADE, a coin and START, seat 2 a coin and START at RSG_ARC_JOIN."""
+    if RSG_ATTRACT:
+        skip, sync, end = RSG_ATTRACT
+        if run < end:
+            return 0x0800 if seat and skip <= run < skip + 4 else 0xFFFF if seat and run >= sync else 0
+        run -= end - RSG_GO + 100
     if RSG_MENU:
         if run < RSG_ARC_JOIN - 100:
             return next((v for r, v in RSG_MENU.items() if not seat and r <= run < r + 4), 0)
@@ -747,6 +758,8 @@ def main():
     ap.add_argument("--trap", action="store_true", help="with --abcs-at: SYS_EXECDMP becomes a stub that stores PR at "
                     "0x06002A10 and spins (which call sends the console to the BIOS)")
     ap.add_argument("--rsg-arcade", action="store_true", help="Radiant Silvergun's script plays ARCADE mode")
+    ap.add_argument("--rsg-attract", help="SKIP,SYNC,END: Radiant Silvergun's script first idles into the attract "
+                    "movie; seat 2 (a console) skips it at SKIP and is SYNC from SYNC to END")
     ap.add_argument("--rsg-stage", type=int, help="... or Saturn mode from Stage Select after this many RIGHTs")
     ap.add_argument("--sfa-backup", action="store_true", help="Street Fighter Alpha's script takes the mode select's "
                     "BACKUP row and saves (SFA_BACKUP), not VERSUS MODE")
@@ -773,6 +786,11 @@ def main():
     global RSG_MENU, SFA_SCRIPT
     SFA_SCRIPT = SFA_BACKUP if a.sfa_backup else SFA_MENU
     RSG_MENU = RSG_ARC_MENU if a.rsg_arcade else rsg_stage_menu(a.rsg_stage) if a.rsg_stage else None
+    global RSG_ATTRACT
+    if a.rsg_attract:
+        RSG_ATTRACT = tuple(int(x) for x in a.rsg_attract.split(","))
+        h.relay.consoles = {0, 1}
+        LOGIC["rsg"] = (RSG_LOGIC, RSG_NOISE + RSG_MOVIE_NOISE)
     if a.logic:
         h.logic, h.logic_at = [], []
         h.snap = h.snap or True
