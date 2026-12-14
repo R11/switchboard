@@ -47,6 +47,24 @@ def game_of(pad):
     return pad
 
 
+def movie_of(seat, pressed, held, b2, mine, cnt, a4, b4, a8):
+    """The model: the game's movie pad reads 0x0604F8C0 (seat 0) / 0x0604F9F4 (seat 1) as disassembled, on the
+    game's words: (stops the movie, a4, b4, a8)."""
+    stop = False
+    if held & 0x0F00 == 0x0F00:
+        a4, pressed, stop, b4 = 99, 0, True, 1
+    if mine == cnt + 1 and a8 == (1 if seat else 0x8001):
+        return stop, a4, b4, a8
+    if pressed & 0x0100 and b2 == 5:
+        pressed, stop = 0, True
+    if not pressed & 0x0800 or b2 == 18:
+        return stop, a4, b4, a8
+    b4 = 1
+    if b2 == 5 and a8 in ((1 if seat else 0x8001), 2):
+        a8 = 0x8001 if seat else 1
+    return True, a4, b4, a8
+
+
 def run_host(script, edits=None):
     tmp = Path(tempfile.mkdtemp())
     try:
@@ -83,6 +101,16 @@ def plan():
             0x0F07, 0x4000, 0x0008]
     for p in pads:
         out.append(("game", "game %x" % p, "%04x" % game_of(p)))
+    for seat in (0, 1):
+        for pressed, held in ((0x0800, 0x0800), (0x0100, 0x0100), (0, 0x0F00), (0x0800, 0x0F00), (0x8400, 0x8400),
+                              (0, 0)):
+            for b2 in (2, 5, 18):
+                for mine, cnt in ((3, 2), (2, 2), (0, 0xFFFF)):
+                    for a8 in (1, 2, 0x8001, 0):
+                        a = (seat, pressed, held, b2, mine, cnt, 9, 0, a8)
+                        stop, a4, b4, j = movie_of(*a)
+                        out.append(("movie", "movie " + " ".join("%x" % x for x in a),
+                                    "%d %04x %04x %04x" % (stop, a4, b4, j)))
     for seed, n in ((0x4C530202, 2), (0x4C530102, 1), (0x4C530302, 0), (0x4C530002, 0), (0x4C530201, 0),
                     (0x12340202, 0), (0, 0)):
         out.append(("seats", "seats %x" % seed, str(n)))
@@ -183,8 +211,12 @@ class Source(unittest.TestCase):
     def test_patch_table(self):
         t = patch_table(hook_src())
         self.assertEqual([a for a, _, _ in t], [0x06013B18, 0x06013B1A, 0x06013B1C, 0x06013B1E, 0x0604FB10,
-                                                0x0604FB84])
-        self.assertEqual([o for _, _, o in t], [0xD001, 0x402B, 0x0009, 0x0009, 0x000B, 0x000B])
+                                                0x0604FB12, 0x0604FB14, 0x0604FB16, 0x0604FB84])
+        self.assertEqual([o for _, _, o in t], [0xD001, 0x402B, 0x0009, 0x0009] * 2 + [0x000B])
+        # the movie reader's jump reads its literal at 0x0604FB18 the same way, and the movie's call is one pool word
+        self.assertEqual(((0x0604FB10 + 4) & ~3) + 4, 0x0604FB18)
+        self.assertIn("#define MOVIE_PAD1_LIT (MOVIE_PAD1 + 8)", hook_src())
+        self.assertIn("L(MOVIE_LIT) != MOVIE_PROG", hook_src())
         # mov.l @(1,pc),r0 at DECODE reads ((DECODE + 4) & ~3) + 4: the literal hook_boot writes
         self.assertEqual(((0x06013B18 + 4) & ~3) + 4, 0x06013B20)
         self.assertIn("#define DECODE_LIT (DECODE + 8)", hook_src())
@@ -221,13 +253,22 @@ class Source(unittest.TestCase):
         src = hook_src()
         self.assertIn("#define LS_DROP_RESETS", src)
         self.assertNotIn("LS_NO_GUARD", src)
-        self.assertNotIn("LS_KEEPALIVE", src)       # movies run minutes without a step: no quiet-reset check
+        self.assertNotIn("LS_KEEPALIVE", src)       # loads run seconds without a step: no quiet-reset check
+        self.assertIn("#define LS_SENDS_SYNC", src)     # the movie's end: every console waits with LS_PAD_SYNC
+        self.assertIn('#include "ls_vbl.h"', src)
+        self.assertIn("ls_leave_watch(", body(src, "void ls_vbl_core(void)"))
 
     def test_compiled_object_has_no_multiply(self):
         lst = HERE / "build" / "hook.lst"
         if not lst.exists():
             self.skipTest("no build/hook.lst (./build.sh)")
-        self.assertEqual(re.findall(r"\t(mul\.l|mulu\.w|muls\.w|dmul[su]\.l|mac\.[lw])\t", lst.read_text()), [])
+        text = lst.read_text()
+        pool = set()                                # literal pool words objdump also decodes as instructions
+        for k, a in re.findall(r"\tmov\.([lw])\t([0-9a-f]+) <", text):
+            pool.update({int(a, 16), int(a, 16) + 2} if k == "l" else {int(a, 16)})
+        found = [m for at, m in re.findall(r"^ *([0-9a-f]+):\t.*?\t(mul\.l|mulu\.w|muls\.w|dmul[su]\.l|mac\.[lw])\t",
+                                           text, re.M) if int(at, 16) not in pool]
+        self.assertEqual(found, [])
 
     def test_hook_home(self):
         ld = (HERE / "hook.ld").read_text()

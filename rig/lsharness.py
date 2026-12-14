@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One console's lockstep session in Beetle, in process, for the 2-byte-pad hooks (Guardian Heroes, Fighters Megamix,
 Die Hard Arcade, Death Tank Zwei, Winter Heat, Batsugun, Battle Garegga, Guardian Force, DoDonPachi,
-Fighting Vipers, Virtua Fighter 2, Cotton Boomerang, Street Fighter Alpha):
+Fighting Vipers, Virtua Fighter 2, Cotton Boomerang, Street Fighter Alpha, Cho Aniki: rig/chobench.py drives it):
 a --plain disc built with the HARNESS=1 hook (a RAM mailbox at 0x06002800 in place of the UART), the helper's own host
 relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); the other
 seats are bots (Death Tank: --seats, 2-7).
@@ -57,6 +57,7 @@ GAMES = {
     "sfa": dict(dir="street-fighter-alpha", hook_base=0x060567E0, mailbox=0x06003FF8, boot=(), mk="mksfa.py",
                 save=0x002FC000, mb=0x06057600, late_arm=True),     # late_arm: it arms at the intro, after the
                 # game's BUP library has taken the mailbox's RAM
+    "cho": dict(dir="cho-aniki", hook_base=0x06003200, mailbox=0x06003FF8, boot=(), mk="mkcho.py"),
 }
 
 

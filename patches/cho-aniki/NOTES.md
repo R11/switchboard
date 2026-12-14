@@ -53,14 +53,18 @@ CHOIP.BIN tail 0x06003200-0x06003A54 (2132 of 3576 bytes), mailbox 0x06003FF8, b
   data active low): status 0 is a pad, sent active high as `R L D U St A C B | R X Y Z L 0 0 0`, the game's own
   layout. The run's pads go to 0x06013AA0 (P1) and 0x06013AA2 (P2) as the decode writes them; bits 0-2 never set (5
   is the game's "no pad"); the stock rule mode 9 / 0x060557AA 14 -> both 5 is kept. The first step arms the line.
-- **A+B+C+Start**: the game's own test (pad handlers and the title, `(pad >> 8 & 0xF) == 0xF`) would reset to the
-  title or leave for the CD player on both consoles; online the game never sees all four (Start is cleared), and the
-  player's console leaves through lsnet (LEAD 0x80, the helper's RESET, ls_sysres through Aether's guard). A lost
-  call resets the console the same way (LS_DROP_RESETS).
-- **Movies** (25 CPK; the opening, stage clears, continue, game over, ending) play in their own program 0x0604FBEC,
-  which reads the pads itself and, on a skip, writes game state (0x060557A4 = 99 on A+B+C+Start, 0x060557B4 = 1 on
-  Start, 0x060557A8 on movie 5). Online they are not skippable on either console; no step runs inside one, so each
-  console plays it at its own CD speed and the faster waits at the next step.
+- **A+B+C+Start**: the game never sees all four (Start is cleared). A vblank-out chain (ls_vbl.h, re-chained at
+  every step) watches port 1's record and the movie's copy (0x06051610); held two fields in a session, the console
+  leaves at once through lsnet's ls_sysres (Aether's guard; no guard: it stops on orange). Loads read no pad, so a
+  press during one counts once the next scene reads pads. A lost call leaves the same way (LS_DROP_RESETS).
+- **Movies** (25 CPK; the opening, the prologue, stage clears, continue, game over, ending) play in their own program
+  0x0604FBEC. Online its first pad reader 0x0604FB10 jumps to hook_movie_pad and the second is `rts`: at most one
+  run a field, only when its bundle is in (never a wait), and both seats' reads (cho_movie_seat, the game's
+  0x0604F8C0 / 0x0604F9F4 rules) run on the bundle's pads, so either player's Start (or B in movie 5) skips on every
+  console at the same run. The program's one call (pool word 0x06010C28) goes to hook_movie, which then steps with
+  LS_PAD_SYNC until a bundle where every seat is SYNC: every console leaves the movie at one run, and a skip a seat
+  pressed while this console's movie had already ended is still applied here. Movie 5 is the "press Start" screen
+  after the playable prologue (Botei alone, one sprite): with no Start there the game goes back to the title.
 - **Title**: 0x060557B0 (frames idle) is held at 0 while the mode 0x060557A4 is 1, so no attract movie starts.
 - **Check word**: the mode, the sub-mode 0x060557A6 and both pad words.
 
