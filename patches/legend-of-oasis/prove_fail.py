@@ -43,6 +43,8 @@ MUTATIONS = [
     ("patches", L, "#define OS_TRAP_VEC  0x30u", "#define OS_TRAP_VEC  0x3Cu"),
     ("patches", L, "        if (rd(t[i].at) != t[i].stock)\n            return i + 1;\n", ""),
     ("patches", L, "    OS_T(0x06006CFAu, 0x6122, OS_K_VBL),\n", ""),
+    ("patches", L, "    OS_T(0x06006EAEu, 0x6321, OS_K_SPIN),", "    OS_T(0x06006E56u, 0x6321, OS_K_SPIN),"),
+    ("patches", L, "    OS_T(0x002E44C2u, 0x6321, OS_K_SPIN),\n", ""),
     ("trap", L, "if (t[i].at == pc && t[i].kind != OS_K_BRA)", "if (t[i].at == pc)"),
     ("trap", L, "v = (v & 0x8000) ? (v | 0xFFFF0000u) : (v & 0xFFFF);", "v &= 0xFFFF;"),
     ("trap", L, "os_u32 n = (op >> 8) & 15, m = (op >> 4) & 15, v;",

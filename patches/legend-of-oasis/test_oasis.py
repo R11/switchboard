@@ -33,14 +33,28 @@ TRAPA = 0xC330                      # trapa #0x30: VBR 0x06000000 + 0xC0, a vect
 # Kinds: 1 a spin on a pad record, 2 a wait for the vblank counter in a loop with no frame flag, 3 an error screen.
 KRNL_TRAPS = [(0x06005D60, 0x6231, 1), (0x060060BA, 0x6131, 1), (0x06006140, 0x6031, 1), (0x06006362, 0x6031, 1),
               (0x06006410, 0x6011, 1), (0x060067A8, 0x6031, 1), (0x06006824, 0x6031, 1), (0x06006946, 0x6031, 1),
-              (0x06006CFA, 0x6122, 2), (0x06006F14, 0x6132, 2), (0x06006F3A, 0x6122, 2), (0x06006FB6, 0x6232, 2)]
+              (0x06006CFA, 0x6122, 2), (0x06006F14, 0x6132, 2), (0x06006F3A, 0x6122, 2), (0x06006FB6, 0x6232, 2),
+              (0x06006E12, 0x6031, 1), (0x06006EAE, 0x6321, 1)]
 LOW_TRAPS = [(0x002E33C6, 0x6021, 1), (0x002E3562, 0x6031, 1), (0x002E3B60, 0x6211, 1), (0x002E3DB0, 0x6031, 1),
              (0x002E3F42, 0x6101, 1), (0x002E3FE2, 0x6031, 1), (0x002E4192, 0x6301, 1), (0x002E42AE, 0x6031, 1),
              (0x002E4C60, 0x6031, 1), (0x002E500C, 0x6031, 1),
              (0x002E3532, 0x6312, 2), (0x002E3DA2, 0x6312, 2), (0x002E3FD6, 0x6232, 2), (0x002E429A, 0x6322, 2),
-             (0x002E21E2, 0x6321, 3), (0x002E231C, 0x6321, 3)]
+             (0x002E21E2, 0x6321, 3), (0x002E231C, 0x6321, 3),
+             (0x002E448E, 0x6031, 1), (0x002E44C2, 0x6321, 1), (0x002E44D2, 0x6031, 1)]
 TOGGLE = (0x002E347C, 0x8B15, 0xA015, 0)    # the Z menu's L+X check: bf -> bra past the spawn/removal
 ZMENU = (0x002E33C6, 0x002E3532, 0x002E3562)    # the Z menu's entry spin, its frame wait, its exit spin
+# Waits that poll a record with a call in the loop (the text/sprite routine 0x06014D28, which never finishes a frame):
+# the script's page wait 0x06006DDA (its entry spin, its exit test) and TH2.LOW's box 0x002E4312 (three spins).
+CALL_WAITS = (0x06006E12, 0x06006EAE, 0x002E448E, 0x002E44C2, 0x002E44D2)
+# Loops with a call that read a record but wait for something else (the retail census, test_every_call_poll_steps):
+# their exit is a frame (the flag in a callee), a timer, the drive or a bounded count.
+CALL_POLLS_NOT_WAITS = {
+    0x060042EC: "the boot's top loop: the field and the title wait for the frame flag in its callees",
+    0x0600AC7A: "the field's frame loop: the frame flag at 0x0600AE86",
+    0x002E8074: "a 0x06096534 countdown (vblank-in)",
+    0x002E84DC: "until 0x06096540 clears (vblank-in)",
+    0x002E9FA6: "the attract movie: until the drive's end or its skip flag",
+}
 AETHER_KEEP = ((0x06000034, 0x06000038), (0x0600026C, 0x06000270), (0x060003C0, 0x06000400),
                (0x06002800, 0x06002D48))    # guard home, SYS_EXECDMP, guard, IGR stub
 SAVE_STAGE = (0x002FF000, 0x002FF000 + 8 + 36 + 0x2B8)
@@ -328,6 +342,9 @@ class Tables(unittest.TestCase):
     def test_zmenu_is_stepped(self):
         self.assertEqual([a for a in ZMENU if a not in [x[0] for x in LOW_TRAPS]], [])
 
+    def test_call_waits_are_stepped(self):
+        self.assertEqual([a for a in CALL_WAITS if a not in [x[0] for x in KRNL_TRAPS + LOW_TRAPS]], [])
+
     def test_every_trap_is_a_register_load(self):
         for a, op, _ in KRNL_TRAPS + LOW_TRAPS:
             self.assertEqual(op >> 12, 6, hex(a))
@@ -467,6 +484,38 @@ class Retail(unittest.TestCase):
                 back = [b for b in range(a, a + 20, 2) if self.word(name, base, b) >> 8 in (0x89, 0x8B)
                         and b + 4 + 2 * ((self.word(name, base, b) & 0xFF) - 256) <= a - 2]
                 self.assertTrue(back, hex(a))
+
+
+    def test_every_call_poll_steps(self):
+        """Census: every loop (a backward branch, at most 256 bytes) that reads a pad record and calls out, with no
+        frame flag in it, has a trap in it, or is a known non-wait (CALL_POLLS_NOT_WAITS)."""
+        traps = [a for a, _, _ in KRNL_TRAPS + LOW_TRAPS]
+        bad = []
+        for name, base in (("0TH2.BIN", 0x06004000), ("TH2.LOW", 0x002DA000)):
+            f = self.f[name]
+            w = lambda a: struct.unpack(">H", f[a - base:a - base + 2])[0]
+
+            def lit(a):
+                t = ((a + 4) & ~3) + (w(a) & 0xFF) * 4
+                return struct.unpack(">I", f[t - base:t - base + 4])[0] if t - base + 4 <= len(f) else None
+            for b in range(base, base + len(f) - 2, 2):
+                op = w(b)
+                if op >> 8 in (0x89, 0x8B, 0x8D, 0x8F):
+                    top = b + 4 + 2 * ((op & 0xFF) - 256 if op & 0x80 else op & 0xFF)
+                elif op >> 12 == 0xA:
+                    top = b + 4 + 2 * ((op & 0xFFF) - 4096 if op & 0x800 else op & 0xFFF)
+                else:
+                    continue
+                if not 0 < b - top <= 0x100:
+                    continue
+                body = range(top, b, 2)
+                lits = [lit(a) for a in body if w(a) >> 12 == 0xD]
+                calls = [a for a in range(top, b + 2, 2) if w(a) >> 12 == 0xB or w(a) & 0xF0FF == 0x400B]
+                if not calls or 0x0609653C in lits or not any(v and 0x06096A48 <= v < 0x06096A5C for v in lits):
+                    continue
+                if not any(a in traps for a in body) and top not in CALL_POLLS_NOT_WAITS:
+                    bad.append("%s %08X..%08X" % (name, top, b))
+        self.assertEqual(bad, [])
 
 
 class Builder(unittest.TestCase):
