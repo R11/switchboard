@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """One console's lockstep session in Beetle, in process, for the 2-byte-pad hooks (Guardian Heroes, Fighters Megamix,
 Die Hard Arcade, Death Tank Zwei, Winter Heat, Batsugun, Battle Garegga, Guardian Force, DoDonPachi,
-Fighting Vipers, Virtua Fighter 2, Cotton Boomerang):
+Fighting Vipers, Virtua Fighter 2, Cotton Boomerang, Street Fighter Alpha):
 a --plain disc built with the HARNESS=1 hook (a RAM mailbox at 0x06002800 in place of the UART), the helper's own host
 relay and feed (helper/sbhelper.py) in place of the call. Seat 1 is this console (Beetle pad 1, scripted); the other
 seats are bots (Death Tank: --seats, 2-7).
 
-  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|bats|bgg|gf|ddp|fv|vf2|cb PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
+  RIG=<kit> $RIG/.venv/bin/python lsharness.py gh|mega|dh|dt|wh|bats|bgg|gf|ddp|fv|vf2|cb|sfa PLAIN.cue OUT [--delay 6] [--runs 3000] [--jitter 0.2]
                                                                   [--window 2] [--rare] [--save FILE]
 
 --jitter: the fraction of fields the Saturn is sent nothing; --window: the helper's queue for it (a small one makes it
@@ -54,6 +54,9 @@ GAMES = {
                 save=0x002FC000),
     "cb": dict(dir="cotton-boomerang", hook_base=0x0604F750, mailbox=0x06003FF8, boot=(), mk="mkcb.py",
                save=0x002FC000),      # hook_base: appended to A00.BIN
+    "sfa": dict(dir="street-fighter-alpha", hook_base=0x060567E0, mailbox=0x06003FF8, boot=(), mk="mksfa.py",
+                save=0x002FC000, mb=0x06057600, late_arm=True),     # late_arm: it arms at the intro, after the
+                # game's BUP library has taken the mailbox's RAM
 }
 
 
@@ -383,9 +386,42 @@ def cb_bot(frame, seat=1):
     return cb_bits(frame, seat)
 
 
+SFA_MENU = ((110, 0, 0x0800), (190, 0, 0x0800), (250, 0, 0x2000), (290, 0, 0x0800), (370, 1, 0x8000),
+            (390, 0, 0x0400), (410, 1, 0x0400))
+SFA_GO = 470
+SFA_BACKUP = ((110, 0, 0x0800), (190, 0, 0x0800), (250, 0, 0x1000), (290, 0, 0x0800), (400, 0, 0x0400),
+              (480, 0, 0x0400), (560, 0, 0x0400), (640, 0, 0x0400))
+SFA_BUTTONS = (0x0400, 0x0100, 0x0200, 0x0040, 0x0020, 0x0010)
+SFA_SCRIPT = SFA_MENU               # --sfa-backup: SFA_BACKUP
+
+
+def sfa_bits(run, seat):
+    """Street Fighter Alpha, both seats by run (2-byte pad), from the intro's first pass: seat 1 skips the intro and
+    takes VERSUS MODE, both pick, seat 2 one to the right (SFA_MENU); from SFA_GO each fighter mostly walks at the other
+    and presses a punch or kick every few runs, which also takes the screens between matches. SFA_BACKUP takes the
+    BACKUP row and saves. Never Start in play (a pause)."""
+    if SFA_SCRIPT is SFA_BACKUP:
+        return next((v for at, who, v in SFA_BACKUP if who == seat and at <= run < at + 4), 0)
+    if run < SFA_GO:
+        return next((v for at, who, v in SFA_MENU if who == seat and at <= run < at + 4), 0)
+    toward, away = (0x8000, 0x4000) if not seat else (0x4000, 0x8000)
+    d = (toward, toward, 0x2000 | toward, toward, away, 0x1000 | toward, 0)[((run + 97 * seat) // (24 + 5 * seat)) % 7]
+    b = SFA_BUTTONS[((run + 31 * seat) // 5) % 6] if (run + seat) % 4 < 2 else 0
+    return d | b
+
+
+def sfa_local(run):
+    v = sfa_bits(run, 0)
+    return [n for n, b in PAD_BITS.items() if v & b]
+
+
+def sfa_bot(frame, seat=1):
+    return sfa_bits(frame, seat)
+
+
 SCRIPTS = {"dh": (dh_local, dh_bot), "dt": (dt_local, dt_bot), "wh": (wh_local, wh_bot), "rsg": (rsg_local, rsg_bot),
            "bats": (bats_local, bats_bot), "bgg": (bgg_local, bgg_bot), "gf": (gf_local, gf_bot),
-           "ddp": (ddp_local, ddp_bot), "cb": (cb_local, cb_bot)}
+           "ddp": (ddp_local, ddp_bot), "cb": (cb_local, cb_bot), "sfa": (sfa_local, sfa_bot)}
 SCRIPTED_ONLY = {"gh": (gh_local, gh_bot)}     # only with --scripted: the game's other runs keep the default walk
 # Die Hard's game state for an A/B: its data and objects, and the malloc heap. DH_NOISE is each console's own timing,
 # zeroed before the hash: CD status, GFS's work area, the frame sync, SBL's raw pads, slave counters, the SCU DMA list.
@@ -441,10 +477,13 @@ DDP_NOISE = ((0x060B9670, 0x060BB000),)
 CB_LOGIC = ((0x06040000, 0x0604F750), (0x0605A000, 0x060C0000))
 CB_NOISE = ((0x06043534, 0x06043536), (0x06044790, 0x06044C00), (0x06046E68, 0x06046EC4), (0x06046EF0, 0x06046EF8),
             (0x06047150, 0x06047170), (0x0604F600, 0x0604F750))
+SFA_LOGIC = ((0x0600B880, 0x060567E0), (0x06058000, 0x06100000), (0x00200000, 0x00300000))
+SFA_NOISE = ((0x060391E0, 0x060391F2), (0x060532C4, 0x060532C8), (0x06055E60, 0x06055E70), (0x060566A0, 0x06056700),
+             (0x060567A0, 0x060567E0), (0x06066204, 0x06066206), (0x060B48D0, 0x060B4970))
 LOGIC = {"dh": (DH_LOGIC, DH_NOISE), "dt": (DT_LOGIC, DT_NOISE), "wh": (WH_LOGIC, WH_NOISE), "gh": (GH_LOGIC, ()),
          "rsg": (RSG_LOGIC, RSG_NOISE), "bats": (BATS_LOGIC, BATS_NOISE), "bgg": (BGG_LOGIC, BGG_NOISE),
          "gf": (GF_LOGIC, GF_NOISE), "ddp": (DDP_LOGIC, DDP_NOISE),
-         "cb": (CB_LOGIC, CB_NOISE)}
+         "cb": (CB_LOGIC, CB_NOISE), "sfa": (SFA_LOGIC, SFA_NOISE)}
 HELD_FIX = {"rsg": rsg_lives}
 PAD_BITS = {"right": 0x8000, "left": 0x4000, "down": 0x2000, "up": 0x1000, "start": 0x0800, "a": 0x0400,
             "c": 0x0200, "b": 0x0100, "r": 0x0080, "x": 0x0040, "y": 0x0020, "z": 0x0010, "l": 0x0008}
@@ -531,7 +570,7 @@ class Harness:
         st = self.state()
         if not self.armed:              # Megamix's S is IP code until hook_boot zeroes it
             if not (self.seeded and st["armed"] == 1 and st["seats"] == self.seats and
-                    not self.u32(self.g["mailbox"] + 4)):
+                    (self.g.get("late_arm") or not self.u32(self.g["mailbox"] + 4))):
                 return st
         self.armed = True
         log = self.s.peek(MB + 0xD0, 128)
@@ -698,6 +737,8 @@ def main():
                     "0x06002A10 and spins (which call sends the console to the BIOS)")
     ap.add_argument("--rsg-arcade", action="store_true", help="Radiant Silvergun's script plays ARCADE mode")
     ap.add_argument("--rsg-stage", type=int, help="... or Saturn mode from Stage Select after this many RIGHTs")
+    ap.add_argument("--sfa-backup", action="store_true", help="Street Fighter Alpha's script takes the mode select's "
+                    "BACKUP row and saves (SFA_BACKUP), not VERSUS MODE")
     ap.add_argument("--mortal", action="store_true", help="no HELD_FIX (Radiant Silvergun's lives hold): a game over")
     ap.add_argument("--hold-at", type=int, action="append", default=[], help="hash the game's state held at this run "
                     "only (HARNESS hooks that hold), in the summary's held")
@@ -718,7 +759,8 @@ def main():
         h.snap = open(a.snap, "wb")
     h.hold_at = set(a.hold_at)
     h.mortal = a.mortal
-    global RSG_MENU
+    global RSG_MENU, SFA_SCRIPT
+    SFA_SCRIPT = SFA_BACKUP if a.sfa_backup else SFA_MENU
     RSG_MENU = RSG_ARC_MENU if a.rsg_arcade else rsg_stage_menu(a.rsg_stage) if a.rsg_stage else None
     if a.logic:
         h.logic, h.logic_at = [], []

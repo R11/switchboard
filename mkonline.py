@@ -154,6 +154,10 @@ GAMES = {
     "SBCOTTON": Game(DISPLAY_NAMES["SBCOTTON"], "Magical Night Dreams - Cotton Boomerang (Japan), Redump",
                      "b84b0a35d3e4dec786862cb12e7a36bd", ("cotton-boomerang/mkcb.py", "cb", ["--lib", "{lib}"]),
                      SB + ["--mailbox", "06003FFC", "--save", "COTTONBM_ON:002FC000:658"], None),
+    # two-player versus; the hook rides on 1STREAD.PRG and BACKUP.Z carries its save name and unlocks
+    "SBSFA": Game(DISPLAY_NAMES["SBSFA"], "Street Fighter Alpha - Warriors' Dreams (USA), Redump",
+                  "bdc3ac318f0b249b07399d7a7c4eeea4", ("street-fighter-alpha/mksfa.py", "sfa", ["--lib", "{lib}"]),
+                  SB + ["--mailbox", "06003FFC", "--save", "SF_ALPHA_ON:002FC000:7D4"], None),
     # Aether's ports, made from an XBAND build (no lib/); no reference build yet
     "SBGG2": Game("Gungriffon II 2P (Japan)", "Gungriffon II (Japan), XBAND build G5 (eaudunord)",
                   "3525980b0686cd79bc37107a49f887ed", ("gungriffon-ii/mkg5.py", "gg2", []),
@@ -172,7 +176,7 @@ MATCH_IDS = {"SBBOMB": "20EB4DDD", "SBGH": "E7558C56", "SBMEGA": "99C1ECA1", "SB
              "SBDDP": "A278D664",
              "SBFV": "0C542E8C", "SBVF2": "6D6A0788", "SBRSG": "D9B290D9", "SBFPS": "427EBFAF",
              "SBTDD3": "9CC23CB8", "SBOASIS": "E4225CD8", "SBCHO": "11659EE9",
-             "SBCOTTON": "1CD04323"}
+             "SBCOTTON": "1CD04323", "SBSFA": "E074E35A"}
 
 # The title players see on the Saturn and in the helper's lists, which the helper also matches the game on
 # (sbhelper.py ROOM_GAMES): the plain retail title, at most 24 characters (TITLE_MAX); mkdisc.py --title.
@@ -184,7 +188,8 @@ TITLES = {"SBVON": "VIRTUAL-ON", "SBDAY": "DAYTONA USA CE", "SBPB3": "PUZZLE BOB
           "SBWC2": "WARCRAFT II", "SBRSG": "RADIANT SILVERGUN", "SBBATS": "BATSUGUN", "SBGAREG": "BATTLE GAREGGA",
           "SBGFORCE": "GUARDIAN FORCE", "SBDDP": "DODONPACHI", "SBFV": "FIGHTING VIPERS", "SBVF2": "VIRTUA FIGHTER 2",
           "SBFPS": "FIRE PRO WRESTLING S", "SBTDD3": "THREE DIRTY DWARVES",
-          "SBOASIS": "THE LEGEND OF OASIS", "SBCHO": "CHO ANIKI", "SBCOTTON": "COTTON BOOMERANG"}
+          "SBOASIS": "THE LEGEND OF OASIS", "SBCHO": "CHO ANIKI", "SBCOTTON": "COTTON BOOMERANG",
+          "SBSFA": "STREET FIGHTER ALPHA"}
 
 
 CARD_DIR = "AetherOnlineGames"     # the card's folder of online discs; satlaunch.c scans it first

@@ -412,6 +412,21 @@
       "track01_md5": "499f901a41f856479ea99edf84d75ba2"
     },
     {
+      "disc": "SBSFA",
+      "match_id": "E074E35A",
+      "name": "Street Fighter Alpha (Aether)",
+      "disc_title": "STREET FIGHTER ALPHA",
+      "method": "lockstep",
+      "seats": 2,
+      "min_players": 2,
+      "players_per_saturn": 1,
+      "source": {
+        "image": "Street Fighter Alpha - Warriors' Dreams (USA), Redump",
+        "track01_md5": "bdc3ac318f0b249b07399d7a7c4eeea4"
+      },
+      "track01_md5": "3fbf77e90ba17f5f2e9274673ab6fec6"
+    },
+    {
       "disc": "SBWC2",
       "match_id": "0B92CDD7",
       "name": "WarCraft II (Aether)",
