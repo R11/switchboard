@@ -90,11 +90,11 @@ static inline void os_fill(const os_u16 *row, os_u32 seats, os_u8 *tab, os_u8 *s
     stat[2] = stat[3] = 0;
 }
 
-/* The clone is brought back (spawn 0x06009BAC) when its slot is empty in play: field mode 2, a game running, P1 in
-   play with HP, no removal under way. */
-static inline os_u32 os_spawn_due(os_u32 mode, os_u32 ingame, os_u32 p1, os_u32 hp, os_u32 slot, os_u32 removing)
+/* The clone is brought back (spawn 0x06009BAC) when its slot is empty in play, as the Z menu's L+X tests only the
+   slot (TH2.LOW 0x002E3484): field mode 2, P1 in play, HP above 0 (the Game Over banner has 0). */
+static inline os_u32 os_spawn_due(os_u32 mode, os_u32 p1, os_u32 hp, os_u32 slot)
 {
-    return mode == 2 && ingame && p1 && hp && !slot && !removing;
+    return mode == 2 && p1 && hp && !slot;
 }
 
 /* The RNG seed: the session's on every console, else the game's own (0x12345678). */

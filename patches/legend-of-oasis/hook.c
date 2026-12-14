@@ -19,11 +19,9 @@ typedef void (*fn0)(void);
 #define FRAME_FLAG SB(0x0609653C)       /* 1: main finished a frame; the vblank-in commits it (-1) and releases main */
 #define VBLANKS    L(0x06096530)        /* +1 every vblank-in */
 #define MODE       B(0x0609653F)        /* 1 title, 2 field, 3 menus, 4 dialogue */
-#define INGAME     B(0x06088B11)
 #define P1_STATE   SW(0x06088D30)       /* > 0: P1's object in play */
 #define P1_HP      W(0x06088DA2)        /* the shared HP; the clone's is a copy */
 #define CLONE_SLOT W(0x06088E44)        /* 0: no clone */
-#define REMOVING   B(0x060917D5)        /* 1 or 2 while the clone is being removed */
 #define VBL_CB     L(0x06093204)        /* the per-vblank callback */
 #define MOVIE_SKIP B(0x002FDF24)        /* the attract movie ends when set (its callback sets it on P1's Start) */
 #define RNG_INDEX  L(0x0609325C)
@@ -86,7 +84,7 @@ static void step_commit(void)
     step();
     if (os_movie(VBL_CB))
         MOVIE_SKIP = 1;
-    if (os_spawn_due(MODE, INGAME, P1_STATE > 0, P1_HP, CLONE_SLOT, REMOVING))
+    if (os_spawn_due(MODE, P1_STATE > 0, P1_HP, CLONE_SLOT))
         SPAWN();
 }
 
