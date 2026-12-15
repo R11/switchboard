@@ -209,10 +209,10 @@ LS_FN void ls_unmask_irq(unsigned long sr)
 #define LS_MASK_ALL() __asm__ volatile("stc sr,r0\n\tor #0xF0,r0\n\tldc r0,sr" : : : "r0", "memory")
 #define LS_R8(a) (*(volatile unsigned char *)(a))
 #define LS_W8(a, v) (*(volatile unsigned char *)(a) = (v))
-#define LS_R16(a) (*(volatile unsigned short *)(a))
 #define LS_R32(a) (*(volatile unsigned long *)(a))
 #define LS_W16(a, v) (*(volatile unsigned short *)(a) = (v))
 #define LS_W32(a, v) (*(volatile unsigned long *)(a) = (v))
+#define LS_JSR(a) ((void (*)(void))(a))()
 #define LS_JMP(a) do { __asm__ volatile("jmp @%0\n\tnop" : : "r"(a)); __builtin_unreachable(); } while (0)
 #endif
 
@@ -251,40 +251,10 @@ LS_FN void __attribute__((noinline)) ls_igr_diag(void)
 #define LS_HALT() for (;;)
 #endif
 #define LS_STOP_COLOUR 0x021F       /* orange: no colour Aether's return shows */
-#ifndef LS_NO_GUARD
-#define LS_LITE_MARK 0x4C495445UL   /* "LITE", then its complement, at the guard's home: the switchboard's (#20) */
-/* SMPC SYSRES (the disc boots again), a pending INTBACK broken first, after V-BLANK-IN and six lines (300 us); sent
- * again only while the console still runs, three times at most. Returns if it never took. */
-LS_FN void __attribute__((noinline)) ls_reboot(void)
-{
-    unsigned long t;
-    int tries, k;
-    unsigned short v, last;
-
-    for (tries = 0; tries < 3; tries++) {
-        for (t = 400000; t && (LS_R8(0x20100063) & 1); t--)
-            ;
-        if (LS_R8(0x20100061) & 0x20) {
-            LS_W8(0x20100001, 0x40);
-            for (t = 400000; t && (LS_R8(0x20100063) & 1); t--)
-                ;
-        }
-        for (t = 0x100000; t && (LS_R16(0x25F80004) & 8); t--)
-            ;
-        for (t = 0x100000; t && !(LS_R16(0x25F80004) & 8); t--)
-            ;
-        for (t = 0x100000, k = 0, last = 0; t && k < 6; t--, last = v)
-            k += (v = LS_R16(0x25F80004) & 4) && !last;
-        LS_W8(0x20100063, 1);
-        LS_W8(0x2010001F, 0x0D);
-        for (t = 0x1000000; t; t--)
-            __asm__ volatile("");
-    }
-}
-#endif
+#define LS_LITE_MARK 0x4C495445UL   /* "LITE" (then its complement), then the switchboard's SYSRES stub (igrkeep.c, #20) */
 /* RESET from the helper, a leave or a lost call: back to Aether through its guard, keeping the call (its stub takes a
- * set HIRQ DCHG for a lid exit, so clear it first); with no guard, the Lite mark reboots the disc; else, or if that
- * did not take, the console stops on a solid colour. Never returns. */
+ * set HIRQ DCHG for a lid exit, so clear it first); with no guard, the Lite mark's stub reboots the disc; else, or
+ * if that did not take, the console stops on a solid colour. Never returns. */
 LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
 {
     unsigned long g = LS_IGR_GUARD;
@@ -299,8 +269,8 @@ LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
         LS_W16(0x25890008, (unsigned short)~0x0020);
         LS_JMP(g);
     }
-    if (LS_R32(g) == LS_LITE_MARK && LS_R32(g + 4) == (~LS_LITE_MARK & 0xFFFFFFFFUL))
-        ls_reboot();
+    if (LS_R32(g) == LS_LITE_MARK)         /* the mark's second word is not read: hooks with no room (Oasis) */
+        LS_JSR(g + 8);
 #endif
     LS_W32(0x25F800AC, 0x0003FFFF);         /* back screen: one colour, the last word of VDP2 VRAM */
     LS_W16(0x25E7FFFE, LS_STOP_COLOUR);

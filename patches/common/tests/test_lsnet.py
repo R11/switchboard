@@ -463,16 +463,16 @@ class TransportSlot(unittest.TestCase):
 
 class Sysres(unittest.TestCase):
     """ls_sysres (sysres_host.c): with Aether's guard installed (0x0600026C = 0x060003C0) HIRQ DCHG is cleared and the
-    console jumps to the guard; with no guard but the switchboard's Lite mark at the guard's home (#20) it sends SMPC
-    SYSRES, so the disc boots again; otherwise, with LS_NO_GUARD, or when the reset did not take, the console stops on
-    a solid colour."""
+    console jumps to the guard; with no guard but the switchboard's Lite mark at the guard's home (#20) it calls the
+    switchboard's SYSRES stub after the mark, so the disc boots again; otherwise, with LS_NO_GUARD, or when the stub
+    returns (the reset did not take), the console stops on a solid colour."""
 
     SYSRES = ["w32 25f800ac 0003ffff", "w16 25e7fffe 021f", "w16 25f80020 0000", "w32 25f800f0 00000000",
               "w32 25f800f4 00000000", "w16 25f800ec 0000", "halt"]
     GUARD = ["r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"]
-    LOOK = ["r32 060003c0"]                          # no Lite mark: the first word decides
-    LITE = ["r32 060003c0", "r32 060003c4"]
-    REBOOT = ["w8 20100063 01", "w8 2010001f 0d"] * 3   # SYSRES, again only while the console still runs
+    LOOK = ["r32 060003c0"]                          # no Lite mark
+    LITE = ["r32 060003c0"]
+    REBOOT = ["jsr 060003c8"]                        # the switchboard's SYSRES stub; back here if it did not take
 
     @classmethod
     def setUpClass(cls):
@@ -513,12 +513,7 @@ class Sysres(unittest.TestCase):
     def test_lite_no_guard_resets_once_and_stops_only_if_the_reset_did_not_take(self):
         self.assertEqual(self.lines(0, "", "lite"), ["mask", "r32 0600026c"] + self.LITE + self.REBOOT + self.SYSRES)
 
-    def test_lite_breaks_a_pending_intback_before_the_reset(self):
-        out = self.lines(0, "", "lite-intback")
-        self.assertEqual(out[:5 + len(self.LITE)], ["mask", "r32 0600026c"] + self.LITE +
-                         ["w8 20100001 40", "w8 20100063 01", "w8 2010001f 0d"])
-
-    def test_lite_needs_both_words(self):
+    def test_another_word_at_the_guards_home_is_no_mark(self):
         self.assertEqual(self.lines(0, "", "lite-bad"), ["mask", "r32 0600026c"] + self.LITE + self.SYSRES)
 
     def test_lite_never_overrides_the_guard_or_ls_no_guard(self):

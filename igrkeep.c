@@ -75,7 +75,9 @@ void igr_diag_launch(void)
 
 int igr_lite_mark(void)
 {
+    uint32_t i;
     if (REG32(IGR_EXECDMP_CELL) == IGR_GUARD_ADDR) return 0;
+    for (i = 0; i < IGR_LITE_STUB_LONGS; i++) W32(IGR_GUARD_ADDR + 8u + 4u * i, igr_lite_stub[i]);
     W32(IGR_GUARD_ADDR, IGR_LITE_MARK);
     W32(IGR_GUARD_ADDR + 4u, ~IGR_LITE_MARK);
     return 1;
@@ -113,5 +115,42 @@ __asm__(
     "5:  .long   0x00200000\n"
     "6:  .long   0x06002270\n"
     "3:  .word   0x0152\n"
+    "    .text\n");
+
+/* Copied to 0x060003C8 and called by ls_sysres: SYSRES, a pending INTBACK broken first; again (3 tries) only while the
+ * console runs. Position-independent, r0 r1 r3 r6 and GBR only; exactly 56 bytes. */
+__asm__(
+    "    .section .text.igr_lite_stub,\"ax\",@progbits\n"
+    "    .global _igr_lite_stub\n"
+    "    .global _igr_lite_stub_end\n"
+    "    .align 2\n"
+    "_igr_lite_stub:\n"
+    "    mov.l   1f,r1\n"
+    "    ldc     r1,gbr\n"
+    "    mov     #3,r6\n"
+    "2:  mov.b   @(0x63,gbr),r0\n"         /* SF */
+    "    tst     #1,r0\n"
+    "    bf      2b\n"
+    "    mov.b   @(0x61,gbr),r0\n"         /* SR: an INTBACK still continuing */
+    "    tst     #0x20,r0\n"
+    "    bt      3f\n"
+    "    mov     #0x40,r0\n"
+    "    bra     4f\n"
+    "    mov.b   r0,@(1,gbr)\n"            /* IREG0: break it */
+    "3:  mov     #1,r0\n"
+    "    mov.b   r0,@(0x63,gbr)\n"
+    "    mov     #13,r0\n"
+    "    mov.b   r0,@(0x1F,gbr)\n"         /* COMREG: SYSRES */
+    "4:  mov.l   5f,r3\n"
+    "6:  dt      r3\n"
+    "    bf      6b\n"
+    "    dt      r6\n"
+    "    bf      2b\n"
+    "    rts\n"
+    "    nop\n"
+    "    .align 2\n"
+    "1:  .long   0x20100000\n"
+    "5:  .long   0x00400000\n"
+    "_igr_lite_stub_end:\n"
     "    .text\n");
 #endif

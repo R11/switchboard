@@ -66,16 +66,18 @@ class Keep(Built):
 
 
 class Lite(Built):
-    """Aether Online Lite (#20): with no guard, igr_lite_mark leaves "LITE" and its complement at the guard's home, for
-    lsnet.h's ls_sysres to reboot the disc; with Aether's guard it writes nothing."""
+    """Aether Online Lite (#20): with no guard, igr_lite_mark leaves "LITE", its complement and the SYSRES stub at the
+    guard's home (64 bytes: 0x060003C0-0x060003FF), for lsnet.h's ls_sysres to call; with Aether's guard it writes
+    nothing."""
 
-    def test_no_guard_leaves_the_mark(self):
+    def test_no_guard_leaves_the_mark_and_the_stub(self):
+        stub = ["%08x" % (0x5A000000 + i) for i in range(14)]
         for word in (0x00001A40, 0):
-            self.assertEqual(self.run_with(word, "zero")["lite"], ["1", "4c495445", "b3b6abba"], hex(word))
+            self.assertEqual(self.run_with(word, "zero")["lite"], ["1", "4c495445", "b3b6abba"] + stub, hex(word))
 
     def test_the_guard_is_never_overwritten(self):
         for home in ("sealed", "broken"):
-            self.assertEqual(self.run_with(GUARD, home)["lite"], ["0", "11111111", "22222222"], home)
+            self.assertEqual(self.run_with(GUARD, home)["lite"], ["0"] + ["eeeeeeee"] * 16, home)
 
 
 class Diag(Built):
@@ -165,9 +167,13 @@ def symbols(path):
     return sym
 
 
-def run_sh2(image, base, entry, mem, regs, steps=100000):
-    """The few SH-2 instructions igr_restore may use; anything else fails the test. Runs until a jump leaves the image."""
-    r, pc, t, writes = list(regs), entry, 0, []
+def run_sh2(image, base, entry, mem, regs, steps=100000, pr=0, rd8=None, wr8=None):
+    """The few SH-2 instructions igr_restore and the Lite stub may use; anything else fails the test. Runs until a jump
+    (or rts to pr) leaves the image. rd8 / wr8: byte reads and writes (the SMPC's registers)."""
+    r, pc, t, writes, gbr = list(regs), entry, 0, [], 0
+
+    def sx8(v):
+        return struct.unpack(">b", bytes([v & 0xFF]))[0]
 
     def rd32(a):
         if base <= a < base + len(image):
@@ -209,8 +215,26 @@ def run_sh2(image, base, entry, mem, regs, steps=100000):
             nxt = ("slot", r[n])
         elif op == 0x0009:                                              # nop
             pass
+        elif op >> 12 == 0xE:                                           # mov #imm,Rn
+            r[n] = sx8(op) & 0xFFFFFFFF
+        elif op & 0xF0FF == 0x401E:                                     # ldc Rm,GBR
+            gbr = r[n]
+        elif op >> 8 == 0xC4:                                           # mov.b @(disp,GBR),R0
+            r[0] = sx8(rd8(gbr + (op & 0xFF))) & 0xFFFFFFFF
+        elif op >> 8 == 0xC0:                                           # mov.b R0,@(disp,GBR)
+            wr8(gbr + (op & 0xFF), r[0] & 0xFF)
+        elif op >> 8 == 0xC8:                                           # tst #imm,R0
+            t = int(not r[0] & op & 0xFF)
+        elif op >> 8 in (0x89, 0x8B):                                   # bt, bf
+            if t == (op >> 8 == 0x89):
+                nxt = pc + 4 + sx8(op) * 2
+        elif op >> 12 == 0xA:                                           # bra
+            d = op & 0xFFF
+            nxt = ("slot", pc + 4 + (d - 0x1000 if d & 0x800 else d) * 2)
+        elif op == 0x000B:                                              # rts
+            nxt = ("slot", pr)
         else:
-            raise AssertionError("igr_restore uses %04x at %08x: not modelled" % (op, pc))
+            raise AssertionError("%04x at %08x: not modelled" % (op, pc))
         if delay is not None:
             pc, delay = delay, None
             continue
@@ -218,7 +242,7 @@ def run_sh2(image, base, entry, mem, regs, steps=100000):
             delay, pc = nxt[1], pc + 2
             continue
         pc = nxt
-    raise AssertionError("igr_restore did not leave")
+    raise AssertionError("the code did not leave")
 
 
 @unittest.skipUnless(os.path.exists(os.path.join(BUILD, "switchboard.map")), "needs build/ (./build.sh)")
@@ -243,6 +267,55 @@ class Restore(unittest.TestCase):
         self.assertEqual(mem[VECTOR], FLD)
         self.assertEqual(sorted(set(writes)), sorted([STUB + 4 * i for i in range(LONGS)] + [VECTOR]))
         self.assertEqual(r[4:], regs[4:])                               # the read's arguments and the stack pass through
+
+
+@unittest.skipUnless(os.path.exists(os.path.join(BUILD, "switchboard.map")), "needs build/ (./build.sh)")
+class LiteStub(unittest.TestCase):
+    """The linked SYSRES stub igr_lite_mark copies after the mark (0x060003C8: the 56 bytes up to 0x06000400): it waits for SF, breaks
+    a pending INTBACK (IREG0 0x40), sends SYSRES (SF 1, COMREG 0x0D) and only while the console still runs tries again,
+    three tries in all, then returns to ls_sysres's colour stop."""
+    SF, SR, IREG0, COMREG, HOME = 0x20100063, 0x20100061, 0x20100001, 0x2010001F, 0x060003C8
+
+    def run_stub(self, intback, busy=0):
+        sym = symbols(os.path.join(BUILD, "switchboard.map"))
+        with open(os.path.join(BUILD, "switchboard.bin"), "rb") as f:
+            image = f.read()
+        a, e = sym["_igr_lite_stub"] - 0x06006000, sym["_igr_lite_stub_end"] - 0x06006000
+        stub = bytearray(image[a:e])
+        self.assertEqual(len(stub), 56)                                 # 64 bytes of home, less the mark
+        self.assertEqual(struct.unpack(">I", stub[-4:])[0], 0x00400000)   # the pause between tries
+        stub[-4:] = struct.pack(">I", 4)                                # the model's pause: short
+        state = dict(sr=0x20 if intback else 0, sf=busy)
+        writes = []
+
+        def rd8(addr):
+            if addr == self.SF:
+                state["sf"] = max(0, state["sf"] - 1)
+                return 1 if state["sf"] else 0
+            self.assertEqual(addr, self.SR)
+            return state["sr"]
+
+        def wr8(addr, v):
+            writes.append((addr, v))
+            if addr in (self.SF, self.IREG0):
+                self.assertEqual(state["sf"], 0, "a command while the SMPC is busy")
+            if addr == self.IREG0:
+                state["sr"] = 0
+            if addr in (self.IREG0, self.COMREG):
+                state["sf"] = busy                                      # the SMPC runs the command
+
+        r, pc, _, _ = run_sh2(bytes(stub), self.HOME, self.HOME, {}, [0] * 16, pr=0x06001234, rd8=rd8, wr8=wr8)
+        self.assertEqual(pc, 0x06001234)
+        return writes
+
+    def test_the_stub_resets_three_times_then_returns(self):
+        self.assertEqual(self.run_stub(False), [(self.SF, 1), (self.COMREG, 0x0D)] * 3)
+
+    def test_a_pending_intback_is_broken_first(self):
+        self.assertEqual(self.run_stub(True), [(self.IREG0, 0x40)] + [(self.SF, 1), (self.COMREG, 0x0D)] * 2)
+
+    def test_it_waits_for_sf_before_each_command(self):
+        self.assertEqual(self.run_stub(False, busy=50), [(self.SF, 1), (self.COMREG, 0x0D)] * 3)
 
 
 if __name__ == "__main__":
