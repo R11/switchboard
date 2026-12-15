@@ -2161,6 +2161,20 @@ static void test_lite_host(void)
     host.only_game = 0;
 }
 
+static void test_lite_no_menu_row(void)
+{
+    start("lite: no menu to go back to, online or not (the Beetle rig showed it on a Lite boot)");
+    host.exit_row = "Back to the Satiator menu";
+    lite_lobby();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of("Back to the Satiator menu") < 0, "online: no menu row");
+    panel_set_online(&P, 0, "No helper answered", "R11");
+    CHECK(row_of("Call the helper again") >= 0 && row_of("Back to the Satiator menu") < 0, "offline: no menu row");
+    host.only_game = 0;
+    panel_set_online(&P, 1, 0, "R11");
+    CHECK(panel_poll(&P) == 1 && row_of("Back to the Satiator menu") >= 0, "a disc booted from a menu keeps the row");
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -2208,6 +2222,7 @@ int main(void)
     test_lite_join_choice();
     test_lite_room();
     test_lite_host();
+    test_lite_no_menu_row();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

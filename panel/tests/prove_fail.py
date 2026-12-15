@@ -218,6 +218,7 @@ MUTANTS = [
     ("start only: the host leaves instead of cancelling", "i_host(p) ? SB_RO_END : SB_RO_LEAVE", "SB_RO_LEAVE"),
     ("start only: the return fires every frame", "    p->start_only = 0;\n    p->dirty = 1;\n    return PANEL_EV_RETURN;", "    p->dirty = 1;\n    return PANEL_EV_RETURN;"),
     ("start only: we wait for ourselves", "if (m->idx && m->seat != SB_SEAT_INVITED", "if (m->seat != SB_SEAT_INVITED"),
+    ("lite: a menu row with no menu", "if (p->host->exit_row && !lite(p) && ", "if (p->host->exit_row && "),
     ("card: no room head", "if (p->screen == PANEL_S_ROOM && my_room(p) && d->room) {", "if (0 && d->room) {"),
     ("card: the host has no dot", "    if (m->flags & SB_M_HOST) r->dot = PANEL_DOT_HOST;", "    if (0) r->dot = PANEL_DOT_HOST;"),
     ("card: nobody is ready", "        r->dot = PANEL_DOT_READY;", "        r->dot = PANEL_DOT_PLAIN;"),

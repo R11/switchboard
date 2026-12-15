@@ -213,6 +213,8 @@ def run_sh2(image, base, entry, mem, regs, steps=100000, pr=0, rd8=None, wr8=Non
                 nxt = ("slot", pc + 4 + struct.unpack(">b", bytes([op & 0xFF]))[0] * 2)
         elif op & 0xF0FF == 0x402B:                                     # jmp @Rm
             nxt = ("slot", r[n])
+        elif op & 0xF0FF == 0x4028:                                     # shll16 Rn
+            r[n] = (r[n] << 16) & 0xFFFFFFFF
         elif op == 0x0009:                                              # nop
             pass
         elif op >> 12 == 0xE:                                           # mov #imm,Rn
@@ -272,19 +274,20 @@ class Restore(unittest.TestCase):
 @unittest.skipUnless(os.path.exists(os.path.join(BUILD, "switchboard.map")), "needs build/ (./build.sh)")
 class LiteStub(unittest.TestCase):
     """The linked SYSRES stub igr_lite_mark copies after the mark (0x060003C8: the 56 bytes up to 0x06000400): it waits for SF, breaks
-    a pending INTBACK (IREG0 0x40), sends SYSRES (SF 1, COMREG 0x0D) and only while the console still runs tries again,
-    three tries in all, then returns to ls_sysres's colour stop."""
+    a pending INTBACK (IREG0 0x40) and waits for SF again, sends SYSRES (SF 1, COMREG 0x0D) and only while the console
+    still runs tries again, three tries in all, then returns to ls_sysres's colour stop."""
     SF, SR, IREG0, COMREG, HOME = 0x20100063, 0x20100061, 0x20100001, 0x2010001F, 0x060003C8
 
-    def run_stub(self, intback, busy=0):
+    def run_stub(self, intback, busy=0, sticky=False):
         sym = symbols(os.path.join(BUILD, "switchboard.map"))
         with open(os.path.join(BUILD, "switchboard.bin"), "rb") as f:
             image = f.read()
         a, e = sym["_igr_lite_stub"] - 0x06006000, sym["_igr_lite_stub_end"] - 0x06006000
         stub = bytearray(image[a:e])
         self.assertEqual(len(stub), 56)                                 # 64 bytes of home, less the mark
-        self.assertEqual(struct.unpack(">I", stub[-4:])[0], 0x00400000)   # the pause between tries
-        stub[-4:] = struct.pack(">I", 4)                                # the model's pause: short
+        k = stub.find(bytes.fromhex("e3404328"))                         # the pause between tries: 0x40 << 16
+        self.assertEqual((k % 2, stub.count(bytes.fromhex("e3404328"))), (0, 1))
+        stub[k:k + 4] = bytes.fromhex("e3040009")                       # the model's pause: 4, no shift
         state = dict(sr=0x20 if intback else 0, sf=busy)
         writes = []
 
@@ -299,7 +302,7 @@ class LiteStub(unittest.TestCase):
             writes.append((addr, v))
             if addr in (self.SF, self.IREG0):
                 self.assertEqual(state["sf"], 0, "a command while the SMPC is busy")
-            if addr == self.IREG0:
+            if addr == self.IREG0 and not sticky:
                 state["sr"] = 0
             if addr in (self.IREG0, self.COMREG):
                 state["sf"] = busy                                      # the SMPC runs the command
@@ -312,7 +315,12 @@ class LiteStub(unittest.TestCase):
         self.assertEqual(self.run_stub(False), [(self.SF, 1), (self.COMREG, 0x0D)] * 3)
 
     def test_a_pending_intback_is_broken_first(self):
-        self.assertEqual(self.run_stub(True), [(self.IREG0, 0x40)] + [(self.SF, 1), (self.COMREG, 0x0D)] * 2)
+        self.assertEqual(self.run_stub(True), [(self.IREG0, 0x40)] + [(self.SF, 1), (self.COMREG, 0x0D)] * 3)
+
+    def test_a_break_that_leaves_npe_set_still_resets(self):
+        """Beetle's SMPC (mednafen/ss/smpc.c AbortJR) ends a broken INTBACK with SF 0 and SR's NPE still set; the
+        SYSRES goes in the same try, as satret.c's sysres() sends it."""
+        self.assertEqual(self.run_stub(True, sticky=True), [(self.IREG0, 0x40), (self.SF, 1), (self.COMREG, 0x0D)] * 3)
 
     def test_it_waits_for_sf_before_each_command(self):
         self.assertEqual(self.run_stub(False, busy=50), [(self.SF, 1), (self.COMREG, 0x0D)] * 3)

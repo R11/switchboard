@@ -117,8 +117,9 @@ __asm__(
     "3:  .word   0x0152\n"
     "    .text\n");
 
-/* Copied to 0x060003C8 and called by ls_sysres: SYSRES, a pending INTBACK broken first; again (3 tries) only while the
- * console runs. Position-independent, r0 r1 r3 r6 and GBR only; exactly 56 bytes. */
+/* Copied to 0x060003C8 and called by ls_sysres: SYSRES, a pending INTBACK broken first (then SF again), as satret.c's
+ * sysres(); again (3 tries) only while the console runs. Position-independent, r0 r1 r3 r6 and GBR only; exactly 56
+ * bytes. A break can leave SR's NPE set (Beetle does), so the SYSRES goes in the same try. */
 __asm__(
     "    .section .text.igr_lite_stub,\"ax\",@progbits\n"
     "    .global _igr_lite_stub\n"
@@ -135,13 +136,16 @@ __asm__(
     "    tst     #0x20,r0\n"
     "    bt      3f\n"
     "    mov     #0x40,r0\n"
-    "    bra     4f\n"
     "    mov.b   r0,@(1,gbr)\n"            /* IREG0: break it */
-    "3:  mov     #1,r0\n"
+    "3:  mov.b   @(0x63,gbr),r0\n"         /* SF */
+    "    tst     #1,r0\n"
+    "    bf/s    3b\n"
+    "    mov     #1,r0\n"
     "    mov.b   r0,@(0x63,gbr)\n"
     "    mov     #13,r0\n"
     "    mov.b   r0,@(0x1F,gbr)\n"         /* COMREG: SYSRES */
-    "4:  mov.l   5f,r3\n"
+    "    mov     #0x40,r3\n"
+    "    shll16  r3\n"
     "6:  dt      r3\n"
     "    bf      6b\n"
     "    dt      r6\n"
@@ -150,7 +154,6 @@ __asm__(
     "    nop\n"
     "    .align 2\n"
     "1:  .long   0x20100000\n"
-    "5:  .long   0x00400000\n"
     "_igr_lite_stub_end:\n"
     "    .text\n");
 #endif

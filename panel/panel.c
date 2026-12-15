@@ -434,7 +434,7 @@ static void game_rows(panel_t* p)
 
 static void exit_row(panel_t* p)
 {
-    if (p->host->exit_row && !(sbc_helper_caps & SB_CAP_LAUNCH)) line(p, R_EXIT, 0, p->host->exit_row);
+    if (p->host->exit_row && !lite(p) && !(sbc_helper_caps & SB_CAP_LAUNCH)) line(p, R_EXIT, 0, p->host->exit_row);
 }
 
 /* The ways out: the lobby disc (from a game disc's panel), then the program's own exit. */
