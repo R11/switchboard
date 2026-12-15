@@ -12,7 +12,8 @@
 /* Pressed edges for panel_input. */
 enum { PANEL_UP = 0x01, PANEL_DOWN = 0x02, PANEL_LEFT = 0x04, PANEL_RIGHT = 0x08,
        PANEL_A = 0x10, PANEL_B = 0x20, PANEL_C = 0x40, PANEL_START = 0x80,
-       PANEL_QUIT = 0x200 };          /* A+B+C+Start held together: the program sees held buttons, the panel edges */
+       PANEL_QUIT = 0x200,            /* A+B+C+Start held together: the program sees held buttons, the panel edges */
+       PANEL_X = 0x400, PANEL_Y = 0x800 };
 
 /* Text colours: list ink, a greyed row, and caption text (on the title bar and the back screen). */
 enum { PANEL_INK = 0, PANEL_GREY = 1, PANEL_CAPTION = 2 };
@@ -64,6 +65,46 @@ typedef struct {
     const char* hint;         /* the buttons */
 } panel_card_t;
 
+/* (the switchboard image) Aether's own screens, drawn whole by the program: a Lite disc's room and the name keyboard. */
+enum { PANEL_KEY_A, PANEL_KEY_B, PANEL_KEY_C, PANEL_KEY_X, PANEL_KEY_Y, PANEL_KEY_Z, PANEL_KEY_R, PANEL_KEY_S };
+enum { PANEL_TONE_PLAIN, PANEL_TONE_GREEN, PANEL_TONE_RED, PANEL_TONE_DIM };
+typedef struct { uint8_t key, tone; char label[20]; } panel_hint_t;
+#define PANEL_HINTS 7
+
+#define PANEL_LSEATS 12                /* Aether's OM_SEATS_MAX */
+enum { PANEL_LC_NONE, PANEL_LC_SEAT, PANEL_LC_WAIT, PANEL_LC_PLACE, PANEL_LC_PRIV, PANEL_LC_DELAY };   /* the cursor */
+enum { PANEL_LG_NEXT, PANEL_LG_WATCH, PANEL_LG_INVITED };     /* a place's group: the wait line, watching, invited */
+enum { PANEL_LDL_NONE, PANEL_LDL_ACTS, PANEL_LDL_LEAVE, PANEL_LDL_COUNT };
+typedef struct { char name[13]; uint8_t taken, dot, mine; uint16_t ping; } panel_lseat_t;
+typedef struct { char name[13]; uint8_t group, mine; uint16_t ping; } panel_lplace_t;
+typedef struct {
+    const char*    game;
+    char           host[13], you[16], news[48];   /* news: the line under the chips ("" : the YOU chip there) */
+    uint8_t        in_room, players, seats, priv, dmode, is_host, n_place;
+    panel_lseat_t  seat[PANEL_LSEATS];
+    panel_lplace_t place[SB_ROOM_ROWS];            /* the wait line in its order, then watching, then invited */
+    const char*    wait;                           /* the waiting area's button; NULL: none */
+    uint8_t        cur, cur_arg;                   /* PANEL_LC_*; the seat or place */
+    uint8_t        dl, dl_sel, n_opt;              /* PANEL_LDL_* */
+    char           dl_title[40], dl_line[48];
+    const char*    opt[4];
+    char           count[2][48];                   /* PANEL_LDL_COUNT: the seats, two lines */
+    uint8_t        watching;                       /* PANEL_LDL_COUNT: we have no seat */
+    panel_hint_t   hint[PANEL_HINTS];
+    uint8_t        n_hint;
+} panel_lroom_t;
+
+extern const char panel_keys[];        /* the name keyboard: 1-0, A-J, K-T, U-Z _ (10, 10, 10, 7), then < > Delete Done */
+enum { PANEL_KEY_LT = 37, PANEL_KEY_GT, PANEL_KEY_DEL, PANEL_KEY_DONE, PANEL_KEY_N };
+typedef struct {
+    const char*  crumb;
+    const char*  title;
+    char         edit[13];
+    uint8_t      cur, key, valid;                  /* the cursor in edit; the key with the ring; Done takes it */
+    panel_hint_t hint[4];
+    uint8_t      n_hint;
+} panel_lname_t;
+
 /* The program's screen, in 320x224 pixels. One window per screen; begin..end brackets a whole screen. */
 typedef struct {
     void* user;
@@ -76,6 +117,8 @@ typedef struct {
 #ifdef SB_FRONT_AETHER
     void (*card)(void* u, const panel_card_t* c);              /* NULL: the busy and message screens are windows */
     void (*room)(void* u, const char* game, const char* line); /* our room's head, before its list; NULL: none */
+    void (*lroom)(void* u, const panel_lroom_t* r);            /* a Lite disc's room, the whole screen; NULL: the list */
+    void (*lname)(void* u, const panel_lname_t* n);            /* the name keyboard; NULL: the list */
 #endif
 } panel_draw_t;
 
@@ -150,7 +193,9 @@ typedef struct {
     uint32_t    cf_arg, cf_arg2;
     char        cf_q[40], cf_yes[PANEL_ROW_W + 1], cf_info[2][PANEL_ROW_W + 1];
     char        edit[13];             /* the name editor */
-    uint8_t     edit_pos;
+    uint8_t     edit_pos, key;        /* key: the Aether keyboard's (SB_FRONT_AETHER) */
+    uint8_t     ldl, ldl_sel, lact[4], n_lact, lact_seat, lact_idx, lmove;   /* a Lite room's popup (PANEL_LDL_*);
+                                                                             * lmove: member idx + 1 the host seats */
     uint8_t     offline_pick;
     uint8_t     start_only;           /* panel_start_only: 1 waiting, 2 the start is over (PANEL_EV_RETURN next) */
 
