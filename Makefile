@@ -33,7 +33,7 @@ F = $(BUILDDIR)/aether
 FRONT_MAIN = $(F)/main.o
 FRONT_SATCMD = $(F)/satcmd.o
 FRONT_PANEL = $(F)/panel.o
-FRONT_SCREEN = $(F)/screen.o $(F)/aether_mark.o
+FRONT_SCREEN = $(F)/screen.o $(F)/aether_mark.o $(F)/aether_icons.o
 
 OBJS = $(BUILDDIR)/crt0.o $(FRONT_MAIN) $(BUILDDIR)/nlc.o $(BUILDDIR)/sbc.o $(BUILDDIR)/sbframe.o \
        $(BUILDDIR)/xos_launch.o $(BUILDDIR)/igrkeep.o $(BUILDDIR)/bupraw.o $(BUILDDIR)/smpcpad.o $(BUILDDIR)/satret.o $(FRONT_SATCMD) \
@@ -67,7 +67,7 @@ $(BUILDDIR)/satboot.o: satboot.c satlaunch.h | $(BUILDDIR)
 $(BUILDDIR)/panel.o: panel/panel.c panel/panel.h sbc.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 # The switchboard's own main, panel and satcmd objects (SB_FRONT_AETHER), and aether/
-AETHER_HDRS = aether/screen.h aether/aether_mark.h panel/panel.h sbc.h
+AETHER_HDRS = aether/screen.h aether/aether_mark.h aether/aether_icons.h panel/panel.h sbc.h
 $(BUILDDIR)/aether/main.o: main.c xos_launch.h igrkeep.h patches/common/igrdiag.h bupraw.h nlc.h sbc.h sbframe.h smpcpad.h satret.h satcmd.h satlaunch.h $(AETHER_HDRS) | $(BUILDDIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(FRONT_CFLAGS) -DLOBBY_VERSION='"$(LOBBY_VERSION)"' -c $< -o $@

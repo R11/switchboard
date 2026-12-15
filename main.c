@@ -257,7 +257,9 @@ static unsigned pn_presses(void)
     if (once & PAD_B) out |= PANEL_B;
     if (once & PAD_C) out |= PANEL_C;
     if (once & PAD_START) out |= PANEL_START;
-    if (once & (PAD_X | PAD_Y | PAD_Z | PAD_L | PAD_R)) out |= 0x100;    /* a touch for the idle timer only */
+    if (once & PAD_X) out |= PANEL_X;
+    if (once & PAD_Y) out |= PANEL_Y;
+    if (once & (PAD_Z | PAD_L | PAD_R)) out |= 0x100;    /* a touch for the idle timer only */
     if (g_pad_combo) out |= PANEL_QUIT;
     g_pad_combo = false;
     return out;

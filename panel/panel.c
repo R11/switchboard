@@ -25,7 +25,7 @@ enum { R_INFO, R_PEER, R_GAME, R_ONLINE, R_RESCAN, R_CALL, R_LEAVE, R_ACCEPT, R_
        R_LOBBY, R_RENAME, R_EXIT, R_PLAYERS, R_GAMES, R_MORE, R_LINKTEST, R_OFFLINE, R_DIAL,
        R_ROOM, R_CREATE, R_RGAME, R_RPRIV, R_SEAT, R_MEMBER, R_START, R_RINVITE, R_WATCH, R_RLEAVE, R_JOIN, R_JWATCH,
        R_RACCEPT, R_RDECLINE, R_INVITEE, R_RPICK, R_MOVE, R_UNSEAT, R_GIVE, R_IGNORE, R_DGO, R_DWAIT, R_DCANCEL,
-       R_OPEN, R_SEATOWN, R_END, R_KICK, R_SITOUT, R_TAKE, R_CYES, R_CNO, R_RDELAY, R_READY };
+       R_OPEN, R_SEATOWN, R_END, R_KICK, R_SITOUT, R_TAKE, R_CYES, R_CNO, R_RDELAY, R_LWAIT, R_LINV };
 
 #define LINK_TEST 0x4C4E4B54u          /* the link test disc (linktest/): it needs no other players, so no room */
 
@@ -508,14 +508,11 @@ static const char* member_mark(const panel_t* p, const sb_member_t* m, char* buf
 {
     pb_t s;
     pb(&s, buf, size);
-    const sb_peer_t* q = m->idx ? find_peer(p, m->idx) : 0;
     if (m->flags & SB_M_LOADING) ps(&s, "LOADING");
     else if (m->flags & SB_M_LOADED) ps(&s, "READY");
-    else if (lite(p) && q && q->where == SB_W_RETURNING) ps(&s, "RETURNING");
     else if (m->flags & SB_M_HOST) ps(&s, "HOST");
     else if (m->flags & SB_M_NO_GAME) ps(&s, "NO GAME");
     else if (m->flags & SB_M_LOST) ps(&s, "LOST");
-    else if (lite(p) && p->room.n_ready && m->ready && p->room.phase == SB_PH_IDLE) ps(&s, "READY");
     else if ((m->flags & SB_M_WANTS) && m->req != SB_SEAT_NONE) { ps(&s, "WANTS P"); pnum(&s, m->req + 1u); }
     else if (m->idx == p->room.next) ps(&s, "NEXT HOST");
     return buf;
@@ -525,20 +522,25 @@ static const char* member_mark(const panel_t* p, const sb_member_t* m, char* buf
 static int room_playing(const panel_t* p);
 static int used_seats(const panel_t* p);
 
+/* m's state dot, as Aether's seat_dot: the host gold, ready green, playing amber, out dim */
+static uint8_t mdot(const panel_t* p, const sb_member_t* m, int out)
+{
+    const sb_peer_t* q = m->idx ? find_peer(p, m->idx) : 0;
+    if (m->flags & SB_M_HOST) return PANEL_DOT_HOST;
+    if (out || (m->flags & (SB_M_NO_GAME | SB_M_LOST))) return PANEL_DOT_OUT;
+    if (room_playing(p) && m->seat < used_seats(p) && q && (q->where == SB_W_WITH_ME || q->where == SB_W_WITH_OTHER))
+        return PANEL_DOT_PLAYING;
+    if ((m->flags & SB_M_LOADED) || (p->room.n_ready && m->ready && p->room.phase == SB_PH_IDLE)) return PANEL_DOT_READY;
+    return PANEL_DOT_PLAIN;
+}
+
 /* the last row is m's: its mark's column (mark_at 0: none), its state dot and its ping */
 static void decor(panel_t* p, const sb_member_t* m, int mark_at, int out)
 {
     panel_row_t* r = &p->row[p->n - 1];
-    const sb_peer_t* q = m->idx ? find_peer(p, m->idx) : 0;
     r->mark = (uint8_t)mark_at;
     r->ping = m->ping;
-    if (m->flags & SB_M_HOST) r->dot = PANEL_DOT_HOST;
-    else if (out || (m->flags & (SB_M_NO_GAME | SB_M_LOST))) r->dot = PANEL_DOT_OUT;
-    else if (room_playing(p) && m->seat < used_seats(p) && q && (q->where == SB_W_WITH_ME || q->where == SB_W_WITH_OTHER))
-        r->dot = PANEL_DOT_PLAYING;
-    else if ((m->flags & SB_M_LOADED) || (p->room.n_ready && m->ready && p->room.phase == SB_PH_IDLE))
-        r->dot = PANEL_DOT_READY;
-    else r->dot = PANEL_DOT_PLAIN;
+    r->dot = mdot(p, m, out);
 }
 #else
 #define decor(p, m, mark_at, out) ((void)(mark_at))
@@ -687,12 +689,15 @@ static void owner_offer(panel_t* p)
     }
 }
 
+static void lite_room_rows(panel_t* p);
+
 static void room_rows(panel_t* p)
 {
     const sb_room_t* r = &p->room;
     int host = i_host(p);
     pb_t s;
     if (!my_room(p)) { line(p, R_INFO, 0, "Not in a room"); line(p, R_BACK, 0, "Back"); return; }
+    if (lite(p)) { lite_room_rows(p); return; }
     int taken = 0, watching = 0, invited = 0;
     for (int i = 0; i < r->n; i++) {
         taken += r->row[i].seat < r->seats;
@@ -716,10 +721,10 @@ static void room_rows(panel_t* p)
         else if (host) ps(&s, "You are the host");
         else { ps(&s, "Host: "); ps(&s, host_name(p)); }
     }
-    s = add(p, host && !lite(p) ? R_RGAME : R_INFO, 0);
+    s = add(p, host ? R_RGAME : R_INFO, 0);
     ps(&s, "Game: ");
     ps(&s, r->game ? panel_title(p, r->game) : "none yet");
-    if (!host || lite(p)) grey_last(p);
+    if (!host) grey_last(p);
     line(p, host ? R_RPRIV : R_INFO, 0, r->flags & SB_RF_PRIVATE ? "Private room" : "Public room");
     if (!host) grey_last(p);
     line(p, R_INFO, 0, r->flags & SB_RF_PRIVATE ? "  Only invited players join" : "  Anyone in the lobby can join");
@@ -789,9 +794,6 @@ static void room_rows(panel_t* p)
         for (int i = 0; i < r->n; i++)
             if (r->row[i].seat == SB_SEAT_INVITED) { member_row(p, R_INFO, 0, "    ", &r->row[i]); grey_last(p); }
     }
-    const sb_member_t* me = member(p, 0);
-    if (lite(p) && r->n_ready && me && me->seat < used && !playing && !starting(p) && !counting(p))
-        line(p, R_READY, me->ready, me->ready ? "Not ready" : "Ready");
     if (host) {
         if (starting(p)) start_choices(p);
         else if (playing) line(p, R_END, 0, "End the game for everyone");
@@ -807,6 +809,117 @@ static void room_rows(panel_t* p)
     }
     line(p, R_RLEAVE, 0, "Leave the room");
     line(p, R_BACK, 0, "Back");
+}
+
+/* ---- a Lite disc's room: Aether's room screen (its menu/src/onui.c and onhint.c), every place a row ---- */
+
+enum { LA_TAKE, LA_WATCH, LA_WAIT, LA_UNWAIT, LA_MOVE, LA_BENCH, LA_KICK, LA_CARD };
+
+static int lite_room(const panel_t* p) { return lite(p) && p->screen == PANEL_S_ROOM && my_room(p); }
+static int lseats(const panel_t* p) { return p->room.seats > PANEL_LSEATS ? PANEL_LSEATS : p->room.seats; }
+static int lplayer(const sb_member_t* m) { return m->seat != SB_SEAT_NONE && m->seat != SB_SEAT_INVITED; }
+
+static const sb_member_t* invitee(const panel_t* p, uint8_t idx)
+{
+    for (int i = 0; my_room(p) && i < p->room.n; i++)
+        if (p->room.row[i].idx == idx && p->room.row[i].seat == SB_SEAT_INVITED) return &p->room.row[i];
+    return 0;
+}
+
+/* The waiting area's button: where A takes us (Aether's om_onui_wait_label); NULL: none. */
+static const char* lwait_label(const panel_t* p)
+{
+    const sb_member_t* me = member(p, 0);
+    if (!me) return 0;
+    return lplayer(me) ? "Watch" : me->line ? "Leave the wait line" : "Join the wait line";
+}
+
+/* The places after the seats: the wait line in its order, those watching, the invited. */
+static int lplaces(const panel_t* p, const sb_member_t** out)
+{
+    int n = 0;
+    for (int k = 1; k <= SB_ROOM_ROWS; k++)
+        for (int i = 0; i < p->room.n; i++)
+            if (p->room.row[i].seat == SB_SEAT_NONE && p->room.row[i].line == k) out[n++] = &p->room.row[i];
+    for (int i = 0; i < p->room.n; i++)
+        if (p->room.row[i].seat == SB_SEAT_NONE && !p->room.row[i].line) out[n++] = &p->room.row[i];
+    for (int i = 0; i < p->room.n; i++)
+        if (p->room.row[i].seat == SB_SEAT_INVITED) out[n++] = &p->room.row[i];
+    return n;
+}
+
+static int lstartable(const panel_t* p)
+{
+    int in = 0;
+    for (int i = 0; i < p->room.n; i++) in += p->room.row[i].seat != SB_SEAT_INVITED;
+    return i_host(p) && in > 1 && p->room.game && !room_playing(p) && !starting(p) && !counting(p);
+}
+
+static int lready_on(const panel_t* p)
+{
+    const sb_member_t* me = member(p, 0);
+    return p->room.n_ready && me && me->seat < used_seats(p) && !room_playing(p) && !starting(p) && !counting(p);
+}
+
+/* The line under the room's chips: a seat being picked, the start, a game on, the room's news; "" for the YOU chip. */
+static void lite_news(panel_t* p, char* out, int size)
+{
+    pb_t s;
+    const sb_member_t* me = member(p, 0);
+    pb(&s, out, size);
+    if (p->lmove) {
+        const sb_member_t* m = member(p, (uint8_t)(p->lmove - 1));
+        ps(&s, "Pick a seat for ");
+        ps(&s, m ? mname(p, m) : "them");
+    } else if (starting(p)) {
+        int n = not_loaded(p, 0);
+        if (p->room.phase == SB_PH_WAITING) {
+            if (i_host(p)) { pnum(&s, (unsigned)n); ps(&s, n == 1 ? " player did not load" : " players did not load"); }
+            else ps(&s, "Waiting for the host");
+        } else if (n) { ps(&s, "Waiting for "); pnum(&s, (unsigned)n); ps(&s, " to load"); }
+        else { ps(&s, "Starting "); ps(&s, panel_title(p, p->room.game)); }
+    } else if (room_playing(p)) {
+        ps(&s, me && me->seat < used_seats(p) ? "Waiting for the game to end" : "A game is on: you watch, then play");
+        if (sbc_room_secs != 0xFF) { ps(&s, " ("); pnum(&s, sbc_room_secs); ps(&s, " s)"); }
+    } else if (news_up(p)) {
+        ps(&s, p->room.news);
+    }
+}
+
+/* Every place a row, in Aether's order: the seats, the waiting area's button, the places, the host's settings. */
+static void lite_room_rows(panel_t* p)
+{
+    const sb_room_t* r = &p->room;
+    const sb_member_t* pl[SB_ROOM_ROWS];
+    char news[48];
+    int n = lplaces(p, pl);
+    lite_news(p, news, sizeof(news));
+    line(p, R_INFO, 0, news);
+    for (int i = 0; i < lseats(p); i++) {
+        const sb_member_t* m = seated(p, i);
+        pb_t s = add(p, R_SEAT, (uint32_t)i);
+        ps(&s, "P");
+        pnum(&s, (unsigned)i + 1);
+        ps(&s, i < 9 ? "  " : " ");
+        ps(&s, m ? mname(p, m) : "Open");
+        if (m) decor(p, m, 0, i >= used_seats(p));
+        if (!m) grey_last(p);
+    }
+    const char* w = lwait_label(p);
+    if (w) line(p, R_LWAIT, 0, w);
+    for (int k = 0, at = 0; k < n; k++) {
+        pb_t s = add(p, pl[k]->seat == SB_SEAT_INVITED ? R_LINV : R_MEMBER, pl[k]->idx);
+        if (pl[k]->line) { pnum(&s, (unsigned)++at); ps(&s, "   "); }
+        ps(&s, mname(p, pl[k]));
+        decor(p, pl[k], 0, 0);
+    }
+    if (i_host(p)) {
+        line(p, R_RPRIV, 0, r->flags & SB_RF_PRIVATE ? "ROOM Private" : "ROOM Public");
+        if (r->dmode < SB_DM_COUNT) {
+            static const char* const name[SB_DM_COUNT] = { "DELAY Adaptive", "DELAY Fixed", "DELAY At breaks" };
+            line(p, R_RDELAY, 0, name[r->dmode]);
+        }
+    }
 }
 
 /* Aether's join choice: Play (a seat, or the wait line), Watch, Cancel. */
@@ -1272,7 +1385,7 @@ static void go(panel_t* p, int screen)
         p->stack_kind[k] = p->sel >= 0 && p->sel < p->n ? p->row[p->sel].kind : -1;
         p->stack_arg[k] = p->sel >= 0 && p->sel < p->n ? p->row[p->sel].arg : 0;
     }
-    if (screen == PANEL_S_ROOM && p->screen != PANEL_S_ROOM) p->expand = 0;
+    if (screen == PANEL_S_ROOM && p->screen != PANEL_S_ROOM) p->expand = p->ldl = p->lmove = 0;
     p->screen = screen;
     p->sel = p->top = 0;
     build(p);
@@ -1343,7 +1456,12 @@ static void set_text(char* out, int size, const char* a, const char* b)
 void panel_rename(panel_t* p)
 {
     set_text(p->edit, sizeof(p->edit), p->me, 0);
+#ifdef SB_FRONT_AETHER
+    p->edit_pos = (uint8_t)strlen(p->edit);
+    p->key = 10;
+#else
     p->edit_pos = (uint8_t)(strlen(p->edit) < 12 ? strlen(p->edit) : 11);
+#endif
     go(p, PANEL_S_NAME);
 }
 
@@ -1659,9 +1777,6 @@ static int room_select(panel_t* p, const panel_row_t* r)
         if (room_do(p, SB_RO_CREATE, 0, 0) >= 0 && (!lite(p) || room_do(p, SB_RO_GAME, 0, p->host->only_game) >= 0))
             p->opening = 1;
         return PANEL_EV_POLL;
-    case R_READY:
-        (void)room_do(p, r->arg ? SB_RO_UNREADY : SB_RO_READY, 0, 0);
-        return PANEL_EV_POLL;
     case R_RGAME:
         if (i_host(p)) go(p, PANEL_S_RGAMES);
         return PANEL_EV_NONE;
@@ -1827,6 +1942,176 @@ static int room_select(panel_t* p, const panel_row_t* r)
     return PANEL_EV_NONE;
 }
 
+/* ---- a Lite room's buttons: Aether's onui.c (press_room, room_acts, room_act, om_onui_room_nav) ---- */
+
+static int lrow(const panel_t* p, int kind, uint32_t arg)
+{
+    for (int i = 0; i < p->n; i++)
+        if (p->row[i].kind == kind && p->row[i].arg == arg) return i;
+    return -1;
+}
+
+static int lfirst_place(const panel_t* p)
+{
+    for (int i = 0; i < p->n; i++)
+        if (p->row[i].kind == R_MEMBER || p->row[i].kind == R_LINV) return i;
+    return -1;
+}
+
+static int lplace_row(const panel_t* p, int i) { return i >= 0 && i < p->n && (p->row[i].kind == R_MEMBER || p->row[i].kind == R_LINV); }
+
+/* The row the d-pad moves to from the cursor's, or -1: the seats in Aether's grid (two columns past five seats). */
+static int lite_nav(const panel_t* p, unsigned pk)
+{
+    const panel_row_t* r = &p->row[p->sel];
+    int st = lseats(p), cols = st > 5 ? 2 : 1, x = (int)r->arg, host = i_host(p);
+    int last = lrow(p, R_SEAT, (uint32_t)(st ? st - 1 : 0)), wait = find_row(p, R_LWAIT), first = lfirst_place(p);
+    int priv = find_row(p, R_RPRIV), delay = find_row(p, R_RDELAY), top = delay >= 0 ? delay : priv;
+    int below = wait >= 0 ? wait : first;
+    switch (r->kind) {
+    case R_RPRIV:
+        return (pk & PANEL_DOWN) ? (delay >= 0 ? delay : lrow(p, R_SEAT, 0)) : -1;
+    case R_RDELAY:
+        return (pk & PANEL_UP) ? priv : (pk & PANEL_DOWN) ? lrow(p, R_SEAT, 0) : -1;
+    case R_LWAIT:
+        if ((pk & PANEL_UP) && host) return top;
+        if (pk & PANEL_DOWN) return first;
+        return (pk & PANEL_LEFT) ? last : -1;
+    case R_SEAT:
+        if (pk & PANEL_UP) return x >= cols ? lrow(p, R_SEAT, (uint32_t)(x - cols)) : host ? top : -1;
+        if (pk & PANEL_DOWN) return x + cols < st ? lrow(p, R_SEAT, (uint32_t)(x + cols)) : below;
+        if ((pk & PANEL_LEFT) && cols == 2 && (x & 1)) return lrow(p, R_SEAT, (uint32_t)(x - 1));
+        if ((pk & PANEL_RIGHT) && cols == 2 && !(x & 1) && x + 1 < st) return lrow(p, R_SEAT, (uint32_t)(x + 1));
+        return (pk & PANEL_RIGHT) ? below : -1;
+    }
+    if (!lplace_row(p, p->sel)) return -1;
+    if ((pk & PANEL_UP) && p->sel == first) return wait >= 0 ? wait : last;
+    if (pk & (PANEL_UP | PANEL_LEFT)) return p->sel > first ? p->sel - 1 : last;
+    if ((pk & (PANEL_DOWN | PANEL_RIGHT)) && lplace_row(p, p->sel + 1)) return p->sel + 1;
+    return -1;
+}
+
+static int lite_act(panel_t* p, int a)
+{
+    p->ldl = PANEL_LDL_NONE;
+    p->dirty = 1;
+    switch (a) {
+    case LA_TAKE: (void)room_do(p, SB_RO_SEAT, p->lact_seat, 0); break;
+    case LA_WATCH: (void)room_do(p, SB_RO_SEAT, SB_SEAT_NONE, 0); break;
+    case LA_WAIT:
+    case LA_UNWAIT:
+        p->follow = 1;                                   /* into the line or out of it: the cursor follows us */
+        (void)room_do(p, a == LA_WAIT ? SB_RO_WAIT : SB_RO_UNWAIT, 0, 0);
+        break;
+    case LA_MOVE: p->lmove = (uint8_t)(p->lact_idx + 1); build(p); return PANEL_EV_NONE;
+    case LA_BENCH: (void)room_do(p, SB_RO_SEAT, SB_SEAT_NONE, p->lact_idx); break;
+    case LA_KICK: (void)room_do(p, SB_RO_KICK, p->lact_idx, 0); break;
+    case LA_CARD: p->peer = p->lact_idx; go(p, PANEL_S_PLAYER); return PANEL_EV_NONE;
+    }
+    return PANEL_EV_POLL;
+}
+
+/* A on a place: its actions; one is done at once, more open the popup. */
+static int lite_acts(panel_t* p)
+{
+    const panel_row_t* r = &p->row[p->sel];
+    const sb_member_t* x = r->kind == R_SEAT ? seated(p, (int)r->arg) : r->kind == R_MEMBER ? member(p, (uint8_t)r->arg) :
+                           r->kind == R_LINV ? invitee(p, (uint8_t)r->arg) : 0;
+    int n = 0, host = i_host(p);
+    if (p->lmove) {                                      /* "Move to a seat": this seat, if it is open */
+        uint8_t who = (uint8_t)(p->lmove - 1), seat = (uint8_t)r->arg;
+        int open = r->kind == R_SEAT && !x;
+        p->lmove = 0;
+        build(p);
+        if (!open) return PANEL_EV_NONE;
+        p->follow = (uint8_t)(who + 1);
+        (void)room_do(p, SB_RO_SEAT, seat, who);
+        return PANEL_EV_POLL;
+    }
+    if (!x) { if (r->kind == R_SEAT) p->lact[n++] = LA_TAKE; }
+    else if (x->idx == 0 && lplayer(x)) p->lact[n++] = LA_WATCH;
+    else if (x->idx == 0) p->lact[n++] = x->line ? LA_UNWAIT : LA_WAIT;
+    else {
+        if (host && lplayer(x)) { p->lact[n++] = LA_MOVE; p->lact[n++] = LA_BENCH; }
+        if (host && x->seat != SB_SEAT_INVITED) p->lact[n++] = LA_KICK;
+        p->lact[n++] = LA_CARD;
+    }
+    if (!n) return PANEL_EV_NONE;
+    p->n_lact = (uint8_t)n;
+    p->lact_idx = x ? x->idx : 0;
+    p->lact_seat = r->kind == R_SEAT ? (uint8_t)r->arg : SB_SEAT_NONE;
+    if (n == 1) return lite_act(p, p->lact[0]);
+    p->ldl = PANEL_LDL_ACTS;
+    p->ldl_sel = 0;
+    p->dirty = 1;
+    return PANEL_EV_NONE;
+}
+
+static int lite_leave(panel_t* p)
+{
+    p->ldl = PANEL_LDL_NONE;
+    (void)room_do(p, SB_RO_LEAVE, 0, 0);
+    while (p->depth && p->screen != PANEL_S_LOBBY) back(p);
+    p->want_kind = R_CREATE;
+    p->want_arg = 0;
+    build(p);
+    return PANEL_EV_POLL;
+}
+
+static int lite_input(panel_t* p, unsigned pk)
+{
+    const panel_row_t* r = &p->row[p->sel];
+    p->dirty = 1;
+    if (counting(p)) {                                   /* the start's countdown: B cancels it, or leaves */
+        if (!(pk & PANEL_B)) return PANEL_EV_NONE;
+        if (i_host(p)) { (void)room_do(p, SB_RO_DECIDE, SB_DEC_CANCEL, 0); return PANEL_EV_POLL; }
+        p->ldl = PANEL_LDL_LEAVE;
+        p->ldl_sel = 1;
+        return PANEL_EV_NONE;
+    }
+    if (p->ldl == PANEL_LDL_LEAVE) {                     /* Leave / Stay */
+        if (pk & (PANEL_LEFT | PANEL_RIGHT)) p->ldl_sel ^= 1;
+        if (pk & PANEL_B) p->ldl = PANEL_LDL_NONE;
+        else if ((pk & PANEL_A) && !p->ldl_sel) return lite_leave(p);
+        else if (pk & PANEL_A) p->ldl = PANEL_LDL_NONE;
+        return PANEL_EV_NONE;
+    }
+    if (p->ldl == PANEL_LDL_ACTS) {
+        if (pk & PANEL_UP) p->ldl_sel = (uint8_t)(p->ldl_sel ? p->ldl_sel - 1 : p->n_lact - 1);
+        if (pk & PANEL_DOWN) p->ldl_sel = (uint8_t)(p->ldl_sel + 1 < p->n_lact ? p->ldl_sel + 1 : 0);
+        if (pk & PANEL_B) p->ldl = PANEL_LDL_NONE;
+        else if (pk & PANEL_A) return lite_act(p, p->lact[p->ldl_sel]);
+        return PANEL_EV_NONE;
+    }
+    if ((pk & PANEL_B) && p->lmove) { p->lmove = 0; build(p); return PANEL_EV_NONE; }
+    if (pk & (PANEL_UP | PANEL_DOWN | PANEL_LEFT | PANEL_RIGHT)) {
+        int to = lite_nav(p, pk);
+        if (to >= 0 && to < p->n) p->sel = to;
+        return PANEL_EV_NONE;
+    }
+    if (i_host(p) && !p->lmove && (r->kind == R_RPRIV || r->kind == R_RDELAY) && (pk & PANEL_A)) {
+        panel_row_t c = *r;
+        return room_select(p, &c);
+    }
+    if (r->kind == R_LWAIT && !p->lmove && (pk & PANEL_A)) {   /* the waiting area's button: the cursor stays on it */
+        const char* w = lwait_label(p);
+        if (!w) return PANEL_EV_NONE;
+        (void)room_do(p, *w == 'W' ? SB_RO_SEAT : *w == 'J' ? SB_RO_WAIT : SB_RO_UNWAIT, *w == 'W' ? SB_SEAT_NONE : 0, 0);
+        return PANEL_EV_POLL;
+    }
+    if (pk & PANEL_B) { p->ldl = PANEL_LDL_LEAVE; p->ldl_sel = 1; return PANEL_EV_NONE; }
+    if (pk & PANEL_A) return lite_acts(p);
+    const sb_member_t* me = member(p, 0);
+    if ((pk & PANEL_Y) && me && lready_on(p)) {
+        (void)room_do(p, me->ready ? SB_RO_UNREADY : SB_RO_READY, 0, 0);
+        return PANEL_EV_POLL;
+    }
+    if (!i_host(p)) return PANEL_EV_NONE;
+    if (pk & PANEL_X) { go(p, PANEL_S_INVITE); return PANEL_EV_NONE; }
+    if ((pk & PANEL_START) && lstartable(p)) { (void)room_do(p, SB_RO_START, 0, 0); return PANEL_EV_POLL; }
+    return PANEL_EV_NONE;
+}
+
 static int select_row(panel_t* p, const panel_row_t* r)
 {
     if (r->kind == R_CYES) {
@@ -1924,6 +2209,65 @@ static int select_row(panel_t* p, const panel_row_t* r)
     return PANEL_EV_NONE;
 }
 
+#ifdef SB_FRONT_AETHER
+/* ---- the name keyboard: Aether's (menu/src/onui.c key_move, press_name) ---- */
+
+const char panel_keys[] = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+static const uint8_t k_row0[5] = { 0, 10, 20, 30, PANEL_KEY_LT };
+
+static int name_valid(const char* s)
+{
+    int i = 0;
+    for (; s[i]; i++)
+        if (i >= 12 || !((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
+    return i > 0;
+}
+
+/* the d-pad over the rows (no wrap); < > under 1 2, Delete under 3-6, Done under 7-0 */
+static void key_move(panel_t* p, unsigned pk)
+{
+    int r = 0, c, n;
+    while (r < 4 && p->key >= k_row0[r + 1]) r++;
+    c = p->key - k_row0[r];
+    n = (r < 4 ? k_row0[r + 1] : PANEL_KEY_N) - k_row0[r];
+    if (r == 4) c = c < 2 ? c : c == 2 ? 2 : 6;
+    if ((pk & PANEL_LEFT) && p->key > k_row0[r]) p->key--;
+    else if ((pk & PANEL_RIGHT) && p->key + 1 < k_row0[r] + n) p->key++;
+    else if ((pk & PANEL_UP) && r) {
+        r--;
+        n = k_row0[r + 1] - k_row0[r];
+        p->key = (uint8_t)(k_row0[r] + (c < n ? c : n - 1));
+    } else if ((pk & PANEL_DOWN) && r < 4)
+        p->key = (uint8_t)(r < 3 ? k_row0[r + 1] + (c < (r < 2 ? 10 : 7) ? c : 6) : PANEL_KEY_LT + (c < 2 ? c : c < 6 ? 2 : 3));
+}
+
+static int name_input(panel_t* p, unsigned pk)
+{
+    int n = (int)strlen(p->edit), k = p->key;
+    p->dirty = 1;
+    if (p->edit_pos > n) p->edit_pos = (uint8_t)n;
+    if (pk & (PANEL_UP | PANEL_DOWN | PANEL_LEFT | PANEL_RIGHT)) { key_move(p, pk); return PANEL_EV_NONE; }
+    if ((pk & PANEL_X) || ((pk & PANEL_B) && !n)) { back(p); return PANEL_EV_NONE; }
+    if (pk & PANEL_B) k = PANEL_KEY_DEL;                 /* the letter before the cursor */
+    else if (pk & PANEL_START) k = PANEL_KEY_DONE;
+    else if (!(pk & PANEL_A)) return PANEL_EV_NONE;
+    if (k < PANEL_KEY_LT) {
+        if (n >= 12) return PANEL_EV_NONE;
+        memmove(p->edit + p->edit_pos + 1, p->edit + p->edit_pos, (size_t)(n - p->edit_pos + 1));
+        p->edit[p->edit_pos++] = panel_keys[k];
+    } else if (k == PANEL_KEY_LT) { if (p->edit_pos) p->edit_pos--; }
+    else if (k == PANEL_KEY_GT) { if (p->edit_pos < n) p->edit_pos++; }
+    else if (k == PANEL_KEY_DEL) {
+        if (!p->edit_pos) return PANEL_EV_NONE;
+        memmove(p->edit + p->edit_pos - 1, p->edit + p->edit_pos, (size_t)(n - p->edit_pos + 1));
+        p->edit_pos--;
+    } else if (name_valid(p->edit)) {                    /* Done: only a name it takes */
+        back(p);
+        return PANEL_EV_NAMED;
+    }
+    return PANEL_EV_NONE;
+}
+#else
 static const char k_letters[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.!?_-";
 
 static int name_input(panel_t* p, unsigned pressed)
@@ -1952,6 +2296,8 @@ static int name_input(panel_t* p, unsigned pressed)
     return PANEL_EV_NONE;
 }
 
+#endif
+
 int panel_input(panel_t* p, unsigned pressed)
 {
     if (p->start_only) return start_only_input(p, pressed);
@@ -1961,6 +2307,7 @@ int panel_input(panel_t* p, unsigned pressed)
     if (p->screen == PANEL_S_BUSY) return PANEL_EV_NONE;
     if (p->screen == PANEL_S_MESSAGE) { back(p); return PANEL_EV_NONE; }
     if (p->screen == PANEL_S_NAME) return name_input(p, pressed);
+    if (lite_room(p)) return lite_input(p, pressed);
     if ((pressed & PANEL_START) && p->screen == PANEL_S_ROOM) {     /* START starts the game for the host */
         int k = find_row(p, R_START);
         if (k >= 0) { panel_row_t r = p->row[k]; p->sel = k; p->dirty = 1; return select_row(p, &r); }
@@ -2129,6 +2476,163 @@ static const char* busy_split(const char* cap, char bar[BUSY_W + 1])
     return cap;
 }
 
+#ifdef SB_FRONT_AETHER
+static const char* const k_lact[] = { "Take this seat", "Watch", "Join the wait line", "Watch instead", "Move to a seat",
+                                      "Move to watching", "Remove from room", "Player card" };
+
+/* "A\0Take seat P3\0..." as the bar's items; a leading + green, ! red, - dim (Aether's onhint.c) */
+static uint8_t hint_bar(panel_hint_t* o, uint8_t n, const char* t, int cap)
+{
+    static const char k[] = "ABCXYZRS";
+    while (*t && n < cap) {
+        uint8_t tone = *t == '+' ? PANEL_TONE_GREEN : *t == '!' ? PANEL_TONE_RED : *t == '-' ? PANEL_TONE_DIM : PANEL_TONE_PLAIN;
+        if (tone) t++;
+        o[n].key = (uint8_t)(strchr(k, *t++) - k);
+        o[n].tone = tone;
+        set_text(o[n].label, sizeof(o[n].label), t, 0);
+        n++;
+        t += strlen(t) + 1;
+    }
+    return n;
+}
+
+static uint8_t lite_hints(const panel_t* p, panel_hint_t* o)
+{
+    const panel_row_t* r = &p->row[p->sel];
+    const sb_member_t* x = r->kind == R_SEAT ? seated(p, (int)r->arg) : r->kind == R_MEMBER ? member(p, (uint8_t)r->arg) :
+                           r->kind == R_LINV ? invitee(p, (uint8_t)r->arg) : 0;
+    int host = i_host(p), me = x && x->idx == 0;
+    uint8_t n = 0;
+    char t[20];
+    if (counting(p)) return hint_bar(o, 0, host ? "BCancel start\0" : "BLeave room\0", PANEL_HINTS);
+    if (p->ldl == PANEL_LDL_ACTS) return hint_bar(o, 0, "AOK\0BCancel\0", PANEL_HINTS);
+    if (p->ldl) return hint_bar(o, 0, "AOK\0", PANEL_HINTS);
+    if (p->lmove) return hint_bar(o, 0, "AMove here\0BCancel\0", PANEL_HINTS);
+    if (host) n = hint_bar(o, n, lstartable(p) ? "+SStart\0" : "-SStart\0", PANEL_HINTS);
+    if (host && (r->kind == R_RPRIV || r->kind == R_RDELAY)) n = hint_bar(o, n, "AChange\0", PANEL_HINTS);
+    else if (r->kind == R_LWAIT) {
+        const char* w = lwait_label(p);
+        if (w) n = hint_bar(o, n, *w == 'W' ? "AWatch\0" : *w == 'J' ? "AJoin the line\0" : "ALeave the line\0", PANEL_HINTS);
+    } else if (!x && r->kind == R_SEAT) {
+        pb_t s;
+        pb(&s, t, sizeof(t) - 1);
+        ps(&s, "ATake seat P");
+        pnum(&s, r->arg + 1u);
+        t[s.n + 1] = '\0';
+        n = hint_bar(o, n, t, PANEL_HINTS);
+    } else if (me && !lplayer(x)) n = hint_bar(o, n, x->line ? "AWatch instead\0" : "AJoin the line\0", PANEL_HINTS);
+    else if (x && !me && !host) n = hint_bar(o, n, "APlayer card\0", PANEL_HINTS);
+    else if (me) n = hint_bar(o, n, "AWatch\0", PANEL_HINTS);
+    else if (x) n = hint_bar(o, n, lplayer(x) ? "AMove\x80\0" : "AChoose\0", PANEL_HINTS);
+    const sb_member_t* mine = member(p, 0);
+    if (mine && lready_on(p)) n = hint_bar(o, n, mine->ready ? "YNot ready\0" : "YReady\0", PANEL_HINTS);
+    return hint_bar(o, n, host ? "XInvite\0BLeave\0" : "BLeave\0", PANEL_HINTS);
+}
+
+static void lite_view(panel_t* p, panel_lroom_t* v)
+{
+    const sb_room_t* r = &p->room;
+    const sb_member_t* pl[SB_ROOM_ROWS];
+    const sb_member_t* me = member(p, 0);
+    const panel_row_t* cur = &p->row[p->sel];
+    int n = lplaces(p, pl);
+    pb_t s;
+    memset(v, 0, sizeof(*v));
+    v->game = panel_title(p, r->game ? r->game : p->host->only_game);
+    set_text(v->host, sizeof(v->host), host_name(p), 0);
+    v->seats = (uint8_t)lseats(p);
+    v->priv = (r->flags & SB_RF_PRIVATE) != 0;
+    v->dmode = r->dmode;
+    v->is_host = (uint8_t)i_host(p);
+    for (int i = 0; i < r->n; i++) {
+        v->in_room += r->row[i].seat != SB_SEAT_INVITED;
+        v->players += lplayer(&r->row[i]) && r->row[i].seat < v->seats;
+    }
+    lite_news(p, v->news, sizeof(v->news));
+    pb(&s, v->you, sizeof(v->you));
+    if (me && lplayer(me)) { pc(&s, 'P'); pnum(&s, me->seat + 1u); }
+    else if (me && me->line == 1) ps(&s, "Next up");
+    else if (me && me->line) {
+        pnum(&s, me->line);
+        ps(&s, me->line == 2 ? "nd in line" : me->line == 3 ? "rd in line" : "th in line");
+    } else if (me) ps(&s, "Watching");
+    for (int i = 0; i < v->seats; i++) {
+        const sb_member_t* m = seated(p, i);
+        if (!m) continue;
+        v->seat[i].taken = 1;
+        set_text(v->seat[i].name, sizeof(v->seat[i].name), mname(p, m), 0);
+        v->seat[i].dot = mdot(p, m, i >= used_seats(p));
+        v->seat[i].mine = m->idx == 0;
+        v->seat[i].ping = m->ping;
+    }
+    for (int k = 0; k < n; k++) {
+        panel_lplace_t* q = &v->place[v->n_place++];
+        set_text(q->name, sizeof(q->name), mname(p, pl[k]), 0);
+        q->group = pl[k]->seat == SB_SEAT_INVITED ? PANEL_LG_INVITED : pl[k]->line ? PANEL_LG_NEXT : PANEL_LG_WATCH;
+        q->mine = pl[k]->idx == 0;
+        q->ping = pl[k]->ping;
+    }
+    v->wait = lwait_label(p);
+    v->cur = cur->kind == R_SEAT ? PANEL_LC_SEAT : cur->kind == R_LWAIT ? PANEL_LC_WAIT : cur->kind == R_RPRIV ? PANEL_LC_PRIV :
+             cur->kind == R_RDELAY ? PANEL_LC_DELAY : lplace_row(p, p->sel) ? PANEL_LC_PLACE : PANEL_LC_NONE;
+    v->cur_arg = (uint8_t)(cur->kind == R_SEAT ? cur->arg : lplace_row(p, p->sel) ? (uint32_t)(p->sel - lfirst_place(p)) : 0);
+    if (counting(p)) {
+        v->dl = PANEL_LDL_COUNT;
+        pb(&s, v->dl_line, sizeof(v->dl_line));
+        ps(&s, "Starting in ");
+        pnum(&s, sbc_room_secs);
+        for (int i = 0, l = 0; i < v->seats; i++) {
+            if (!v->seat[i].taken) continue;
+            char t[20];
+            pb_t q;
+            pb(&q, t, sizeof(t));
+            pc(&q, 'P');
+            pnum(&q, (unsigned)i + 1);
+            pc(&q, ' ');
+            ps(&q, v->seat[i].name);
+            if (l == 0 && (int)(strlen(v->count[0]) + strlen(t) + 3) > 34) l = 1;
+            if ((int)(strlen(v->count[l]) + strlen(t) + 3) > 34) continue;
+            if (v->count[l][0]) strcat(v->count[l], " \x7F ");
+            strcat(v->count[l], t);
+        }
+        v->watching = me && !lplayer(me);
+    } else if (p->ldl == PANEL_LDL_ACTS) {
+        const sb_member_t* x = member(p, p->lact_idx);
+        v->dl = PANEL_LDL_ACTS;
+        set_text(v->dl_title, sizeof(v->dl_title), p->lact_seat != SB_SEAT_NONE && !seated(p, p->lact_seat) ? "Open seat" :
+                                                   x ? mname(p, x) : "", 0);
+        v->n_opt = p->n_lact;
+        for (int i = 0; i < p->n_lact; i++) v->opt[i] = k_lact[p->lact[i]];
+        v->dl_sel = p->ldl_sel;
+    } else if (p->ldl == PANEL_LDL_LEAVE) {
+        v->dl = PANEL_LDL_LEAVE;
+        set_text(v->dl_title, sizeof(v->dl_title), i_host(p) ? "Leave your room?" : "Leave the room?", 0);
+        if (i_host(p))
+            for (int i = 0; i < r->n && !v->dl_line[0]; i++)
+                if (r->row[i].idx && lplayer(&r->row[i]) && (r->row[i].idx == r->next || r->next == 0xFF))
+                    set_text(v->dl_line, sizeof(v->dl_line), mname(p, &r->row[i]), " becomes host.");
+        v->opt[0] = "Leave";
+        v->opt[1] = "Stay";
+        v->n_opt = 2;
+        v->dl_sel = p->ldl_sel;
+    }
+    v->n_hint = lite_hints(p, v->hint);
+}
+
+/* Aether's name screen: a renaming on the call, or the first name before it. */
+static void name_view(panel_t* p, panel_lname_t* v)
+{
+    memset(v, 0, sizeof(*v));
+    v->crumb = p->online ? "Online" : "Online \x7F first time";
+    v->title = p->online ? "Your name" : "Pick a name";
+    set_text(v->edit, sizeof(v->edit), p->edit, 0);
+    v->cur = p->edit_pos;
+    v->key = p->key;
+    v->valid = (uint8_t)name_valid(p->edit);
+    v->n_hint = hint_bar(v->hint, 0, "AType\0BDelete\0XCancel\0SDone\0", 4);
+}
+#endif
+
 void panel_draw(panel_t* p, const panel_draw_t* d)
 {
     p->dirty = 0;
@@ -2143,6 +2647,14 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
         panel_card_t c = { PANEL_CARD_BUSY, 0, p->caption,
                            p->loading && p->loading != SB_PICK_LOBBY && my_room(p) ? back_text(p) : 0, 0 };
         d->card(d->user, &c);
+    } else if (lite_room(p) && d->lroom) {
+        static panel_lroom_t v;
+        lite_view(p, &v);
+        d->lroom(d->user, &v);
+    } else if (p->screen == PANEL_S_NAME && d->lname) {
+        panel_lname_t v;
+        name_view(p, &v);
+        d->lname(d->user, &v);
 #endif
     } else if (p->screen == PANEL_S_MESSAGE) {
         draw_message(p, d);

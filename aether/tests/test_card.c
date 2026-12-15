@@ -11,7 +11,9 @@
 #define BM 0xBEA659FFu
 
 typedef struct {
-    int  n_card, n_window, n_text, n_rows, wx, wy, ww, wh, n_room;
+    int  n_card, n_window, n_text, n_rows, wx, wy, ww, wh, n_room, n_lroom, n_lname;
+    panel_lroom_t lr;
+    panel_lname_t ln;
     int  kind;
     char title[64], status[64], detail[64], hint[64], text[8][64], rgame[64], rline[64];
     panel_row_t rows[PANEL_LIST_ROWS];
@@ -58,8 +60,11 @@ static void d_room(void* u, const char* game, const char* line)
     cp(shot.rline, line);
 }
 
-static const panel_draw_t with_card = { 0, d_begin, d_window, d_text, d_list, d_end, d_card, d_room };
-static const panel_draw_t no_card = { 0, d_begin, d_window, d_text, d_list, d_end, 0, 0 };
+static void d_lroom(void* u, const panel_lroom_t* r) { (void)u; shot.n_lroom++; shot.lr = *r; }
+static void d_lname(void* u, const panel_lname_t* n) { (void)u; shot.n_lname++; shot.ln = *n; }
+
+static const panel_draw_t with_card = { 0, d_begin, d_window, d_text, d_list, d_end, d_card, d_room, d_lroom, d_lname };
+static const panel_draw_t no_card = { 0, d_begin, d_window, d_text, d_list, d_end, 0, 0, 0, 0 };
 
 static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0, 0 };
 static panel_t P;
@@ -199,22 +204,20 @@ static int mark_is(const panel_row_t* r, const char* mark)
 
 static void test_room_look(void)
 {
-    start("card: a room's game and host head it; a member row carries its state dot, its mark and its ping");
+    start("card: a room off a MiSTer heads its list with the game and host; member rows carry dot, mark and ping");
     start_only(SB_PH_IDLE, 0);
-    host.only_game = BM;
     fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
     for (int i = 0; i < 3; i++) fake.room.row[i].flags &= (uint8_t)~(SB_M_LOADED | SB_M_LOADING);
-    fake.room.n_ready = 3;
-    fake.room.row[2].ready = 1;
     fake.room.row[0].ping = 48;
     fake.room.row[1].ping = SB_PING_NONE;
+    fake.room.row[2].flags |= SB_M_LOADED;
     fake.room.row[2].ping = 120;
     fake.st.want = 0;
     fake_rooms_changed();
     panel_start_only(&P, 0);
     CHECK(panel_poll(&P) == 1, "poll");
     panel_draw(&P, &with_card);
-    CHECK(P.screen == PANEL_S_ROOM, "the room (screen %d)", P.screen);
+    CHECK(P.screen == PANEL_S_ROOM && shot.n_lroom == 0, "the room's list (screen %d)", P.screen);
     CHECK(shot.n_room == 1 && !strcmp(shot.rgame, "SATURN BOMBERMAN") && !strcmp(shot.rline, "MAC's room"),
           "the head: %d '%s' '%s'", shot.n_room, shot.rgame, shot.rline);
     const panel_row_t *p1 = seat_of(1), *p2 = seat_of(2), *p3 = seat_of(3);
@@ -233,12 +236,167 @@ static void test_room_look(void)
     CHECK(panel_poll(&P) == 1, "poll");
     panel_draw(&P, &with_card);
     p3 = seat_of(3);
-    for (int i = 0; i < shot.n_rows; i++)
-        if (strncmp(shot.rows[i].text, " P", 2)) CHECK(shot.rows[i].dot == PANEL_DOT_ROW, "'%s' not a member row", shot.rows[i].text);
     CHECK(p3 && p3->dot == PANEL_DOT_PLAYING, "P3 playing: dot %d", p3 ? p3->dot : -1);
     panel_draw(&P, &no_card);
     CHECK(shot.n_room == 0 && shot.n_window == 1, "no room hook: the window alone");
+}
+
+/* Aether's own room shot: ten seats, MAYU and us in the line, TOMMY watching; PEER ready in P3. */
+static void lite_room(int hosting)
+{
+    host.only_game = BM;
+    start_only(SB_PH_IDLE, hosting);
+    sbc_helper_caps |= SB_CAP_PINGS;
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    fake.room.seats = fake.room.used = 10;
+    for (int i = 0; i < 3; i++) fake.room.row[i].flags &= (uint8_t)~(SB_M_LOADED | SB_M_LOADING);
+    fake.room.row[0].ping = 48;
+    fake.room.row[2].ping = 120;
+    fake.room.row[2].ready = 1;
+    if (!hosting) { fake.room.row[1].seat = SB_SEAT_NONE; fake.room.my_seat = SB_SEAT_NONE; fake.room.row[1].line = 2; }
+    sb_member_t* m = fake_member(5, SB_SEAT_NONE, 0, "MAYU");
+    m->line = 1;
+    m->ping = 88;
+    fake_member(6, SB_SEAT_NONE, 0, "TOMMY")->ping = 40;
+    fake_member(7, SB_SEAT_INVITED, 0, "NINA");
+    fake.room.n_ready = (uint8_t)fake.room.n;
+    fake.room.dmode = SB_DM_FIXED;
+    fake.st.want = 0;
+    fake_rooms_changed();
+    panel_start_only(&P, 0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    panel_draw(&P, &with_card);
+}
+
+static int hint_is(const panel_lroom_t* r, int i, int key, const char* label)
+{
+    return i < r->n_hint && r->hint[i].key == key && !strcmp(r->hint[i].label, label);
+}
+
+static void test_lite_room(void)
+{
+    start("card: a Lite room is Aether's: the seat grid, the line and watchers, the game and host on top");
+    lite_room(0);
+    const panel_lroom_t* r = &shot.lr;
+    CHECK(shot.n_lroom == 1 && shot.n_rows == 0 && shot.n_window == 0, "the whole screen (%d), no list", shot.n_lroom);
+    if (shot.n_lroom != 1) { host.only_game = 0; return; }
+    CHECK(!strcmp(r->game, "SATURN BOMBERMAN") && !strcmp(r->host, "MAC"), "'%s' '%s'", r->game, r->host);
+    CHECK(r->seats == 10 && r->players == 2 && r->in_room == 5, "seats %d players %d in %d", r->seats, r->players, r->in_room);
+    CHECK(!r->is_host && !r->priv && r->dmode == SB_DM_FIXED, "the settings");
+    CHECK(r->seat[0].taken && !strcmp(r->seat[0].name, "MAC") && r->seat[0].dot == PANEL_DOT_HOST && r->seat[0].ping == 48,
+          "P1 the host");
+    CHECK(!r->seat[1].taken && r->seat[2].taken && r->seat[2].dot == PANEL_DOT_READY && r->seat[2].ping == 120,
+          "P2 open, P3 ready");
+    CHECK(r->n_place == 4 && !strcmp(r->place[0].name, "MAYU") && r->place[0].group == PANEL_LG_NEXT &&
+          !strcmp(r->place[1].name, "R11") && r->place[1].mine && r->place[1].group == PANEL_LG_NEXT &&
+          !strcmp(r->place[2].name, "TOMMY") && r->place[2].group == PANEL_LG_WATCH &&
+          !strcmp(r->place[3].name, "NINA") && r->place[3].group == PANEL_LG_INVITED, "the places in order");
+    CHECK(!strcmp(r->you, "2nd in line") && !r->news[0], "YOU '%s', news '%s'", r->you, r->news);
+    CHECK(r->wait && !strcmp(r->wait, "Leave the wait line"), "the button '%s'", r->wait ? r->wait : "(none)");
+    CHECK(r->cur == PANEL_LC_SEAT && r->cur_arg == 0, "the cursor on P1");
+    CHECK(hint_is(r, 0, PANEL_KEY_A, "Player card") && hint_is(r, 1, PANEL_KEY_B, "Leave") && r->n_hint == 2,
+          "the hints (%d)", r->n_hint);
+    panel_input(&P, PANEL_RIGHT);
+    panel_draw(&P, &with_card);
+    CHECK(r->cur == PANEL_LC_SEAT && r->cur_arg == 1 && hint_is(r, 0, PANEL_KEY_A, "Take seat P2"), "'%s'", r->hint[0].label);
+    panel_input(&P, PANEL_RIGHT);
+    panel_draw(&P, &with_card);
+    CHECK(r->cur == PANEL_LC_WAIT && hint_is(r, 0, PANEL_KEY_A, "Leave the line"), "the button: '%s'", r->hint[0].label);
+    panel_input(&P, PANEL_DOWN);
+    panel_input(&P, PANEL_DOWN);
+    panel_draw(&P, &with_card);
+    CHECK(r->cur == PANEL_LC_PLACE && r->cur_arg == 1 && hint_is(r, 0, PANEL_KEY_A, "Watch instead"), "us in the line");
+    panel_input(&P, PANEL_B);
+    panel_draw(&P, &with_card);
+    CHECK(r->dl == PANEL_LDL_LEAVE && !strcmp(r->dl_title, "Leave the room?") && !r->dl_line[0] && r->n_opt == 2 &&
+          !strcmp(r->opt[0], "Leave") && !strcmp(r->opt[1], "Stay") && r->dl_sel == 1, "Leave the room? Stay");
+    CHECK(hint_is(r, 0, PANEL_KEY_A, "OK") && r->n_hint == 1, "the dialog's hint");
     host.only_game = 0;
+
+    start("card: the host's Lite room: its settings, a player's popup, a seat being picked, the countdown");
+    lite_room(1);
+    CHECK(r->is_host && !strcmp(r->you, "P1") && r->seat[0].mine, "ours, in P1");
+    CHECK(hint_is(r, 0, PANEL_KEY_S, "Start") && r->hint[0].tone == PANEL_TONE_GREEN && hint_is(r, 1, PANEL_KEY_A, "Watch") &&
+          hint_is(r, 2, PANEL_KEY_Y, "Ready") && hint_is(r, 3, PANEL_KEY_X, "Invite") && hint_is(r, 4, PANEL_KEY_B, "Leave"),
+          "the host's hints");
+    panel_input(&P, PANEL_UP);
+    panel_draw(&P, &with_card);
+    CHECK(r->cur == PANEL_LC_DELAY && hint_is(r, 1, PANEL_KEY_A, "Change"), "on DELAY");
+    panel_input(&P, PANEL_DOWN);
+    panel_input(&P, PANEL_RIGHT);
+    panel_input(&P, PANEL_A);
+    panel_draw(&P, &with_card);
+    CHECK(r->dl == PANEL_LDL_ACTS && !strcmp(r->dl_title, "MAC") && r->n_opt == 4 && !strcmp(r->opt[0], "Move to a seat") &&
+          !strcmp(r->opt[1], "Move to watching") && !strcmp(r->opt[2], "Remove from room") &&
+          !strcmp(r->opt[3], "Player card"), "MAC's popup");
+    CHECK(hint_is(r, 0, PANEL_KEY_A, "OK") && hint_is(r, 1, PANEL_KEY_B, "Cancel"), "the popup's hints");
+    panel_input(&P, PANEL_A);
+    panel_draw(&P, &with_card);
+    CHECK(!r->dl && !strcmp(r->news, "Pick a seat for MAC") && hint_is(r, 0, PANEL_KEY_A, "Move here"), "'%s'", r->news);
+    panel_input(&P, PANEL_B);
+    panel_input(&P, PANEL_B);
+    panel_draw(&P, &with_card);
+    CHECK(r->dl == PANEL_LDL_LEAVE && !strcmp(r->dl_title, "Leave your room?") && !strcmp(r->dl_line, "MAC becomes host."),
+          "'%s' '%s'", r->dl_title, r->dl_line);
+    panel_input(&P, PANEL_B);
+    sbc_room_secs = 4;
+    CHECK(panel_poll(&P) == 1, "poll");
+    panel_draw(&P, &with_card);
+    CHECK(r->dl == PANEL_LDL_COUNT && !strcmp(r->dl_line, "Starting in 4") && !strcmp(r->count[0], "P1 R11 \x7F P2 MAC \x7F P3 PEER"),
+          "'%s' '%s'", r->dl_line, r->count[0]);
+    CHECK(hint_is(r, 0, PANEL_KEY_B, "Cancel start") && r->n_hint == 1, "the countdown's hint");
+    panel_draw(&P, &no_card);
+    CHECK(shot.n_lroom == 0 && shot.n_window == 1, "no lroom hook: the list");
+    host.only_game = 0;
+
+    start("card: a Lite disc the helper loads says how to come back");
+    lite_room(0);
+    fake.st.want = BM;
+    fake.st.want_flags = 1;
+    CHECK(panel_poll(&P) == 1, "poll");
+    panel_draw(&P, &with_card);
+    CHECK(shot.kind == PANEL_CARD_BUSY && !strcmp(shot.detail, "To come back: A+B+C+Start"), "'%s'", shot.detail);
+    host.only_game = 0;
+}
+
+static void test_name_screen(void)
+{
+    start("card: the name screen is Aether's keyboard: rows of keys, < > Delete Done, Start for Done");
+    host.can_rename = 2;
+    panel_rename(&P);
+    panel_draw(&P, &with_card);
+    const panel_lname_t* v = &shot.ln;
+    CHECK(shot.n_lname == 1 && !strcmp(v->title, "Your name") && !strcmp(v->crumb, "Online") && !strcmp(v->edit, "R11") &&
+          v->cur == 3 && v->key == 10 && v->valid, "'%s' '%s' cur %d key %d", v->title, v->edit, v->cur, v->key);
+    CHECK(v->n_hint == 4 && v->hint[0].key == PANEL_KEY_A && !strcmp(v->hint[0].label, "Type") &&
+          v->hint[3].key == PANEL_KEY_S && !strcmp(v->hint[3].label, "Done"), "the hints");
+    panel_input(&P, PANEL_A);                         /* A types the key: A */
+    panel_input(&P, PANEL_UP);                        /* 1 */
+    panel_input(&P, PANEL_RIGHT);                     /* 2 */
+    panel_input(&P, PANEL_A);
+    panel_draw(&P, &with_card);
+    CHECK(!strcmp(v->edit, "R11A2") && v->cur == 5 && v->key == 1, "'%s' key %d", v->edit, v->key);
+    panel_input(&P, PANEL_B);                         /* B deletes the letter before the cursor */
+    for (int i = 0; i < 4; i++) panel_input(&P, PANEL_DOWN);
+    panel_draw(&P, &with_card);
+    CHECK(!strcmp(v->edit, "R11A") && v->key == PANEL_KEY_GT, "'%s' key %d", v->edit, v->key);
+    panel_input(&P, PANEL_RIGHT);
+    panel_input(&P, PANEL_RIGHT);
+    CHECK(panel_input(&P, PANEL_A) == PANEL_EV_NAMED && P.screen != PANEL_S_NAME && !strcmp(panel_name(&P), "R11A"),
+          "Done: '%s'", panel_name(&P));
+    panel_rename(&P);
+    for (int i = 0; i < 3; i++) panel_input(&P, PANEL_B);
+    panel_draw(&P, &with_card);
+    CHECK(!v->valid && !v->edit[0], "no name: Done waits");
+    CHECK(panel_input(&P, PANEL_START) == PANEL_EV_NONE && P.screen == PANEL_S_NAME, "Start: not yet");
+    CHECK(panel_input(&P, PANEL_B) == PANEL_EV_NONE && P.screen != PANEL_S_NAME, "B on nothing: cancel");
+    panel_rename(&P);
+    CHECK(panel_input(&P, PANEL_X) == PANEL_EV_NONE && P.screen != PANEL_S_NAME, "X: cancel");
+    panel_set_online(&P, 0, "No helper answered", "R11");
+    panel_rename(&P);
+    panel_draw(&P, &with_card);
+    CHECK(!strcmp(v->title, "Pick a name") && !strcmp(v->crumb, "Online \x7F first time"), "'%s'", v->title);
+    host.can_rename = 0;
 }
 
 int main(void)
@@ -247,6 +405,8 @@ int main(void)
     test_start_only();
     test_lists();
     test_room_look();
+    test_lite_room();
+    test_name_screen();
     printf("test_card: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
