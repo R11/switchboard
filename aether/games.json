@@ -169,13 +169,13 @@
     ]
    },
    "target": {
-    "track01_md5": "6d9178422f2df52b936d660c77492724",
+    "track01_md5": "7a19f6ebb864a0d20fc7c055c800a3c5",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "f53a3f3a0ca1eb8a0d04a0cead29819ee0a9763f939b817722e314b7908221ed"
+    "bps_sha256": "77de993988ec9d838ef4e7234bf96eb7a37a787bada0899a4845d2fe7f9b9e2a"
    },
    "hardware": "untested",
-   "version": "v0.11",
-   "changes": "Plays from a burned CD-R or any other drive: the disc shows its own rooms, Ready and the room drawn as Aether's, and leaving a game reboots it into the same room."
+   "version": "v0.12",
+   "changes": "Plays from a burned CD-R or any other drive: the disc shows its own rooms in Aether's own room screen (seats, the wait line and watchers, Aether's choices, Ready on Y) and Aether's name screen, and leaving a game reboots it into the same room."
   },
   {
    "disc": "SBCHO",
