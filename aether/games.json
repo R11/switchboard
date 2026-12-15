@@ -169,13 +169,13 @@
     ]
    },
    "target": {
-    "track01_md5": "c17356335b387e8b265897d672b888f6",
+    "track01_md5": "2ec34a3712af637fc8a98099ccb444de",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "5e051c7b9bf871406f7a219bf66ab3a4c0ee0a727e8e696719fdc0a479bfeba0"
+    "bps_sha256": "4deda0cd3ae972a408adb2bf056fce1293fb75ed11e8cc052600f040557a017b"
    },
    "hardware": "untested",
-   "version": "v0.9",
-   "changes": "The intro movie plays online and either player's Start skips it on every console."
+   "version": "v0.10",
+   "changes": "Plays from a burned CD-R or any other drive: the disc shows its own rooms, Ready and the room drawn as Aether's, and leaving a game reboots it into the same room."
   },
   {
    "disc": "SBCHO",
