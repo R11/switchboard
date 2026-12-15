@@ -12,6 +12,7 @@
  *   room  -> "handle flags game seats my_seat host note N|idx seat flags req name|..." or "fail ERR"
  *   wait Y -> R (ROOM_DO 17 / 18) | line -> "N|name:place|..." (each row's place in the wait line, 0: none)
  *   pings -> "N|name:ms|..." (the last poll's peers, 65535: unknown) | rping -> the same for our room's rows
+ *   ready -> "N_READY|name:ready|..." (the rows the ROOM tail gave a Ready bit, then each row's)
  *   step Y -> sets sbc_step (one try a call)
  *   pollall -> every page as the panel reads them: "1 POLLS N" or "0 ERR" | rows -> "N|idx:name:where|..."
  *   rgen -> "ROSTER_GEN PASS_GEN" | bytes -> "TX RX" on the UART since the last bytes | forget -> a zeroed state
@@ -213,6 +214,12 @@ int main(int argc, char** argv)
             if (!sbc_room(&r)) { printf("fail %d\n", sbc_error); continue; }
             printf("%d", r.n);
             for (int i = 0; i < r.n; i++) printf("|%s:%u", r.row[i].name, (unsigned)r.row[i].ping);
+            printf("\n");
+        } else if (strcmp(cmd, "ready") == 0) {
+            static sb_room_t r;
+            if (!sbc_room(&r)) { printf("fail %d\n", sbc_error); continue; }
+            printf("%d", r.n_ready);
+            for (int i = 0; i < r.n; i++) printf("|%s:%d", r.row[i].name, r.row[i].ready);
             printf("\n");
         } else if (strcmp(cmd, "line") == 0) {
             static sb_room_t r;

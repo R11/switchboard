@@ -432,6 +432,28 @@ class PingsC(Aether):
         self.assertEqual(rp, {"ANNA": str(c3.ping_ms(c3.peers[a.hid])), "BEN": str(c3.ping_ms(c3.peers[b.hid])),
                               "CARL": "65535"})
 
+    def test_the_saturn_reads_who_is_ready_and_says_it_is(self):
+        a, b, c3 = self.group("ANNA", "BEN", "CARL")
+        hc, c = self.client(c3)
+        a.rooms.create()
+        a.rooms.set_game(BM)
+        self.advance(2.5)
+        b.rooms.join(self.room_of(b, a).rid)
+        self.until(lambda: len(a.rooms.room().members) == 2, 5, "BEN in")
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("do %d 1 0" % sb.RO_JOIN), "0")
+        self.until(lambda: len(a.rooms.room().members) == 3, 5, "CARL in")
+        self.assertEqual(c("ready"), "3|ANNA:0|BEN:0|CARL:0")
+        b.rooms.set_ready(True)
+        self.advance(2.0)
+        self.assertEqual(c("do %d 0 0" % sb.RO_READY), "0")
+        self.advance(2.0)
+        self.assertEqual(c("poll")[0], "1")
+        self.assertEqual(c("ready"), "3|ANNA:0|BEN:1|CARL:1")
+        room = c3.rooms.room_body
+        c3.rooms.room_body = lambda start: room(start)[:-5]     # an older helper: no Ready mask and no ms
+        self.assertEqual(c("ready"), "0|ANNA:0|BEN:0|CARL:0")
+
     def test_an_older_helpers_state_leaves_every_ping_unknown(self):
         a, b = self.group("ANNA", "BEN")
         hb, c = self.client(b)
