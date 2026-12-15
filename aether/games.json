@@ -10,6 +10,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": true,
    "aether_compat": 1,
    "source": {
     "release": "Saturn Bomberman (USA) (1S)",
@@ -169,14 +170,13 @@
     ]
    },
    "target": {
-    "track01_md5": "7a19f6ebb864a0d20fc7c055c800a3c5",
+    "track01_md5": "b726a5c330b43fc3d1ff9071604dddcb",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "77de993988ec9d838ef4e7234bf96eb7a37a787bada0899a4845d2fe7f9b9e2a"
+    "bps_sha256": "5c2e2018898e4f4711629b4c1020f6e7b4441c4b797eecebfe4c1d3b1b698406"
    },
    "hardware": "untested",
-   "version": "v0.12",
-   "changes": "Plays from a burned CD-R or any other drive: the disc shows its own rooms in Aether's own room screen (seats, the wait line and watchers, Aether's choices, Ready on Y) and Aether's name screen, and leaving a game reboots it into the same room.",
-   "lite": true
+   "version": "v0.13",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBCHO",
@@ -187,6 +187,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Chou Aniki - Kyuukyoku... Otoko no Gyakushuu (Japan)",
@@ -306,14 +307,13 @@
     ]
    },
    "target": {
-    "track01_md5": "b2667a68f3cecd03126918b7b6ae4274",
+    "track01_md5": "15cec981fb409edffb06721ca4ff4e1f",
     "bps": "patches/SBCHO.bps",
-    "bps_sha256": "57afc391371a580e9baa36b49c12530e980910ac85f6e062c2a496525e793de1"
+    "bps_sha256": "a503f7ef0136d6cd28d091f0caeb8da22608acc32f8d246444ec8d074d93ebf1"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "Movies step in lockstep: either player skips on every console, and Start works on the screen after the prologue, so two-player play reaches stage 1. A+B+C+Start leaves from any scene.",
-   "lite": false
+   "version": "v0.4",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBCOTTON",
@@ -324,6 +324,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Magical Night Dreams - Cotton Boomerang (Japan)",
@@ -343,14 +344,13 @@
     ]
    },
    "target": {
-    "track01_md5": "c50cce3f7a7ea427ee9afe581f7be25f",
+    "track01_md5": "cb05de659d499578395fc28673645a87",
     "bps": "patches/SBCOTTON.bps",
-    "bps_sha256": "f1bedbef07aac020de85401c0c1c89e6929cc24403affaff50b04abdc6016091"
+    "bps_sha256": "210fa5659f4e7a65ff0cd6313d7b33cdf53411cd062d3e6b0ce26b93fcc821b0"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.4",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBDAY",
@@ -361,6 +361,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Daytona USA Circuit Edition (Japan)",
@@ -535,14 +536,13 @@
     ]
    },
    "target": {
-    "track01_md5": "35a256088c37cf191995563d9f1aa20f",
+    "track01_md5": "6b574e7054b08d645cc55c34398479e8",
     "bps": "patches/SBDAY.bps",
-    "bps_sha256": "3c4216eba6a6e82c4393411f132b52d8e7c7c43b3b682bb85511ea6cf7f03185"
+    "bps_sha256": "cd58cbe1c57c45838ed97e29864cc4d260ea67bde20a17ad3c9cfee4142e1353"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBDDP",
@@ -553,6 +553,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "DoDonPachi (Japan)",
@@ -627,14 +628,13 @@
     ]
    },
    "target": {
-    "track01_md5": "7451d6d1e7e6abaf8d6a1f829fa61903",
+    "track01_md5": "f96922d63eac50e4b99564d3282a015c",
     "bps": "patches/SBDDP.bps",
-    "bps_sha256": "1333cb05e412e7c6e298a51d7183458dcd3b0aaa086e168ff3bfc35dad096211"
+    "bps_sha256": "62b141f3ad3ae48c573c77f0f311a8d2d07a8f87f5e5b82d0543e79b62873261"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.5",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBDEC",
@@ -645,6 +645,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Decathlete for SegaNet (Japan)",
@@ -709,14 +710,13 @@
     ]
    },
    "target": {
-    "track01_md5": "1377022388d1822746b8fd6ac07d9ce3",
+    "track01_md5": "fb43b3f48a39149f4dd2e052942a592c",
     "bps": "patches/SBDEC.bps",
-    "bps_sha256": "50e16a179055595a3e03ecc812580d5f6fd196f5c21df068c6e94e89074e2e59"
+    "bps_sha256": "12068a891b553a918ca8aaaf99c2ab2c2ea119786ca0454c4c5e67815f7b0c49"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBDHL",
@@ -727,6 +727,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Die Hard Arcade (USA)",
@@ -951,14 +952,13 @@
     ]
    },
    "target": {
-    "track01_md5": "304a1879a34ac393f8f81099885c5cc2",
+    "track01_md5": "584a08de7976cfff99c393e6d6f96cc0",
     "bps": "patches/SBDHL.bps",
-    "bps_sha256": "65cdb237a39269bc9c3c8fbb1a168ea4b33d815b076393ef490d52b06ab1df3d"
+    "bps_sha256": "6c70479f6dc92afc7b180cb7aaf9376167ca2d74d3b953e3c0216eea4764b675"
    },
    "hardware": "untested",
-   "version": "v0.7",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.8",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBFPS",
@@ -969,6 +969,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Fire Prowrestling S - 6Men Scramble (Japan) (2M)",
@@ -988,14 +989,13 @@
     ]
    },
    "target": {
-    "track01_md5": "1124b02e76b34e675588f7822a61faff",
+    "track01_md5": "72fcee7db5e53eb94e274a298e0c264b",
     "bps": "patches/SBFPS.bps",
-    "bps_sha256": "a0f1d9165cb8fcb4cc4877e1fef00b166b98e57ec0a835c65f388fff7085e47d"
+    "bps_sha256": "c3a2066cbd92ee2a5b4deae9cba18b66855b1495939e55f135505198b87b037d"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.5",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBFV",
@@ -1006,6 +1006,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Fighting Vipers (USA) (6S)",
@@ -1100,14 +1101,13 @@
     ]
    },
    "target": {
-    "track01_md5": "6318368c8842710d0b381281e5b90fdc",
+    "track01_md5": "30883d1ffba7310a4de45b59cefd69f9",
     "bps": "patches/SBFV.bps",
-    "bps_sha256": "e6f2fb1f3766deaa1d31ba070ad298f51229047dbbf11627c5688844a1901483"
+    "bps_sha256": "9f98e2bfbc9fa20b150c0a577d0fb1839167b61abe646edc0091a0bcdc958c14"
    },
    "hardware": "untested",
-   "version": "v0.5",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.6",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBGAREG",
@@ -1118,6 +1118,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Battle Garegga (Japan)",
@@ -1292,14 +1293,13 @@
     ]
    },
    "target": {
-    "track01_md5": "0ae90758ba65b06a0f07a8f445407124",
+    "track01_md5": "cd42c8adc217cd413a83df4450c13a58",
     "bps": "patches/SBGAREG.bps",
-    "bps_sha256": "4dd6184689062601723b2987a9c5f89de9b7481e77f8d16e5654fe8b30ab9456"
+    "bps_sha256": "5588a7f889b1a55123215918c6a90b90170c45725539c7ff9a28a34e9f7ad9b0"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.5",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBGFORCE",
@@ -1310,6 +1310,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Guardian Force (Japan)",
@@ -1329,14 +1330,13 @@
     ]
    },
    "target": {
-    "track01_md5": "cf02825af0505432f7860e4cf2013cf0",
+    "track01_md5": "a512177ceb83017f5ce58ea78945bd51",
     "bps": "patches/SBGFORCE.bps",
-    "bps_sha256": "4dbc034a9bfc23cce9bd1176e445e388fec5a6d49f36d8720cd15a3a55364b23"
+    "bps_sha256": "0aa5e99f570539a6bef09218dc7fdfd1e174f3911c8dedaa5f3d88f2f8fa5ea3"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.5",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBGH",
@@ -1347,6 +1347,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Guardian Heroes (USA)",
@@ -1476,14 +1477,13 @@
     ]
    },
    "target": {
-    "track01_md5": "1340ee9f0d0fd2900197faccfb8ff527",
+    "track01_md5": "d76bc34ff9ce6c60d73053dc35395176",
     "bps": "patches/SBGH.bps",
-    "bps_sha256": "50c17c4fa1349f7ec936db9a2575a9426207cb46c249c2658f64b7765f06104e"
+    "bps_sha256": "71f29ce4946c2bba9bfce082a2f9df9bfbadc5409a8b1fc0edb908c71acbfb5c"
    },
    "hardware": "untested",
-   "version": "v0.7",
-   "changes": "Movies step in lockstep: either player's Start skips the intro and attract movies on every console. A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.8",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBKER4",
@@ -1494,6 +1494,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Keriotosse! (Japan)",
@@ -1883,14 +1884,13 @@
     ]
    },
    "target": {
-    "track01_md5": "c515b2af2522aae2de3a7a2dcc6d38ac",
+    "track01_md5": "f5c643f2c80f30640c05c26cb75f1538",
     "bps": "patches/SBKER4.bps",
-    "bps_sha256": "f092243714d008e1fceed4026c3398f140cc389074a50c779caed2ab0a439d28"
+    "bps_sha256": "70fe524f3bf443a537c5335909f10ff42eadfe96c46176e6f336b3a37405581a"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBMEGA",
@@ -1901,6 +1901,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Fighters Megamix (USA) (RE)",
@@ -2120,14 +2121,13 @@
     ]
    },
    "target": {
-    "track01_md5": "e745a661e21eb02ddc74f3fe34fbaf12",
+    "track01_md5": "975e9d4d9a4ef1e94b3ce9dc09e7c301",
     "bps": "patches/SBMEGA.bps",
-    "bps_sha256": "2e95866c646e28c82e7d1661eaba3f03a843ac0d31ccf736a5854ea73e20dd75"
+    "bps_sha256": "8d678286c69a739db1b5551a99f607c410eb79cdb66fe4a1222779fe5d05fc8d"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBOASIS",
@@ -2138,6 +2138,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Legend of Oasis, The (USA)",
@@ -2157,14 +2158,13 @@
     ]
    },
    "target": {
-    "track01_md5": "14ba605d211cf92cac6ec0c61f296d05",
+    "track01_md5": "bc30eedcaee9d8d70e19c605fade7844",
     "bps": "patches/SBOASIS.bps",
-    "bps_sha256": "0fb43d325dbfb76908ccd11e4f397839c77be33ba633ee59060f407dcb05c5c6"
+    "bps_sha256": "44ecb628e9edabe7f6b8120dc9b21df6d38fecbf6b1ccc14e79d3b4955f662f0"
    },
    "hardware": "untested",
-   "version": "v0.5",
-   "changes": "The opening movie plays online and either player's Start skips it on every console. A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.6",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBPB3",
@@ -2175,6 +2175,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Puzzle Bobble 3 for SegaNet (Japan)",
@@ -2264,14 +2265,13 @@
     ]
    },
    "target": {
-    "track01_md5": "07f3bf99fa0792d6c2f7fbf9cf4fcfad",
+    "track01_md5": "af0acea2161f0b37a28d80832751ecfa",
     "bps": "patches/SBPB3.bps",
-    "bps_sha256": "9fd5b7c49e11bb01ec20dd2291b0bbbd4a2871664b82404e19bd35692d90dd69"
+    "bps_sha256": "c8337e7d75efc81bf99a5cf5092e3c03cd92c2dd7f4477bd17338fb3ced07708"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBPUYO",
@@ -2282,6 +2282,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Puyo Puyo Sun for SegaNet (Japan)",
@@ -2301,14 +2302,13 @@
     ]
    },
    "target": {
-    "track01_md5": "3f56460df1ef4bfa42e5ca00c299160c",
+    "track01_md5": "ed3c93b0329fbef7fa29f5f27ff7a209",
     "bps": "patches/SBPUYO.bps",
-    "bps_sha256": "b83eae3c0d2202abd10a36e59bba278b7ba22d8eb109e9c0da4dbc74ca0f051b"
+    "bps_sha256": "66519184278809d95965c3e9526cb8876196b084cd5fe1485230024ca4c6a188"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBRALJ",
@@ -2319,6 +2319,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Sega Rally Championship Plus (Japan)",
@@ -2413,14 +2414,13 @@
     ]
    },
    "target": {
-    "track01_md5": "2eeb0efc33e42eda2b58c9c6632ea559",
+    "track01_md5": "405338362cab7dcd193100ad33ed35c6",
     "bps": "patches/SBRALJ.bps",
-    "bps_sha256": "0e6a1213a4e9d79c6db4377fbf54852da7dcd7e56b26a441bddf9f91ccc079ca"
+    "bps_sha256": "b1e323627e7d9ba5f7e172b08c86c6288b8a33849cadc2146528495dc3c6dc2f"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBRSG",
@@ -2431,6 +2431,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Radiant Silvergun (Japan)",
@@ -2535,14 +2536,13 @@
     ]
    },
    "target": {
-    "track01_md5": "a13debffb680bdacad1a91e31c4b885d",
+    "track01_md5": "73a8a5ba7160e1c5ee010a0762b3f73f",
     "bps": "patches/SBRSG.bps",
-    "bps_sha256": "ca095c719794ed4efa479f5f41d9b0e55f529d27ff6120c75a2db3dd41bab951"
+    "bps_sha256": "d9e7943514e37700a1ddf9e3f8bc3118c021e5fc73b4e1af06a39f9a9bdfb99d"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "The attract opening and the ending play online, in step on every console; either player's Start skips them.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBSFA",
@@ -2553,6 +2553,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Street Fighter Alpha - Warriors' Dreams (USA)",
@@ -2812,14 +2813,13 @@
     ]
    },
    "target": {
-    "track01_md5": "d1891f59fcaf3b9ddddb84ef99a7957f",
+    "track01_md5": "64caf0776c2dc3cbcf6bdd17537260bd",
     "bps": "patches/SBSFA.bps",
-    "bps_sha256": "fa56f58d89cca13fea5ae2b5c32dc0b44f34c547bf66138569be9b3876671b33"
+    "bps_sha256": "517885ea99e40bbc7ca37250cc6e2e9ba96cb425db7f98c6bd26270f71bed295"
    },
    "hardware": "untested",
-   "version": "v0.3",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.4",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBTANK",
@@ -2830,6 +2830,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Duke Nukem 3D (USA) (Death Tank Zwei)",
@@ -2954,14 +2955,13 @@
     ]
    },
    "target": {
-    "track01_md5": "c7ec64197a86bab44825a80f24a2b408",
+    "track01_md5": "88aeb0c9813d4c40d4393f7daa445db0",
     "bps": "patches/SBTANK.bps",
-    "bps_sha256": "0366e9dd743079e208755848378da65ba593595f730fe6e10f5f97dc51e03894"
+    "bps_sha256": "5dee96c5a9ee841f6928ac2440a6ef57444ed1ab4918938076c7e192a5bed289"
    },
    "hardware": "untested",
-   "version": "v0.7",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.8",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBTDD3",
@@ -2972,6 +2972,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Three Dirty Dwarves (USA)",
@@ -3026,14 +3027,13 @@
     ]
    },
    "target": {
-    "track01_md5": "b594f2a16b090feb586631809c7754fb",
+    "track01_md5": "638acd2d8eaa75bd75985f15b36ec137",
     "bps": "patches/SBTDD3.bps",
-    "bps_sha256": "5e25a743a605d6bf7ab59efecd1eaffc7a8fb5ed49d083d0733ebe0baa4b773c"
+    "bps_sha256": "4c1ff8f7895e3a6c04321bdc546a44b5dc13b0636a5770d8c0d3578f54fef471"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.5",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBTUSK",
@@ -3044,6 +3044,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Shadows of the Tusk (Japan)",
@@ -3063,14 +3064,13 @@
     ]
    },
    "target": {
-    "track01_md5": "ecd1db7482aa04c40a4dc2733c396ed8",
+    "track01_md5": "28fa26dd28f7bfc8464102f6d12cc47d",
     "bps": "patches/SBTUSK.bps",
-    "bps_sha256": "586fa135bcd6d78c9f7a58e319365c5c0e6bf97a6b1e41def6f9eb2dc027abf8"
+    "bps_sha256": "1fd4206e5324ab739f5dd74c27b598adbf77167718eb0c1bbc0d98cb00e1439b"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBVF2",
@@ -3081,6 +3081,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Virtua Fighter 2 (USA) (RE)",
@@ -3260,14 +3261,13 @@
     ]
    },
    "target": {
-    "track01_md5": "ce0bc68d880ffeb7581905ab8028c55f",
+    "track01_md5": "7557eb10736da28bde9b46d54dca2699",
     "bps": "patches/SBVF2.bps",
-    "bps_sha256": "caf0dc8767b0a1bef7ac22f60c8fa3f5d299f137ff56917ba4fe925a0589fdb0"
+    "bps_sha256": "7edcb6db1f4900054095088e85a07b83270fb3dc597f850cab747f3b5e80db86"
    },
    "hardware": "untested",
-   "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.5",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBVFR",
@@ -3278,6 +3278,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Virtua Fighter Remix for SegaNet (Japan)",
@@ -3382,14 +3383,13 @@
     ]
    },
    "target": {
-    "track01_md5": "e4e4be804db66ec3d1f611fa5782b7ff",
+    "track01_md5": "c4698220f4d346855715990e50e8b3a1",
     "bps": "patches/SBVFR.bps",
-    "bps_sha256": "6d7b280500ff22fa57f8e39950dfb061b17c751d4bd697c2bd05d5977c1327fa"
+    "bps_sha256": "61b4e35ed955e1a7c9855a2a2d575866d11d1dc62b8a41b4267acdd79cb2baec"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBVON",
@@ -3400,6 +3400,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Virtual-On for SegaNet (Japan)",
@@ -3544,14 +3545,13 @@
     ]
    },
    "target": {
-    "track01_md5": "293226306364c1a3c6ae1bd8ce83f564",
+    "track01_md5": "3184ee646634641a59e9f2009900af94",
     "bps": "patches/SBVON.bps",
-    "bps_sha256": "1340e11a8bee45c6c2739198c155d865cb8fd5fd1b2b150a21c1e74123b825fd"
+    "bps_sha256": "d6779eec98be751211fa22517ca60a5cc2e454962e91c3efc99480dc3678ef1d"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBWC2",
@@ -3599,6 +3599,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": true,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Winter Heat (USA)",
@@ -3763,14 +3764,13 @@
     ]
    },
    "target": {
-    "track01_md5": "291d37f67ebb43b9893ab17102492a47",
+    "track01_md5": "c36967721899f527ff5101ddabec4ffb",
     "bps": "patches/SBWH4.bps",
-    "bps_sha256": "00fb8c1c39e86890b1e44b6c693d85e2be6b09077d8d49b3b5419c9aab93e98c"
+    "bps_sha256": "6e22b0186718028df851d4339ff8d14e2f6cbfce5a61d012aeb06adcad1ba890"
    },
    "hardware": "untested",
-   "version": "v0.7",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
-   "lite": false
+   "version": "v0.8",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   },
   {
    "disc": "SBWWS",
@@ -3781,6 +3781,7 @@
    "min_players": 2,
    "players_per_saturn": 1,
    "aether_ready": false,
+   "lite": false,
    "aether_compat": 1,
    "source": {
     "release": "Sega Worldwide Soccer 98 (Japan)",
@@ -3820,14 +3821,13 @@
     ]
    },
    "target": {
-    "track01_md5": "8a4ca7c69e874abc00dbd1d1e6071f75",
+    "track01_md5": "5b1997f5dc826c6c616b759bd677982f",
     "bps": "patches/SBWWS.bps",
-    "bps_sha256": "755a62db6383a47779b258658b8d470d4c63768b635589ed89d66302c7526498"
+    "bps_sha256": "1b0616b4bd01ddd9a9d7deeb79ba5470ca1e77737ebb64d853b5b324da41f0bd"
    },
    "hardware": "untested",
-   "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces.",
-   "lite": false
+   "version": "v0.7",
+   "changes": "The room is Aether's own: its room screen (seats, the wait line, Ready on Y) and its name screen, on every disc."
   }
  ]
 }
