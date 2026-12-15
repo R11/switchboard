@@ -212,6 +212,10 @@ static pb_t add(panel_t* p, int kind, uint32_t arg)
     r->kind = (uint8_t)kind;
     r->arg = arg;
     r->grey = 0;
+#ifdef SB_FRONT_AETHER
+    r->mark = r->dot = 0;
+    r->ping = SB_PING_NONE;
+#endif
     pb(&s, r->text, sizeof(r->text));
     return s;
 }
@@ -517,14 +521,39 @@ static const char* member_mark(const panel_t* p, const sb_member_t* m, char* buf
     return buf;
 }
 
+#ifdef SB_FRONT_AETHER
+static int room_playing(const panel_t* p);
+static int used_seats(const panel_t* p);
+
+/* the last row is m's: its mark's column (mark_at 0: none), its state dot and its ping */
+static void decor(panel_t* p, const sb_member_t* m, int mark_at, int out)
+{
+    panel_row_t* r = &p->row[p->n - 1];
+    const sb_peer_t* q = m->idx ? find_peer(p, m->idx) : 0;
+    r->mark = (uint8_t)mark_at;
+    r->ping = m->ping;
+    if (m->flags & SB_M_HOST) r->dot = PANEL_DOT_HOST;
+    else if (out || (m->flags & (SB_M_NO_GAME | SB_M_LOST))) r->dot = PANEL_DOT_OUT;
+    else if (room_playing(p) && m->seat < used_seats(p) && q && (q->where == SB_W_WITH_ME || q->where == SB_W_WITH_OTHER))
+        r->dot = PANEL_DOT_PLAYING;
+    else if ((m->flags & SB_M_LOADED) || (p->room.n_ready && m->ready && p->room.phase == SB_PH_IDLE))
+        r->dot = PANEL_DOT_READY;
+    else r->dot = PANEL_DOT_PLAIN;
+}
+#else
+#define decor(p, m, mark_at, out) ((void)(mark_at))
+#endif
+
 static void member_row(panel_t* p, int kind, uint32_t arg, const char* lead, const sb_member_t* m)
 {
     char mark[16];
+    int at = 0;
     pb_t s = add(p, kind, arg);
     ps(&s, lead);
     if (!m) { pc(&s, '-'); return; }
     ps(&s, mname(p, m));
-    if (member_mark(p, m, mark, sizeof(mark))[0]) { pto(&s, PANEL_ROW_W - (int)strlen(mark)); ps(&s, mark); }
+    if (member_mark(p, m, mark, sizeof(mark))[0]) { pto(&s, PANEL_ROW_W - (int)strlen(mark)); at = s.n; ps(&s, mark); }
+    decor(p, m, at, 0);
     if (m->flags & SB_M_NO_GAME) grey_last(p);
 }
 
@@ -536,7 +565,9 @@ static void sit_out_row(panel_t* p, uint32_t arg, const char* lead, const sb_mem
     ps(&s, lead);
     psn(&s, m ? mname(p, m) : "-", PANEL_ROW_W - 9 - s.n);
     pto(&s, PANEL_ROW_W - (int)strlen(why));
+    int at = s.n;
     ps(&s, why);
+    if (m) decor(p, m, at, 1);
     grey_last(p);
 }
 
@@ -1799,7 +1830,8 @@ static int room_select(panel_t* p, const panel_row_t* r)
 static int select_row(panel_t* p, const panel_row_t* r)
 {
     if (r->kind == R_CYES) {
-        panel_row_t c = { 0, 0, 0, "" };
+        panel_row_t c;
+        memset(&c, 0, sizeof(c));
         c.kind = p->cf_kind;
         c.arg = p->cf_arg;
         back(p);
@@ -2149,6 +2181,16 @@ void panel_draw(panel_t* p, const panel_draw_t* d)
             int room = (PANEL_WIN_W - 16) / 8 - (int)strlen(h) - 2, len = (int)strlen(ft);
             if (room > 0) d->text(d->user, right - 8 * (len < room ? len : room), fy, PANEL_GREY,
                                   len <= room ? ft : ft + len - room);
+        }
+#endif
+#ifdef SB_FRONT_AETHER
+        if (p->screen == PANEL_S_ROOM && my_room(p) && d->room) {
+            char who[PANEL_ROW_W + 1];
+            pb_t s;
+            pb(&s, who, sizeof(who));
+            ps(&s, host_name(p));
+            ps(&s, "'s room");
+            d->room(d->user, p->room.game ? panel_title(p, p->room.game) : "Online", who);
         }
 #endif
         d->list(d->user, PANEL_LIST_X, PANEL_LIST_Y, p->view, pin + n, selectable(p, p->sel) ? pin + p->sel - p->top : -1);

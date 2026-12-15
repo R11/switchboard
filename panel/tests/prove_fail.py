@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""prove_fail.py: each mutation of panel.c must make test_panel fail (run.sh with PANEL_SRC = the mutant)."""
+"""prove_fail.py: each mutation of panel.c must make test_panel fail (run.sh with PANEL_SRC = the mutant); a "card:"
+mutation, the SB_FRONT_AETHER build's aether/tests/run.sh."""
 import os, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -217,26 +218,35 @@ MUTANTS = [
     ("start only: the host leaves instead of cancelling", "i_host(p) ? SB_RO_END : SB_RO_LEAVE", "SB_RO_LEAVE"),
     ("start only: the return fires every frame", "    p->start_only = 0;\n    p->dirty = 1;\n    return PANEL_EV_RETURN;", "    p->dirty = 1;\n    return PANEL_EV_RETURN;"),
     ("start only: we wait for ourselves", "if (m->idx && m->seat != SB_SEAT_INVITED", "if (m->seat != SB_SEAT_INVITED"),
+    ("card: no room head", "if (p->screen == PANEL_S_ROOM && my_room(p) && d->room) {", "if (0 && d->room) {"),
+    ("card: the host has no dot", "    if (m->flags & SB_M_HOST) r->dot = PANEL_DOT_HOST;", "    if (0) r->dot = PANEL_DOT_HOST;"),
+    ("card: nobody is ready", "        r->dot = PANEL_DOT_READY;", "        r->dot = PANEL_DOT_PLAIN;"),
+    ("card: nobody plays", "        r->dot = PANEL_DOT_PLAYING;", "        r->dot = PANEL_DOT_PLAIN;"),
+    ("card: no ping", "    r->ping = m->ping;", "    (void)m->ping;"),
+    ("card: no mark column", "at = s.n; ps(&s, mark); }", "ps(&s, mark); }"),
+    ("card: a row keeps an old row's dot", "    r->mark = r->dot = 0;", "    r->mark = 0;"),
 ]
 
 
-def run(src):
+def run(src, card=False):
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "panel.c"
         f.write_text(src)
         env = dict(os.environ, PANEL_SRC=str(f), OUT=d)
-        return subprocess.run([str(HERE / "run.sh")], env=env, capture_output=True, text=True)
+        sh = HERE.parent.parent / "aether" / "tests" / "run.sh" if card else HERE / "run.sh"
+        return subprocess.run(["sh", str(sh)], env=env, capture_output=True, text=True)
 
 
 def main():
-    r = run(SRC)
-    if r.returncode:
-        sys.exit("the unmutated panel fails:\n" + r.stdout + r.stderr)
+    for card in (False, True):
+        r = run(SRC, card)
+        if r.returncode:
+            sys.exit("the unmutated panel fails:\n" + r.stdout + r.stderr)
     missed = 0
     for name, old, new in MUTANTS:
         if SRC.count(old) != 1:
             sys.exit("mutation '%s': %d matches" % (name, SRC.count(old)))
-        r = run(SRC.replace(old, new))
+        r = run(SRC.replace(old, new), name.startswith("card:"))
         last = (r.stdout.strip().splitlines() or ["(build failed)"])[-1]
         caught = r.returncode != 0 and "checks," in last      # a mutant that does not build proves nothing
         missed += not caught

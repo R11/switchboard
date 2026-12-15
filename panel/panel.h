@@ -44,7 +44,14 @@ typedef struct {
     uint8_t  kind, grey;
     uint32_t arg;
     char     text[PANEL_ROW_W + 1];
+#ifdef SB_FRONT_AETHER
+    uint8_t  mark, dot;       /* a member row: where its mark ("HOST", "READY") starts in text (0: none); PANEL_DOT_* */
+    uint16_t ping;            /* a member row's round trip, ms (SB_PING_NONE: unknown) */
+#endif
 } panel_row_t;
+
+/* (the switchboard image) a member row's state, as Aether's room colours it; PANEL_DOT_ROW: not a member row */
+enum { PANEL_DOT_ROW, PANEL_DOT_PLAIN, PANEL_DOT_HOST, PANEL_DOT_READY, PANEL_DOT_PLAYING, PANEL_DOT_OUT };
 
 /* (the switchboard image) A status card in place of a window (a program whose panel_draw_t has `card`): the busy and message
  * screens, and panel_start_only's wait line. Any field may be NULL. The program lays it out (fits, wraps, centres). */
@@ -68,6 +75,7 @@ typedef struct {
     void (*end)(void* u);
 #ifdef SB_FRONT_AETHER
     void (*card)(void* u, const panel_card_t* c);              /* NULL: the busy and message screens are windows */
+    void (*room)(void* u, const char* game, const char* line); /* our room's head, before its list; NULL: none */
 #endif
 } panel_draw_t;
 
