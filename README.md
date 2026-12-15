@@ -1,3 +1,11 @@
+# switchboard has moved
+
+This repository is archived. Switchboard, the game patches and the helper now live in **[likeagfeld/Aether](https://github.com/likeagfeld/Aether)** under `online/` (imported at 74e937f with history and every game's NOTES.md).
+
+Open issues, design notes and parked experiment branches stay here for reference.
+
+---
+
 # switchboard
 
 Online play for the Sega Saturn: a lobby, rooms and a game list that every online disc shares. A player calls in
