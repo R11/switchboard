@@ -34,6 +34,11 @@ class Committed(unittest.TestCase):
         feed = mk.load_feed(os.path.join(REPO, "aether", "games.json"))["games"]
         self.assertEqual({e["disc"] for e in feed if e["aether_ready"] is not False}, set(mk.AETHER_READY))
 
+    def test_only_the_lite_list_is_lite(self):
+        feed = mk.load_feed(os.path.join(REPO, "aether", "games.json"))["games"]
+        self.assertEqual({e["disc"] for e in feed if e.get("lite") is True}, set(mk.AETHER_LITE))
+        self.assertTrue(all(isinstance(e.get("lite"), bool) for e in feed))
+
 
 IP = b"SEGA SEGASATURN ".ljust(0x20) + b"T-99999G  ".ljust(0x20) + b"JU".ljust(16)
 
@@ -83,8 +88,8 @@ class Discs(unittest.TestCase):
                        feed=self.feed, patches=self.patches, compat=1, ready_set={"SBGAME"},
                        display_name=kw.pop("display_name", "Game (Aether)"), **kw)
 
-    def check(self, compat=1, ready_set=frozenset({"SBGAME"})):
-        return mk.check(self.feed, self.patches, self.games, compat, ready_set)
+    def check(self, compat=1, ready_set=frozenset({"SBGAME"}), lite_set=frozenset()):
+        return mk.check(self.feed, self.patches, self.games, compat, ready_set, lite_set=lite_set)
 
 
 class Make(Discs):
@@ -236,6 +241,13 @@ class Make(Discs):
         self.assertEqual(self.check(), ["SBGAME: aether_ready False, but it is in AETHER_READY"])
         mk.set_ready(self.feed, {"SBGAME"})
         self.assertEqual(self.check(), [])
+
+    def test_a_lite_flag_off_the_lite_list_fails_check(self):
+        self.make()
+        self.assertEqual(self.check(lite_set=frozenset({"SBGAME"})), ["SBGAME: lite False, but it is in AETHER_LITE"])
+        mk.set_ready(self.feed, {"SBGAME"}, lite_set={"SBGAME"})
+        self.assertEqual(self.check(lite_set=frozenset({"SBGAME"})), [])
+        self.assertEqual(self.check(), ["SBGAME: lite True, but it is not in AETHER_LITE"])
 
     def test_source_fields_come_from_the_entry_s_own_retail_disc(self):
         self.make()

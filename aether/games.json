@@ -175,7 +175,8 @@
    },
    "hardware": "untested",
    "version": "v0.12",
-   "changes": "Plays from a burned CD-R or any other drive: the disc shows its own rooms in Aether's own room screen (seats, the wait line and watchers, Aether's choices, Ready on Y) and Aether's name screen, and leaving a game reboots it into the same room."
+   "changes": "Plays from a burned CD-R or any other drive: the disc shows its own rooms in Aether's own room screen (seats, the wait line and watchers, Aether's choices, Ready on Y) and Aether's name screen, and leaving a game reboots it into the same room.",
+   "lite": true
   },
   {
    "disc": "SBCHO",
@@ -311,7 +312,8 @@
    },
    "hardware": "untested",
    "version": "v0.3",
-   "changes": "Movies step in lockstep: either player skips on every console, and Start works on the screen after the prologue, so two-player play reaches stage 1. A+B+C+Start leaves from any scene."
+   "changes": "Movies step in lockstep: either player skips on every console, and Start works on the screen after the prologue, so two-player play reaches stage 1. A+B+C+Start leaves from any scene.",
+   "lite": false
   },
   {
    "disc": "SBCOTTON",
@@ -347,7 +349,8 @@
    },
    "hardware": "untested",
    "version": "v0.3",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBDAY",
@@ -538,7 +541,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBDDP",
@@ -629,7 +633,8 @@
    },
    "hardware": "untested",
    "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBDEC",
@@ -710,7 +715,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBDHL",
@@ -951,7 +957,8 @@
    },
    "hardware": "untested",
    "version": "v0.7",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBFPS",
@@ -987,7 +994,8 @@
    },
    "hardware": "untested",
    "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBFV",
@@ -1098,7 +1106,8 @@
    },
    "hardware": "untested",
    "version": "v0.5",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBGAREG",
@@ -1289,7 +1298,8 @@
    },
    "hardware": "untested",
    "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBGFORCE",
@@ -1325,7 +1335,8 @@
    },
    "hardware": "untested",
    "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBGH",
@@ -1471,7 +1482,8 @@
    },
    "hardware": "untested",
    "version": "v0.7",
-   "changes": "Movies step in lockstep: either player's Start skips the intro and attract movies on every console. A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "Movies step in lockstep: either player's Start skips the intro and attract movies on every console. A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBKER4",
@@ -1877,7 +1889,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBMEGA",
@@ -2113,7 +2126,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBOASIS",
@@ -2149,7 +2163,8 @@
    },
    "hardware": "untested",
    "version": "v0.5",
-   "changes": "The opening movie plays online and either player's Start skips it on every console. A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "The opening movie plays online and either player's Start skips it on every console. A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBPB3",
@@ -2255,7 +2270,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBPUYO",
@@ -2291,7 +2307,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBRALJ",
@@ -2402,7 +2419,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBRSG",
@@ -2523,7 +2541,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "The attract opening and the ending play online, in step on every console; either player's Start skips them."
+   "changes": "The attract opening and the ending play online, in step on every console; either player's Start skips them.",
+   "lite": false
   },
   {
    "disc": "SBSFA",
@@ -2799,7 +2818,8 @@
    },
    "hardware": "untested",
    "version": "v0.3",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBTANK",
@@ -2940,7 +2960,8 @@
    },
    "hardware": "untested",
    "version": "v0.7",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBTDD3",
@@ -3011,7 +3032,8 @@
    },
    "hardware": "untested",
    "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBTUSK",
@@ -3047,7 +3069,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBVF2",
@@ -3243,7 +3266,8 @@
    },
    "hardware": "untested",
    "version": "v0.4",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBVFR",
@@ -3364,7 +3388,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBVON",
@@ -3525,7 +3550,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBWC2",
@@ -3561,7 +3587,8 @@
    },
    "hardware": "untested",
    "version": "v0.3",
-   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces."
+   "changes": "A lost call with no Aether return stops the console on orange (no repeated reset); shared saves load in bigger pieces.",
+   "lite": false
   },
   {
    "disc": "SBWH4",
@@ -3742,7 +3769,8 @@
    },
    "hardware": "untested",
    "version": "v0.7",
-   "changes": "A+B+C+Start held leaves to Aether at once, from any scene."
+   "changes": "A+B+C+Start held leaves to Aether at once, from any scene.",
+   "lite": false
   },
   {
    "disc": "SBWWS",
@@ -3798,7 +3826,8 @@
    },
    "hardware": "untested",
    "version": "v0.6",
-   "changes": "Shared saves load in bigger pieces."
+   "changes": "Shared saves load in bigger pieces.",
+   "lite": false
   }
  ]
 }
