@@ -169,12 +169,12 @@
     ]
    },
    "target": {
-    "track01_md5": "2ec34a3712af637fc8a98099ccb444de",
+    "track01_md5": "6d9178422f2df52b936d660c77492724",
     "bps": "patches/SBBOMB.bps",
-    "bps_sha256": "4deda0cd3ae972a408adb2bf056fce1293fb75ed11e8cc052600f040557a017b"
+    "bps_sha256": "f53a3f3a0ca1eb8a0d04a0cead29819ee0a9763f939b817722e314b7908221ed"
    },
    "hardware": "untested",
-   "version": "v0.10",
+   "version": "v0.11",
    "changes": "Plays from a burned CD-R or any other drive: the disc shows its own rooms, Ready and the room drawn as Aether's, and leaving a game reboots it into the same room."
   },
   {
