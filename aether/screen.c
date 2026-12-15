@@ -6,7 +6,7 @@
  * step and a three-dot pulse, in the menu's anti-aliased Noto type (aether_mark.c, mkmark.py): every glyph a 4 bpp
  * VDP1 sprite through a lookup table that runs from the colour under it to the ink. Every line is measured and fitted
  * to the card (shortened with an ellipsis, a message wrapped), centred, inside the TV's safe area. The lists (the
- * lobby, a room) keep R11's 8x8 window, moved inside the safe area.
+ * lobby) keep R11's 8x8 window, moved inside the safe area; our room is drawn in the menu's type (end_room).
  *
  * Fades and the pulse need a call every field: main.c calls screen_vblank() from its frame clock once screen_live()
  * said so; without it the card is drawn at full brightness and stands still. screen_off() leaves both frame buffers
@@ -43,6 +43,11 @@
 #define C_ACC   0x409CFFu
 #define C_PANEL 0x080C1Au
 #define C_DIM   0x8C98AFu
+#define C_LIT   0xC9D3EAu
+#define C_GRN   0x45D483u                           /* the room's state dots and ping bars (Aether's ondraw.c) */
+#define C_AMB   0xF5B942u
+#define C_RED   0xFF7A6Bu
+#define C_GOLD  0xF5C542u
 #define PANEL_A 140u                                /* /256: the theme's 55 % */
 
 /* VDP2 VRAM: the back screen's line colours (ST-058-R2 7.x, BKCLMD per line), above everything ui.c uses. */
@@ -74,6 +79,8 @@ static int s_nrows, s_list_x, s_list_y, s_cursor;
 static panel_card_t s_card;
 static char s_card_buf[4][104];
 static int s_has_card;
+static char s_room_game[40], s_room_line[PANEL_ROW_W + 1];
+static int s_is_room;
 
 /* The iapetus font8x8 glyph 0x10: the Satiator menu's list cursor. */
 static const uint8_t k_cursor_bits[8] = { 0x80, 0xE0, 0xF8, 0xFE, 0xF8, 0xE0, 0x80, 0x00 };
@@ -305,6 +312,18 @@ static uint32_t lut_ramp(uint32_t bg, uint32_t ink)
     return lut_put(t);
 }
 
+static struct { uint32_t bg, ink, lut; } s_lc[24];
+static int s_nlc;
+
+static uint32_t lut_for(uint32_t bg, uint32_t ink)
+{
+    for (int i = 0; i < s_nlc; i++)
+        if (s_lc[i].bg == bg && s_lc[i].ink == ink) return s_lc[i].lut;
+    uint32_t l = lut_ramp(bg, ink);
+    if (s_nlc < (int)(sizeof(s_lc) / sizeof(s_lc[0]))) { s_lc[s_nlc].bg = bg; s_lc[s_nlc].ink = ink; s_lc[s_nlc++].lut = l; }
+    return l;
+}
+
 static int glyph(unsigned char ch) { return ch >= 0x20 && ch <= 0x80 ? ch - 0x20 : 0; }
 
 static int text_w(int f, const char* s)
@@ -533,6 +552,16 @@ static void d_begin(void* u)
     s_ntext = s_nrows = 0;
     s_cursor = -1;
     s_has_card = 0;
+    s_is_room = 0;
+}
+
+static void d_room(void* u, const char* game, const char* line)
+{
+    (void)u;
+    pretty(game ? game : "", s_room_game, sizeof(s_room_game));
+    strncpy(s_room_line, line ? line : "", sizeof(s_room_line) - 1);
+    s_room_line[sizeof(s_room_line) - 1] = '\0';
+    s_is_room = 1;
 }
 
 static void d_window(void* u, int x, int y, int w, int h)
@@ -635,11 +664,102 @@ static void end_list(void)
     saturn_vdp1_end_frame();
 }
 
+/* Our room as Aether's room screen draws it: the game and whose room on the title bar, every row in the menu's type,
+ * the cursor row on an accent bar, and a member row's mark, state dot (host gold, ready green, playing amber, out dim)
+ * and signal bars with its ping in the right-hand columns. */
+#define PING_W 24
+static void ping_col(int x1, int y, uint16_t ms, uint32_t bg)
+{
+    int known = ms && ms != SB_PING_NONE, n = ms <= 50 ? 3 : ms <= 120 ? 2 : 1, xb = x1 - PING_W + 2, yb = y + 7;
+    uint32_t k = n == 3 ? C_GRN : n == 2 ? C_AMB : C_RED;
+    char t[6];
+    int len = 0;
+    for (int i = 0; i < 3; i++)
+        cmd_rect(xb + 3 * i, yb - 2 - 2 * i, 2, 3 + 2 * i, c555(known && i < n ? k : mixc(bg, C_DIM, 70)));
+    if (known) {
+        char d[6];
+        int m = 0;
+        unsigned v = ms > 9999u ? 9999u : ms;
+        do d[m++] = (char)('0' + v % 10u); while ((v /= 10u) && m < 5);
+        while (m) t[len++] = d[--m];
+    } else {
+        t[len++] = '-';
+        t[len++] = '-';
+    }
+    t[len] = '\0';
+    text_at(F_SMALL, x1 - text_w(F_SMALL, t), yb, t, lut_for(bg, C_DIM));
+}
+
+static void end_room(void)
+{
+    const uint32_t fill = card_at(s_box.y + s_box.h / 2), bar = 0x1C3C8Cu, sel = mixc(fill, C_ACC, 120);
+    const int x = s_box.x, y = s_box.y, w = s_box.w, h = s_box.h, right = x + w - 8;
+    char b[104];
+    uint32_t n = 0;
+    while (!(VDP1_EDSR & 2u) && ++n < 400000u) {}       /* the field's draw ends before the list is rewritten */
+    s_on = 0;
+    s_blank = 0;
+    s_dot_y = 0;
+    if (s_live) { s_fade = 256u; s_fade_dir = 0; }
+    offset(256);
+    saturn_vdp1_hw_write_header((volatile uint16_t*)VDP1_VRAM, 320, 224);
+    s_slot = SATURN_VDP1_HW_OWNED_FIRST_SLOT;
+    s_luts = 0;
+    s_nlc = 0;
+    cmd_rect(x, y, w, h, c555(fill));
+    cmd_rect(x, y, w, 1, c555(C_ACC));
+    cmd_rect(x, y + h - 1, w, 1, c555(bar));
+    cmd_rect(x, y, 1, h, c555(bar));
+    cmd_rect(x + w - 1, y, 1, h, c555(bar));
+    cmd_rect(x + 2, y + 2, w - 4, 15, c555(bar));
+    cmd_rect(x + 2, y + 17, w - 4, 1, c555(C_HI));
+    int lw = text_w(F_SMALL, s_room_line);
+    text_at(F_SMALL, right - lw, y + 13, s_room_line, lut_for(bar, C_HI));
+    text_at(F_BODY, x + 6, y + 14, fit(F_BODY, s_room_game, right - lw - 10 - (x + 6), b), lut_for(bar, C_TXT));
+    for (int i = 0; i < s_ntext; i++) {                 /* the hints and the footer; the caption gives way to the game */
+        if (s_text[i].y == y + 4) continue;
+        uint32_t ink = s_text[i].colour == c555(C_DIM) ? C_DIM : C_LIT;
+        text_at(F_SMALL, s_text[i].x, s_text[i].y + 7, s_text[i].s, lut_for(fill, ink));
+    }
+    for (int r = 0; r < s_nrows; r++) {
+        const panel_row_t* row = &s_rows[r];
+        int ry = s_list_y + PANEL_LIST_PITCH * r, base = ry + 7, tx = right;
+        uint32_t bg = fill, ink = row->grey ? C_DIM : C_LIT;
+        if (r == s_cursor) {
+            bg = sel;
+            ink = C_TXT;
+            cmd_rect(s_list_x - 8, ry - 1, right + 2 - (s_list_x - 8), PANEL_LIST_PITCH + 1, c555(sel));
+        }
+        if (row->dot) {
+            static const uint32_t k_dot[] = { 0, 0, C_GOLD, C_GRN, C_AMB, C_DIM };
+            ping_col(right, ry, row->ping, bg);
+            tx = right - PING_W - 4;
+            if (row->dot != PANEL_DOT_PLAIN) cmd_rect(tx - 4, ry + 2, 4, 4, c555(k_dot[row->dot]));
+            tx -= 8;
+        }
+        int cut = row->mark && row->mark < (int)sizeof(row->text) ? row->mark : (int)strlen(row->text);
+        if (row->mark) {
+            const char* m = row->text + row->mark;
+            int mw = text_w(F_SMALL, m);
+            text_at(F_SMALL, tx - mw, base, m, lut_for(bg, row->dot == PANEL_DOT_READY ? C_GRN : C_HI));
+            tx -= mw + 6;
+        }
+        char left[PANEL_ROW_W + 1];
+        memcpy(left, row->text, (size_t)cut);
+        while (cut > 0 && left[cut - 1] == ' ') cut--;
+        left[cut] = '\0';
+        text_at(F_SMALL, s_list_x, base, fit(F_SMALL, left, tx - s_list_x, b), lut_for(bg, ink));
+    }
+    saturn_vdp1_hw_write_end((volatile uint16_t*)VDP1_VRAM, s_slot);
+    s_on = 1;
+}
+
 static void d_end(void* u)
 {
     (void)u;
     if (s_has_card) end_card();
+    else if (s_is_room) end_room();
     else end_list();
 }
 
-const panel_draw_t screen_ops = { 0, d_begin, d_window, d_text, d_list, d_end, d_card };
+const panel_draw_t screen_ops = { 0, d_begin, d_window, d_text, d_list, d_end, d_card, d_room };

@@ -463,11 +463,16 @@ class TransportSlot(unittest.TestCase):
 
 class Sysres(unittest.TestCase):
     """ls_sysres (sysres_host.c): with Aether's guard installed (0x0600026C = 0x060003C0) HIRQ DCHG is cleared and the
-    console jumps to the guard; otherwise, or with LS_NO_GUARD, the console stops on a solid colour (no SYSRES)."""
+    console jumps to the guard; with no guard but the switchboard's Lite mark at the guard's home (#20) it calls the
+    switchboard's SYSRES stub after the mark, so the disc boots again; otherwise, with LS_NO_GUARD, or when the stub
+    returns (the reset did not take), the console stops on a solid colour."""
 
     SYSRES = ["w32 25f800ac 0003ffff", "w16 25e7fffe 021f", "w16 25f80020 0000", "w32 25f800f0 00000000",
               "w32 25f800f4 00000000", "w16 25f800ec 0000", "halt"]
     GUARD = ["r32 0600026c", "w16 25890008 ffdf", "jmp 060003c0"]
+    LOOK = ["r32 060003c0"]                          # no Lite mark
+    LITE = ["r32 060003c0"]
+    REBOOT = ["jsr 060003c8"]                        # the switchboard's SYSRES stub; back here if it did not take
 
     @classmethod
     def setUpClass(cls):
@@ -503,7 +508,17 @@ class Sysres(unittest.TestCase):
 
     def test_no_guard_stops_on_a_colour(self):
         for word in (0x00001A40, 0, 0x060003C4, 0x060003BF, 0xFFFFFFFF):     # a BIOS SYS_EXECDMP, nothing, near misses
-            self.assertEqual(self.lines(word), ["mask", "r32 0600026c"] + self.SYSRES, hex(word))
+            self.assertEqual(self.lines(word), ["mask", "r32 0600026c"] + self.LOOK + self.SYSRES, hex(word))
+
+    def test_lite_no_guard_resets_once_and_stops_only_if_the_reset_did_not_take(self):
+        self.assertEqual(self.lines(0, "", "lite"), ["mask", "r32 0600026c"] + self.LITE + self.REBOOT + self.SYSRES)
+
+    def test_another_word_at_the_guards_home_is_no_mark(self):
+        self.assertEqual(self.lines(0, "", "lite-bad"), ["mask", "r32 0600026c"] + self.LITE + self.SYSRES)
+
+    def test_lite_never_overrides_the_guard_or_ls_no_guard(self):
+        self.assertEqual(self.lines(0x060003C0, "", "lite"), ["mask"] + self.GUARD)
+        self.assertEqual(self.lines(0, "-DLS_NO_GUARD", "lite"), ["mask"] + self.SYSRES)
 
     def test_ls_no_guard_never_looks_and_stops(self):
         self.assertEqual(self.lines(0x060003C0, "-DLS_NO_GUARD"), ["mask"] + self.SYSRES)
@@ -515,7 +530,7 @@ class Sysres(unittest.TestCase):
                  (0x00001A40, "sealed", "00001A40 (NOT the guard)", "FFFFFFA5 (sealed)", self.SYSRES))
         for word, home, g, s, rest in cases:
             line, after = self.diag(word, home)
-            self.assertEqual(after, ["r32 0600026c"] + rest if rest is self.SYSRES else rest, (word, home))
+            self.assertEqual(after, ["r32 0600026c"] + self.LOOK + rest if rest is self.SYSRES else rest, (word, home))
             self.assertEqual(sb.IgrDiag().feed(line), ["IGR diag: leave execdmp=%s stub sum=%s first=00004F22 last=%08X"
                                                        % (g, s, last)], (word, home))
             self.assertFalse(set(line) & {0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0x7D, 0x2B}, line)

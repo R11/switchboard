@@ -3,7 +3,7 @@
  * in an interrupt), LS_KEEPALIVE (LS_KEEPALIVE_INFO LS_STALL: the helper then allows a load's masked VBL a while),
  * LS_EARLY_WAIT (it may wait in its pad read, before the step), LS_RX_ATTR,
  * LS_IO_INLINE, LS_SENDS_SYNC (S.local may be LS_PAD_SYNC), LS_DROP_RESETS (a call lost in a wait resets the console),
- * LS_NO_GUARD (no return to Aether: ls_sysres stops the console),
+ * LS_NO_GUARD (no return to Aether and no Lite reboot: ls_sysres stops the console),
  * LS_PARTS (it defines ls_part(p) too: the check word's parts 1-3, helper LS_PARTS), LS_FREEZE (its interrupt work
  * asks ls_waiting(); ls_hold() holds a step unmasked), LS_READ2 (its mid-field interrupt calls ls_read2(): the FIFO is
  * read twice a field, and the helper's window shortens), and under HARNESS LS_MB (LS_PADLOG); then ls_hash(), whose low
@@ -212,6 +212,7 @@ LS_FN void ls_unmask_irq(unsigned long sr)
 #define LS_R32(a) (*(volatile unsigned long *)(a))
 #define LS_W16(a, v) (*(volatile unsigned short *)(a) = (v))
 #define LS_W32(a, v) (*(volatile unsigned long *)(a) = (v))
+#define LS_JSR(a) ((void (*)(void))(a))()
 #define LS_JMP(a) do { __asm__ volatile("jmp @%0\n\tnop" : : "r"(a)); __builtin_unreachable(); } while (0)
 #endif
 
@@ -250,8 +251,10 @@ LS_FN void __attribute__((noinline)) ls_igr_diag(void)
 #define LS_HALT() for (;;)
 #endif
 #define LS_STOP_COLOUR 0x021F       /* orange: no colour Aether's return shows */
+#define LS_LITE_MARK 0x4C495445UL   /* "LITE" (then its complement), then the switchboard's SYSRES stub (igrkeep.c, #20) */
 /* RESET from the helper, a leave or a lost call: back to Aether through its guard, keeping the call (its stub takes a
- * set HIRQ DCHG for a lid exit, so clear it first); with no guard, the console stops on a solid colour. Never returns. */
+ * set HIRQ DCHG for a lid exit, so clear it first); with no guard, the Lite mark's stub reboots the disc; else, or
+ * if that did not take, the console stops on a solid colour. Never returns. */
 LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
 {
     unsigned long g = LS_IGR_GUARD;
@@ -266,6 +269,8 @@ LS_FN void __attribute__((noinline, noreturn)) ls_sysres(void)
         LS_W16(0x25890008, (unsigned short)~0x0020);
         LS_JMP(g);
     }
+    if (LS_R32(g) == LS_LITE_MARK)         /* the mark's second word is not read: hooks with no room (Oasis) */
+        LS_JSR(g + 8);
 #endif
     LS_W32(0x25F800AC, 0x0003FFFF);         /* back screen: one colour, the last word of VDP2 VRAM */
     LS_W16(0x25E7FFFE, LS_STOP_COLOUR);

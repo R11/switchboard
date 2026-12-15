@@ -69,6 +69,12 @@ MUTATIONS = [
     ("igr diag: never sent", "#ifdef LS_IGR_DIAG\n    ls_igr_diag();\n#endif\n", ""),
     ("igr diag: the stub one long short", "    for (i = 0; i < 0x152; i++)", "    for (i = 1; i < 0x152; i++)"),
     ("igr diag: the wrong word", "    v[0] = (unsigned int)LS_R32(LS_IGR_EXECDMP);", "    v[0] = (unsigned int)LS_R32(LS_IGR_GUARD);"),
+    ("lite: the mark never acted on", "        LS_JSR(g + 8);\n#endif", "        ;\n#endif"),
+    ("lite: the mark not checked", "    if (LS_R32(g) == LS_LITE_MARK) ", "    if (1) "),
+    ("lite: before the guard", "    if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {",
+     "    if (LS_R32(g) == LS_LITE_MARK)\n        LS_JSR(g + 8);\n    if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {"),
+    ("lite: the mark called, not the stub", "        LS_JSR(g + 8);", "        LS_JSR(g);"),
+    ("lite: no colour stop when the reset did not take", "        LS_JSR(g + 8);\n#endif", "        LS_HALT();\n#endif"),
 ]
 
 SAVE_MUTATIONS = [

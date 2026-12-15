@@ -902,6 +902,11 @@ MUTATIONS = [
     (PY, "room rules: held up: the seats' silence counted over it", '                self.relay.heard = [max(t, now) for t in self.relay.heard]\n', '                pass\n'),
     (SBC, "sbc rules: the line not read", "            for (int i = 0; i < n_places; i++) places[i] = r[at + 1 + i];", "            (void)0;"),
     (SBC, "sbc rules: STATE pings not read", "? (uint16_t)(p[at + 1 + 2 * i] << 8 | p[at + 2 + 2 * i]) : SB_PING_NONE;", "? SB_PING_NONE : SB_PING_NONE;"),
+    (SBC, "sbc rules: Ready not read", "for (int i = 0; i < n_ready; i++) ready[i] = (uint8_t)((mask >> i) & 1u);",
+     "for (int i = 0; i < n_ready; i++) ready[i] = 0;"),
+    (SBC, "sbc rules: Ready row 0 the highest bit", "ready[i] = (uint8_t)((mask >> i) & 1u);",
+     "ready[i] = (uint8_t)((mask >> (15 - i)) & 1u);"),
+    (SBC, "sbc rules: Ready count never said", "        if (start == 0) out->n_ready = (uint8_t)n_ready;\n", ""),
     (SBC, "sbc rules: ROOM pings not read", "for (int i = 0; i < n_pings; i++) pings[i] = (uint16_t)(r[at + 1 + 2 * i] << 8 | r[at + 2 + 2 * i]);", "for (int i = 0; i < n_pings; i++) pings[i] = 0;"),
     (SBC, "sbc step: a resend gets a new seq", "        seq = s_pend_seq;", "        seq = ++s_seq;"),
     (SBC, "sbc step: every try in one call", "        if (sbc_step && tries && n <= PEND_MAX) {", "        if (0) {"),
@@ -1049,9 +1054,21 @@ MUTATIONS = [
     (IGRKEEP, "igrkeep: diag launch reads the wrong cell", "{ REG32(IGR_CELL), ", "{ IGR_FLD, "),
     (IGRKEEP, "igrkeep: diag launch line cut", "    for (i = 0; i < n; i++) {\n        for (t = 200000;",
      "    for (i = 1; i < n; i++) {\n        for (t = 200000;"),
+    (IGRKEEP, "igrkeep: lite marks over the guard", "    if (REG32(IGR_EXECDMP_CELL) == IGR_GUARD_ADDR) return 0;\n", ""),
+    (IGRKEEP, "igrkeep: lite mark's complement missing", "    W32(IGR_GUARD_ADDR + 4u, ~IGR_LITE_MARK);\n", ""),
+    (IGRKEEP, "igrkeep: lite mark never written", "    W32(IGR_GUARD_ADDR, IGR_LITE_MARK);\n", ""),
+    (IGRKEEP, "igrkeep: lite stub never copied", "for (i = 0; i < IGR_LITE_STUB_LONGS; i++) W32(", "for (i = 0; i < 0; i++) W32("),
+    (IGRKEEP, "igrkeep: lite stub one long short", "i < IGR_LITE_STUB_LONGS; i++) W32(", "i + 1 < IGR_LITE_STUB_LONGS; i++) W32("),
+    (IGRKEEP, "igrkeep: lite stub over the mark", "W32(IGR_GUARD_ADDR + 8u + 4u * i,", "W32(IGR_GUARD_ADDR + 4u * i,"),
     (PY, "igrkeep: helper diag check not checked", "    if sum(head) & 0xFF != int(m.group(3), 16):\n        return None\n", ""),
     (PY, "igrkeep: helper diag guard never named", '"guard" if w == IGR_GUARD else', '"guard" if False else'),
     (PY, "igr server: reports never read", "        for line in c.setdefault(\"igr\", IgrDiag()).feed(data):\n            log.info(\"call %d: %s\", c[\"n\"], line)\n", ""),
+    (PY, "lite: a returning seat held only GONE_LEAVE_S",
+     "(LOAD_HOLD_S if self.loading or self.returning or self.held_away()\n", "(GONE_LEAVE_S if self.loading or self.returning or self.held_away()\n"),
+    (PY, "lite: a switchboard with no menu sent back to one",
+     "            if L and L.returning and self.game and caps & CAP_MENU_RETURN and not self.return_sent and \\\n"
+     "                    (self.sat_menu or caps & CAP_LOADS_DISCS):\n",
+     "            if L and L.returning and self.game and not self.return_sent:\n"),
     (SATRET, "satret: the wrong cell", "#define IGR_EXECDMP REG32(0x0600026Cu)", "#define IGR_EXECDMP REG32(0x06000270u)"),
 ]
 
@@ -1112,6 +1129,8 @@ def main():
                 mods = ["test_igrkeep"]
             elif what.startswith("satret:"):
                 mods = ["test_satret"]
+            elif what.startswith("lite:"):
+                mods = ["test_lite"]
             elif what.startswith("leave:"):
                 mods = ["test_leave"]
             elif what.startswith("notes:"):

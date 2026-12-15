@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""prove_fail.py: each mutation of panel.c must make test_panel fail (run.sh with PANEL_SRC = the mutant)."""
+"""prove_fail.py: each mutation of panel.c must make test_panel fail (run.sh with PANEL_SRC = the mutant); a "card:"
+mutation, the SB_FRONT_AETHER build's aether/tests/run.sh."""
 import os, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -7,6 +8,18 @@ HERE = Path(__file__).resolve().parent
 SRC = (HERE.parent / "panel.c").read_text()
 
 MUTANTS = [
+    ("lite: every game's rooms listed", 'return !lite(p) || e->game == p->host->only_game', 'return 1 || e->game == p->host->only_game'),
+    ('lite: the Games row stays', "    if (lite(p)) return;                        /* the game is this disc's */", '    if (0) return;'),
+    ('lite: Create sets no game', ' && (!lite(p) || room_do(p, SB_RO_GAME, 0, p->host->only_game) >= 0)', ''),
+    ('lite: the host picks another game', 's = add(p, host && !lite(p) ? R_RGAME : R_INFO, 0);', 's = add(p, host ? R_RGAME : R_INFO, 0);'),
+    ('lite: the old join rows', '    if (lite(p)) {\n        lite_join_rows(p, e);', '    if (0) {\n        lite_join_rows(p, e);'),
+    ('lite: Play never waits in line', '            if (line_up) (void)room_do(p, SB_RO_WAIT, 0, 0);', '            (void)line_up;'),
+    ('lite: Play on a free room waits too', '((e->flags & SB_RF_PLAYING) || e->taken >= e->seats);', '1;'),
+    ('lite: Ready says the opposite', 'r->arg ? SB_RO_UNREADY : SB_RO_READY', 'r->arg ? SB_RO_READY : SB_RO_UNREADY'),
+    ('lite: no Ready row', '        line(p, R_READY, me->ready, me->ready ? "Not ready" : "Ready");', '        (void)me;'),
+    ('lite: nobody reads ready', ' && m->ready && p->room.phase == SB_PH_IDLE) ps(&s, "READY");', ' && 0) ps(&s, "READY");'),
+    ('lite: returning not said', 'lite(p) && q && q->where == SB_W_RETURNING', '0 && q'),
+    ('lite: the reset hint', 'return "To come back: A+B+C+Start";', 'return "To come back: press Reset";'),
     ("a returning player reads Joining", '    case SB_W_RETURNING:  ps(s, "Returning"); break;\n', ""),
     ("greyed rows are not greyed", "if (p->n) p->row[p->n - 1].grey = 1;", "(void)p;"),
     ("the reasons are swapped", 'if (fl & SB_GAME_HERE) return "they don\'t have it";',
@@ -29,7 +42,7 @@ MUTANTS = [
     ("a page up lands on a heading", "sel - PANEL_LIST_ROWS, 1)) >= 0) sel = s;", "sel - PANEL_LIST_ROWS, -1)) >= 0) sel = s;"),
     ("the status line scrolls away above the first stop", "p->sel < rows - SCROLL_OFF) p->top = 0;",
      "p->sel < 0) p->top = 0;"),
-    ("rooms: a member's Game row is a stop", "s = add(p, host ? R_RGAME : R_INFO, 0);", "s = add(p, R_RGAME, 0);"),
+    ("rooms: a member's Game row is a stop", "s = add(p, host && !lite(p) ? R_RGAME : R_INFO, 0);", "s = add(p, R_RGAME, 0);"),
     ("rooms: a member stops on watchers", "member_row(p, host ? R_MEMBER : R_INFO,", "member_row(p, R_MEMBER,"),
     ("rooms: a lone host can start", "line(p, alone || !r->game ? R_INFO : R_START, 0,", "line(p, !r->game ? R_INFO : R_START, 0,"),
     ("Back to lobby shown without the helper's lobby disc", "(sbc_helper_caps & SB_CAP_LOBBY_DISC)) line(p, R_LOBBY",
@@ -47,7 +60,7 @@ MUTANTS = [
     ("rooms: no missing-game warning", "if (got > 0) {\n            pnum", "if (0) {\n            pnum"),
     ("rooms: a room start is not loaded", "(partner(p) || my_room(p)) && p->st.want", "partner(p) && p->st.want"),
     ("rooms: a move seats the host", "SB_SEAT_NONE, p->sel_member);", "SB_SEAT_NONE, 0);"),
-    ("rooms: a non-host's game row is not greyed", "    if (!host) grey_last(p);\n    line(p, host ? R_RPRIV",
+    ("rooms: a non-host's game row is not greyed", "    if (!host || lite(p)) grey_last(p);\n    line(p, host ? R_RPRIV",
      "    line(p, host ? R_RPRIV"),
     ("start: no status while it starts", "    if (starting(p)) start_rows(p, host);", "    if (0) start_rows(p, host);"),
     ("start: Start offered again while it starts", "        if (starting(p)) start_choices(p);", "        if (starting(p)) { start_choices(p); line(p, R_START, 0, \"Start the game\"); }"),
@@ -137,7 +150,7 @@ MUTANTS = [
     ("prompts: our own room is someone's", '                if (i_host(p)) ps(&s, "your room");', '                if (0) ps(&s, "your room");'),
     ("prompts: the invite list does not say where", "        else player_where(p, &s, q);", "        else if (0) player_where(p, &s, q);"),
     ("prompts: no wait for the players still in it", '    if (n) ps(&s, " to come back");', "    (void)0;"),
-    ("prompts: no reset hint while it loads", '            d->text(d->user, 52, 112, PANEL_INK, back_text());', "            (void)0;"),
+    ("prompts: no reset hint while it loads", '            d->text(d->user, 52, 112, PANEL_INK, back_text(p));', "            (void)0;"),
     ("polish: no end for the host", '        else if (playing) line(p, R_END, 0, "End the game for everyone");', "        else if (playing) (void)0;"),
     ("polish: no remove", '    if (m->idx != 0) line(p, R_KICK, m->idx, "Remove from the room");', ""),
     ("polish: no owner offer", "            owner_offer(p);\n", "            if (0) owner_offer(p);\n"),
@@ -174,7 +187,7 @@ MUTANTS = [
     ("link test: a room's game", "        if (!(p->games.game[i].flags & SB_GAME_HERE) || p->games.game[i].id == LINK_TEST) continue;",
      "        if (!(p->games.game[i].flags & SB_GAME_HERE)) continue;"),
     ("rooms first: a partner's games are not the pair's", "    if (!mine && partner(p)) { game_rows(p);", "    if (0) { game_rows(p);"),
-    ("counts: no rooms count", '    count_row(p, R_INFO, "Rooms", (unsigned)p->rooms.n);', '    count_row(p, R_INFO, "Rooms", 2u);'),
+    ("counts: no rooms count", '    count_row(p, R_INFO, "Rooms", (unsigned)n);', '    count_row(p, R_INFO, "Rooms", 2u);'),
     ("counts: players counted once", '    count_row(p, R_PLAYERS, "Players", (unsigned)peers_here(p));', '    count_row(p, R_PLAYERS, "Players", 2u);'),
     ("counts: games counted once", '    count_row(p, R_GAMES, label, (unsigned)n);', '    count_row(p, R_GAMES, label, (unsigned)n + 1u);'),
     ("counts: a pair's count is every game", "        n = 0;\n        for (int i = 0; i < p->games.n; i++) n += (p->games.game[i].flags & SB_GAME_PLAYABLE) != 0;",
@@ -205,26 +218,36 @@ MUTANTS = [
     ("start only: the host leaves instead of cancelling", "i_host(p) ? SB_RO_END : SB_RO_LEAVE", "SB_RO_LEAVE"),
     ("start only: the return fires every frame", "    p->start_only = 0;\n    p->dirty = 1;\n    return PANEL_EV_RETURN;", "    p->dirty = 1;\n    return PANEL_EV_RETURN;"),
     ("start only: we wait for ourselves", "if (m->idx && m->seat != SB_SEAT_INVITED", "if (m->seat != SB_SEAT_INVITED"),
+    ("lite: a menu row with no menu", "if (p->host->exit_row && !lite(p) && ", "if (p->host->exit_row && "),
+    ("card: no room head", "if (p->screen == PANEL_S_ROOM && my_room(p) && d->room) {", "if (0 && d->room) {"),
+    ("card: the host has no dot", "    if (m->flags & SB_M_HOST) r->dot = PANEL_DOT_HOST;", "    if (0) r->dot = PANEL_DOT_HOST;"),
+    ("card: nobody is ready", "        r->dot = PANEL_DOT_READY;", "        r->dot = PANEL_DOT_PLAIN;"),
+    ("card: nobody plays", "        r->dot = PANEL_DOT_PLAYING;", "        r->dot = PANEL_DOT_PLAIN;"),
+    ("card: no ping", "    r->ping = m->ping;", "    (void)m->ping;"),
+    ("card: no mark column", "at = s.n; ps(&s, mark); }", "ps(&s, mark); }"),
+    ("card: a row keeps an old row's dot", "    r->mark = r->dot = 0;", "    r->mark = 0;"),
 ]
 
 
-def run(src):
+def run(src, card=False):
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "panel.c"
         f.write_text(src)
         env = dict(os.environ, PANEL_SRC=str(f), OUT=d)
-        return subprocess.run([str(HERE / "run.sh")], env=env, capture_output=True, text=True)
+        sh = HERE.parent.parent / "aether" / "tests" / "run.sh" if card else HERE / "run.sh"
+        return subprocess.run(["sh", str(sh)], env=env, capture_output=True, text=True)
 
 
 def main():
-    r = run(SRC)
-    if r.returncode:
-        sys.exit("the unmutated panel fails:\n" + r.stdout + r.stderr)
+    for card in (False, True):
+        r = run(SRC, card)
+        if r.returncode:
+            sys.exit("the unmutated panel fails:\n" + r.stdout + r.stderr)
     missed = 0
     for name, old, new in MUTANTS:
         if SRC.count(old) != 1:
             sys.exit("mutation '%s': %d matches" % (name, SRC.count(old)))
-        r = run(SRC.replace(old, new))
+        r = run(SRC.replace(old, new), name.startswith("card:"))
         last = (r.stdout.strip().splitlines() or ["(build failed)"])[-1]
         caught = r.returncode != 0 and "checks," in last      # a mutant that does not build proves nothing
         missed += not caught

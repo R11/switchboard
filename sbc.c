@@ -543,7 +543,8 @@ bool sbc_room(sb_room_t* out)
 {
     uint8_t r[SB_MAX_BODY], places[SB_ROOM_ROWS];
     uint16_t pings[SB_ROOM_ROWS];
-    int n_places = 0, n_pings = 0;
+    uint8_t ready[SB_ROOM_ROWS];
+    int n_places = 0, n_pings = 0, n_ready = 0;
     out->n = 0;
     for (int start = 0; start < 255;) {
         uint8_t b = (uint8_t)start;
@@ -593,12 +594,20 @@ bool sbc_room(sb_room_t* out)
                 n_pings = r[at] < SB_ROOM_ROWS ? r[at] : SB_ROOM_ROWS;
                 if (at + 1 + 2 * n_pings > got) n_pings = 0;
                 for (int i = 0; i < n_pings; i++) pings[i] = (uint16_t)(r[at + 1 + 2 * i] << 8 | r[at + 2 + 2 * i]);
+                at += 1 + 2 * r[at];             /* then Ready: a count (16 at most), a big-endian mask, row 0 lowest */
+                if (at + 3 <= got) {
+                    uint16_t mask = (uint16_t)(r[at + 1] << 8 | r[at + 2]);
+                    n_ready = r[at] < 16 ? r[at] : 16;
+                    for (int i = 0; i < n_ready; i++) ready[i] = (uint8_t)((mask >> i) & 1u);
+                }
             }
         }
         for (int i = 0; i < out->n; i++) {
             out->row[i].line = i < n_places ? places[i] : 0;
             out->row[i].ping = i < n_pings ? pings[i] : SB_PING_NONE;
+            out->row[i].ready = i < n_ready ? ready[i] : 0;
         }
+        if (start == 0) out->n_ready = (uint8_t)n_ready;
         start += r[13];
         if (r[13] == 0 || start >= r[11] || out->n >= SB_ROOM_ROWS) return true;
     }

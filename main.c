@@ -214,9 +214,13 @@ static char         g_offline_text[4][PANEL_ROW_W + 1];
 static const char* pn_title(void* u, uint32_t id) { (void)u; return id == P->match_id ? my_title() : 0; }
 
 static panel_host_t g_pn_host = { 0, pn_title, 0, 0, " None in the online folder", g_pn_footer, 0, 0, 1, 2,
-                                   "Back to the Satiator menu", g_offline, 0 };
+                                   "Back to the Satiator menu", g_offline, 0, 0 };
 
 static void pn_show(void) { panel_draw(&PN, &screen_ops); }
+
+/* Aether Online Lite (#20): no Aether guard to go back to, and no MiSTer helper to load another disc. */
+static bool no_guard(void) { return igr_why == IGR_WHY_NO_GUARD; }
+static bool lite(void) { return no_guard() && !(sbc_helper_caps & SB_CAP_LAUNCH); }
 
 /* The progress box, drawn now: the steps that follow block. */
 static void say(const char* caption)
@@ -514,6 +518,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
     screen_off();
     (void)smpc_idle();
     if (g_pad_busy) (void)pad_collect();     /* sends the INTBACK break if one is owed */
+    if (online && lite()) (void)igr_lite_mark();
     xos_launch(&lp);
 }
 
@@ -587,6 +592,7 @@ static void link_close(void)
 
 static uint32_t hello_caps(void)
 {
+    if (no_guard()) return SB_CAPS | PANEL_CAPS | SB_CAP_PINGS | (g_save_addr ? SB_CAP_SAVE : 0);   /* no LOAD of a menu: none to go back to */
     return SB_CAPS | PANEL_CAPS | SB_CAP_MENU_RETURN | (g_save_addr ? SB_CAP_SAVE : 0) |
            (g_sat > 0 ? SB_CAP_LOADS_DISCS : 0);
 }
@@ -606,7 +612,7 @@ static bool helper_hello(void)
         saturn_io_write_raw((const uint8_t*)line, igr_diag_keep_line(line, IGR_FRONT));
     }
     /* a helper that cannot load discs here (no MiSTer): a Satiator can, so say so in a second HELLO */
-    if (!g_sat && !(sbc_helper_caps & SB_CAP_LAUNCH)) {
+    if (!g_sat && !no_guard() && !(sbc_helper_caps & SB_CAP_LAUNCH)) {
         g_sat = sat_present() ? 1 : -1;
         if (g_sat > 0 && !hello_here(name)) return false;
     }
@@ -783,6 +789,7 @@ static void helper_start(const sb_start_t* s)
 
 static void pn_online(void)
 {
+    g_pn_host.only_game = g_helper && lite() ? P->match_id : 0;
     if (g_helper) panel_set_online(&PN, 1, 0, g_me);
     else panel_set_online(&PN, 0, g_why, g_named ? g_me : 0);
 }

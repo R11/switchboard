@@ -11,9 +11,10 @@
 #define BM 0xBEA659FFu
 
 typedef struct {
-    int  n_card, n_window, n_text, n_rows, wx, wy, ww, wh;
+    int  n_card, n_window, n_text, n_rows, wx, wy, ww, wh, n_room;
     int  kind;
-    char title[64], status[64], detail[64], hint[64], text[8][64];
+    char title[64], status[64], detail[64], hint[64], text[8][64], rgame[64], rline[64];
+    panel_row_t rows[PANEL_LIST_ROWS];
 } shot_t;
 
 static shot_t shot;
@@ -33,8 +34,9 @@ static void d_text(void* u, int x, int y, int c, const char* s)
 }
 static void d_list(void* u, int x, int y, const panel_row_t* rows, int n, int cursor)
 {
-    (void)u; (void)x; (void)y; (void)rows; (void)cursor;
+    (void)u; (void)x; (void)y; (void)cursor;
     shot.n_rows = n;
+    memcpy(shot.rows, rows, sizeof(*rows) * (size_t)n);
 }
 static void d_end(void* u) { (void)u; }
 static void d_card(void* u, const panel_card_t* c)
@@ -48,10 +50,18 @@ static void d_card(void* u, const panel_card_t* c)
     cp(shot.hint, c->hint);
 }
 
-static const panel_draw_t with_card = { 0, d_begin, d_window, d_text, d_list, d_end, d_card };
-static const panel_draw_t no_card = { 0, d_begin, d_window, d_text, d_list, d_end, 0 };
+static void d_room(void* u, const char* game, const char* line)
+{
+    (void)u;
+    shot.n_room++;
+    cp(shot.rgame, game);
+    cp(shot.rline, line);
+}
 
-static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0 };
+static const panel_draw_t with_card = { 0, d_begin, d_window, d_text, d_list, d_end, d_card, d_room };
+static const panel_draw_t no_card = { 0, d_begin, d_window, d_text, d_list, d_end, 0, 0 };
+
+static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0, 0 };
 static panel_t P;
 static int fails, checks;
 static const char* test_name;
@@ -173,11 +183,70 @@ static void test_lists(void)
     CHECK(shot.wx >= 16 && shot.wx + shot.ww <= 304 && shot.wy >= 12 && shot.wy + shot.wh <= 212, "title-safe");
 }
 
+static const panel_row_t* seat_of(int seat)
+{
+    char lead[8];
+    snprintf(lead, sizeof(lead), " P%d ", seat);
+    for (int i = 0; i < shot.n_rows; i++)
+        if (!strncmp(shot.rows[i].text, lead, strlen(lead))) return &shot.rows[i];
+    return 0;
+}
+
+static int mark_is(const panel_row_t* r, const char* mark)
+{
+    return r && r->mark && !strcmp(r->text + r->mark, mark);
+}
+
+static void test_room_look(void)
+{
+    start("card: a room's game and host head it; a member row carries its state dot, its mark and its ping");
+    start_only(SB_PH_IDLE, 0);
+    host.only_game = BM;
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    for (int i = 0; i < 3; i++) fake.room.row[i].flags &= (uint8_t)~(SB_M_LOADED | SB_M_LOADING);
+    fake.room.n_ready = 3;
+    fake.room.row[2].ready = 1;
+    fake.room.row[0].ping = 48;
+    fake.room.row[1].ping = SB_PING_NONE;
+    fake.room.row[2].ping = 120;
+    fake.st.want = 0;
+    fake_rooms_changed();
+    panel_start_only(&P, 0);
+    CHECK(panel_poll(&P) == 1, "poll");
+    panel_draw(&P, &with_card);
+    CHECK(P.screen == PANEL_S_ROOM, "the room (screen %d)", P.screen);
+    CHECK(shot.n_room == 1 && !strcmp(shot.rgame, "SATURN BOMBERMAN") && !strcmp(shot.rline, "MAC's room"),
+          "the head: %d '%s' '%s'", shot.n_room, shot.rgame, shot.rline);
+    const panel_row_t *p1 = seat_of(1), *p2 = seat_of(2), *p3 = seat_of(3);
+    CHECK(p1 && p1->dot == PANEL_DOT_HOST && p1->ping == 48 && mark_is(p1, "HOST"), "P1 the host: dot %d ping %d",
+          p1 ? p1->dot : -1, p1 ? p1->ping : -1);
+    CHECK(p2 && p2->dot == PANEL_DOT_PLAIN && p2->ping == SB_PING_NONE && !p2->mark, "P2 us: dot %d mark %d",
+          p2 ? p2->dot : -1, p2 ? p2->mark : -1);
+    CHECK(p3 && p3->dot == PANEL_DOT_READY && p3->ping == 120 && mark_is(p3, "READY"), "P3 ready: dot %d mark %d",
+          p3 ? p3->dot : -1, p3 ? p3->mark : -1);
+    for (int i = 0; i < shot.n_rows; i++)
+        if (strncmp(shot.rows[i].text, " P", 2)) CHECK(shot.rows[i].dot == PANEL_DOT_ROW, "'%s' not a member row", shot.rows[i].text);
+    fake.room.phase = SB_PH_PLAYING;              /* a game on: its players' consoles are in it */
+    fake.room.flags |= SB_RF_PLAYING;
+    fake.st.peer[1].where = SB_W_WITH_OTHER;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    panel_draw(&P, &with_card);
+    p3 = seat_of(3);
+    for (int i = 0; i < shot.n_rows; i++)
+        if (strncmp(shot.rows[i].text, " P", 2)) CHECK(shot.rows[i].dot == PANEL_DOT_ROW, "'%s' not a member row", shot.rows[i].text);
+    CHECK(p3 && p3->dot == PANEL_DOT_PLAYING, "P3 playing: dot %d", p3 ? p3->dot : -1);
+    panel_draw(&P, &no_card);
+    CHECK(shot.n_room == 0 && shot.n_window == 1, "no room hook: the window alone");
+    host.only_game = 0;
+}
+
 int main(void)
 {
     test_busy_and_message();
     test_start_only();
     test_lists();
+    test_room_look();
     printf("test_card: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
