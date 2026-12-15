@@ -46,7 +46,7 @@ static void d_end(void* u) { (void)u; }
 
 static const panel_draw_t screen = { 0, d_begin, d_window, d_text, d_list, d_end };
 
-static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0 };
+static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0, 0 };
 static panel_t P;
 
 static int fails, checks;
@@ -2020,6 +2020,147 @@ static void test_start_only(void)
     CHECK(panel_input(&P, PANEL_QUIT) != PANEL_EV_RETURN, "A+B+C+Start is not ours to take");
 }
 
+/* ---- Aether Online Lite (#20): a game disc booted from anything but Aether shows its own game's rooms ---- */
+
+/* A seat row of a 12-seat room: " P1  NAME", then the mark at the right edge. */
+static const char* seat_row(int seat, const char* name, const char* mark)
+{
+    static char b[4][40];
+    static int k;
+    char lead[24];
+    k = (k + 1) & 3;
+    snprintf(lead, sizeof(lead), " P%-3d%s", seat, name);
+    snprintf(b[k], sizeof(b[k]), "%-*s%s", PANEL_ROW_W - (int)strlen(mark), lead, mark);
+    return b[k];
+}
+
+static void lite_lobby(void)
+{
+    host.only_game = BM;
+    fake_rooms_on();
+    fake.st.lobby = SB_LB_IN;
+    fake_peer(1, "MAC", SB_W_MENU, 0);
+    fake_peer(2, "PEER", SB_W_MENU, 0);
+    fake_game(DH, SB_GAME_HERE | SB_GAME_PLAYABLE, "DIE HARD ARCADE");
+    fake_game(BM, SB_GAME_HERE | SB_GAME_PLAYABLE, "SATURN BOMBERMAN");
+    sb_room_entry_t* e = fake_room(1, 0, BM, 8, "PEER", 2);
+    e->idx[e->n_idx++] = 2;
+    e->members = e->taken = 1;
+    e = fake_room(2, 0, DH, 2, "MAC", 1);
+    e->idx[e->n_idx++] = 1;
+    e->members = e->taken = 1;
+}
+
+static void test_lite_lobby(void)
+{
+    start("lite: only this disc's game: its rooms, Create makes one for it, no game list");
+    lite_lobby();
+    CHECK(panel_poll(&P) == 1, "poll");
+    const char* peers_room = room_row("PEER", "1/8 PUBLIC");
+    const char* const want[] = {
+        "In the lobby", "Create a room", counted("Rooms", 1), peers_room, "   SATURN BOMBERMAN", counted("Players", 2),
+        "More: go offline",
+    };
+    expect_rows(want, 7);
+    fake.log[0] = '\0';
+    CHECK(choose("Create a room") == PANEL_EV_POLL, "create");
+    CHECK(strstr(fake.log, "do 1 0 0;do 6 0 BEA659FF;") != 0, "CREATE, then GAME of this disc: %s", fake.log);
+    host.only_game = 0;
+}
+
+static void test_lite_join_choice(void)
+{
+    start("lite: a room's join choice is Play / Watch / Cancel, as Aether's");
+    lite_lobby();
+    CHECK(panel_poll(&P) == 1, "poll");
+    choose(room_row("PEER", "1/8 PUBLIC"));
+    static const char* const j[] = { "Game: SATURN BOMBERMAN", "Seats 1/8", "In it: PEER", "Play",
+                                     "  Takes an open seat - 7 free", "Watch", "  No seat: you see the game", "Cancel" };
+    expect_rows(j, 8);
+    CHECK(!strcmp(shot.rows[shot.cursor].text, "Play"), "the cursor starts on Play");
+    fake.log[0] = '\0';
+    CHECK(choose("Play") == PANEL_EV_POLL, "play");
+    CHECK(!strcmp(fake.log, "do 2 1 0;"), "JOIN with a seat: %s", fake.log);
+    choose(room_row("PEER", "1/8 PUBLIC"));
+    fake.log[0] = '\0';
+    choose("Watch");
+    CHECK(!strcmp(fake.log, "do 2 1 1;"), "JOIN to watch: %s", fake.log);
+    choose(room_row("PEER", "1/8 PUBLIC"));
+    choose("Cancel");
+    CHECK(P.screen == PANEL_S_LOBBY, "Cancel: back to the rooms");
+    fake.rooms.room[0].taken = 8;                 /* full: Play waits for the next game */
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    choose(room_row("PEER", "8/8 PUBLIC"));
+    CHECK(row_of("  Waits in line for next game") == 4, "full: the wait line");
+    fake.log[0] = '\0';
+    choose("Play");
+    CHECK(!strcmp(fake.log, "do 2 1 0;do 17 0 0;"), "JOIN, then the wait line: %s", fake.log);
+    fake.rooms.room[0].taken = 1;
+    fake.rooms.room[0].flags = SB_RF_PLAYING;     /* a game is on: watch it, then play */
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    choose(room_row("PEER", "1/8 PUBLIC"));
+    CHECK(row_of("  Game on: watch, then play") == 4, "playing: the wait line");
+    fake.log[0] = '\0';
+    choose("Play");
+    CHECK(!strcmp(fake.log, "do 2 1 0;do 17 0 0;"), "JOIN, then the wait line: %s", fake.log);
+    host.only_game = 0;
+}
+
+static void test_lite_room(void)
+{
+    start("lite: in the room the game is fixed, Ready says so, and leaving the game is A+B+C+Start");
+    bm_start(SB_PH_IDLE, 0);
+    host.only_game = BM;
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    for (int i = 0; i < 3; i++) fake.room.row[i].flags &= (uint8_t)~(SB_M_LOADED | SB_M_LOADING);
+    fake.room.n_ready = 3;
+    fake.room.row[2].ready = 1;
+    fake.st.want = 0;
+    fake.st.peer[0].where = SB_W_RETURNING;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    CHECK(row_of("Game: SATURN BOMBERMAN") >= 0 && shot.rows[row_of("Game: SATURN BOMBERMAN")].grey, "the game, greyed");
+    CHECK(row_of(seat_row(1, "MAC", "RETURNING")) >= 0, "a member back from the game says so");
+    CHECK(row_of(seat_row(3, "PEER", "READY")) >= 0, "a ready member says so");
+    fake.log[0] = '\0';
+    choose("Ready");
+    CHECK(!strcmp(fake.log, "do 19 0 0;"), "READY: %s", fake.log);
+    fake.room.row[1].ready = 1;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1, "poll");
+    CHECK(row_of(seat_row(2, "R11", "READY")) >= 0, "ours too");
+    fake.log[0] = '\0';
+    choose("Not ready");
+    CHECK(!strcmp(fake.log, "do 20 0 0;"), "UNREADY: %s", fake.log);
+    fake.room.n_ready = 0;                        /* a helper without Ready: no row */
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1 && row_of("Not ready") < 0 && row_of("Ready") < 0, "no Ready row");
+    fake.room.phase = SB_PH_LOADING;
+    fake.st.want = BM;
+    sbc_room_secs = 45;
+    fake_rooms_changed();
+    CHECK(panel_poll(&P) == 1 && row_of("To come back: A+B+C+Start") >= 0, "the start says how to come back");
+    host.only_game = 0;
+}
+
+static void test_lite_host(void)
+{
+    start("lite: the host's game row picks nothing");
+    bm_start(SB_PH_IDLE, 1);
+    host.only_game = BM;
+    fake.room.flags &= (uint8_t)~SB_RF_PLAYING;
+    fake.st.want = 0;
+    CHECK(panel_poll(&P) == 1, "poll");
+    in_room_at_boot();
+    int k = row_of("Game: SATURN BOMBERMAN");
+    CHECK(k >= 0 && shot.rows[k].grey, "the host's game row is fixed");
+    CHECK(cursor_to("Public room") && P.screen == PANEL_S_ROOM, "the host's other rows stay");
+    for (int i = 0; i < 30; i++) { press(PANEL_UP); draw(); CHECK(shot.cursor != k, "the cursor never stops on it"); }
+    host.only_game = 0;
+}
+
 int main(void)
 {
     test_lobby_rows();
@@ -2063,6 +2204,10 @@ int main(void)
     test_rooms_first_partner();
     test_delay_mode();
     test_start_only();
+    test_lite_lobby();
+    test_lite_join_choice();
+    test_lite_room();
+    test_lite_host();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

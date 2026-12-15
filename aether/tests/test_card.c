@@ -51,7 +51,7 @@ static void d_card(void* u, const panel_card_t* c)
 static const panel_draw_t with_card = { 0, d_begin, d_window, d_text, d_list, d_end, d_card };
 static const panel_draw_t no_card = { 0, d_begin, d_window, d_text, d_list, d_end, 0 };
 
-static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0 };
+static panel_host_t host = { 0, 0, 0, 0, " None in the online folder", "SATURN ONLINE", 0, 0, 0, 0, 0, 0, 0, 0 };
 static panel_t P;
 static int fails, checks;
 static const char* test_name;

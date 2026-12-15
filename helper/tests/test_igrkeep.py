@@ -151,7 +151,7 @@ class Wiring(unittest.TestCase):
         main = self.src("main.c")
         body = main[main.index("static void launch("):]
         body = body[:body.index("\n}\n")]
-        self.assertLess(body.index("if (online) (void)igr_lite_mark();"), body.index("xos_launch(&lp);"))
+        self.assertLess(body.index("if (online && lite()) (void)igr_lite_mark();"), body.index("xos_launch(&lp);"))
 
 
 def symbols(path):
