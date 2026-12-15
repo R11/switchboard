@@ -1063,6 +1063,12 @@ MUTATIONS = [
     (PY, "igrkeep: helper diag check not checked", "    if sum(head) & 0xFF != int(m.group(3), 16):\n        return None\n", ""),
     (PY, "igrkeep: helper diag guard never named", '"guard" if w == IGR_GUARD else', '"guard" if False else'),
     (PY, "igr server: reports never read", "        for line in c.setdefault(\"igr\", IgrDiag()).feed(data):\n            log.info(\"call %d: %s\", c[\"n\"], line)\n", ""),
+    (PY, "lite: a returning seat held only GONE_LEAVE_S",
+     "(LOAD_HOLD_S if self.loading or self.returning or self.held_away()\n", "(GONE_LEAVE_S if self.loading or self.returning or self.held_away()\n"),
+    (PY, "lite: a switchboard with no menu sent back to one",
+     "            if L and L.returning and self.game and caps & CAP_MENU_RETURN and not self.return_sent and \\\n"
+     "                    (self.sat_menu or caps & CAP_LOADS_DISCS):\n",
+     "            if L and L.returning and self.game and not self.return_sent:\n"),
     (SATRET, "satret: the wrong cell", "#define IGR_EXECDMP REG32(0x0600026Cu)", "#define IGR_EXECDMP REG32(0x06000270u)"),
 ]
 
@@ -1123,6 +1129,8 @@ def main():
                 mods = ["test_igrkeep"]
             elif what.startswith("satret:"):
                 mods = ["test_satret"]
+            elif what.startswith("lite:"):
+                mods = ["test_lite"]
             elif what.startswith("leave:"):
                 mods = ["test_leave"]
             elif what.startswith("notes:"):

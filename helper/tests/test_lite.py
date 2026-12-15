@@ -12,7 +12,7 @@ import test_rooms
 import test_switch
 
 sb = test_rooms.sb
-BM, GAMES = test_switch.BM, test_switch.GAMES
+BM, GH, GAMES = test_switch.BM, test_switch.GH, test_switch.GAMES
 SB_CAPS = 0x03 | sb.CAP_PEERS | sb.CAP_PLAY | sb.CAP_GAMES | sb.CAP_LOBBY | sb.CAP_ROSTER | sb.CAP_DEBUG
 LITE = SB_CAPS | sb.CAP_ROOMS | sb.CAP_SAVE | sb.CAP_PINGS
 REBOOT_S = 30.0                     # SYSRES, the BIOS's disc boot, the switchboard's dial: generous
@@ -36,9 +36,14 @@ class Lite(test_rooms.Rooms):
         call["hello"], h.game, h.saturn_caps = True, BM, LITE
         return h, call
 
+    def gone(self, h, call):
+        """Its line drops: the call ends and its Saturn is away (as Server.step finds it)."""
+        h.call_ended(call)
+        h.links.set_present(False)
+
     def reboot(self, h, call):
         """The hook's one SYSRES: the line drops, the disc boots, its switchboard dials and says HELLO."""
-        h.call_ended(call)
+        self.gone(h, call)
         self.advance(REBOOT_S)
         call = h.new_call()
         self.assertEqual(self.hello_game(h, call, BM, LITE), sb.T_WELCOME)
@@ -95,6 +100,57 @@ class Lite(test_rooms.Rooms):
         for l in (a, c):                                                # their consoles are back in the game too
             l.set_local(game=BM, where=sb.W_SWITCHBOARD, title=GAMES[BM])
         self.advance(2.0)
+        got = None
+        for _ in range(8):
+            got = self.poll(h, call)
+            if got[0] == sb.T_START:
+                break
+            self.advance(0.5)
+        self.assertEqual(got[0], sb.T_START)
+
+    def test_a_lite_reboot_slower_than_gone_leave_s_keeps_its_seat(self):
+        a, b, c = ls = self.room3()
+        h, call = self.lite(b)
+        self.play(ls, 40)
+        self.press(b)                                                   # its player's leave: B's hook reboots its disc
+        self.assertTrue(self.out["B"].endswith(sb.ls_reset()))
+        self.gone(h, call)
+        self.play([a, c], 40)
+        self.advance(sb.GONE_LEAVE_S + 30)                              # a slow drive, or a disc swap and back
+        self.assertIn(b.hid, a.rooms.room().members)
+        call = h.new_call()
+        self.assertEqual(self.hello_game(h, call, BM, LITE), sb.T_WELCOME)
+        self.assertEqual(self.poll(h, call)[0], sb.T_STATE)
+        self.assertFalse(b.returning)
+        self.assertEqual(b.rooms.room().seat_of(b.hid), 1)
+
+    def test_a_lite_console_that_swaps_discs_keeps_its_seat_and_is_asked_for_the_rooms_disc(self):
+        a, b, c = ls = self.room3()
+        h, call = self.lite(b)
+        self.play(ls, 40)
+        self.advance(0.5)
+        self.press(a)                                                   # the host ends it for everyone
+        stop = a.ls.stop["frame"]
+        self.play(ls, 80, upto=stop)
+        self.until(lambda: a.ls.sid is None, 3, "the session ends")
+        self.gone(h, call)
+        self.advance(60.0)
+        call = h.new_call()                                             # its player put in another game's disc
+        self.assertEqual(self.hello_game(h, call, GH, LITE), sb.T_WELCOME)
+        self.assertEqual(self.poll(h, call)[0], sb.T_STATE)
+        self.assertEqual(b.rooms.room().seat_of(b.hid), 1)
+        self.assertEqual(a.rooms.start()[0], 0)
+        self.advance(1.0)
+        for l in (a, c):
+            l.set_local(game=BM, where=sb.W_SWITCHBOARD, title=GAMES[BM])
+        for _ in range(4):
+            self.assertEqual(self.poll(h, call)[0], sb.T_STATE)        # never START or LOAD of a disc not in
+            self.advance(0.5)
+        self.assertEqual(h.manual_step(), "Put in SATURN BOMBERMAN")
+        self.gone(h, call)
+        self.advance(20.0)
+        call = h.new_call()                                             # Bomberman back in: the start reaches it
+        self.assertEqual(self.hello_game(h, call, BM, LITE), sb.T_WELCOME)
         got = None
         for _ in range(8):
             got = self.poll(h, call)
