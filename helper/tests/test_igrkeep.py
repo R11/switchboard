@@ -65,6 +65,19 @@ class Keep(Built):
             self.assertEqual((r["kept"], r["vector"]), (["0"], ["00200000", "06004000"]), hex(word))
 
 
+class Lite(Built):
+    """Aether Online Lite (#20): with no guard, igr_lite_mark leaves "LITE" and its complement at the guard's home, for
+    lsnet.h's ls_sysres to reboot the disc; with Aether's guard it writes nothing."""
+
+    def test_no_guard_leaves_the_mark(self):
+        for word in (0x00001A40, 0):
+            self.assertEqual(self.run_with(word, "zero")["lite"], ["1", "4c495445", "b3b6abba"], hex(word))
+
+    def test_the_guard_is_never_overwritten(self):
+        for home in ("sealed", "broken"):
+            self.assertEqual(self.run_with(GUARD, home)["lite"], ["0", "11111111", "22222222"], home)
+
+
 class Diag(Built):
     """The IGR diagnostic lines (igrdiag.h) the switchboard sends: IGR1 after HELLO, IGR2 raw on the UART at a launch,
     read back by the helper's IgrDiag."""
@@ -133,6 +146,12 @@ class Wiring(unittest.TestCase):
         hello = hello[:hello.index("\n}\n")]
         self.assertLess(hello.index("hello_here(name)"), hello.index("igr_diag_keep_line(line, IGR_FRONT)"))
         self.assertNotIn("U32(IP_HOOK) = FLD_ADDR", launch)
+
+    def test_an_online_launch_marks_a_console_without_the_guard(self):
+        main = self.src("main.c")
+        body = main[main.index("static void launch("):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index("if (online) (void)igr_lite_mark();"), body.index("xos_launch(&lp);"))
 
 
 def symbols(path):

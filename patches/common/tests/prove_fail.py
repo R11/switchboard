@@ -69,6 +69,16 @@ MUTATIONS = [
     ("igr diag: never sent", "#ifdef LS_IGR_DIAG\n    ls_igr_diag();\n#endif\n", ""),
     ("igr diag: the stub one long short", "    for (i = 0; i < 0x152; i++)", "    for (i = 1; i < 0x152; i++)"),
     ("igr diag: the wrong word", "    v[0] = (unsigned int)LS_R32(LS_IGR_EXECDMP);", "    v[0] = (unsigned int)LS_R32(LS_IGR_GUARD);"),
+    ("lite: the mark never acted on", "        ls_reboot();\n#endif", "        ;\n#endif"),
+    ("lite: one word is enough", " && LS_R32(g + 4) == (~LS_LITE_MARK & 0xFFFFFFFFUL)", ""),
+    ("lite: before the guard", "    if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {",
+     "    if (LS_R32(g) == LS_LITE_MARK)\n        ls_reboot();\n    if (LS_R32(g - (LS_IGR_GUARD - LS_IGR_EXECDMP)) == g) {"),
+    ("lite: INTBACK not broken", "            LS_W8(0x20100001, 0x40);\n", ""),
+    ("lite: no SYSRES command", "        LS_W8(0x2010001F, 0x0D);\n", ""),
+    ("lite: the command before SF", "        LS_W8(0x20100063, 1);\n        LS_W8(0x2010001F, 0x0D);",
+     "        LS_W8(0x2010001F, 0x0D);\n        LS_W8(0x20100063, 1);"),
+    ("lite: sent once only", "    for (tries = 0; tries < 3; tries++) {", "    for (tries = 0; tries < 1; tries++) {"),
+    ("lite: the colour stop dropped after it", "        ls_reboot();\n#endif", "        for (;;) ls_reboot();\n#endif"),
 ]
 
 SAVE_MUTATIONS = [

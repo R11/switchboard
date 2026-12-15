@@ -9,6 +9,7 @@
 #define REG32(a) (*(volatile uint32_t *)(a))
 #define REG8(a) (*(volatile uint8_t *)(a))
 #define IGR_RESTORE_CELL ((uint32_t)&igr_restore_ptr)
+#define W32(a, v) (REG32(a) = (v))
 #endif
 
 #define IGR_CELL 0x06002270u
@@ -70,6 +71,14 @@ void igr_diag_launch(void)
         REG8(UART_QUIRK) = 0;
     }
     for (t = 200000; t && !(uart_lsr() & 0x40); t--) ;
+}
+
+int igr_lite_mark(void)
+{
+    if (REG32(IGR_EXECDMP_CELL) == IGR_GUARD_ADDR) return 0;
+    W32(IGR_GUARD_ADDR, IGR_LITE_MARK);
+    W32(IGR_GUARD_ADDR + 4u, ~IGR_LITE_MARK);
+    return 1;
 }
 
 uint32_t igr_read_vector(uint32_t read)

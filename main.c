@@ -514,6 +514,7 @@ static void launch(bool master, const char* number, uint32_t seed, const char* p
     screen_off();
     (void)smpc_idle();
     if (g_pad_busy) (void)pad_collect();     /* sends the INTBACK break if one is owed */
+    if (online) (void)igr_lite_mark();
     xos_launch(&lp);
 }
 

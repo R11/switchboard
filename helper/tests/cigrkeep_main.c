@@ -1,7 +1,8 @@
 /* cigrkeep_main.c - igrkeep.c on the host for test_igrkeep. argv: the word at 0x0600026C, then "sealed", "broken" or
  * "zero" for the stub home. Prints "kept K", "copy C" (1: the copy equals the home), "sum S" (the copy's sum),
  * "vector V W" (igr_read_vector of 0x00200000 and of 0x06004000), and in hex the IGR diag lines: "line1" (front 1) and
- * "line2" (igr_diag_launch's UART bytes, the read cell set as xos_launch sets it). */
+ * "line2" (igr_diag_launch's UART bytes, the read cell set as xos_launch sets it), then "lite R A B" (igr_lite_mark's
+ * answer and the words it left at 0x060003C0 and 0x060003C4). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,13 @@
 static uint32_t execdmp, cell, home[IGR_STUB_LONGS];
 static uint8_t tx[256], lsr = 0x60, quirk;
 static int ntx;
+static uint32_t lite[2] = { 0x11111111u, 0x22222222u };
+
+void host_w32(uint32_t a, uint32_t v)
+{
+    if (a == IGR_GUARD_ADDR || a == IGR_GUARD_ADDR + 4u) lite[(a - IGR_GUARD_ADDR) / 4u] = v;
+    else { fprintf(stderr, "w32 %08x\n", (unsigned)a); exit(3); }
+}
 
 uint32_t host_r32(uint32_t a)
 {
@@ -60,5 +68,7 @@ int main(int argc, char** argv)
     cell = igr_read_vector(IGR_FLD);
     igr_diag_launch();
     hex("line2", tx, ntx);
+    i = (uint32_t)igr_lite_mark();
+    printf("lite %u %08x %08x\n", (unsigned)i, (unsigned)lite[0], (unsigned)lite[1]);
     return 0;
 }

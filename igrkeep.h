@@ -17,6 +17,11 @@ int igr_keep(void);
  * security code's logo, sets the cell to IGR_FLD and jumps to *(IGR_FLD). */
 uint32_t igr_read_vector(uint32_t read);
 
+/* No Aether guard (a disc booted from anything else, #20): writes IGR_LITE_MARK and its complement at the guard's home,
+ * where lsnet.h's ls_sysres finds them and reboots this disc. Never with the guard installed; 1 = marked. */
+#define IGR_LITE_MARK 0x4C495445u      /* lsnet.h LS_LITE_MARK */
+int igr_lite_mark(void);
+
 extern uint32_t igr_stub_copy[IGR_STUB_LONGS];
 extern uint32_t igr_kept;
 
